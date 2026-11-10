@@ -5,8 +5,9 @@ Nothing in this file has been sent to anyone. Each draft is for the "ask permiss
 "[organisation]". Fill them in, check each draft against the findings file, and have someone with authority decide
 whether to send. This is not legal advice; a lawyer may want to review the wording first.
 
-Each request says what we are asking, what the paper and the public repo would do, and offers a yes/no answer that can
-be quoted.
+Each request states the present facts about the public repo, then asks questions about what a paper and the repo may do.
+Bodies contain no promises on the team's behalf. Anything the team might choose to promise, and every drafting comment,
+is in the "Notes for the sender (not part of the letter)" block after each draft.
 
 ---
 
@@ -37,19 +38,24 @@ itself (the `/fcg-go/` pages are not readable to us, and the zip contains only t
    2.0 statement on your home page meant to cover them?
 2. Is it acceptable for our paper and our public repo to (a) name and describe both files, (b) have users download them
    from your site with `pyfcg` or our setup command, and (c) report benchmark results produced with them? We are a
-   company, so we would like the terms to be clear for commercial use as well as research [confirm with the team
-   before sending whether the system is or will be offered commercially].
+   company, so we would like the terms to be clear for commercial use as well as research.
 3. The image's name suggests it was built from PropBank (CC BY-SA 4.0). Is it a derivative of PropBank frames, and if
    so does the ShareAlike condition apply to it? How would you like it attributed?
-4. Do you ask for a particular citation or acknowledgement? We plan to cite the PyFCG paper (arXiv:2505.12920) and the
-   Babel toolkit.
+4. Do you ask for a particular citation or acknowledgement?
 5. Would you object if we kept the download URL and checksum above in the repo? If the URLs or files are expected to
    change, please tell us what to pin to.
 
-We will not redistribute either file unless you say we may. A short written answer to each point is all we need.
+A short written answer to each point is all we need.
 
 Thank you,
 [sender], [organisation]
+
+### Notes for the sender (not part of the letter)
+
+- [confirm with the team before sending: whether the system is or will be offered commercially (item 2).]
+- [team decision: whether to say the team will cite the PyFCG paper (arXiv:2505.12920) and the Babel toolkit.]
+- [team decision: whether to promise not to redistribute either file unless permitted. The repo does not redistribute
+  them today.]
 
 ---
 
@@ -66,8 +72,7 @@ We build an open-source Python system (Apache-2.0, [public repo URL]) and are pr
 optional component of the system uses the benepar_en3 model, through the `benepar` package (0.2.0), as its syntactic
 parser. The repo does not contain the model: the setup command downloads
 `https://github.com/nikitakit/self-attentive-parser/releases/download/models/benepar_en3.zip` (sha256
-de97297ec17b92f7a40ef2e23fd1b4b8baed02eb8bee3d09b25ac6166ae17996) and checks it. The paper would name the model, and
-report results obtained with it.
+de97297ec17b92f7a40ef2e23fd1b4b8baed02eb8bee3d09b25ac6166ae17996) and checks it.
 
 The code repository has an MIT LICENSE file, but the PyPI page for 0.2.0 says "Apache Software License", and neither the
 release page nor the README states a licence for the model files. The README says benepar_en3 is based on T5-small and
@@ -76,20 +81,23 @@ trained on the revised Penn Treebank (LDC2015T13). So we are asking:
 1. What licence applies to the benepar_en3 model weights? Is it the MIT licence of the repository?
 2. Does that licence allow use by a company, including in a commercial product, given that the training data was
    licensed from the LDC? If the weights are subject to restrictions inherited from the LDC data, what are they?
-3. May our public repo keep fetching the model from your release page, and may we describe it and report results from
-   it in a paper? We do not plan to redistribute the weights.
+3. May our public repo keep fetching the model from your release page, and may a research paper describe it and report
+   results obtained with it?
 4. Which of the two licences (MIT in the repo, Apache on PyPI) is intended for the `benepar` code? We currently record
    both in our NOTICE file.
 5. How would you like the model and package cited?
 
 A short written answer is all we need.
 
-[team decision, not part of the letter: whether to say the model will be treated as unavailable until an answer
-arrives. Saying so would be a commitment; benepar_en3 is in the write path, so holding to it would stall the programme
-or force a parser replacement that invalidates the headline measurement. Left out of the letter on purpose.]
-
 Thank you,
 [sender], [organisation]
+
+### Notes for the sender (not part of the letter)
+
+- [team decision: whether to say the model will be treated as unavailable until an answer arrives. Saying so would be
+  a commitment; benepar_en3 is in the write path, so holding to it would stall the programme or force a parser
+  replacement that invalidates the headline measurement. Left out of the letter on purpose.]
+- [team decision: whether to say the weights will not be redistributed. The repo does not contain them today.]
 
 ### B2 (optional, send only if the team wants LDC's own view). Linguistic Data Consortium
 
@@ -99,21 +107,24 @@ Thank you,
 Hello,
 
 We use a published constituency-parser model (benepar_en3, from https://github.com/nikitakit/self-attentive-parser),
-whose README says it was trained on Penn Treebank Revised (LDC2015T13). We have not licensed LDC2015T13 ourselves; we
-download the author's published model. We are a company, and we will describe the model and report results obtained
-with it in a research paper. [confirm with the team before sending: whether a commercial product uses it]
+whose README says it was trained on Penn Treebank Revised (LDC2015T13). We have not licensed LDC2015T13 ourselves; the model is
+downloaded from the author's published release. We are a company, and we are preparing a research paper that reports results
+obtained with it.
 
 1. Under whatever LDC agreement covers access to LDC2015T13, are there conditions on people who use a model trained on
    the data? In particular, does any clause on commercial products reach a company that uses such a published model
    without accessing the corpus itself?
 2. If there are, what do you require from us?
 
-[note, not part of the letter: which LDC agreement the model's author holds (non-member, member, or other) is unknown.
-The findings file quotes the non-member agreement only as the standard one on LDC's catalogue page for this corpus.
-Do not state or imply the author's agreement type when sending.]
-
 Thank you,
 [sender], [organisation]
+
+### Notes for the sender (not part of the letter)
+
+- [which LDC agreement the model's author holds (non-member, member, or other) is unknown. The findings file quotes the
+  non-member agreement only as the standard one on LDC's catalogue page for this corpus. Do not state or imply the
+  author's agreement type when sending.]
+- [confirm with the team before sending: whether a commercial product uses the model.]
 
 ---
 
@@ -141,11 +152,16 @@ augmented" (issue #22). We have not been able to establish a licence for the lis
 3. Which of the 39 terms in the NLTK list that are not in the current Snowball English list (for example `ain`, `ll`,
    `ve`, `just`, `will`) were added by NLTK contributors, and under what terms?
 
-We understand if the answer is that this cannot be clarified. In that case we will say so in our NOTICE file and
-consider replacing the list.
+We understand if the answer is that this cannot be clarified.
 
 Thank you,
 [sender], [organisation]
+
+### Notes for the sender (not part of the letter)
+
+- [team decision: what to do if the answer is that it cannot be clarified, for example record that in NOTICE or replace
+  the list. Replacing the list changes behaviour (39 of the 198 terms are not in Snowball's current list), so test it
+  first. Nothing is promised in the letter.]
 
 ---
 
@@ -160,31 +176,28 @@ Hello,
 
 We build an open-source conversational-memory system (Apache-2.0, [public repo URL]) and are preparing a research paper
 (arXiv) that reports its accuracy on LoCoMo. LoCoMo is released under CC BY-NC 4.0 (the LICENSE.txt in your repository).
-We are a company [confirm with the team before sending: whether the system is or will be part of a commercial
-product]. We want to be sure our use fits your licence.
+We are a company. We want to be sure our use fits your licence.
 
-What we plan to do:
+The public repo does not contain any LoCoMo data. The evaluation runs the ten conversations in `data/locomo10.json`
+through the system and scores its answers on the question-answering task (categories 1 to 4). We are asking about:
 
-- Run the ten conversations in `data/locomo10.json` through our system on our own machines and score its answers on
-  the question-answering task (categories 1 to 4).
-- Publish the resulting accuracy figures, per-category numbers and a description of the method in the paper, citing your
-  paper as the README asks.
-- Not include any LoCoMo data in our public repo, and not distribute the data.
-- Possibly quote a few short example questions and answers in the paper; please tell us if that is not acceptable.
+1. Does the NonCommercial condition allow a company to evaluate on LoCoMo and publish the accuracy scores, per-category
+   numbers and a method description in a paper, when the system evaluated may also be offered commercially?
+2. If not, would you grant permission for this specific use, and on what conditions?
+3. May a paper quote a few short example questions and answers from the dataset?
+4. May we release anything derived from the conversations (for example a built memory store or per-question results)?
+5. Is there a particular citation form, besides the paper, that you want?
 
-What we are asking:
-
-1. Does the NonCommercial condition allow a company to evaluate on LoCoMo and publish the scores in a paper, when the
-   system evaluated may also be offered commercially?
-2. If not, would you grant permission for this specific use? We would accept conditions.
-3. May we release anything derived from the conversations (for example a built memory store or per-question results)?
-   If not, we will not.
-4. Is there a particular citation form, besides the paper, that you want?
-
-A short written answer is all we need. Until we have one, we will release no LoCoMo-derived material.
+A short written answer is all we need.
 
 Thank you,
 [sender], [organisation]
+
+### Notes for the sender (not part of the letter)
+
+- [confirm with the team before sending: whether the system is or will be part of a commercial product.]
+- [team decision: whether to say the team would accept conditions; whether to say no LoCoMo-derived material will be
+  released until an answer arrives; whether to say the paper will cite the LoCoMo paper as the README asks.]
 
 ---
 
@@ -210,21 +223,29 @@ asking:
 1. Does the Master Customer Agreement apply to our use through OpenRouter? If not, which terms apply?
 2. May we publish, in a paper and in a public repo, results of our own evaluation of Jev 1.13 as one component of our
    system, namely: the accuracy of the end-to-end system, the number of Jev requests and tokens used, the cost we paid,
-   request latency, and other measurements of the service's behaviour on our inputs? [team may choose to be more
-   specific about the last item; it is kept neutral on purpose]
+   request latency, and other measurements of the service's behaviour on our inputs?
 3. If any of those is Confidential Information, which may we publish, and would you give written consent for them?
-4. Section 16.4 says "Nothing in this Agreement grants either Party the right to use the name, brand, or logo of the
+4. Section 16.4 says: "Nothing in this Agreement grants either Party the right to use the name, brand, or logo of the
    other Party, and neither Party may publicly announce that the Parties have entered into the Agreement, except with
-   the other Party's prior consent". May we, in the paper and the public repo, name TypeSafe and Jev 1.13 and link to
-   your documentation? We are not announcing an agreement or using your logo; we would name the model and the
-   company as the source of a component. Please give your consent in writing if it is needed.
+   the other Party's prior consent or as required by Laws; provided, however, that TypeSafe may use the name, brand, or
+   logo of Customer (or Customer's parent company) for the purpose of identifying Customer as a licensee or customer on
+   TypeSafe's website or in other promotional materials, or as part of a list of TypeSafe's customers in a press release
+   or other public relations materials announcing Customer's use of the Services." May a paper and the public repo name
+   TypeSafe and Jev 1.13 as the source of a component and link to your documentation? If your consent is needed, please
+   give it in writing.
 5. Is there a form of acknowledgement you want?
 
 A short written answer is all we need.
 
-[team decision, not part of the letter: whether to state that Jev outputs will not be used to train or distil a model.
-Section 2.3(b) of the agreement already bars that if it applies, but a promise in the letter is a commitment the team
-has not made.]
-
 Thank you,
 [sender], [organisation]
+
+### Notes for the sender (not part of the letter)
+
+- [team decision: whether to state that Jev outputs will not be used to train or distil a model. Section 2.3(b) of the
+  agreement already bars that if it applies, but a promise in the letter is a commitment the team has not made.]
+- [team decision: whether to state that no logo will be used. The letter asks only about naming the company and model.]
+- [team may choose to be more specific about "other measurements of the service's behaviour" in item 2; it is neutral
+  on purpose so the letter does not disclose analysis findings.]
+- [the quoted 14.1 and 16.4 wording was read through an automated fetch on 2026-11-10; check it by eye on
+  https://typesafe.ai/legal/mca before sending.]
