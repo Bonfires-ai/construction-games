@@ -21,6 +21,25 @@
 - Third-party terms are documented and permission asked where needed; components are not swapped to get around them.
 - Anything outward-facing (email to a third party, a GitHub repo, a pull request to a public repo, the arXiv submission) is drafted here and sent by Carlos.
 - Any run that spends money has a spend cap agreed with Carlos before it starts.
+- **Green light.** Until Carlos gives it, nothing in this plan calls a paid API (OpenRouter, Jev, Voyage, any chat model). Work before the green light is preparation only: reading, writing, scaffolding, tests that run offline, and the local FCG engine. Each task below is marked **[prep]**, **[run]**, or split by step.
+
+## Prep phase (before the green light)
+
+Decided by Carlos on 2026-11-10: subagents do the preparation, and experiments run only after he gives a green light, to avoid overspending credits. The prep phase also produces an internal preprint that describes the kernel and the experiments, to share inside the team.
+
+| Task | Before the green light | Waits for the green light |
+|---|---|---|
+| 1 Third-party terms | All of it | |
+| 2 Record of the 86% run | All of it (local search and recomputation) | |
+| 3 LoCoMo additions | Step 1 (agree the list and cap), step 2 (version assertion, dry run only) | Steps 3–5 |
+| 4 Public reproduction script | Steps 1–5 with `--plan` and offline tests | A real run |
+| 5 Scaffold, guards, probes | All of it, if the probes need only the local engine; a probe that needs a paid key is written and skipped | Any skipped probe |
+| 6 Control cost | Read both paths and write the measurement script | Sending actions through the old pipeline |
+| 7, 8, 9 Experiment sub-plans | Writing the plans | Executing them |
+| 10 Internal preprint | All of it | |
+| 11 Numbers from results | All of it | |
+
+The green light is asked for once, with: the preprint, the terms table, the run record, the probe findings, and a costed list of the runs that are waiting.
 
 ## Review Focus
 
@@ -249,18 +268,28 @@ Covers spec 5.7. Needs Task 5's `extraction_side_construction` probe to have loa
 
 ## Workstream 4: Paper
 
-### Task 10: Paper scaffold and the sections that need no results
+### Task 10: Internal preprint [prep]
 
-Can start at once (spec 9).
+A preprint that describes the kernel and the experiments, to share inside the team before anything is run (decided by Carlos, 2026-11-10). It is the arXiv paper's first draft with the results sections written as designs: what will be run, what will be measured, and what would count as a result. It is the document the green light is given on.
 
 **Files:**
-- Create: `paper/main.tex`, `paper/refs.bib`, `paper/sections/{intro,background,construction,memory,control,experiment,limits,related,conclusion}.tex`
+- Create: `paper/main.tex`, `paper/refs.bib`, `paper/sections/{intro,background,construction,memory,control,experiment,maturation,limits,related,conclusion}.tex`
 - Create: `paper/Makefile`
 
-- [ ] **Step 1: Scaffold** with the working title from spec 8 and the nine sections. `make -C paper` runs latexmk. Expected: a PDF with section headings and no undefined references.
-- [ ] **Step 2: Fill `refs.bib`** with the sources in the spec's last section plus: Steels's naming game papers, the FCG reference works by Steels, Beuls and Van Eecke, PropBank, LoCoMo, Mem0, Zep and Graphiti, A-Mem, LangMem, and Stalnaker on common ground. Every entry is checked against the publisher's or arXiv's page, not written from memory.
-- [ ] **Step 3: Draft** background, the construction as form → meaning → effect (spec 2.1), the memory method (spec 3.1), and "what the paper does not claim" (spec 2.4) as the limits section.
-- [ ] **Step 4: Commit.** `git commit -m "paper: scaffold and first sections"`
+**Rules for this draft:**
+- Every page carries "Internal draft, not for distribution" and the date.
+- It states only what was measured. The 86% appears with the full record from Task 2; if Task 2 has not found the run, it appears as "reported by the team, record being located", never as a verified figure.
+- Each planned experiment is written in the future tense under a "Planned" heading, with its conditions, baselines and measures from spec 5.2–5.5 and 5.7. No expected numbers are invented.
+- The kernel is described from the public repo at 2.0.1 (`f001500`): the write path stage by stage, the five Jev decisions, the runtime grammar, teaching, standing. Private services (kernel-turns, the office) are described at the level of the spec, since this draft is internal; a note marks which passages must change before a public version.
+- The limits section carries spec 2.4 in full.
+
+- [ ] **Step 1: Scaffold** with the working title from spec 8 and the ten sections. `make -C paper` runs latexmk. Expected: a PDF with section headings and no undefined references.
+- [ ] **Step 2: Fill `refs.bib`** with the sources in the spec's last section plus: Steels's naming game papers, the FCG reference works by Steels, Beuls and Van Eecke, PropBank, LoCoMo, Mem0, Zep and Graphiti, A-Mem, LangMem, and Stalnaker on common ground. Every entry is checked against the publisher's or arXiv's page, not written from memory; an entry that cannot be checked is left out and listed in a TODO comment.
+- [ ] **Step 3: Draft the sections that describe what exists:** background, the construction as form → meaning → effect (spec 2.1), the memory method (spec 3.1), the control machinery (spec 4.1), memory as common ground with the box example (spec 2.3), and limits.
+- [ ] **Step 4: Draft the planned sections:** LoCoMo additions (spec 3.3), control cost comparison (spec 4.2), the office world experiment (spec 5.1–5.6), grammar maturation A/B (spec 5.7).
+- [ ] **Step 5: Draft the introduction and a one-page summary** that a teammate can read on its own.
+- [ ] **Step 6: Build.** `make -C paper`. Expected: PDF builds with no undefined references or citations.
+- [ ] **Step 7: Commit.** `git commit -m "paper: internal preprint draft"`
 
 ### Task 11: Numbers come from results
 
