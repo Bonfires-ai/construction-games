@@ -151,5 +151,7 @@ Answers to the questions the paper will ask:
 ## Recommendation
 
 Do not write "86% on LoCoMo, kernel 1.8" in the paper. Supportable statements: 84.0% non-adversarial over all 10 conversations (1294/1540) with
-gpt-4.1-mini answering and judging on the team's own prompt, kernel line 1.7 taxonomy layer; and, separately, 86.9% (1338/1540) on gpt-4o-mini with Zep's
-prompts, which also answers about 35% of adversarial questions with the false premise (NOTES.md line 183). Ask the owner which run the 86% refers to.
+gpt-4.1-mini answering and judging on the team's own prompt, on builds from a pre-1.8 development tree (the 1.0.0 `memory_kernel` source of `mk-locomo`,
+branch `locomo-cov`, commits `673b2967` to `e8dc588f`, built 2026-10-09, with a working-tree snapshot; see "Kernel version and source tree" above, which
+also says the `archive/1.7-taxonomy-layer` pin concerns a later harness copy, not these builds); and, separately, 86.9% (1338/1540) on gpt-4o-mini with Zep's
+prompts, on the same builds, which also answers about 35% of adversarial questions with the false premise (NOTES.md line 183). Ask the owner which run the 86% refers to.

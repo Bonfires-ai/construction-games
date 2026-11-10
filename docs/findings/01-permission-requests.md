@@ -68,9 +68,11 @@ Thank you,
 
 Hello,
 
-We build an open-source Python system (Apache-2.0, [public repo URL]) and are preparing a research paper (arXiv). One
-optional component of the system uses the benepar_en3 model, through the `benepar` package (0.2.0), as its syntactic
-parser. The repo does not contain the model: the setup command downloads
+We build an open-source Python system (Apache-2.0, [public repo URL]) and are preparing a research paper (arXiv). The
+system's default build uses the benepar_en3 model, through the `benepar` package (0.2.0), as the syntactic parser of its
+capture stage, the step that parses every message of a conversation. The package is installed through an optional
+extra of our package, but the default build's capture stage needs it, so a default build uses the model. The repo
+does not contain the model: the setup command downloads
 `https://github.com/nikitakit/self-attentive-parser/releases/download/models/benepar_en3.zip` (sha256
 de97297ec17b92f7a40ef2e23fd1b4b8baed02eb8bee3d09b25ac6166ae17996) and checks it.
 
@@ -79,10 +81,11 @@ release page nor the README states a licence for the model files. The README say
 trained on the revised Penn Treebank (LDC2015T13). So we are asking:
 
 1. What licence applies to the benepar_en3 model weights? Is it the MIT licence of the repository?
-2. Does that licence allow use by a company, including in a commercial product, given that the training data was
-   licensed from the LDC? If the weights are subject to restrictions inherited from the LDC data, what are they?
-3. May our public repo keep fetching the model from your release page, and may a research paper describe it and report
-   results obtained with it?
+2. Does that licence allow a company to use the model as a default part of its system's processing, as described
+   above, including in a commercial product, given that the training data, LDC2015T13, is distributed by the LDC? If
+   the weights are subject to restrictions inherited from the LDC data, what are they?
+3. May our public repo keep fetching the model from your release page for every user's default build, and may a
+   research paper describe it and report results obtained with it?
 4. Which of the two licences (MIT in the repo, Apache on PyPI) is intended for the `benepar` code? We currently record
    both in our NOTICE file.
 5. How would you like the model and package cited?
@@ -96,8 +99,11 @@ Thank you,
 
 - [team decision: whether to say the model will be treated as unavailable until an answer arrives. Saying so would be
   a commitment; benepar_en3 is in the write path, so holding to it would stall the programme or force a parser
-  replacement that invalidates the headline measurement. Left out of the letter on purpose.]
+  replacement that invalidates the LoCoMo measurements made with it. Left out of the letter on purpose.]
 - [team decision: whether to say the weights will not be redistributed. The repo does not contain them today.]
+- [the letter says the default build's capture stage uses the model, as the terms note (row 4) records: "Only with the
+  optional `[parser]` extra, but the capture stage uses it". An earlier draft called it "one optional component",
+  which undersold the use.]
 
 ### B2 (optional, send only if the team wants LDC's own view). Linguistic Data Consortium
 
@@ -178,15 +184,32 @@ We build an open-source conversational-memory system (Apache-2.0, [public repo U
 (arXiv) that reports its accuracy on LoCoMo. LoCoMo is released under CC BY-NC 4.0 (the LICENSE.txt in your repository).
 We are a company. We want to be sure our use fits your licence.
 
-The public repo does not contain any LoCoMo data. The evaluation runs the ten conversations in `data/locomo10.json`
-through the system and scores its answers on the question-answering task (categories 1 to 4). We are asking about:
+The public repo does not contain any LoCoMo data. This is what the evaluation runs made so far have done with it:
+
+- The ten conversations in `data/locomo10.json` were built into the system's memory. Building sends the conversation
+  text to hosted third-party services for processing: a decision model (reached through a model-routing service), an
+  embedding service and, in the builds made so far, general-purpose language models as well.
+- Each question was answered from the built memory by a hosted language model, which receives the question and
+  passages retrieved from the conversation. A hosted language model also judged each answer, receiving the question,
+  the dataset's reference answer and the system's answer.
+- Answers were scored in all five question categories. The figures our draft paper reports are for categories 1 to 4.
+
+We are asking about:
 
 1. Does the NonCommercial condition allow a company to evaluate on LoCoMo and publish the accuracy scores, per-category
    numbers and a method description in a paper, when the system evaluated may also be offered commercially?
-2. If not, would you grant permission for this specific use, and on what conditions?
-3. May a paper quote a few short example questions and answers from the dataset?
-4. May we release anything derived from the conversations (for example a built memory store or per-question results)?
-5. Is there a particular citation form, besides the paper, that you want?
+2. Does that include reporting the accuracy on category 5 (the adversarial questions) separately from categories 1
+   to 4?
+3. Does the licence allow sending the conversations, the questions and the reference answers to third-party services
+   for processing as described above (a decision model, an embedding service, and language models that build, answer
+   and judge), each under that service's own terms?
+4. If a language model made annotations of LoCoMo conversations (for example, marking the semantic frames of their
+   sentences, to help build part of a grammar), would those annotations be Adapted Material, and may a company make
+   them and use them internally?
+5. If any of these uses is not allowed, would you grant permission for it, and on what conditions?
+6. May a paper quote a few short example questions and answers from the dataset?
+7. May we release anything derived from the conversations (for example a built memory store or per-question results)?
+8. Is there a particular citation form, besides the paper, that you want?
 
 A short written answer is all we need.
 
@@ -198,6 +221,16 @@ Thank you,
 - [confirm with the team before sending: whether the system is or will be part of a commercial product.]
 - [team decision: whether to say the team would accept conditions; whether to say no LoCoMo-derived material will be
   released until an answer arrives; whether to say the paper will cite the LoCoMo paper as the README asks.]
+- [the services are named by kind only. If the authors ask: Jev 1.13 (TypeSafe) through OpenRouter as the decision
+  model, Voyage for embeddings (`voyage-3` in the released kernel), and OpenAI models through OpenRouter for answering and judging
+  (`gpt-4.1-mini`, `gpt-4o-mini`); the existing builds also called `openai/gpt-4.1-mini` and a second OpenAI chat model
+  in build stages (terms note rows 8, 9 and 11; run record, "Model calls in the build"). The released kernel's build
+  calls no chat model, so a build made on it would not match the "in the builds made so far" clause.]
+- [items 2 and 4 are asked as questions, not as plans. The paper lists category 5 reported separately among its planned
+  additions (Section 4.5); it mentions model annotations of LoCoMo conversations only conditionally (Section 7.1: they
+  "would be" derived material). Whether either happens is the team's decision.]
+- [the "scored in all five categories" sentence: the run record recomputes runs A and B over categories 1 to 5 as well
+  (A', B''), and says those figures must not be quoted, because category 5's gold answers are placeholders.]
 
 ---
 

@@ -39,7 +39,13 @@ plans nothing from a construction it has no spec for (the raw construction's tur
 that loads" to what the engine actually loads therefore needs a kernel change (upstream or a fork, spec 5.6), not
 grammar work. Formulation works on the runtime grammar, but not as speech. A literal construction renders its own
 text back, once the meaning's numerals are sent as the symbols the engine holds (sent as the reading gives them, the
-route answers nothing, which is why a first version of this probe found no production at all). A taught phrase
+route answers nothing, which is why a first version of this probe found no production at all). The call is pyfcg's
+own `formulate` payload sent to the engine's `/fcg-formulate` route (through the runtime engine's private `_post`: the
+kernel has no formulate). What was observed while bisecting it (task-5 probe report): "Multi-predicate meanings
+formulated too, but only those without a numeric constant. Once a meaning held `seq`'s `"1"`, the route answered
+`None`." pyfcg's own `comprehend_and_formulate`, which instantiates a reading's variables the same way
+(`instantiate_variables`), was not run; that it "would hit the same `None` on any meaning with a numeric constant" is
+the probe report's inference, not an observation. A taught phrase
 renders only its normalised form, with the filler's pattern in place of the slot's text (`⟦ ⟪file⟫ `, `.{1,200}`,
 ` ⟧`): the slot's words are not in the meaning, only their offsets in the turn. So an agent cannot yet speak through
 its grammar, and the speaking side of the naming game has to render phrases outside the engine (from the form and
