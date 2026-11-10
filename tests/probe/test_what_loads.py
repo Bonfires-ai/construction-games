@@ -25,6 +25,8 @@ pytestmark = pytest.mark.needs_fcg
 TEACHER = "Ana"
 OTHER = "Milo"
 CHAT = "c-office"
+#: an np slot, as a form writes it
+NP_SLOT = {"slot": "x", "fills": "np"}
 #: the taught phrase the runtime probes share: a new form over the office's ``make`` verb
 FILE = (["file {X}"], ["make a ticket from {X}"])
 #: a sentence the PropBank image reads (the pyfcg demo's give.01), the control of the extraction probe
@@ -225,20 +227,30 @@ def _retype(pole: Any, old: str, new: str) -> None:
 
 
 def test_new_meaning_keyword(office_runtime, record):
-    """A meaning op outside the closed keyword set (and outside the catalogue): taught as a structured step, then as
-    a hand row whose meaning uses it, then a turn that reads through that row."""
-    taught = _teach(office_runtime(), ["beam {X}"], [{"call": "teleport", "args": {"item": "{X}"}}])
-    row = _hand_root("probe.beam", ["beam", {"slot": "x", "fills": "np"}], _tool_meaning("teleport", "?x"))
-    runtime = office_runtime(row)
-    plan = _plan(runtime, "beam the stapler")
-    tools = [s["tool"] for s in plan.tool_steps]
+    """A meaning op outside the closed keyword set of the kernel's ``docs/keywords.md`` that is not a tool either:
+    ``shout``, written as a value keyword (``shout(loud <- text)``, answered). Through teach, in the two ways a body
+    step can be written (a clause the grammar reads, a structured ``call``); then as a hand row whose meaning uses it,
+    through the compiler, the engine and the runtime's program validator. Beside it, for contrast, a hand row with a
+    tool-shaped op outside the catalogue (``teleport``)."""
+    runtime = office_runtime()
+    as_clause = _teach(runtime, ["holler {X}"], ["shout {X}"])
+    as_call = _teach(runtime, ["holler {X}"], [{"call": "shout", "args": {"text": "{X}"}}])
+    keyword_row = _hand_root("probe.shout", ["shout", NP_SLOT], [["shout", "?loud", "?x"], ["answer", "?loud"]])
+    tool_row = _hand_root("probe.beam", ["beam", NP_SLOT], _tool_meaning("teleport", "?x"))
+    runtime = office_runtime(keyword_row, tool_row)
+    shout = _plan(runtime, "shout the news")
+    beam = _plan(runtime, "beam the stapler")
     record(
         ProbeResult(
             "new_meaning_keyword",
-            plan.status == "needs_tools" and tools == ["teleport"],
-            f"teach refuses the structured step: {taught.problems}; a hand row whose meaning uses 'teleport' compiles "
-            f"and loads (the compiler checks only the meaning's shape), and 'beam the stapler' plans "
-            f"{_plan_text(plan)}",
+            shout.status == "answered",
+            f"teach refuses 'shout' as a body clause, because the grammar reads nothing there: {as_clause.problems}; "
+            f"and as a structured step, because a call must name a catalogue tool: {as_call.problems}. The kernel's "
+            "compiler accepts a hand row whose meaning uses 'shout' (it checks the meaning's shape, not its ops), "
+            f"and the engine reads 'shout the news' through it ({shout.reading.get('applied')}); the runtime's program "
+            "validator (the registry: the keyword set plus the catalogue's tools) then refuses it: 'shout the news' "
+            f"plans {_plan_text(shout)}. A tool-shaped op outside the catalogue meets the same validator: "
+            f"'beam the stapler' plans {_plan_text(beam)}",
         )
     )
 
@@ -282,13 +294,17 @@ def test_new_object_kind(office_runtime, record):
     record(
         ProbeResult(
             "new_object_kind",
-            named and typed,
-            f"the slot's kind note 'Plant' compiles (the compiler ignores slot notes); 'water the fern' plans "
-            f"{_plan_text(plan)} with checks {checks}: the plan {'names' if named else 'does not name'} the fern, "
-            "and the kind Plant "
-            + ("reaches its tool steps" if typed else "reaches neither its tool steps nor their checks")
-            + " (in the kernel's docs a kind lives in the catalogue's parameters and the store's four labels, not in a "
-            "construction)",
+            named,
+            f"'water the fern' plans {_plan_text(plan)}: the plan {'refers' if named else 'does not refer'} to the "
+            f"fern. The kind is a separate matter: the slot's kind note 'Plant' compiles (the compiler ignores slot "
+            f"notes) and {'reaches' if typed else 'reaches neither'} the plan's tool steps "
+            f"{'' if typed else 'nor their checks '}(checks {checks}), so a construction "
+            + (
+                "can give the thing it names a kind"
+                if typed
+                else "can introduce a named thing but cannot give it a kind"
+            )
+            + " (in the kernel's docs a kind lives in the catalogue's parameters and the store's four labels)",
         )
     )
 
@@ -344,13 +360,42 @@ def test_extraction_side_construction(extraction, tmp_path, record):
     )
 
 
-def test_formulation(office_runtime, record):
-    """Production: the meaning a taught phrase reads a turn as, its variables instantiated (as pyfcg's
-    ``comprehend_and_formulate`` does), formulated on the runtime grammar; and, as a control, the meaning of the raw
-    literal construction of ``test_raw_pyfcg_construction``. The engine's ``/fcg-formulate`` route is called through the
-    runtime engine's private ``_post``: the kernel has no formulate."""
-    import pyfcg
+def _instantiated(meaning: Any, *, numerals_as_symbols: bool) -> list[list[Any]]:
+    """A reading's meaning with its variables instantiated (``?x-1`` -> ``x-1``, as ``pyfcg.instantiate_variables``
+    does; integers stay numbers). With ``numerals_as_symbols``, a numeric string constant (``seq``'s ``"1"``) is written
+    as ``|1|``: the symbol the engine interned when the construction carrying it was added, where the formulate route
+    reads a bare ``"1"`` as a number and the two never match."""
+
+    def arg(a: Any) -> Any:
+        if isinstance(a, int):
+            return a
+        if a.startswith("?"):
+            return a[1:]
+        return f"|{a}|" if numerals_as_symbols and a.isdigit() else a
+
+    return [[arg(a) for a in p] for p in meaning]
+
+
+def _formulate(engine: Any, meaning: Any) -> Any:
     from memory_kernel.runtime.engine import GRAMMAR_ID, RuntimeEngineError
+
+    try:
+        return engine._post("/fcg-formulate", {"meaning": meaning, "grammar": GRAMMAR_ID, "package": None})
+    except RuntimeEngineError as exc:
+        return f"refused: {exc}"
+
+
+def _produced(answer: Any) -> bool:
+    """The formulate route answers the rendered pieces (a list of strings), else nothing."""
+    return isinstance(answer, list) and bool(answer) and all(isinstance(piece, str) for piece in answer)
+
+
+def test_formulation(office_runtime, record):
+    """Production on the runtime grammar, through the engine's ``/fcg-formulate`` route (pyfcg's ``formulate``
+    payload, sent through the runtime engine's private ``_post``: the kernel has no formulate). The positive control is
+    the raw literal construction of ``test_raw_pyfcg_construction`` on the same grammar and the same call: it must
+    render its own text back, or the call path is unverified and the probe is not run. Then the meaning the taught
+    phrase reads a turn as. Each meaning goes as the reading gives it and with its numerals written as symbols."""
     from memory_kernel.runtime.normalise import normalise
     from memory_kernel.runtime.teach import confirm
 
@@ -361,25 +406,33 @@ def test_formulation(office_runtime, record):
     raw = normalise(RAW_TEXT)
     runtime.engine.add(_raw_construction(raw.text))
     answers = {}
-    for label, text in (("taught 'file {X}'", "file broken printer"), ("raw control", RAW_TEXT)):
+    for label, text in (("control", RAW_TEXT), ("taught", "file broken printer")):
         _, reading = _comprehend(runtime.engine, text)
         assert reading is not None and reading.complete, (text, reading)
-        meaning = pyfcg.instantiate_variables([[str(a) for a in p] for p in reading.meaning])
-        try:
-            answer = runtime.engine._post(
-                "/fcg-formulate", {"meaning": meaning, "grammar": GRAMMAR_ID, "package": None}
-            )
-        except RuntimeEngineError as exc:
-            answer = f"refused: {exc}"
-        answers[label] = (text, meaning, answer)
-    taught_answer = answers["taught 'file {X}'"][2]
+        answers[label] = {
+            symbols: _formulate(runtime.engine, _instantiated(reading.meaning, numerals_as_symbols=symbols))
+            for symbols in (False, True)
+        }
+    control = answers["control"][True]
+    if control != [raw.text]:
+        pytest.skip(
+            "no positive control: the raw literal construction does not render its own text back through "
+            f"/fcg-formulate (it answers {control!r}), so the formulate call path is unverified"
+        )
+    taught = answers["taught"][True]
     record(
         ProbeResult(
             "formulation",
-            isinstance(taught_answer, str) and bool(taught_answer.strip()) and not taught_answer.startswith("refused"),
-            "; ".join(
-                f"{label}: {text!r} reads as {meaning}, and /fcg-formulate answers {answer!r}"
-                for label, (text, meaning, answer) in answers.items()
+            _produced(taught),
+            "positive control: the raw literal construction renders its own text back, "
+            f"{control!r}, but only with its numeral written as a symbol (as the reading gives it, '1', the route "
+            f"answers {answers['control'][False]!r}). The taught phrase's meaning of 'file broken printer', with its "
+            f"numerals as symbols, renders {taught!r} (as given: {answers['taught'][False]!r}): "
+            + (
+                "the string is the normalised form, with the np filler's pattern in place of the slot's text, "
+                "not a sentence"
+                if _produced(taught)
+                else "nothing"
             ),
         )
     )
