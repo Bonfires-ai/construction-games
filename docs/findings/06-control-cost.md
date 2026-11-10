@@ -135,7 +135,7 @@ It was not run.**
   * `await_npc_responses` constructs the NPC `AgentController` (`agent_controller.py:54`), which reads Matrix and gateway
     env (`MATRIX_HOMESERVER`, `MEMENTO_GATEWAY_URL`, `DELVE_URL` at `:494`). With no NPC registered it returns at once.
   * IPFS (`PINATA_JWT`) and chain are optional: `pin_json` failure is logged, not raised (`flows/episodic_memory.py:55-58`).
-  * No Matrix client is needed: `emit_phase` returns early without one (`round_controller.py:233-238`).
+  * No Matrix client is needed: `emit_phase` returns early without one (`round_controller.py:229-235`).
 * **Signs of breakage or disconnection.** The file header says LEGACY, "retained as fallback" (`round_controller.py:1-2`);
   the controller is unreachable from the Matrix listener; `run()` swallows every exception and returns `("", state)` with
   `"round_failed"` in `subsystem_warnings` (`:457-471`), so a dead KG would look like a quick, empty round, not a crash.
