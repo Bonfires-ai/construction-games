@@ -21,7 +21,12 @@ response. A response that carries no usage (a streamed one) is counted as a call
 ``calls_without_usage``; its tokens are not guessed. Wall time is ``time.perf_counter`` around the whole action.
 
 Not covered: a client that does not use httpx (the pyfcg ``requests`` client, the Bonfires SDK) is not seen by the
-recorder; the hosted knowledge-graph calls of the old path are therefore not counted, only chat calls are.
+recorder; the hosted knowledge-graph calls of the old path are therefore not counted, only chat calls are. For the same
+reason a smoke action that records zero chat calls is reported as not runnable together with that caveat.
+
+Spend. Each action's window stops sending chat requests after ``--max-calls-per-action`` (60), over 31 windows (the
+smoke MOVE and the 30 actions). That cap is best-effort (see ``LIMITS_CAP``); the only hard spend limit is a credit
+limit set on the provider key.
 
 The script never writes into the engine checkout. It sets ``sys.dont_write_bytecode``, and it fingerprints the
 checkout before and after a real run and fails the run if the fingerprint changed.
@@ -64,21 +69,43 @@ DEFAULT_MODELS = ("openrouter/google/gemini-2.5-flash",)
 DEFAULT_MAX_CALLS_PER_ACTION = 60
 GREEN_LIGHT_FLAG = "--i-have-the-green-light"
 
-#: the two limits on the comparison; printed by --plan and written into cost.json notes
+#: the limits on the comparison and on its spend; printed by --plan and written first into cost.json ``notes`` on every
+#: outcome. Each note is one string of at most 200 characters, the most a string under results/ may hold
+#: (construction_games.guards.RESULTS_MAX_STRING).
 LIMIT_WORLDS = (
     "Different worlds: the old path reads the Bonfires knowledge-graph world, the construction path the engine's fixture "
     "world, so the two match on action type and seed but not on entities."
 )
 LIMIT_LOWER_BOUND = (
-    "The construction column is the Day-1 path: UUID arguments, no comprehension step, so its zero is a lower bound on "
-    "the design's final system, which adds one comprehension call per turn. The old path's TAKE does a free-text pickup "
-    "only when player_id and location_uuid are supplied; the construction path always does a UUID write."
+    "The construction column is the Day-1 path (UUID arguments, no comprehension step), so its zero is a lower bound on "
+    "the design's final system, which adds one comprehension call per turn."
 )
-LIMIT_CAP = (
-    "The per-action call cap is best-effort: a library retry could swallow CallCapExceeded. The smoke action's requests "
-    "are extra spend that is not in the measurements."
+#: memento-mori 359655c: TAKE_CXN (cxn/definitions.py) moves the item with transfer_item by UUID; the executor runs its
+#: guards item_carryable, same_room and capacity_ok first and raises before any write when one fails (cxn/executor.py)
+LIMIT_TAKE = (
+    "TAKE is not like for like: the old path does a free-text pickup only when player_id and location_uuid are "
+    "supplied; the construction path moves the item by UUID once its guards pass."
 )
-LIMITS = (LIMIT_WORLDS, LIMIT_LOWER_BOUND, LIMIT_CAP)
+LIMITS_CAP = (
+    "The per-action cap of chat calls is best-effort: a request counts only when it completes, so concurrent requests "
+    "(the art thread beside the memory step) can pass it together.",
+    "Calls made outside httpx are neither seen nor capped, and art-thread calls made after the 300 s join timeout fall "
+    "outside every action's window.",
+    "The only hard spend limit is a credit limit on the provider key. The smoke action's requests are extra spend that "
+    "is not in the measurements.",
+)
+LIMITS = (LIMIT_WORLDS, LIMIT_LOWER_BOUND, LIMIT_TAKE, *LIMITS_CAP)
+#: said beside a smoke action that recorded no chat call, so that zero is not read as proof of "not runnable"
+ZERO_CALLS_CAVEAT = (
+    "Zero recorded calls is not proof the old pipeline cannot run: calls made through a client other than httpx would "
+    "not be seen. Check the provider's request log for the smoke action."
+)
+#: how the real run is set up; written into cost.json ``notes`` after LIMITS
+RUN_NOTES = (
+    "narration cooldown cleared before every old-path action",
+    "old-path npc_wait set to 0",
+    "construction path: UUID bindings, no comprehension, in-memory repository",
+)
 
 #: free text sent to the old pipeline; the construction path takes the UUIDs of the seeded world instead
 UTTERANCES: dict[str, tuple[str, ...]] = {
@@ -106,8 +133,20 @@ UTTERANCES: dict[str, tuple[str, ...]] = {
 #: classifier returns the expected category. low = narration suppressed by the 30 s cooldown; high = narration, memory
 #: and scene art all fire (and, for ATTACK, the permadeath flow). A plausibility rejection ends the turn at 4 calls.
 STATIC_OLD_CALLS: dict[str, tuple[int, int]] = {"MOVE": (3, 10), "ATTACK": (8, 19), "TAKE": (6, 13)}
+#: what narration adds once it fires: the narration crew's 2 tasks and memory consolidation's 1. The protocol clears
+#: the cooldown before every action, so on the accepted path this is part of every action's floor.
+NARRATION_AND_MEMORY_CALLS = 3
+#: a plausibility rejection: context 1, plausibility 1, rejection narration 2 (not gated by the cooldown); the turn ends
+REJECTION_CALLS = 4
 #: the construction path: expected 0 from the code (executor.py and entity_resolver.py state "no LLM"); this is measured, not assumed
 STATIC_CONSTRUCTION_CALLS = 0
+#: the smoke MOVE and the 30 actions: each runs in its own capped window
+CAPPED_WINDOWS = 1 + len(KINDS) * PER_KIND
+
+
+def protocol_floor(kind: str) -> int:
+    """One accepted action's floor under the protocol (cooldown cleared): the code's floor plus narration and memory."""
+    return STATIC_OLD_CALLS[kind][0] + NARRATION_AND_MEMORY_CALLS
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -122,13 +161,22 @@ def build_plan(seed: int = SEED) -> list[dict[str, Any]]:
     return [{"index": i, **action} for i, action in enumerate(actions)]
 
 
-def estimate() -> dict[str, Any]:
-    """What the run will cost, as far as the code allows. Tokens and dollars are unknown and left as ``None``."""
-    low = sum(PER_KIND * STATIC_OLD_CALLS[k][0] for k in KINDS)
+def estimate(max_calls_per_action: int = DEFAULT_MAX_CALLS_PER_ACTION) -> dict[str, Any]:
+    """What the run will cost, as far as the code allows. Tokens and dollars are unknown and left as ``None``.
+
+    Old-path calls, before tool rounds: the floor is the accepted path under the protocol (the cooldown is cleared, so
+    narration and memory fire on every accepted action; art only when the location's art is not cached), the high is
+    the code's high (narration, memory, art and permadeath all fire). A plausibility rejection ends an action at
+    ``REJECTION_CALLS``, below the floor, so the floor is not a hard minimum. The cap gives no hard maximum either."""
+    floor = sum(PER_KIND * protocol_floor(k) for k in KINDS)
     high = sum(PER_KIND * STATIC_OLD_CALLS[k][1] for k in KINDS)
     return {
         "model": list(DEFAULT_MODELS),
-        "old_path_calls_for_30_actions": {"low": low, "high_before_tool_rounds": high},
+        "old_path_calls_for_30_actions": {"floor_under_protocol": floor, "high_before_tool_rounds": high},
+        "smoke_move_calls": {"floor_under_protocol": protocol_floor("MOVE"), "high_before_tool_rounds": STATIC_OLD_CALLS["MOVE"][1]},
+        "rejected_action_calls": REJECTION_CALLS,
+        "chat_calls_if_the_cap_holds": CAPPED_WINDOWS * max_calls_per_action,
+        "cap": "best-effort; the only hard spend limit is a credit limit on the provider key",
         "construction_path_calls_for_30_actions": STATIC_CONSTRUCTION_CALLS,
         "tokens_per_call": None,
         "dollars": None,
@@ -162,17 +210,23 @@ def render_plan(commit: str, models: list[str], seed: int) -> str:
     out.append("Not counted: the kernel/index and kernel/comprehend HTTP calls (they are reported only as requests, not as chat calls).")
     out.append("")
     est = estimate()
-    out.append("Static call counts from the code (old path, per action; low = narration suppressed, high = everything fires):")
+    out.append("Static call counts from the code (old path, per action, before tool rounds; low = narration suppressed,")
+    out.append("protocol floor = low + narration 2 + memory 1, because the run clears the cooldown; high = everything fires):")
     for kind in KINDS:
         lo, hi = STATIC_OLD_CALLS[kind]
-        out.append(f"  {kind:6s} old {lo}-{hi}   construction {STATIC_CONSTRUCTION_CALLS}")
-    c = est["old_path_calls_for_30_actions"]
-    out.append(f"  30 actions on the old path: {c['low']}-{c['high_before_tool_rounds']} calls, plus tool-call rounds (unbounded statically)")
+        out.append(f"  {kind:6s} old {lo}-{hi} (protocol floor {protocol_floor(kind)})   construction {STATIC_CONSTRUCTION_CALLS}")
+    c, s = est["old_path_calls_for_30_actions"], est["smoke_move_calls"]
+    out.append(f"  30 actions on the old path: {c['floor_under_protocol']}-{c['high_before_tool_rounds']} calls, plus tool-call "
+               f"rounds (unbounded statically); the smoke MOVE adds {s['floor_under_protocol']}-{s['high_before_tool_rounds']}")
+    out.append(f"  a plausibility rejection ends an action at {REJECTION_CALLS} calls, below the floor: the floor is not a hard minimum")
     out.append("")
     out.append("Cost estimate:")
     out.append(f"  tokens per call: unknown ({est['why_unknown']})")
     out.append("  dollars: unknown")
-    out.append(f"  safety cap: a window stops at {DEFAULT_MAX_CALLS_PER_ACTION} chat calls per action (--max-calls-per-action)")
+    out.append(f"  call cap: each of {CAPPED_WINDOWS} windows (smoke MOVE + 30 actions) stops sending chat requests at "
+               f"{DEFAULT_MAX_CALLS_PER_ACTION} (--max-calls-per-action),")
+    out.append(f"  {est['chat_calls_if_the_cap_holds']} in all if it holds. It is best-effort:")
+    out.extend(f"    - {note}" for note in LIMITS_CAP)
     out.append("")
     out.append(f"A real run needs {GREEN_LIGHT_FLAG}, OPENROUTER_API_KEY, the Bonfires knowledge-graph credentials the old")
     out.append("path reads (BONFIRE_API_KEY, BONFIRE_ID, BONFIRE_AGENT_ID, BONFIRE_BASE_URL), and the engine's Python deps.")
@@ -404,8 +458,30 @@ def run_old_action(action: dict[str, Any], args: argparse.Namespace) -> dict[str
     }
 
 
+def run_smoke(plan: list[dict[str, Any]], args: argparse.Namespace) -> dict[str, Any]:
+    """Brief step 1: does one MOVE complete on the old path? The plan's first MOVE through ``run_old_action``, in its
+    own capped window; its calls are spend outside the measurements."""
+    first_move = next(a for a in plan if a["kind"] == "MOVE")
+    return run_old_action(first_move, args)
+
+
+def not_runnable_reasons(smoke: dict[str, Any]) -> list[str]:
+    """Why the smoke MOVE says the old pipeline cannot be measured (empty: it can). Zero calls carries its caveat."""
+    reasons = []
+    if "round_failed" in smoke["warnings"]:
+        reasons.append("the smoke MOVE ended with round_failed in its subsystem warnings")
+    if smoke["calls"] == 0:
+        reasons += ["the smoke MOVE recorded zero chat calls", ZERO_CALLS_CAVEAT]
+    return reasons
+
+
+def _check_unchanged(engine_repo: Path, before: str) -> None:
+    if tree_fingerprint(engine_repo) != before:
+        raise SystemExit("the engine checkout changed during the run; the measurement is void")
+
+
 def run_measurement(args: argparse.Namespace) -> dict[str, Any]:
-    """The real run. Called only behind the green-light flag."""
+    """The real run. Called only behind the green-light flag. Either outcome's ``notes`` start with ``LIMITS``."""
     sys.dont_write_bytecode = True
     engine_repo = Path(args.engine_repo).resolve()
     if not (engine_repo / "engine" / "src" / "memento").is_dir():
@@ -414,21 +490,23 @@ def run_measurement(args: argparse.Namespace) -> dict[str, Any]:
     before = tree_fingerprint(engine_repo)
     commit, models = engine_facts(engine_repo)
     plan = build_plan(args.seed)
-    first_move = next(a for a in plan if a["kind"] == "MOVE")
 
-    smoke = run_old_action(first_move, args)  # brief step 1: does one MOVE complete on the old path?
-    if "round_failed" in smoke["warnings"] or smoke["calls"] == 0:
+    smoke = run_smoke(plan, args)
+    reasons = not_runnable_reasons(smoke)
+    if reasons:
+        _check_unchanged(engine_repo, before)
         return {"status": "old_pipeline_not_runnable", "commit": commit, "models": models, "seed": args.seed,
-                "smoke": smoke, "fallback": "office verbs through plain tool calling against the construction path (spec 4.2)"}
+                "reasons": reasons, "smoke": smoke,
+                "fallback": "office verbs through plain tool calling against the construction path (spec 4.2)",
+                "notes": [*LIMITS, *RUN_NOTES]}
 
     measurements = [run_old_action(a, args) for a in plan]
     measurements += [run_construction_action(a["kind"], engine_repo) for a in plan]
-    if tree_fingerprint(engine_repo) != before:
-        raise SystemExit("the engine checkout changed during the run; the measurement is void")
+    _check_unchanged(engine_repo, before)
     summary = summarise(measurements, commit, models, args.seed)
+    summary["smoke"] = smoke
     summary["actions"] = measurements
-    summary["notes"] = [*LIMITS, "narration cooldown cleared before every old-path action", "old-path npc_wait set to 0",
-                        "construction path: UUID bindings, no comprehension, in-memory repository"]
+    summary["notes"] = [*LIMITS, *RUN_NOTES]
     return summary
 
 
@@ -466,6 +544,8 @@ def main(argv: list[str] | None = None) -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(result, indent=2) + "\n")
     print(f"{result['status']}: wrote {out}")
+    for reason in result.get("reasons", []):
+        print(f"  {reason}")
     return 0 if result["status"] == "measured" else 4
 
 

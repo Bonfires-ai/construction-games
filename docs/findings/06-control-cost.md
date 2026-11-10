@@ -8,12 +8,20 @@
    fixture world. They match on action type and seed, not on entities.
 2. **The construction column is a lower bound.** It is the Day-1 path: UUID arguments, no comprehension step. Its zero is a
    lower bound on the design's final system, which adds one comprehension call per turn. TAKE is not like for like either:
-   the old path does a free-text pickup only if `player_id` and `location_uuid` are passed; the construction path always
-   does a UUID write.
-3. **The per-action call cap is best-effort** (a library retry could swallow `CallCapExceeded`), and the smoke action's
-   requests are extra spend outside `measurements`.
+   the old path does a free-text pickup only if `player_id` and `location_uuid` are passed; the construction path moves
+   the item by UUID (`transfer_item`, `cxn/definitions.py` `TAKE_CXN`) once its selection restrictions and guards
+   (`item_carryable`, `same_room`, `capacity_ok`) pass, and writes nothing when one fails (the executor raises in phase 1,
+   before any write: `cxn/executor.py:174-201`, `:207-287`). It takes no free text.
+3. **The per-action call cap is best-effort, and it is not a spend limit.** The recorder counts a chat request only when
+   it completes, so requests in flight together can pass the gate together (the art thread is started, then the memory
+   step runs beside it: `round_controller.py:502-514`). Calls through a client that is not httpx are neither seen nor capped. Art-thread calls
+   made after the 300 s join timeout fall outside every action's window. The smoke action's requests are extra spend
+   outside `measurements`. **The only hard spend limit is a credit limit set on the provider key.**
 
-The script prints these in `--plan` and writes them into `cost.json` `notes`.
+The script prints these in `--plan` and writes them first into `cost.json` `notes`, whether the run is measured or ends
+at the smoke test. A smoke MOVE that records zero chat calls is reported with one more sentence, in the status message
+and in `reasons`: zero is not proof that the old pipeline cannot run, because calls made through a client other than
+httpx would not be seen; check the provider's request log for the smoke action.
 
 No request was made to produce this note. Everything below comes from reading code at memento-mori commit `359655c`
 (checkout on branch `ui/typewriter-kg-map`; the work tree has six uncommitted entries: `AGENTS.md`, `CLAUDE.md`,
@@ -155,6 +163,11 @@ It was not run.**
   The script detects exactly that on the first (smoke) MOVE.
 * **Uncertainty.** I could not tell from the code whether a turn completes, only that nothing statically prevents it.
   Step 1 of the brief (one MOVE) is the first thing the real run does.
+* **What must exist before the run (from the points above).** The knowledge-graph backend the old path reads, up and
+  seeded with the world it names; a location, its UUID, a player and its UUID chosen from that graph (the script's
+  `--old-*` flags); the Bonfires credentials and `OPENROUTER_API_KEY`; an interpreter with the engine's dependencies.
+  **Inferred:** unless the backend is brought up and seeded first, the likeliest result of the smoke MOVE is
+  `old_pipeline_not_runnable`, and the measurement moves to the fallback of section 4.
 
 ## 3. Measurement protocol for after the green light
 
@@ -178,11 +191,14 @@ type and fixed seed, not in entities; the note and the paper must say so.
 * Wall seconds: `time.perf_counter` from before the action to after it, including the old path's art thread (joined).
 
 **Old path (`run_old_action`).** `RoundController(...).run()` in-process, with `npc_wait=0` (so the 15 s NPC sleep does not
-inflate wall time), the module's narration cooldown cleared before each action (so narration, memory and art are measured
-in every action; without this, actions inside 30 s of each other at one location skip them), and `player_id`/`location_uuid`
-supplied (else a TAKE never reaches `pickup`). A per-action cap of 60 chat calls stops a runaway tool loop. The first MOVE
-is a smoke test: if it ends with `round_failed` or zero calls, the run stops, writes `status: old_pipeline_not_runnable`
-with the reason, and exits 4 (brief step 3).
+inflate wall time), the module's narration cooldown cleared before each action (so narration and memory fire on every
+accepted action, and scene art whenever the location's art is not cached; without this, actions inside 30 s of each other
+at one location skip them), and `player_id`/`location_uuid` supplied (else a TAKE never reaches `pickup`, and with no
+`location_uuid` the art cache check is skipped, so art fires on every action). A per-action cap of 60 chat calls is meant
+to stop a runaway tool loop; it is best-effort (limit 3 above). The first MOVE is a smoke test (`run_smoke`) in its own
+capped window: if it ends with `round_failed` or zero calls, the run stops, writes `status: old_pipeline_not_runnable`
+with its `reasons` (zero calls carries the caveat that calls outside httpx are not seen) and the limits in `notes`, and
+exits 4 (brief step 3).
 
 **Construction path (`run_construction_action`).** The real `EffectExecutor` on `InMemoryStateRepository`, with
 `CapturingMemoryClient` and `NoopChainMirror`, UUID bindings from the fixtures (as `tests/integration/test_vertical_slice.py`).
@@ -190,7 +206,8 @@ No comprehension and no kernel service: calls expected 0, and the figure is reco
 `execute` call only (microseconds to milliseconds); it excludes network I/O the production path adds (`kernel/index`).
 
 **Output.** `results/control/cost.json`: `commit`, `models`, `seed`, and for each path and each kind `n`, then `mean`, `min`,
-`max` of calls, input tokens, output tokens, wall seconds; plus the 60 raw rows and the notes above. The model is read
+`max` of calls, input tokens, output tokens, wall seconds; plus the smoke MOVE's row, the 60 raw rows and the notes above
+(every string at most 200 characters, the most `guards.benchmark_data_in` lets a file under `results/` hold). The model is read
 from `defaults.yaml` at the checkout: `openrouter/google/gemini-2.5-flash` is the default and the target of every override.
 
 **The checkout is never written.** The script sets `sys.dont_write_bytecode`, fingerprints the tree (path, size, mtime) before
@@ -201,12 +218,19 @@ and after, and voids the run if it changed.
 | Item | Estimate | Basis |
 |---|---|---|
 | Model | `openrouter/google/gemini-2.5-flash` | `config/defaults.yaml`; every crew resolves to it via `config/models.yaml` |
-| Old-path chat calls, 30 actions | **170–420** before tool rounds (ten each of 3–10, 8–19, 6–13) | section 1 |
+| Old-path chat calls, 30 actions | **260–420** before tool rounds: ten each of 6–10, 11–19, 9–13 | section 1's table: under the protocol narration (+2) and memory (+1) fire on every accepted action, so each floor is the "If narration fires" column (ATTACK on its ability branch, 8 + 3); the highs are the code's |
+| Smoke MOVE (outside the measurements) | **6–10** before tool rounds | the same, one MOVE |
 | Construction-path chat calls | 0 | executor code |
 | Tokens per call | **unknown** | prompt sizes depend on KG results and on tool-loop history re-sent each round; not fixed by the code |
 | Dollars | **unknown** | needs tokens and the provider's current price, which is not in the repo; cost = Σ calls × (input tokens × input price + output tokens × output price) |
 
-The one lever the code does give: the 60-call cap per action bounds a run to 1,800 chat calls on the old path.
+Neither bound is hard. **Floor:** 260 (266 with the smoke MOVE) assumes every action is accepted and classified as
+expected; a plausibility rejection ends an action at 4 calls (`round_controller.py:479-483`; the rejection narration is not
+gated by the cooldown), so a run with rejections can cost less, and an inclusive classifier or tool rounds cost more.
+**Ceiling:** there is no hard ceiling in calls. The script's cap would stop each of its 31 windows (the smoke MOVE and the
+30 actions) at 60 chat calls, 1,860 in all, if it held; it is best-effort for the reasons in limit 3 (concurrent requests
+counted only when they complete, clients other than httpx, art-thread calls after the join timeout). **The only hard spend
+limit is a credit limit set on the provider key.** The cap to set there is the team's to agree.
 
 ## 4. Fallback (brief step 3)
 
@@ -218,8 +242,11 @@ fabricate an old-path row.
 
 ## 5. What is untested
 
-`--plan`, the refusal, the plan, the summary, the call counter and the httpx-level recorder (including the call cap) are
-covered by `tests/test_measure_control_cost.py`, offline. **Untested against the live engine**:
+`--plan`, the refusal, the plan, the estimate, the summary, the call counter, the httpx-level recorder on both its sync
+and its async hook (each with a canned transport, including the call cap), and `run_measurement`'s two outcomes (with
+the action runners, the smoke step and the tree fingerprint replaced: the limits lead `notes` and reach the written file,
+which passes the benchmark guard) are covered by `tests/test_measure_control_cost.py`, offline. **Untested against the
+live engine**:
 
 * `run_old_action` and `run_construction_action`: the import paths (`memento.round_controller`, `memento.cxn.*`,
   `memento.state.in_memory`), the fixtures loaded by path from the engine's `tests/fixtures.py`, the seeding calls, the

@@ -1,5 +1,6 @@
 """The control-cost measurement script: prepared, not run. Nothing here calls a paid API or starts the game engine."""
 
+import asyncio
 import importlib.util
 import json
 import socket
@@ -27,13 +28,17 @@ def _load():
 mcc = _load()
 
 
-def test_plan_mode_makes_no_network_call(monkeypatch, capsys):
-    def refuse(self, *args, **kwargs):
-        raise AssertionError("plan mode opened a socket")
+def _refuse_sockets(monkeypatch, what: str) -> None:
+    def refuse(*args, **kwargs):
+        raise AssertionError(f"{what} opened a socket")
 
     monkeypatch.setattr(socket.socket, "connect", refuse)
     monkeypatch.setattr(socket.socket, "connect_ex", refuse)
     monkeypatch.setattr(socket, "getaddrinfo", refuse)
+
+
+def test_plan_mode_makes_no_network_call(monkeypatch, capsys):
+    _refuse_sockets(monkeypatch, "plan mode")
     with guards.no_chat_calls() as requested:
         code = mcc.main(["--plan"])
     out = capsys.readouterr().out
@@ -45,6 +50,21 @@ def test_plan_mode_makes_no_network_call(monkeypatch, capsys):
     assert "unknown" in out.lower()  # tokens and dollars are not invented
     assert "match on action type and seed but not on entities" in out
     assert "lower bound" in out and "one comprehension call per turn" in out
+    assert "260-420 calls" in out and "the smoke MOVE adds 6-10" in out
+    assert "1860 in all if it holds" in out and "best-effort" in out
+    assert "credit limit on the provider key" in out
+
+
+def test_the_estimate_follows_the_protocol():
+    """The cooldown is cleared before every action, so narration (2) and memory (1) are in every accepted action's
+    floor: MOVE 3+3, ATTACK 8+3 (ability branch), TAKE 6+3; ten of each. The cap gives 31 windows of 60."""
+    est = mcc.estimate()
+    assert [mcc.protocol_floor(k) for k in mcc.KINDS] == [6, 11, 9]
+    assert est["old_path_calls_for_30_actions"] == {"floor_under_protocol": 260, "high_before_tool_rounds": 420}
+    assert est["smoke_move_calls"] == {"floor_under_protocol": 6, "high_before_tool_rounds": 10}
+    assert est["rejected_action_calls"] == 4
+    assert est["chat_calls_if_the_cap_holds"] == 31 * 60
+    assert est["tokens_per_call"] is None and est["dollars"] is None
 
 
 def test_real_run_refused_without_flag(monkeypatch, tmp_path, capsys):
@@ -100,11 +120,75 @@ def test_summary_shape():
     json.dumps(summary)  # it is the cost.json body
 
 
-def test_run_summary_notes_carry_both_limits():
+def test_the_limits_name_both_comparison_limits_and_the_cap():
     assert any("not on entities" in n for n in mcc.LIMITS)
     assert any("lower bound" in n and "comprehension" in n for n in mcc.LIMITS)
-    # run_measurement puts LIMITS first in summary["notes"]; check the source line so no live run is needed
-    assert 'summary["notes"] = [*LIMITS' in SCRIPT.read_text()
+    assert any("best-effort" in n for n in mcc.LIMITS) and any("credit limit" in n for n in mcc.LIMITS)
+    assert all(len(n) <= guards.RESULTS_MAX_STRING for n in [*mcc.LIMITS, mcc.ZERO_CALLS_CAVEAT, *mcc.RUN_NOTES])
+
+
+# -- the real run, with its engine-facing parts replaced (no engine, no network, no key) -----------------------------
+
+
+def _old(kind, calls, warnings=()):
+    return {"path": "old", "kind": kind, "calls": calls, "input_tokens": 10 * calls, "output_tokens": calls,
+            "calls_without_usage": 0, "comprehension_requests": 0, "wall_seconds": 1.5, "warnings": list(warnings),
+            "capped": False}
+
+
+@pytest.fixture
+def fake_run(monkeypatch, tmp_path):
+    """``main`` behind the green-light flag, with the two action runners, the smoke step and the tree fingerprint
+    patched: no engine import, no network. Returns ``run(smoke) -> (exit code, written cost.json, stdout)``; the file
+    goes under ``<tmp>/out/results/control/`` so the benchmark guard's results rule can be run on it."""
+    _refuse_sockets(monkeypatch, "the patched real run")
+    monkeypatch.setattr(sys, "dont_write_bytecode", sys.dont_write_bytecode)  # run_measurement sets it; restore it
+    monkeypatch.setattr(sys, "path", list(sys.path))  # and prepends the engine's src; restore that too
+    engine = tmp_path / "engine-checkout"
+    (engine / "engine" / "src" / "memento").mkdir(parents=True)
+    monkeypatch.setattr(mcc, "tree_fingerprint", lambda root: "unchanged")
+    monkeypatch.setattr(mcc, "run_old_action", lambda action, args: _old(action["kind"], 7))
+    monkeypatch.setattr(mcc, "run_construction_action", lambda kind, repo: {
+        "path": "construction", "kind": kind, "calls": 0, "input_tokens": 0, "output_tokens": 0,
+        "calls_without_usage": 0, "comprehension_requests": 0, "wall_seconds": 0.001})
+    out = tmp_path / "out" / "results" / "control" / "cost.json"
+
+    def run(smoke, capsys):
+        monkeypatch.setattr(mcc, "run_smoke", lambda plan, args: smoke)
+        code = mcc.main(["--engine-repo", str(engine), "--out", str(out), mcc.GREEN_LIGHT_FLAG])
+        return code, json.loads(out.read_text()), capsys.readouterr().out
+
+    return run, tmp_path / "out"
+
+
+def test_a_measured_run_leads_its_notes_with_the_limits(fake_run, capsys):
+    run, root = fake_run
+    with guards.no_chat_calls() as requested:
+        code, written, _ = run(_old("MOVE", 6), capsys)
+    assert code == 0 and requested == []
+    assert written["status"] == "measured"
+    assert written["notes"][: len(mcc.LIMITS)] == list(mcc.LIMITS)
+    assert written["smoke"]["calls"] == 6 and len(written["actions"]) == 60
+    assert guards.benchmark_data_in(root) == []  # a numeric summary: no long string, no benchmark key
+
+
+@pytest.mark.parametrize(
+    "smoke, says",
+    [
+        (_old("MOVE", 0), ["the smoke MOVE recorded zero chat calls", mcc.ZERO_CALLS_CAVEAT]),
+        (_old("MOVE", 2, ["round_failed"]), ["the smoke MOVE ended with round_failed in its subsystem warnings"]),
+    ],
+)
+def test_a_not_runnable_run_carries_the_limits_and_says_why(fake_run, capsys, smoke, says):
+    run, root = fake_run
+    code, written, stdout = run(smoke, capsys)
+    assert code == 4
+    assert written["status"] == "old_pipeline_not_runnable"
+    assert written["notes"][: len(mcc.LIMITS)] == list(mcc.LIMITS)
+    assert written["reasons"] == says
+    assert all(reason in stdout for reason in says)  # the status message carries the caveat too
+    assert "actions" not in written and "paths" not in written  # no old-path row is made up
+    assert guards.benchmark_data_in(root) == []
 
 
 def test_call_counter_counts_a_recorded_request_list():
@@ -142,6 +226,36 @@ def test_recorder_sees_chat_requests_at_the_httpx_level(monkeypatch):
     assert httpx.HTTPTransport.handle_request is canned  # restored to what it was on entry
     monkeypatch.undo()
     assert httpx.HTTPTransport.handle_request is original
+
+
+def test_recorder_sees_chat_requests_on_the_async_transport(monkeypatch):
+    """The async hook: a canned async transport answers, so no socket is opened; usage is read, a non-chat request is
+    recorded but not counted, the cap refuses the next chat request, and the transport is restored on exit."""
+    original = httpx.AsyncHTTPTransport.handle_async_request
+    assert original.__module__ == "httpx._transports.default"
+    sent: list[str] = []
+
+    async def canned(self, request):
+        sent.append(request.url.path)
+        return httpx.Response(200, json={"usage": {"prompt_tokens": 13, "completion_tokens": 5}}, request=request)
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", canned)
+
+    async def calls() -> None:
+        async with httpx.AsyncClient() as client:
+            answer = await client.post("http://x.test/api/v1/chat/completions", json={"model": "m"})
+            assert answer.json()["usage"]["completion_tokens"] == 5  # the recorder read the body; the caller still can
+            await client.post("http://x.test/v1/kernel/index", json={})
+            with pytest.raises(mcc.CallCapExceeded):
+                await client.post("http://x.test/api/v1/chat/completions/", json={})
+
+    with mcc.record_requests(max_chat_calls=1) as recorded:
+        asyncio.run(calls())
+    assert sent == ["/api/v1/chat/completions", "/v1/kernel/index"]  # the capped request was never sent
+    counted = mcc.count_calls(recorded)
+    assert (counted["calls"], counted["input_tokens"], counted["output_tokens"]) == (1, 13, 5)
+    assert len(recorded) == 2
+    assert httpx.AsyncHTTPTransport.handle_async_request is canned  # restored to what it was on entry
 
 
 def test_call_cap_stops_a_runaway_window(monkeypatch):
