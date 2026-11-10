@@ -120,8 +120,8 @@ the grammar; the README's sentence saying otherwise does not match the ranking c
 \paragraph{What is established.} Four runs over the ten LoCoMo conversations exist, all answered from the same
 builds (each report names the same build as its data source); each was made once. They differ in answer model, judge
 and prompts (Table~\ref{tab:runs}). Two of them are the candidates for the paper. Run~A, with \code{gpt-4.1-mini} answering and judging on the team's own prompts, scores
-1294/1540 = 84.0\% on categories 1--4. Run~B, with \code{gpt-4o-mini} answering and judging on Zep's answer and judge
-prompts, scores 1338/1540 = 86.9\%. The team has not yet said which it leads with, and this draft calls neither the
+\locomoRunACorrect/\locomoRunAN{} = \locomoRunAAccuracyPct{} on categories 1--4. Run~B, with \code{gpt-4o-mini} answering and judging on Zep's answer and judge
+prompts, scores \locomoRunBCorrect/\locomoRunBN{} = \locomoRunBAccuracyPct{}. The team has not yet said which it leads with, and this draft calls neither the
 headline.
 % TEAM DECISION: which of runs A and B the paper leads with. They are not comparable to each other as a model or
 % prompt ablation of the kernel; they are two evaluation configurations over one set of builds.
@@ -136,8 +136,8 @@ summary fields.
 \toprule
 Run & Dates & Answer / judge & Prompts & Correct / $n$ & Accuracy \\
 \midrule
-A & 2026-10-09..10 & gpt-4.1-mini / gpt-4.1-mini & team's own & 1294 / 1540 & 84.03\% \\
-B & 2026-11-06..07 & gpt-4o-mini / gpt-4o-mini & Zep's & 1338 / 1540 & 86.88\% \\
+A & 2026-10-09..10 & gpt-4.1-mini / gpt-4.1-mini & team's own & \locomoRunACorrect{} / \locomoRunAN{} & \locomoRunAAccuracyPctTwo{} \\
+B & 2026-11-06..07 & gpt-4o-mini / gpt-4o-mini & Zep's & \locomoRunBCorrect{} / \locomoRunBN{} & \locomoRunBAccuracyPctTwo{} \\
 C & 2026-11-06 & gpt-4o-mini / gpt-4o-mini & team's own; 176 refusals re-asked on Zep's & 1300 / 1540 & 84.42\% \\
 D & 2026-11-06 & gpt-4o-mini / gpt-4o-mini & team's own & 1219 / 1540 & 79.16\% \\
 \bottomrule

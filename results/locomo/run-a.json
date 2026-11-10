@@ -1,0 +1,12 @@
+{
+  "run_family": "locomo-c2-conv-<id>-graphctx-001",
+  "answer_model": "gpt-4.1-mini",
+  "judge_model": "gpt-4.1-mini",
+  "prompts": "the team's own prompt",
+  "categories": "1-4",
+  "n": 1540,
+  "correct": 1294,
+  "accuracy": 0.8403,
+  "jev_model": "typesafe/jev-1.13",
+  "build_date": "2026-10-09"
+}

@@ -23,7 +23,7 @@ it describes the experiments as designs. Each claim carries its status:
   \item \emph{Established}: read from the public code at 2.0.1, or recomputed from run records and probes the team
   holds. The kernel's write path makes no chat-completion call (Section~\ref{sec:writepath}); its runtime grammar reads
   turns into programs of memory operations and tool steps with no model (Section~\ref{sec:runtime}); LoCoMo runs
-  exist, scoring 84.0\% and 86.9\% on categories 1--4 under two different evaluation configurations
+  exist, scoring \locomoRunAAccuracyPct{} and \locomoRunBAccuracyPct{} on categories 1--4 under two different evaluation configurations
   (Section~\ref{sec:runs}); and the FCG engine loads more than the kernel admits (Section~\ref{sec:loads}).
   \item \emph{Claimed but not verified}: that the LoCoMo result carries over to the released system, whose builds no
   longer call chat models (Section~\ref{sec:runs}); that constructions cut an agent's inference cost by the amount the

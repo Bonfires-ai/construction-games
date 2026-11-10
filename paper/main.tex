@@ -83,6 +83,9 @@ Memory and Control for Agents without Generative Extraction}
 \small [Affiliation to be confirmed]}
 \date{Internal draft, 2026-11-10}
 
+% result numbers, generated from results/**/*.json by scripts/make_numbers.py (make -C paper regenerates it)
+\input{numbers}
+
 \begin{document}
 
 % The stamp and the date are in the header of every page, so the title block does not repeat them.
@@ -105,8 +108,8 @@ choosing among options the pipeline supplies at up to five points; in the releas
 is asked to produce free text. Second, it reads each incoming agent turn with a separate grammar of effectful constructions
 whose meanings are small programs over a closed set of operations, so that a taught phrase governs what an agent does
 without a model reading it again. This draft states what is established and what is not. LoCoMo runs exist, all answered
-from one set of builds: 84.0\% (1294/1540) on categories 1--4 with gpt-4.1-mini answering and judging on the team's
-own prompts, and 86.9\% (1338/1540) with gpt-4o-mini on Zep's prompts. Those builds predate the release and
+from one set of builds: \locomoRunAAccuracyPct{} (\locomoRunACorrect/\locomoRunAN{}) on categories 1--4 with gpt-4.1-mini answering and judging on the team's
+own prompts, and \locomoRunBAccuracyPct{} (\locomoRunBCorrect/\locomoRunBN{}) with gpt-4o-mini on Zep's prompts. Those builds predate the release and
 included chat-completion stages, so the claim that memory can be built without a generative model has not yet been
 measured. We set out the planned work: a re-measurement on 2.0.1, a measured comparison of control cost, an office
 world in which a population of agents grows a shared grammar by talking (a naming game, then an open world with

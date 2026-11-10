@@ -18,7 +18,7 @@ run on all ten conversations recomputes into the run record's 85.5--86.5\% band 
   them; teaching compiles phrases with no model; standing orders competitors (Section~\ref{sec:control}); teaching
   through a chat model worked on one model and failed on another (Section~\ref{sec:teaching}).
   \item LoCoMo runs on one set of builds, each run made once (categories 1--4): A, gpt-4.1-mini answering and judging
-  on the team's prompts, 1294/1540 = 84.0\%; B, gpt-4o-mini on Zep's prompts, 1338/1540 = 86.9\%. Category 5 is not
+  on the team's prompts, \locomoRunACorrect/\locomoRunAN{} = \locomoRunAAccuracyPct{}; B, gpt-4o-mini on Zep's prompts, \locomoRunBCorrect/\locomoRunBN{} = \locomoRunBAccuracyPct{}. Category 5 is not
   meaningful (placeholder gold answers).
   \item Those builds came from a pre-1.8 tree and \emph{included chat-completion stages} (gpt-4.1-mini for taxonomy; a
   second chat model for questions and re-mining) beside Jev 1.13.
