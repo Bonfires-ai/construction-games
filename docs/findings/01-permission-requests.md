@@ -1,7 +1,7 @@
 # 01 Permission requests (DRAFTS, NOT SENT)
 
 Nothing in this file has been sent to anyone. Each draft is for the "ask permission" rows of
-`01-third-party-terms.md` (rows 1, 2, 4, 7, 10). The sender is left as "[sender]" and the organisation as
+`01-third-party-terms.md` (rows 1, 2, 4, 7, 8, 10). The sender is left as "[sender]" and the organisation as
 "[organisation]". Fill them in, check each draft against the findings file, and have someone with authority decide
 whether to send. This is not legal advice; a lawyer may want to review the wording first.
 
@@ -82,7 +82,11 @@ trained on the revised Penn Treebank (LDC2015T13). So we are asking:
    both in our NOTICE file.
 5. How would you like the model and package cited?
 
-A short written answer is all we need. We will treat the model as unavailable for this use until we hear.
+A short written answer is all we need.
+
+[team decision, not part of the letter: whether to say the model will be treated as unavailable until an answer
+arrives. Saying so would be a commitment; benepar_en3 is in the write path, so holding to it would stall the programme
+or force a parser replacement that invalidates the headline measurement. Left out of the letter on purpose.]
 
 Thank you,
 [sender], [organisation]
@@ -99,10 +103,14 @@ whose README says it was trained on Penn Treebank Revised (LDC2015T13). We have 
 download the author's published model. We are a company, and we will describe the model and report results obtained
 with it in a research paper. [confirm with the team before sending: whether a commercial product uses it]
 
-1. Does the LDC User Agreement for Non-Members, which the model's author would have signed, place any condition on
-   people who use a model trained on the data? In particular, does the clause on commercial products reach a company
-   that uses such a published model without accessing the corpus itself?
-2. If it does, what do you require from us?
+1. Under whatever LDC agreement covers access to LDC2015T13, are there conditions on people who use a model trained on
+   the data? In particular, does any clause on commercial products reach a company that uses such a published model
+   without accessing the corpus itself?
+2. If there are, what do you require from us?
+
+[note, not part of the letter: which LDC agreement the model's author holds (non-member, member, or other) is unknown.
+The findings file quotes the non-member agreement only as the standard one on LDC's catalogue page for this corpus.
+Do not state or imply the author's agreement type when sending.]
 
 Thank you,
 [sender], [organisation]
@@ -174,6 +182,41 @@ What we are asking:
 4. Is there a particular citation form, besides the paper, that you want?
 
 A short written answer is all we need. Until we have one, we will release no LoCoMo-derived material.
+
+Thank you,
+[sender], [organisation]
+
+---
+
+## E. Jev 1.13 (row 8)
+
+**To:** TypeSafe AI, Inc., customer support / the contact for customer agreements (the support address published in
+the TypeSafe Acceptable Use Policy is support@typesafe.ai).
+**From:** [sender], [organisation]
+**Subject:** Publishing evaluation results that include measurements of Jev 1.13
+
+Hello,
+
+We build an open-source Python system (Apache-2.0, [public repo URL]) in which Jev 1.13 makes structured decisions
+during memory construction. We call it through OpenRouter (`typesafe/jev-1.13`). We are preparing a research paper
+(arXiv) and want to make sure that what we publish is consistent with your terms.
+
+Your Master Customer Agreement (last updated Sep 23, 2026), section 14.1, includes among TypeSafe's Confidential
+Information "the terms and conditions of this Agreement, and other non-public information with respect to the
+Services", and the Customer's fees and pricing information. We do not know whether that agreement governs calls made
+through OpenRouter, and we do not know whether measurements we make ourselves count as such information. So we are
+asking:
+
+1. Does the Master Customer Agreement apply to our use through OpenRouter? If not, which terms apply?
+2. May we publish, in a paper and in a public repo, results of our own evaluation of Jev 1.13 as one component of our
+   system, namely: the accuracy of the end-to-end system, the number of Jev requests and tokens used, the cost we paid,
+   request latency, and observations about how Jev's answers vary with the order of the options we send?
+3. If any of those is Confidential Information, which may we publish, and would you give written consent for them?
+4. May we name TypeSafe and Jev 1.13 and link to your documentation (section 16.4 of the agreement concerns announcing
+   the agreement; we are not announcing one)?
+5. Is there a form of acknowledgement you want?
+
+We will not use Jev outputs to train or distil a model. A short written answer is all we need.
 
 Thank you,
 [sender], [organisation]
