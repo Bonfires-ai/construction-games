@@ -1,0 +1,15 @@
+{
+  "leads_with": "run B",
+  "run_family": "locomo-c2-conv-<id>-graphctx-4omini-zepprompt-001",
+  "answer_model": "gpt-4o-mini",
+  "judge_model": "gpt-4o-mini",
+  "prompts": "Zep's prompts",
+  "categories": "1-4",
+  "n": 1540,
+  "correct": 1338,
+  "accuracy": 0.8688,
+  "jev_model": "typesafe/jev-1.13",
+  "jev_model_answered": "typesafe/jev-1.13-20260917",
+  "build_date": "2026-10-09",
+  "kernel_source": "pre-1.8 development tree: the 1.0.0 memory_kernel source of mk-locomo, branch locomo-cov, commits 673b2967 to e8dc588f, built 2026-10-09, with a working-tree snapshot"
+}

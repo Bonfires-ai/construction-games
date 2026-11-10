@@ -1,0 +1,37 @@
+\section{Related work}\label{sec:related}
+
+\paragraph{Agent memory.} Mem0 \citep{chhikara2025mem0}, Zep and its graph engine Graphiti
+\citep{rasmussen2025zep,graphiti}, A-MEM \citep{xu2025amem} and LangMem \citep{langmem} build memory for
+language-model agents by having a language model extract, write or organise what is stored. The kernel replaces that
+write-time extraction with construction-grammar comprehension and a decision model. LoCoMo \citep{maharana2024locomo}
+is the benchmark these systems are most often compared on; its scores depend on the answer model, the judge and the prompts,
+and language-model judges have biases of their own \citep{zheng2023judge}.
+
+\paragraph{FCG and language games.} The naming game began as a model of how a population of agents self-organises a
+shared vocabulary \citep{steels1995spatial} and grew into grounded naming games \citep{steels2012grounded}, a
+statistical account of convergence \citep{baronchelli2006sharp}, a programme of cultural language evolution
+\citep{steels2011modeling} and a comparison with multi-agent reinforcement learning \citep{vaneecke2022naming}. FCG is
+its grammar formalism \citep{steels2011design,steels2017basics,beuls2023fcgstate}, now available in Python
+\citep{vaneecke2025pyfcg}; the relation between construction grammar and AI is surveyed by \citet{beuls2023cxgai}, and
+the learning of construction grammars by \citet{doumen2024learning}. \citet{vaneecke2026method} learn broad-coverage
+FCG grammars of tens of thousands of constructions from semantically annotated corpora. We use such a grammar as the
+write path of an agent memory, and effectful constructions taught in conversation as the control units of agents.
+
+\paragraph{Decision models and constrained decoding.} Guided generation restricts a generative model's output to a
+regular expression or a grammar \citep{willard2023guided}. A decision model goes further and returns a choice among
+supplied options instead of text. Typed decision models can follow an option's name rather than the definition bound
+to it \citep{sun2026typedecision}, which is why Section~\ref{sec:confirm} will test the kernel against changes in how
+its options are presented, including their order.
+
+\paragraph{Skill and tool learning.} Voyager keeps a growing library of executable code for storing and retrieving
+behaviours \citep{wang2023voyager}; Toolformer trains a model to decide which APIs to call, when and with what
+arguments \citep{schick2023toolformer}. A taught construction is a skill of another kind: grammar, read without a
+model, composed from a closed set of operations and the agent's declared tools, and carrying a licence that the agent
+runtime enforces.
+
+\paragraph{Common ground and presupposition.} Section~\ref{sec:box} follows the view of conversation as an evolving
+common ground \citep{stalnaker2002common}, of presupposition as a condition on that ground
+\citep{stalnaker1973presuppositions}, of accommodation as the ground adjusting to what is presupposed
+\citep{lewis1979scorekeeping}, and of grounding as the process by which contributions are accepted
+\citep{clark1991grounding}. Section~\ref{sec:world} applies this view to agent memory, recording an entity's standing
+rather than storing what was said as fact.

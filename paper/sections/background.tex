@@ -1,0 +1,30 @@
+\section{Background}\label{sec:background}
+
+Four ideas underlie the system: Fluid Construction Grammar, language games, PropBank frames and decision models.
+
+\paragraph{Fluid Construction Grammar.} Fluid Construction Grammar (FCG) is a computational formalism and processing
+engine for construction grammars \citep{steels2011design,steels2017basics,beuls2023fcgstate}. Its constructions are
+used in both directions: \emph{comprehension} maps an utterance's form to a meaning, a set of predicates over
+variables, and \emph{formulation} maps a meaning to a form. An analysis applies constructions one after another to a
+growing description of the utterance until no more apply. Grammars are written by hand, learned from corpora, or grown
+by agents during interaction \citep{doumen2024learning,beuls2024humans}. PyFCG exposes FCG to Python through FCG Go, a
+stand-alone build of the reference implementation that runs as a local process \citep{vaneecke2025pyfcg}.
+
+\paragraph{Language games.} In a language game, two agents of a population take part in a scripted, task-oriented
+interaction, and a long series of such games lets the population converge on a shared communication system
+\citep{steels1995spatial,steels2011modeling,nevens2020guide}. The naming game is the smallest case: agents start with
+no words, a speaker names an object, a hearer tries to identify it, the outcome updates both, and over many rounds the
+population settles on one name per object \citep{steels2012grounded,baronchelli2006sharp,vaneecke2022naming}. PyFCG
+ships a runnable canonical naming game \citep{vaneecke2025pyfcg}. Later games grow grammatical categories and
+constructions the same way \citep{steels2018usage}.
+
+\paragraph{PropBank.} PropBank annotates each verb sense as a \emph{roleset} (for example \code{give.01}) with numbered
+roles \citep{palmer2005propbank}. Large FCG grammars of PropBank constructions can be learned from annotated corpora
+\citep{vaneecke2026method}; the kernel loads an FCG grammar of about 39,000 PropBank constructions distributed for FCG
+Go. Read through it, ``I gave
+flowers to my mother'' comprehends to \code{give.01} with \code{arg0} ``I'', \code{arg1} ``flowers'' and \code{arg2}
+``to my mother''.
+
+\paragraph{Decision models.} A decision model takes a passage of text and a typed question and returns one of the
+options the caller supplied, with a probability for each, instead of free text. It is the model to use wherever a
+pipeline needs a judgement but not a sentence.

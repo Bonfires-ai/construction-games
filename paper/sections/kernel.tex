@@ -1,0 +1,97 @@
+\section{The memory kernel}\label{sec:kernel}
+
+memory-kernel 2.0.1 turns a conversation into a typed memory graph and answers questions from it, and it reads each
+live agent turn into a plan. It is open source and runs on the user's machine, apart from calls to a decision model and
+an embedding service while building, and to an embedding service and a language model when answering. Its build is a fixed sequence of stages, each of which keeps its output on disk, so a build can be stopped,
+inspected and resumed (Table~\ref{tab:stages}).
+
+\subsection{The write path}\label{sec:writepath}
+
+The write path reads each message with a construction grammar and lets a decision model settle what the grammar leaves
+open. It makes no generative call: every model in it either chooses among options the pipeline supplies or returns
+vectors.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{3.1cm}@{}}
+\toprule
+Stage & What it does & Model \\
+\midrule
+Episodes & Cuts the conversation into episodes, message by message. & decision model \\
+Capture & Parses each message locally and comprehends it with FCG over the PropBank grammar. & none \\
+Antecedents & Picks each third-person pronoun's antecedent among up to three noun phrases, or leaves it open. & decision model \\
+Eventuality & Classifies each roleset, then each predicate in its message, as an occurrence, a state, a speech act or an evaluation. & decision model; embeddings \\
+Referents & When a session is appended: whether a specific common-noun mention names a stored entity. & decision model \\
+Projection & Turns frames into graph rows and validates them. & none \\
+Write and index & Writes the rows to one Neo4j group and indexes each message's search key. & embeddings \\
+\bottomrule
+\end{tabularx}
+\caption{The write path of memory-kernel, condensed from its stages. ``Embeddings'' are \code{voyage-3} vectors.}
+\label{tab:stages}
+\end{table}
+
+\paragraph{Comprehension.} A local syntactic parser (spaCy with the Berkeley neural parser \citep{kitaev2018constituency})
+analyses every message, and FCG Go comprehends it through the PropBank grammar, yielding candidate frames with typed
+roles. This stage is where the construction grammar does the extracting: an extraction construction's form is a
+pattern over a parsed clause, its meaning is a frame with its roles, and its effect is the rows the projection writes.
+
+\paragraph{Decisions.} A decision model settles five kinds of question that the grammar leaves open: where an episode
+ends, which noun phrase a pronoun refers to, the eventuality of each roleset, the eventuality of each predicate in its
+message, and, when a session is appended to an existing memory, whether a specific common-noun mention reuses a stored entity. Every request
+is a set of choice questions whose options the pipeline writes, and the kernel takes the most probable option when it is probable enough, and otherwise leaves the case open or falls back to the grammar's default. The
+eventuality decides what a predicate becomes in memory.
+
+\paragraph{Projection.} An occurrence becomes an event node with its frame, roles and time; a state becomes a fact or
+a line of an entity's summary; a speech act by the sender, or an evaluation with no holder, becomes the act of the message that
+carries it. Only referring fillers (people, names, identifying noun phrases) become entities. Entities are
+deduplicated by a deterministic ladder, and each takes at most one of four kinds, Person, Organisation, Artifact or
+Place, decided from the evidence of all its mentions, including the WordNet class of their head nouns.
+
+\subsection{What is stored}\label{sec:stored}
+
+Each conversation becomes one graph. Episodes link their messages in order. Each message keeps its text and an
+envelope: sender, addressee, speech act, mood, the time it was said and the message it replies to; each clause records
+whether it is asserted and whether it reports something actual, intended or requested. Events carry their frame,
+their participants in their roles and, where the message gives one, the time they happened. Each message also gets a
+search key: its text, the facts and event names it supports, and the names of the entities it mentions.
+
+\subsection{Answering a question}\label{sec:readpath}
+
+The kernel answers a question in four steps. It reads the question's shape (who, what, where, when) from wh-word
+rules, with no decision-model or language-model call. It ranks the group's messages by cosine similarity between an embedding of the question and
+the embeddings of their search keys. It assembles a bounded context of evidence lines from the top messages. Then one
+call to a language model (\code{gpt-4.1-mini} in the released configuration) answers from that context only.
+
+\subsection{The runtime grammar}\label{sec:runtime}
+
+The runtime grammar reads every live agent turn, in milliseconds and with no language model, and turns it into what the
+agent does next. It is a second FCG grammar on its own engine: a base set of 50 constructions (clause types, wh-roots,
+noun phrases, deixis, time) plus the constructions stored with that memory. Each construction's form is literals and
+typed slots; its meaning is a program over a closed set of operations, called keywords, that read the turn, the graph
+or the lexicon, and that order a taught phrase's steps. ``Where does Kira Dace work?'' reads as
+\cnst{frames-of}(work) $\to$ \cnst{find-entity}(``Kira Dace'') $\to$ \cnst{events}(\code{work.01}, Kira Dace,
+\code{arg0}) $\to$ \cnst{wh-role}(where) $\to$ \cnst{role-filler} $\to$ answer. No keyword writes anything; the set
+grows only in a kernel release, and a construction composes keywords rather than defining new ones.
+
+\paragraph{Plans and licences.} The agent runtime declares its tools in a catalogue, with their arguments, their side
+effects and the state they read and write, and a construction may use a tool as an operation. When a program reaches a
+tool step, the kernel returns the step in a plan; the agent runs it against its world and reports the outcome. The
+kernel never runs a tool. Every plan that names a tool carries a licence, the tools it may use with their declared
+effects, which the agent runtime enforces. A reading that is incomplete or whose program does not validate becomes a
+repair, never a guessed answer.
+
+\paragraph{Teaching.} A person teaches a phrase in conversation. The kernel compiles the definition with no model:
+each form becomes a root construction, and each step of the body is read by the live grammar. A draft is admitted only
+if it reads its own example renderings through its own forms; a duplicate is refused; and the kernel reports which
+existing constructions the new phrase will compete with. The draft serves only its teacher until the teacher confirms
+it, and then serves the whole memory.
+% INTERNAL: private component (the team's teaching service in the agent integration).
+In the agent integration, a chat model drafts the phrase from what the person said, the service reads it back in
+plain words, and the person confirms it; from then on the phrase is read with no model.
+
+\paragraph{Standing.} Each construction keeps a tally of its uses that answered, its uses that failed, the uses the
+world refused, and its confirmations. Constructions load in order of kind (base, then mined, hand and taught), then of
+specificity, then of successful minus failed uses, so standing decides between competitors of equal specificity. In
+the terms of Section~\ref{sec:construction}, a runtime construction's effect is the memory reads it runs and the tool
+steps it hands to the agent.

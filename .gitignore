@@ -1,0 +1,19 @@
+.venv/
+.tools/
+# credentials never enter the tree
+.env
+.env.*
+__pycache__/
+.pytest_cache/
+.superpowers/
+*.egg-info/
+# paper build by-products (paper/main.pdf is tracked)
+paper/*.aux
+paper/*.log
+paper/*.bbl
+paper/*.blg
+paper/*.out
+paper/*.toc
+paper/*.fls
+paper/*.fdb_latexmk
+paper/*.synctex.gz

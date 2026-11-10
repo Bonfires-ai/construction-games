@@ -1,0 +1,96 @@
+% memory-kernel paper: a project proposal (draft, 2026-11-10).
+%
+% Rules for this document:
+%   * It describes memory-kernel 2.0.1 as it is and proposes the experiments. When the experiments are done, the
+%     Results section is filled in and nothing else needs rewriting.
+%   * Benchmark numbers come from results/**/*.json through the macros in numbers.tex (make -C paper regenerates it).
+%     The macros generated from the decision model's id fields must not be used.
+%   * The decision model the kernel uses and its provider are not named, in text, captions, references or comments.
+%   * No benchmark conversation, question or answer text, and no question ids.
+%   * Passages about private components (the teaching service, the office, the game engine) carry the comment
+%       % INTERNAL: private component
+%
+% Build: make -C paper   (latexmk when it is on PATH, else .tools/tectonic)
+
+\documentclass[10pt]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=1in]{geometry}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{url}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[hidelinks]{hyperref}
+
+% \code{...}: typewriter text that may break after "/" and "-"
+\ExplSyntaxOn
+\tl_new:N \l__paper_code_tl
+\NewDocumentCommand \code { m }
+  {
+    \tl_set:Nn \l__paper_code_tl {#1}
+    \tl_replace_all:Nnn \l__paper_code_tl { / } { / \allowbreak }
+    \tl_replace_all:Nnn \l__paper_code_tl { - } { - \allowbreak }
+    \texttt { \l__paper_code_tl }
+  }
+\ExplSyntaxOff
+\newcommand{\cnst}[1]{\textsf{#1}} % a construction or keyword name
+\setlist{itemsep=1pt,topsep=3pt}
+\setlength{\emergencystretch}{3em}
+\pagestyle{plain}
+
+\hypersetup{
+  pdftitle={Constructions as Functional Units of Knowledge},
+  pdfauthor={Authors to be confirmed},
+}
+
+% result numbers, generated from results/**/*.json by scripts/make_numbers.py
+\input{numbers}
+
+\begin{document}
+
+{\centering
+{\Large\bfseries Constructions as Functional Units of Knowledge:\\[2pt]
+Memory and Control for Agents without Generative Extraction\par}
+\vspace{6pt}
+[Authors to be confirmed] \quad {\small [Affiliation to be confirmed]}\par
+\vspace{2pt}
+{\small Draft, 2026-11-10}\par}
+\vspace{6pt}
+
+\begin{abstract}
+\noindent
+Agent memory systems usually ask a language model to extract facts from every message: each fact costs a model call
+and, once written, is only read back. We argue that the model's effort belongs elsewhere. A construction, in the sense
+of Fluid Construction Grammar, pairs a form with a meaning and an effect; once made, it does its work without a model
+and can be read, shared and revised, so it is a functional unit of knowledge, and the model's job becomes making
+constructions. We describe memory-kernel 2.0.1, an open-source system that builds a typed memory graph from
+conversation by reading each message with a PropBank construction grammar while a decision model chooses among
+options the pipeline supplies, and that reads each live agent turn with a second grammar whose constructions are
+programs of memory reads and licensed tool steps. On LoCoMo the kernel answers \locomoHeadlineAccuracyPct{} of the
+questions in categories 1--4 under the answer and judge prompts of a published baseline. We propose five experiments:
+confirming and stress-testing that result, measuring the inference cost of control by constructions, a naming game in
+which agents converge on shared phrases, a world whose rules are built by speech, and an A/B test of whether a learned
+grammar matures into one usable for retrieval.
+\end{abstract}
+
+\input{sections/intro}
+\input{sections/background}
+\input{sections/construction}
+\input{sections/kernel}
+\input{sections/preliminary}
+\input{sections/experiments}
+\input{sections/results}
+\input{sections/related}
+\input{sections/limits}
+\input{sections/conclusion}
+
+\bibliographystyle{plainnat}
+\bibliography{refs}
+
+\end{document}

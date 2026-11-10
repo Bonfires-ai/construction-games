@@ -1,0 +1,28 @@
+\section{Introduction}\label{sec:intro}
+
+Per-message extraction by a language model is the wrong place to spend the model. The memory systems most often
+compared on conversational benchmarks have a model read the conversation and write down the facts it finds
+\citep{chhikara2025mem0,rasmussen2025zep,xu2025amem,langmem}. Every fact costs a call, the cost grows with the volume
+of conversation rather than with its novelty, and nothing the model does while extracting one message helps it with
+the next: the output is a list of statements that will only ever be read back.
+
+We propose to move the model's effort from extracting facts to making constructions. A construction is a learned
+pairing of a form with a meaning \citep{goldberg1995constructions}; we add its effect, what happens when it applies.
+A construction made once keeps working without a model. It reads every later message that matches its form, it can be
+inspected and corrected, and it can be shared between agents. That makes it a functional unit of knowledge, and it
+makes constructions candidates for two jobs at once: extracting memory from conversation, and governing what an agent
+does. Both build on the language-game line of work in Fluid Construction Grammar
+\citep{steels1995spatial,steels2011design,beuls2024humans}, in which agents grow shared grammars by talking.
+
+This paper contributes:
+\begin{itemize}
+  \item an account of the construction as form, meaning and effect, and of memory as common ground built from such
+  constructions rather than as a list of facts (Section~\ref{sec:construction});
+  \item memory-kernel, an open-source system whose write path builds a typed memory graph by construction-grammar
+  comprehension and a decision model, with no generative call, and whose runtime grammar turns each agent turn into a
+  program of memory reads and licensed tool steps (Section~\ref{sec:kernel});
+  \item a preliminary result on the LoCoMo benchmark (Section~\ref{sec:preliminary});
+  \item five proposed experiments that test the account: the benchmark result made robust, the cost of control by
+  constructions, a naming game, a world built by speech, and the maturation of a learned grammar
+  (Section~\ref{sec:experiments}).
+\end{itemize}

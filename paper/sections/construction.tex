@@ -1,0 +1,49 @@
+\section{The construction as a unit of knowledge}\label{sec:construction}
+
+A construction is a triple of form, meaning and effect. The \emph{form} is a pattern over an utterance. The
+\emph{meaning} is what comprehension yields when the form matches. The \emph{effect} is what follows when the meaning
+is acted on: rows written into a memory graph, operations run, tool steps handed to an agent. The constructions an
+agent holds are then the set of things it can understand and do, its tool palette.
+% INTERNAL: private component. The wording "form -> meaning -> effect" and "tool palette" comes from the team's game
+% engine's construction control design.
+
+This changes where a model is worth its cost. A fact extracted by a model is used once. A construction is an endurant
+artefact: it keeps working without a model, it is data that can be read, it can be shared between agents, it can be
+revised with a record of what replaced what, and its uses can be counted. So the model's job becomes making
+constructions, and the constructions do the work.
+
+The kernel already holds constructions of this kind. A user teaches the phrase ``file \{X\}'' to mean ``make a ticket
+from \{X\}''. The kernel compiles the definition, with no model, into a construction whose form is the word \emph{file}
+followed by a noun-phrase slot and whose meaning is a one-step procedure calling the office tool \cnst{make} with the
+slot's text as its title. When another user later says ``file broken printer'', the kernel reads the turn through that
+construction and returns a plan asking the agent to run \cnst{make}(title=``broken printer''). Form, meaning and
+effect are each inspectable, and none of them involves a model at read time.
+
+\subsection{Memory as common ground}\label{sec:box}
+
+Memory is common ground, not a list of facts. Speech introduces entities; the other party's uptake or denial changes
+their standing; and a claim that the world's own record contradicts is a mistake or a lie. Consider this exchange:
+\begin{enumerate}[label=\arabic*.]
+  \item ``Help me carry this box.'' A box is introduced to the world, and agents can interact with it.
+  \item ``What was in the box you were carrying yesterday?'' A box is introduced by presupposition. Whether it exists
+  now is unknown; agents can interact with it only in the past.
+  \begin{enumerate}[label=\arabic{enumi}\alph*.]
+    \item ``I had clothes in it.'' The box is taken up and becomes a physical object.
+    \item ``I was not carrying anything.'' The offer is refused. The box is only a thought: either the first speaker is
+    mistaken or the second is lying.
+  \end{enumerate}
+  \item A lie is therefore also an entity, and it can be verified only against a world state.
+\end{enumerate}
+
+On this reading, speech puts entities into memory, each with a \emph{standing} (proposed, taken up, refused,
+contested) and a record of who said what to whom. Only a construction that has an effect moves something into the
+world. This is conversation as a shared, growing set of presumptions \citep{stalnaker2002common}, in which a
+presupposition can be accommodated or rejected \citep{stalnaker1973presuppositions,lewis1979scorekeeping} and a
+contribution is grounded by the other party's uptake \citep{clark1991grounding}. An extractor that reads message~2 and
+stores ``the user carried a box yesterday'' has made exactly the error this account avoids, and the difference can be
+measured (Section~\ref{sec:world}).
+
+Standing has to be decided the way the rest of the write path is, by constructions and decision-model choices. If a
+generative model decided it, extraction by a language model would be back in the write path and the comparison with an
+extraction memory would be circular. The kernel already records who said what to whom, in what speech act and when
+(Section~\ref{sec:stored}); Section~\ref{sec:world} proposes the standing itself.

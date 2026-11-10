@@ -1,0 +1,11 @@
+# A commit check: the benchmark-data guard and the numbers checks, before every commit.
+# Not enabled by default. Enable it with `pre-commit install` (see README, "Commit check").
+repos:
+  - repo: local
+    hooks:
+      - id: guards-and-numbers
+        name: benchmark-data guard and numbers checks (tests/test_guards.py, tests/test_numbers.py)
+        entry: .venv/bin/python -m pytest -q -p no:cacheprovider tests/test_guards.py tests/test_numbers.py
+        language: system
+        pass_filenames: false
+        always_run: true
