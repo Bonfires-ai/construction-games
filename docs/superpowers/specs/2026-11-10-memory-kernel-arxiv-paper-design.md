@@ -391,3 +391,23 @@ Web:
 - Type-Safe Is Not Error-Free. https://arxiv.org/pdf/2609.26758
 - ATANT v1.1 (LoCoMo reproducibility and category 5). https://arxiv.org/pdf/2604.10981
 - Mem0, State of AI Agent Memory 2026. https://mem0.ai/blog/state-of-ai-agent-memory-2026
+
+## Decisions after the prep phase (2026-11-10)
+
+Carlos, after reading the prep findings. These take precedence over the sections above where they differ. Sections
+3.1, 3.2, 4, 5.1, 5.7 and 6 also contain statements the prep findings overtook; they are listed in the final review
+and are not yet rewritten here.
+
+- **The chat calls in the measured LoCoMo builds were not in the search path** **[decided: team statement]**. The
+  team checked: the generative calls and the unused Jev steps in the pre-1.8 builds did not feed retrieval, and later
+  versions removed them. The paper states this as the team's check. The record of that check still has to be located
+  so the paper can cite it; until then the preprint keeps the claim marked as the team's own.
+- **A kernel change for the broad reading of constructions is approved** **[decided]**. Prep found that the FCG
+  engine loads more than the kernel's compiler, catalogue gate and runtime validator admit; widening that is kernel
+  work, upstream or in a fork.
+- **The experiment must be repeatable by outsiders** **[decided]**. No longer "ideally": the experiment repo carries
+  its own public office and teaching layer.
+- **LoCoMo conversation ids are fair game** **[decided]**. Ids such as `conv-26` may appear in findings notes and in
+  the paper. Benchmark conversation, question and answer text still may not.
+- **Grammar maturation A/B: which variant** is open. B1 is the learned grammar on its own, grown from nothing; B2 is
+  learned constructions merged beside the shipped PropBank grammar.
