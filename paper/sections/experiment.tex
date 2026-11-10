@@ -1,0 +1,150 @@
+% Section 6: the office world experiment (spec 5.1-5.6). Everything here is planned except Section 6.2, which reports
+% the probe results of docs/findings/05-what-loads.md (run on Python 3.12.9, memory-kernel 2.0.1, pyfcg 3.3).
+% Population size, round counts and the task and scenario sets are left to the builder (spec 10); no number for them
+% is given here.
+
+\section{\planned: the office world experiment}\label{sec:experiment}
+
+\subsection{The idea}\label{sec:idea}
+
+The office becomes a world that is built by talking. As agents expand the grammar, the space is shaped by speech, and
+the grammar then bounds what is possible: an endless tabletop game in which the table's talk becomes the rules and the
+rules then bind the table.
+% INTERNAL: must change before a public version (the game engine's design is private).
+The game engine's design lists this as future work under two names: \emph{generative composition}, agents minting new
+constructions from primitives under the grammar's constraints, and \emph{entrenchment}, usage deciding which
+constructions are promoted. The experiment builds both in the office: teaching is the minting, and the kernel's
+standing tallies are the entrenchment.
+
+\paragraph{What a construction may be.} We take the broadest reading of FCG: a construction may be anything the work
+needs it to be, provided it loads into the engine. That includes new kinds of object, new verbs and new rules, not
+only new phrases over the ten existing verbs. Two things follow. The office's world model has to be able to grow, and
+a rule that nobody wrote still has to pass the office's licence and consent checks before it has an effect. The naming
+game is the smallest case of the same thing, and it ties the experiment to the language-game literature
+(Section~\ref{sec:naming}).
+
+\subsection{What loads into the engine (established)}\label{sec:loads}
+
+% INTERNAL: must change before a public version. The probes are in this experiment repository (tests/probe), which
+% is not yet public.
+Before designing the experiment we probed what the engine and the kernel will load (probe record). The finding is
+that the FCG engine loads more than the kernel admits. New slot types, new meaning operations and raw constructions
+are stopped by the kernel's compiler, its catalogue gate or its runtime validator, not by FCG
+(Table~\ref{tab:loads}).
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.0cm}>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+Probe & Outcome & What stopped it, or what it did \\
+\midrule
+A taught phrase over an existing verb & loads & Taught and confirmed through the kernel's own \code{teach} and \code{confirm}; ``file broken printer'', said by another user, plans \code{make(title=`broken printer')}. \\
+A new slot type & refused by the kernel & The kernel's compiler refuses a slot outside its five kinds. FCG Go loads and comprehends the same construction when it is compiled as a noun phrase and retyped by hand: the closed set of slot kinds is the kernel's, not the engine's. \\
+A new meaning operation & refused by the kernel & \code{teach} refuses a body clause using it (it does not read in the live grammar) and a structured step naming it (not a catalogue tool). A hand-written row using it compiles (the compiler checks a meaning's shape, not its operations) and the engine reads its sentence; the runtime's program validator then refuses it and the turn is a repair (``unknown op''). A tool-shaped operation outside the catalogue meets the same validator. \\
+A construction written directly in PyFCG & loads into the engine; the kernel plans nothing & Comprehension returns its meaning, but the runtime has no spec for it and plans the turn as \code{unread}. \\
+A new object & loads, without a kind & A phrase over \code{put} makes a turn naming a fern plan \code{put(ticket=`fern', \dots)}: a named new thing can be introduced. A kind written on the slot (\emph{Plant}) compiles, because the compiler ignores slot notes, and reaches neither the plan's steps nor their checks: a construction cannot give the thing a kind. \\
+Learned extraction constructions & load beside the PropBank grammar & See Section~\ref{sec:abroute}. \\
+Formulation & renders a template, not a sentence & See Section~\ref{sec:bidir}. \\
+\bottomrule
+\end{tabularx}
+\caption{What loads into the FCG engine and what the kernel admits (probe record; memory-kernel 2.0.1, pyfcg 3.3).}
+\label{tab:loads}
+\end{table}
+
+By the kernel's runtime contract (its catalogue gate, which the probes did not exercise), a new verb enters only as a
+catalogue tool. In the open world, therefore, the office has to grow its own catalogue, under its own licence and
+consent checks, before any phrase can act through a new verb. Widening ``anything that loads'' from what the kernel
+admits to what the engine loads is a kernel change (upstream or in a fork), not grammar work.
+
+\subsection{Conditions and baselines}\label{sec:conditions}
+
+Who confirms a new phrase was left open; the design proposes two conditions.
+\begin{itemize}
+  \item \emph{Agents confirm on their own.} This is the naming game proper and the main condition.
+  \item \emph{A person confirms.} This is how the product works today. The gap between the two conditions is a
+  finding: whether a human gate slows convergence, and whether it catches bad phrases.
+\end{itemize}
+Every agent will hold its own grammar; ``distinct phrases per task'' means nothing otherwise. In the agent condition,
+adoption will be a fixed rule, as in the canonical game: on a failed round the hearer adopts the speaker's phrase. No
+chat model will judge whether to accept. The chat model's only job will be drafting the phrase, so the teaching
+failure of Section~\ref{sec:teaching} will show up as a drafting failure rate, which will be reported per chat model.
+In the person condition, team members will confirm, on a small capped run (fewer agents, fewer rounds), with no outside
+participants; it will be reported as a small comparison, not a matched one.
+
+The baselines will be plain language-model tool calling over the same ten verbs, with no constructions, and a
+replication of PyFCG's canonical naming game \citep{vaneecke2025pyfcg}, as a check that the setup reproduces a
+published result.
+
+\subsection{The naming game in the office}\label{sec:officegame}
+
+A population of agents will share the office and its ten verbs. In each round two agents meet. One phrases a task its
+own way; the other tries to plan it with its own grammar. On success both agents' tallies go up. On failure the phrase
+is taught and adopted, and competing phrases for the same task lose standing. Rounds repeat until the population
+settles. This condition needs none of the entity-standing work of Section~\ref{sec:box}, so it comes first and stands
+on its own if that work runs long.
+
+\subsection{The open world}\label{sec:openworld}
+
+The same agents, with no fixed task list. Agents introduce things by speaking; others take them up or refuse them;
+taught phrases with effects change the office itself. False presuppositions and denials, as in the box example, will
+be seeded into the conversation. Given Section~\ref{sec:loads}, the parts of this condition divide as follows.
+\begin{itemize}
+  \item \emph{No kernel change:} new phrases over the ten verbs (\code{teach} and \code{confirm} work today); naming a
+  new thing in a phrase's slot.
+  \item \emph{A change to the office, not the kernel:} new verbs, which enter as catalogue tools that the office adds
+  under its own licence and consent checks; the kinds of new objects, which a construction cannot set and the office's
+  world model would have to hold.
+  \item \emph{A kernel change:} adoption between agents (today only a draft's teacher can confirm it); new meaning
+  operations (the keyword set is closed and changes only in a kernel release); new slot kinds (closed in the
+  compiler); constructions written outside the kernel's spec format (the runtime plans nothing from them); and, if
+  kinds are to come from constructions, a compiler that carries slot kinds into plans.
+  \item \emph{New in the teaching layer:} phrases that act. The agent integration's phrases only read; the office's
+  verbs change things.
+  \item \emph{New research:} entity standing (Section~\ref{sec:box}), decided without a generative model.
+\end{itemize}
+The speaking side of the game also has to be built outside the engine, because agents cannot yet speak through their
+grammar (Section~\ref{sec:bidir}): a phrase will be rendered from its form and its slot text.
+
+\subsection{What will be measured}\label{sec:measures}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.2cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+Question & Measure \\
+\midrule
+Do agents converge? & Communicative success per round; number of distinct phrases per task over time. \\
+Does inference fall? & Model calls and tokens per task over time, against the tool-calling baseline. \\
+Does the world grow coherently? & Size of the grammar over time; share of new phrases that survive. \\
+Does speech bound action? & Share of attempted actions refused for want of a licence, before and after a phrase is taught. \\
+Is the box stored as a fact? & For seeded false presuppositions: share stored as taken up, proposed or contested, against a language-model extraction memory on the same conversations. \\
+Does the human gate matter? & All of the above, compared across the two confirmation conditions. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\paragraph{What would count as a result.} Each row is reported as measured, with no threshold set in advance. A
+population that does not converge, an inference cost that does not fall, or a kernel that stores the box as a fact as
+often as the extraction baseline does, is reported as such. The replication of PyFCG's naming game is a precondition:
+if the setup does not reproduce it, the office results are not reported as language-game results.
+
+\subsection{What has to be built}\label{sec:build}
+
+\begin{itemize}
+  \item \emph{Adoption between agents.} Today only a draft's teacher can confirm it.
+  \item \emph{Competition between phrases} for the same task, driven by standing.
+  \item \emph{Phrases that act.} The agent integration's phrases are read-only; the office's verbs change things.
+  \item \emph{Standing for entities} (proposed, taken up, refused, contested). The kernel records sender, addressee,
+  speech act, modality and times, but no such status.
+  \item \emph{A harness} that runs a population, logs every round, and replays at no cost.
+  \item \emph{A small public office and teaching layer}, so that outsiders can rerun the experiment.
+  % INTERNAL: must change before a public version. The teaching service and the office service are private. If the
+  % public versions cannot be finished, the fallback is to release tagged versions of the private services or to
+  % describe them without code, and to say so in the paper.
+  The private teaching and office services should not be dependencies of the published experiment.
+\end{itemize}
+The experiment depends on the public kernel. Changes the kernel needs will land upstream or in a fork, with one rule:
+the paper must be able to name a released version of everything it ran. Jev stays a closed dependency; the open
+stand-in of Section~\ref{sec:remeasure} is what would let an outsider run the experiment without it. The cost of the
+experiment is not yet estimated.

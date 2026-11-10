@@ -1,0 +1,69 @@
+% Section 7: the grammar maturation A/B (spec 5.7). Planned throughout, except the route of Section 7.2, which the
+% extraction probe of docs/findings/05-what-loads.md established on one sentence.
+
+\section{\planned: grammar maturation, the A/B that joins memory to control}\label{sec:maturation}
+
+\paragraph{The tension.} The memory result of Section~\ref{sec:memory} rests on a PropBank grammar that nobody on the
+team made and that the team cannot change; the constructions the team does make (Section~\ref{sec:control}) only
+control. Hand-made constructions, on the other hand, are not good for extracting natural speech until they reach a
+saturation. The A/B asks how a learned grammar matures into one usable for retrieval. It is what joins the two halves
+of the paper: the same construction making that steers agents, pointed at the write path.
+
+\subsection{Design}\label{sec:abdesign}
+
+\begin{itemize}
+  \item \emph{A, fixed:} the PropBank grammar as shipped, the system of Section~\ref{sec:memory}.
+  \item \emph{B, learned:} a grammar that starts small and grows. A language model makes extraction constructions from
+  conversation it has seen (by the route of Section~\ref{sec:abroute}); the kernel then extracts with them, with no
+  model in the write path.
+  \item \emph{What will be measured:} retrieval and answer quality for B as a function of how much conversation it has
+  learned from, plotted against A as a flat line. Beside it: coverage (the share of clauses the learned grammar can
+  read), the number of constructions, and the language-model spend on making them, which is paid once and then
+  amortised.
+  \item \emph{What would count as a result:} the curve itself: where B becomes usable, whether it approaches A, and what
+  it costs to get there. B falling short of A is still a finding, because it measures the saturation described above.
+  What counts as ``usable'' will be fixed before the run, not after.
+  \item \emph{Data:} learning and testing will use different conversations, and neither may leak LoCoMo into a public
+  tree. Annotations a model makes on LoCoMo conversations would be material derived from them, under the benchmark's
+  non-commercial licence, and would stay out of any public tree.
+\end{itemize}
+
+% TEAM DECISION: which B. "B alone" (the learned grammar on its own, grown from nothing) is what spec 5.7 describes
+% and measures maturation; "B beside A" (learned constructions merged beside the shipped grammar) is the route the
+% probe exercised and measures whether learned constructions add to the fixed grammar. The cautions below bear mostly
+% on the second.
+Two variants of B are possible, and the team has to choose between them or run both: the learned grammar on its own,
+grown from nothing, which measures maturation; or learned constructions merged beside the shipped grammar, which
+measures whether they add to it. The probe exercised the second.
+
+\subsection{The route the probes found}\label{sec:abroute}
+
+% INTERNAL: must change before a public version (the probes are in this experiment repository, not yet public).
+The route that works is this: \emph{a language model annotates frames on conversation it has seen; the engine's own
+PropBank learner turns the annotations into constructions; and they are merged beside the shipped grammar}. In this
+route the language model's job is annotation for construction making, at learning time. It is not extraction at write
+time: once the constructions exist, extraction is FCG comprehension as before, with no model reading the
+conversation.
+
+The extraction probe established each step on one sentence (probe record). PyFCG's PropBank learner
+(\code{PropBankAgent.learn\_grammar\_from\_conll\_file}) turned one sentence annotated in CoNLL columns, for an invented
+verb the grammar did not know, into three constructions. Added to the grammar that holds the shipped image, with 18 typed links into its categorial network (39,046
+constructions before, 39,049 after, and 36,017 categories after the merge), they made
+the new verb's sentence yield its frame with both roles, generalised to an unseen sentence with the same verb, and left
+the image's own reading of a control sentence unchanged. The kernel does not ship this merge route.
+
+\paragraph{Three cautions.}
+\begin{enumerate}
+  \item \emph{Learning straight into the image's agent replaces its grammar}: 39,049 constructions became 3. The
+  learned constructions have to be learned apart and merged.
+  \item \emph{The merge goes through Lisp and is untested at scale.} PyFCG's public route for adding categories had not
+  returned after about three minutes on the image's network of 36,014 categories, while the engine's Lisp merge with
+  the transitive closure left unrecomputed returned at once (that the public route recomputes the closure is the
+  team's inference).
+  \item \emph{A learned construction competes with the image's rather than replacing it.} The training sentence yields
+  both the new frame and the image's misreading of it, so B needs a rule for which frames count.
+\end{enumerate}
+The probes parsed with spaCy's small English model (\code{en\_core\_web\_sm}); production extraction parses with the
+transformer model (\code{en\_core\_web\_trf}), so the route has to be re-checked on the production parser.
+
+The cost of the A/B (the annotation spend and the builds) is not yet estimated.

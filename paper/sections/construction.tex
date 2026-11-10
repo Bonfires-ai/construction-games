@@ -1,0 +1,77 @@
+% Section 3: the definition and the box example. Sources: spec 2.1 and 2.3; the game engine's construction control
+% design (private, June 2026) for the wording; docs/findings/05-what-loads.md for the taught-phrase example; the
+% kernel's graph/envelope.py and graph/g1_projection.py for what the kernel records about a message.
+
+\section{The construction as form, meaning and effect}\label{sec:construction}
+
+\paragraph{The claim.} We treat a construction as a triple of \emph{form}, \emph{meaning} and \emph{effect}. The form
+is a pattern over an utterance. The meaning is what comprehension yields when the form matches: in FCG, a set of
+predicates over variables. The effect is what follows when that meaning is acted on: which rows enter a memory graph,
+which operations run, which tool steps are handed to an agent. The set of constructions an agent holds is then the set
+of things it can understand and do: its tool palette.
+% INTERNAL: must change before a public version. The wording "form -> meaning -> effect" and "the constructicon is
+% the agent tool palette" come from the game engine's private construction control design (June 2026). Before a
+% public version, either the design is released or the wording is presented as ours without the attribution.
+The wording comes from the construction control design of a game engine the team builds (June 2026), which uses it
+for game actions.
+
+Why call this a functional unit of knowledge? A fact extracted from a conversation by a language model is used once:
+it is written, and later read back. A construction is an endurant artefact. Once made, it keeps working without a
+model; it can be read as data, shared between agents, revised with a record of what replaced what, and counted each
+time it is used. The paper's proposal follows from this: take the language model out of memory extraction and put
+it into construction making.
+
+\paragraph{A construction that exists.} The kernel's runtime grammar (Section~\ref{sec:runtime}) already holds
+constructions of this kind. In the team's probe suite (Section~\ref{sec:loads}), one user teaches the phrase
+``file \{X\}'' to mean ``make a ticket from \{X\}''. The kernel compiles this with no language model into a
+construction whose form is the literal \emph{file} followed by a noun-phrase slot, and whose meaning is a one-step
+procedure calling the office tool \code{make} with the slot's text as its title. Once it is confirmed, a different
+user's turn ``file broken printer'' is read through it, and the plan the kernel returns asks the agent to run
+\code{make(title=`broken printer')}. The form, the meaning and the effect are each inspectable, and none of the three
+involves a model at read time.
+
+\subsection{A worked example: the box}\label{sec:box}
+
+The following exchange, constructed by the team (it is not benchmark data), shows why memory should be modelled as
+common ground rather than as a list of facts.
+\begin{enumerate}[label=\arabic*.]
+  \item ``Help me carry this box.'' A box is introduced to the world, and agents can interact with it.
+  \item ``What was in the box you were carrying yesterday?'' A box is introduced by presupposition. Whether it exists
+  now is unknown; agents can interact with it only in the past.
+  \begin{enumerate}[label=\arabic{enumi}\alph*.]
+    \item ``I had clothes in it.'' The box is taken up and becomes a physical object.
+    \item ``I was not carrying anything.'' The offer is refused. The box is only a thought: either the first speaker is
+    mistaken or the second is lying.
+  \end{enumerate}
+  \item So a lie is also an entity, and it can be verified only against a world state.
+\end{enumerate}
+
+The reading we propose:
+\begin{itemize}
+  \item Speech puts entities into memory, each with a \emph{standing} (proposed, taken up, refused, contested) and a
+  record of who said what to whom.
+  \item Only a construction that has an effect moves something into the world.
+  \item A lie or a mistake is a claim in memory that the world's own record contradicts.
+\end{itemize}
+This is the account of conversation as a shared, growing set of presumptions \citep{stalnaker2002common}, in which
+a presupposition can be accommodated or rejected \citep{stalnaker1973presuppositions,lewis1979scorekeeping} and
+contributions are grounded by the other party's uptake \citep{clark1991grounding}. An extractor that reads message~2
+and stores ``the user carried a box yesterday'' as a fact has made exactly the error this account avoids. That is a
+difference between systems that can be measured (Section~\ref{sec:measures}).
+
+\paragraph{What exists and what does not.} The kernel already records, for every message, an envelope: its sender,
+its addressee, its speech act and mood, the time it was told and the message it replies to; for each clause it records
+whether it is asserted and a modality (actual, intended or requested), and for an event the time it happened when the
+parse gives one (\code{graph/envelope.py}, \code{graph/g1\_projection.py}). It records no standing for entities: there
+is no proposed, taken-up, refused or contested status in the 2.0.1 code. (The one ``contested'' in the code is a name
+that two speakers each claim as their own, in the alias-join rule.)
+% INTERNAL: must change before a public version (the game engine is private).
+The game engine separates the two stores the account needs: an authoritative store for what is true in the game world,
+and the kernel for what was said, with every change to the world logged against the construction that caused it. It has
+nothing on presupposition or lying. Entity standing is therefore new work (Section~\ref{sec:build}).
+
+\paragraph{A constraint on how standing is decided.} Standing has to be decided the way the rest of the write path is,
+by constructions and decision-model choices, with no generative model. Otherwise the experiment puts language-model
+extraction back into the write path, and the comparison against a language-model extraction memory
+(Section~\ref{sec:measures}) becomes circular. This makes standing a research problem (presupposition triggers, uptake
+and denial across turns) rather than plumbing, and it is the riskiest item in the plan.

@@ -1,0 +1,50 @@
+% Section 9: related work. Every description of a cited work is taken from its abstract or the page fetched when the
+% reference was checked (2026-11-10).
+
+\section{Related work}\label{sec:related}
+
+\paragraph{Fluid Construction Grammar and language games.} The naming game began as a model of how a population
+of agents self-organises a shared vocabulary \citep{steels1995spatial}, and was developed into grounded naming games
+\citep{steels2012grounded}, a statistical-physics account of convergence \citep{baronchelli2006sharp}, a general
+programme of cultural language evolution \citep{steels2011modeling} and a comparison with multi-agent reinforcement
+learning \citep{vaneecke2022naming}; practical guides set out how such experiments are built \citep{nevens2020guide}.
+The same programme grows grammatical categories and constructions through use
+\citep{steels2018usage,beuls2024humans}. FCG is its grammar formalism \citep{steels2011design,steels2017basics,
+beuls2023fcgstate}, with tools for writing grammars \citep{vantrijp2022editor} and a Python library
+\citep{vaneecke2025pyfcg}. The relation between construction grammar and AI is surveyed by \citet{beuls2023cxgai}, and
+the learning of construction grammars by \citet{doumen2024learning}. \citet{vaneecke2026method} learn broad-coverage
+FCG grammars of tens of thousands of constructions from corpora annotated with constituency structure and semantic
+frames;
+% INTERNAL: must change before a public version (the construction count is from the probe record).
+the kernel's PropBank grammar image is a grammar of that size (39,046 constructions in the probe), but we have not
+established how it was built. Our contribution to this line is to use such grammars as the write path of
+an agent memory, and to use effectful constructions, taught in conversation, as the control units of agents.
+
+\paragraph{Agent memory.} Mem0 \citep{chhikara2025mem0}, Zep and its graph engine Graphiti
+\citep{rasmussen2025zep,graphiti}, A-MEM \citep{xu2025amem} and LangMem \citep{langmem} build memory for
+language-model agents by having a language model extract, write or organise what is stored. We replace that write-time
+extraction with comprehension and a decision model. LoCoMo \citep{maharana2024locomo} is the benchmark most of these
+systems report on; its category~5 has almost no gold answers \citep{tanguturi2026atant}, and LLM judges, which these
+evaluations use, have biases of their own \citep{zheng2023judge}.
+
+\paragraph{Decision models and constrained decoding.} Constrained or guided generation restricts a generative model's
+output to a regular expression or a grammar, guaranteeing the structure of the generated text
+\citep{willard2023guided}. A decision model goes further: it returns one of a set of options defined in advance, with a
+probability for each, and no text \citep{openrouter2026jev}. Its failure modes are of a different kind: a lean toward
+the first option \citep{typesafe2026jaggedness}, and following an option's name rather than its definition
+\citep{sun2026typesafe}. The kernel uses a decision model wherever its write path needs a judgement.
+
+\paragraph{Skill and tool learning for agents.} Voyager keeps an ever-growing library of executable code for storing
+and retrieving behaviours \citep{wang2023voyager}; Toolformer trains a model to decide which APIs to call, when and
+with what arguments \citep{schick2023toolformer}. A taught construction is a skill of another kind: it is grammar,
+read without a model, it composes a closed set of operations and the agent's declared tools, and it carries a licence
+that the agent runtime enforces. The kernel never runs a tool itself.
+
+\paragraph{Common ground and presupposition.} The account of memory in Section~\ref{sec:box} follows the view of
+conversation as an evolving common ground \citep{stalnaker2002common}, of presupposition as a condition on that ground
+\citep{stalnaker1973presuppositions}, of accommodation as the ground adjusting to what is presupposed
+\citep{lewis1979scorekeeping}, and of grounding as the collaborative process by which contributions are accepted
+\citep{clark1991grounding}. A search for agent memories that record an entity's standing in the common ground
+(proposed, taken up, refused, contested), rather than storing what was said as fact, has not yet been made; it is to
+be done before the paper claims the idea as new.
+% TODO before a public version: literature search on presupposition and uptake in agent memory.
