@@ -419,3 +419,9 @@ and are not yet rewritten here.
   repository's pinned configuration is where a reader finds exactly what was run, and the paper says so. Internal
   records (findings notes, results files) keep the exact model ids. This replaces the earlier constraint that every
   result in the paper names the Jev version.
+- **The paper is a project proposal, written straight to the point** **[decided]**, after Carlos read the first
+  draft: it explains what the system does and proposes the experiments; it does not recount versions or qualify
+  itself paragraph by paragraph. It talks only about kernel 2.0.1; the extra steps in earlier builds were not on the
+  query path. The "summary for the team" is not part of the paper. Once the experiments are run, a Results section is
+  added and nothing else changes. The internal decision material (waiting runs, what each needs, caps, open decisions)
+  lives in `docs/green-light.md`.
