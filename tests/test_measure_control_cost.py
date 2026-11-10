@@ -43,6 +43,8 @@ def test_plan_mode_makes_no_network_call(monkeypatch, capsys):
     assert "NOT YET MEASURED" in out
     assert "old" in out.lower() and "construction" in out.lower()
     assert "unknown" in out.lower()  # tokens and dollars are not invented
+    assert "match on action type and seed but not on entities" in out
+    assert "lower bound" in out and "one comprehension call per turn" in out
 
 
 def test_real_run_refused_without_flag(monkeypatch, tmp_path, capsys):
@@ -96,6 +98,13 @@ def test_summary_shape():
     assert summary["paths"]["construction"]["MOVE"]["calls"] == {"mean": 0.0, "min": 0, "max": 0}
     assert "TAKE" not in summary["paths"]["old"]  # a kind with no measurement is absent, not zero
     json.dumps(summary)  # it is the cost.json body
+
+
+def test_run_summary_notes_carry_both_limits():
+    assert any("not on entities" in n for n in mcc.LIMITS)
+    assert any("lower bound" in n and "comprehension" in n for n in mcc.LIMITS)
+    # run_measurement puts LIMITS first in summary["notes"]; check the source line so no live run is needed
+    assert 'summary["notes"] = [*LIMITS' in SCRIPT.read_text()
 
 
 def test_call_counter_counts_a_recorded_request_list():

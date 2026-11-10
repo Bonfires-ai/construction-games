@@ -64,6 +64,22 @@ DEFAULT_MODELS = ("openrouter/google/gemini-2.5-flash",)
 DEFAULT_MAX_CALLS_PER_ACTION = 60
 GREEN_LIGHT_FLAG = "--i-have-the-green-light"
 
+#: the two limits on the comparison; printed by --plan and written into cost.json notes
+LIMIT_WORLDS = (
+    "Different worlds: the old path reads the Bonfires knowledge-graph world, the construction path the engine's fixture "
+    "world, so the two match on action type and seed but not on entities."
+)
+LIMIT_LOWER_BOUND = (
+    "The construction column is the Day-1 path: UUID arguments, no comprehension step, so its zero is a lower bound on "
+    "the design's final system, which adds one comprehension call per turn. The old path's TAKE does a free-text pickup "
+    "only when player_id and location_uuid are supplied; the construction path always does a UUID write."
+)
+LIMIT_CAP = (
+    "The per-action call cap is best-effort: a library retry could swallow CallCapExceeded. The smoke action's requests "
+    "are extra spend that is not in the measurements."
+)
+LIMITS = (LIMIT_WORLDS, LIMIT_LOWER_BOUND, LIMIT_CAP)
+
 #: free text sent to the old pipeline; the construction path takes the UUIDs of the seeded world instead
 UTTERANCES: dict[str, tuple[str, ...]] = {
     "MOVE": (
@@ -129,7 +145,9 @@ def estimate() -> dict[str, Any]:
 def render_plan(commit: str, models: list[str], seed: int) -> str:
     out = ["NOT YET MEASURED: prepared for the green light. This is a plan; no request was made.", ""]
     out.append(f"game repo commit: {commit}    models: {', '.join(models)}    seed: {seed}")
-    out.append(f"world: one fixed seeded world (Kael, a goblin, an iron sword, a tattered scroll, two rooms); fresh per action")
+    out.append("Limits on the comparison:")
+    out.extend(f"  - {limit}" for limit in LIMITS)
+    out.append("construction-path world: Kael, a goblin, an iron sword, a tattered scroll, two rooms; rebuilt fresh per action")
     out.append("")
     out.append("The 30 actions (the same list goes through both paths):")
     for a in build_plan(seed):
@@ -409,7 +427,7 @@ def run_measurement(args: argparse.Namespace) -> dict[str, Any]:
         raise SystemExit("the engine checkout changed during the run; the measurement is void")
     summary = summarise(measurements, commit, models, args.seed)
     summary["actions"] = measurements
-    summary["notes"] = ["narration cooldown cleared before every old-path action", "old-path npc_wait set to 0",
+    summary["notes"] = [*LIMITS, "narration cooldown cleared before every old-path action", "old-path npc_wait set to 0",
                         "construction path: UUID bindings, no comprehension, in-memory repository"]
     return summary
 

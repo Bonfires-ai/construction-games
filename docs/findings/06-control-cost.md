@@ -2,6 +2,19 @@
 
 ## NOT YET MEASURED — prepared for the green light
 
+### Limits on the comparison
+
+1. **Different worlds.** The old path reads the Bonfires knowledge-graph world; the construction path reads the engine's
+   fixture world. They match on action type and seed, not on entities.
+2. **The construction column is a lower bound.** It is the Day-1 path: UUID arguments, no comprehension step. Its zero is a
+   lower bound on the design's final system, which adds one comprehension call per turn. TAKE is not like for like either:
+   the old path does a free-text pickup only if `player_id` and `location_uuid` are passed; the construction path always
+   does a UUID write.
+3. **The per-action call cap is best-effort** (a library retry could swallow `CallCapExceeded`), and the smoke action's
+   requests are extra spend outside `measurements`.
+
+The script prints these in `--plan` and writes them into `cost.json` `notes`.
+
 No request was made to produce this note. Everything below comes from reading code at memento-mori commit `359655c`
 (checkout on branch `ui/typewriter-kg-map`; the work tree has six uncommitted entries: `AGENTS.md`, `CLAUDE.md`,
 `client/app.js`, `engine/data/narration_cooldowns.json`, `engine/tests/state/test_kg_projection.py`, one untracked plan; none is
