@@ -4,8 +4,9 @@ the PropBank grammar image; and how their answers become the findings note.
 Recording. A probe test is named ``test_<probe>`` and records one ``ProbeResult`` through the ``record`` fixture. A
 probe that is skipped (its engine, data dir or parser is absent here) is recorded as "not run" with the skip's reason,
 by ``pytest_runtest_makereport``. A probe whose code fails records nothing. At the end of the session the note is
-written only when every probe in ``PROBES`` has a result and at least one of them ran, so a partial run (``-k``), a
-failing probe or a machine with no engine never overwrites the findings.
+written only when the run selected the probes by marker (``-m needs_fcg``, the probe command), every probe in
+``PROBES`` has a result and at least one of them ran: a plain ``pytest`` (every later task's full-suite run), a partial
+run (``-k``), a failing probe or a machine with no engine never overwrites the findings.
 
 Offline. The session runs with a dead HTTPS proxy, a fake OpenRouter key and the Hugging Face hub offline (as the
 kernel's own suite does), and inside ``guards.no_chat_calls()``: a chat call anywhere fails the run.
@@ -53,6 +54,8 @@ PROBES = (
     "extraction_side_construction",
     "formulation",
 )
+#: the marker the probe command selects by (``pytest tests/probe -m needs_fcg``): only that run rewrites the note
+PROBE_MARKER = "needs_fcg"
 RUNTIME_PORT = 9761
 EXTRACTION_PORT = 9762
 PARSER_PORT = 9861
@@ -110,7 +113,8 @@ def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[None]) ->
 
 def pytest_sessionfinish(session: pytest.Session) -> None:
     results = session.config.stash.get(_RESULTS, {})
-    if set(results) == set(PROBES) and any(r.ran for r in results.values()):
+    asked = PROBE_MARKER in (session.config.option.markexpr or "")
+    if asked and set(results) == set(PROBES) and any(r.ran for r in results.values()):
         write_report([results[name] for name in PROBES], FINDINGS)
 
 
@@ -299,7 +303,12 @@ def parser_service(python: str, data_dir: Path, out: Path) -> Iterator[str]:
     kernel_path.mkdir(parents=True, exist_ok=True)
     (kernel_path / "memory_kernel").symlink_to(package_dir(), target_is_directory=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith("MK_PARSER_")}
-    env.update(PYTHONPATH=str(kernel_path), NLTK_DATA=str(data_dir / "nltk_data"))
+    env.update(
+        PYTHONPATH=str(kernel_path),
+        NLTK_DATA=str(data_dir / "nltk_data"),
+        HF_HUB_OFFLINE="1",
+        TRANSFORMERS_OFFLINE="1",
+    )
     argv = [python, "-P", "-m", "memory_kernel.parser_service", "--port", str(PARSER_PORT), "--address", "127.0.0.1"]
     with (out / "parser.log").open("ab") as log:
         process = subprocess.Popen(argv, cwd=out, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)

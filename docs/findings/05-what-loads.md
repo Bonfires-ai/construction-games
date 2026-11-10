@@ -21,9 +21,10 @@ Ran on: Python 3.12.9, memory-kernel 2.0.1, pyfcg 3.3.
 **For the open world.** New phrases over the office's ten verbs are reachable now, through the kernel's own
 `teach` and `confirm`: the taught phrase went live and another user's turn planned to `make`. New verbs are not
 reachable through a construction: a meaning op outside the keyword set and the catalogue is refused at teach time,
-and smuggled in as a hand row it compiles but every turn through it is a repair ("unknown op"). A new verb enters
-the kernel only as a catalogue tool, so in the open world the office (the game) has to grow its catalogue, under its
-own licence and consent checks, before any phrase can act through the new verb. New objects are reachable as text
+and smuggled in as a hand row it compiles but every turn through it is a repair ("unknown op"). By the kernel's
+runtime contract (its catalogue gate; not probed here) a new verb enters only as a catalogue tool, so in the open
+world the office (the game) has to grow its catalogue, under its own licence and consent checks, before any phrase
+can act through the new verb. New objects are reachable as text
 (a turn naming a fern plans `put(ticket='fern', ...)`), but a construction cannot introduce a new kind of object: a
 kind written on a slot is dropped, and kinds live only in the catalogue's parameters and the store's four labels, so
 the office's world model has to hold new kinds itself. New rules and new structure meet a limit that is the
@@ -31,9 +32,10 @@ kernel's, not the engine's: FCG Go loads a slot type outside the kernel's five a
 in pyfcg, and comprehends both, but the kernel's compiler refuses the slot type and the runtime plans nothing from a
 construction it has no spec for (the raw construction's turn is `unread`). Widening "anything that loads" to what
 the engine actually loads therefore needs a kernel change (upstream or a fork, spec 5.6), not grammar work. The
-runtime grammar also formulates nothing, from a taught phrase's meaning or a literal one, so an agent cannot yet
-speak through its grammar: the speaking side of the naming game has to render phrases outside the engine, which
-belongs in the paper's limits section.
+runtime grammar also formulates nothing, from a taught phrase's meaning or a literal one, so as shipped an agent
+cannot speak through its grammar and the speaking side of the naming game has to render phrases outside the engine.
+Why the engine finds no production was not traced: it may be the kernel's runtime configuration (its frame-part node
+test and first-solution bound) rather than FCG Go, so trace it before the paper's limits section states it.
 
 **For the A/B.** Constructions made outside the image can sit beside it, by a route the kernel does not ship. The
 engine's own PropBank learner turned one CoNLL-annotated sentence into three constructions for a new verb; added to
@@ -42,9 +44,10 @@ with both roles, generalised to an unseen sentence with the same verb, and left 
 control sentence unchanged. So the B condition is buildable as "the LLM annotates frames on conversation it has
 seen, the engine's learner makes the constructions, and they are added beside the image", with no model in the
 extraction itself. Three cautions for Task 9. Learning straight into the image's agent replaces its grammar
-(39,049 constructions become 3). pyfcg's public `add_category` route recomputes the transitive closure of the
-image's 36,014-category network, and in exploration it had not returned after about three minutes, so the merge
-goes through Lisp with the closure left alone, which is untested at scale. And a learned construction competes with
+(39,049 constructions become 3). In exploration, pyfcg's public `add_category` route on the image's 36,014-category
+network had not returned after about three minutes, while the Lisp merge with `:recompute-transitive-closure nil`
+returned at once (that the route recomputes the closure is our inference); so the merge goes through Lisp, which is
+untested at scale. And a learned construction competes with
 the image's rather than replacing it: the training sentence yields both the new frame and the image's misreading
 (`report.01`), so B needs a rule for which frames count. These probes parsed with `en_core_web_sm`; production
 extraction parses with `en_core_web_trf`. The Step 9 gate passes: the A/B has an engine to run on.

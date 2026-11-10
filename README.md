@@ -25,8 +25,8 @@ uv pip install --python .venv/bin/python \
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest                      # everything: the guards, then the engine probes
-.venv/bin/python -m pytest tests/probe -m needs_fcg -v   # only the probes; they rewrite docs/findings/05-what-loads.md
+.venv/bin/python -m pytest                              # everything: the guards and the probes (the note is left alone)
+.venv/bin/python -m pytest tests/probe -m needs_fcg -v   # the probes, rewriting docs/findings/05-what-loads.md
 ```
 
 - `tests/test_guards.py`: no benchmark data in the tree, and no chat-model call in the write path
@@ -42,5 +42,6 @@ benepar, torch). Set `CG_PARSER_PYTHON` to an interpreter that has it when this 
 kernel's own parser service (from this venv's memory-kernel) on that interpreter. No probe calls a remote service or
 a chat model.
 
-A run without the parser writes the extraction probe's row as "not run": the note is rewritten whenever every probe
-has an answer and at least one ran, so check `git diff docs/findings` before committing a rerun.
+Only the probe command (`-m needs_fcg`) rewrites the note, and only when every probe has an answer and at least one
+ran; a plain `pytest` never touches it. Run it without the parser and the extraction probe's row becomes "not run",
+so check `git diff docs/findings` before committing a rerun.
