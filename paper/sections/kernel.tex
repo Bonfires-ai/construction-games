@@ -2,7 +2,7 @@
 
 memory-kernel 2.0.1 turns a conversation into a typed memory graph and answers questions from it, and it reads each
 live agent turn into a plan. It is open source and runs on the user's machine, apart from calls to a decision model and
-an embedding service while building, and to a language model when answering. Its build is a fixed sequence of stages, each of which keeps its output on disk, so a build can be stopped,
+an embedding service while building, and to an embedding service and a language model when answering. Its build is a fixed sequence of stages, each of which keeps its output on disk, so a build can be stopped,
 inspected and resumed (Table~\ref{tab:stages}).
 
 \subsection{The write path}\label{sec:writepath}
@@ -22,7 +22,7 @@ Episodes & Cuts the conversation into episodes, message by message. & decision m
 Capture & Parses each message locally and comprehends it with FCG over the PropBank grammar. & none \\
 Antecedents & Picks each third-person pronoun's antecedent among up to three noun phrases, or leaves it open. & decision model \\
 Eventuality & Classifies each roleset, then each predicate in its message, as an occurrence, a state, a speech act or an evaluation. & decision model; embeddings \\
-Referents & When a session is appended: whether a mention names an entity already stored. & decision model \\
+Referents & When a session is appended: whether a specific common-noun mention names a stored entity. & decision model \\
 Projection & Turns frames into graph rows and validates them. & none \\
 Write and index & Writes the rows to one Neo4j group and indexes each message's search key. & embeddings \\
 \bottomrule
@@ -38,12 +38,12 @@ pattern over a parsed clause, its meaning is a frame with its roles, and its eff
 
 \paragraph{Decisions.} A decision model settles five kinds of question that the grammar leaves open: where an episode
 ends, which noun phrase a pronoun refers to, the eventuality of each roleset, the eventuality of each predicate in its
-message, and, when a session is appended to an existing memory, whether a mention reuses a stored entity. Every request
-is a set of choice questions whose options the pipeline writes, and the kernel takes the most probable option. The
+message, and, when a session is appended to an existing memory, whether a specific common-noun mention reuses a stored entity. Every request
+is a set of choice questions whose options the pipeline writes, and the kernel takes the most probable option when it is probable enough, and otherwise leaves the case open or falls back to the grammar's default. The
 eventuality decides what a predicate becomes in memory.
 
 \paragraph{Projection.} An occurrence becomes an event node with its frame, roles and time; a state becomes a fact or
-a line of an entity's summary; a speech act, or an evaluation with no holder, becomes the act of the message that
+a line of an entity's summary; a speech act by the sender, or an evaluation with no holder, becomes the act of the message that
 carries it. Only referring fillers (people, names, identifying noun phrases) become entities. Entities are
 deduplicated by a deterministic ladder, and each takes at most one of four kinds, Person, Organisation, Artifact or
 Place, decided from the evidence of all its mentions, including the WordNet class of their head nouns.
@@ -59,7 +59,7 @@ search key: its text, the facts and event names it supports, and the names of th
 \subsection{Answering a question}\label{sec:readpath}
 
 The kernel answers a question in four steps. It reads the question's shape (who, what, where, when) from wh-word
-rules, with no model call. It ranks the group's messages by cosine similarity between an embedding of the question and
+rules, with no decision-model or language-model call. It ranks the group's messages by cosine similarity between an embedding of the question and
 the embeddings of their search keys. It assembles a bounded context of evidence lines from the top messages. Then one
 call to a language model (\code{gpt-4.1-mini} in the released configuration) answers from that context only.
 
@@ -67,7 +67,7 @@ call to a language model (\code{gpt-4.1-mini} in the released configuration) ans
 
 The runtime grammar reads every live agent turn, in milliseconds and with no language model, and turns it into what the
 agent does next. It is a second FCG grammar on its own engine: a base set of 50 constructions (clause types, wh-roots,
-noun phrases, deixis, time) plus the constructions taught to that memory. Each construction's form is literals and
+noun phrases, deixis, time) plus the constructions stored with that memory. Each construction's form is literals and
 typed slots; its meaning is a program over a closed set of operations, called keywords, that read the turn, the graph
 or the lexicon, and that order a taught phrase's steps. ``Where does Kira Dace work?'' reads as
 \cnst{frames-of}(work) $\to$ \cnst{find-entity}(``Kira Dace'') $\to$ \cnst{events}(\code{work.01}, Kira Dace,

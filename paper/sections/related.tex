@@ -4,7 +4,7 @@
 \citep{rasmussen2025zep,graphiti}, A-MEM \citep{xu2025amem} and LangMem \citep{langmem} build memory for
 language-model agents by having a language model extract, write or organise what is stored. The kernel replaces that
 write-time extraction with construction-grammar comprehension and a decision model. LoCoMo \citep{maharana2024locomo}
-is the benchmark most of these systems report on; its scores depend on the answer model, the judge and the prompts,
+is the benchmark these systems are most often compared on; its scores depend on the answer model, the judge and the prompts,
 and language-model judges have biases of their own \citep{zheng2023judge}.
 
 \paragraph{FCG and language games.} The naming game began as a model of how a population of agents self-organises a
@@ -21,7 +21,7 @@ write path of an agent memory, and effectful constructions taught in conversatio
 regular expression or a grammar \citep{willard2023guided}. A decision model goes further and returns a choice among
 supplied options instead of text. Typed decision models can follow an option's name rather than the definition bound
 to it \citep{sun2026typedecision}, which is why Section~\ref{sec:confirm} will test the kernel against changes in how
-its options are presented.
+its options are presented, including their order.
 
 \paragraph{Skill and tool learning.} Voyager keeps a growing library of executable code for storing and retrieving
 behaviours \citep{wang2023voyager}; Toolformer trains a model to decide which APIs to call, when and with what

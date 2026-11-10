@@ -2,8 +2,8 @@
 
 On LoCoMo, a benchmark of very long-term conversations \citep{maharana2024locomo}, the kernel answers
 \locomoHeadlineAccuracyPct{} of the questions in categories 1--4 (\locomoHeadlineCorrect{} of \locomoHeadlineN{}), with
-\code{gpt-4o-mini} as answer model and judge and the answer and judge prompts of a published baseline, Zep
-\citep{rasmussen2025zep}, so that the figure follows that baseline's prompting.\footnote{Measured on the development
+\code{gpt-4o-mini} as answer model and judge and the LoCoMo answer and judge prompts published by Zep
+\citep{rasmussen2025zep,zepmem0post}, so that the figure follows that baseline's prompting.\footnote{Measured on the development
 build that preceded 2.0.1. The build stages it ran in addition were not on the query path; its question reader used the
 decision model where the released kernel uses rules.} With the team's own prompt and \code{gpt-4.1-mini} as answer model and
 judge, it answers \locomoRunAAccuracyPct{} (\locomoRunACorrect{} of \locomoRunAN{}). Category~5 is excluded because

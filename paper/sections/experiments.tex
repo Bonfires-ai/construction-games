@@ -19,10 +19,10 @@ one run, with the local compute named. \emph{Compared against:} Mem0 and Graphit
 \subsection{The cost of control}\label{sec:controlcost}
 
 \emph{Question:} does control by constructions cut the model calls an agent spends per action? \emph{Setup:} the
-team's game engine has two ways to resolve a player's action: a pipeline of language-model crews, and a construction
-path in which a matched construction's typed effect template runs with no model. We will send the same thirty actions,
+team's game engine has an older pipeline of language-model crews and a construction
+path in which a typed effect template runs with no model. We will send the same thirty actions,
 ten moves, ten attacks and ten takes built from one seed, through both. Read from its code, the crew pipeline makes 3--10
-model calls per move, 8--19 per attack and 6--13 per take before any tool rounds, and the construction path makes
+model calls per move, 8--19 per attack and 6--13 per take before any tool rounds, and the construction path's effect executor makes
 none. \emph{Measures:} model calls, input and output tokens, and wall time per action, with tool rounds included.
 \emph{Compared against:} each other, on paths that read different worlds (a knowledge graph for the crews, the engine's
 own world for the constructions) matched by action type and seed.
@@ -49,8 +49,8 @@ of PyFCG's canonical naming game \citep{vaneecke2025pyfcg}.
 do, and does its memory keep false presuppositions out of that world? \emph{Setup:} the same agents will play with no fixed
 task list. They will introduce things, verbs and rules by speaking; others will take them up or refuse them; taught
 phrases with effects will change the office, which will grow its own catalogue under its licence and consent checks. We will extend the
-kernel's compiler and runtime to admit new slot types, operations and kinds of object; the FCG engine underneath
-already loads them. Each entity's standing (proposed, taken up, refused, contested) will be decided by constructions
+kernel's compiler, catalogue gate and runtime validator to admit new slot types and operations, which the FCG engine underneath
+already loads; the kinds of new objects will be held by the office's world model. Each entity's standing (proposed, taken up, refused, contested) will be decided by constructions
 and decision-model choices, with no generative model. False presuppositions and denials, as in the box example, will be
 seeded into the conversation. \emph{Measures:} the size of the grammar over time and the share of new phrases that survive;
 the share of attempted actions refused for want of a licence, before and after a phrase is taught; and, for each
