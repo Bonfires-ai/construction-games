@@ -342,7 +342,9 @@ def test_extraction_side_construction(extraction, tmp_path, record):
     image_kept = merged[1] == image_size + len(learned) and _rolesets(after[IMAGE_SENTENCE]) == _rolesets(
         before[IMAGE_SENTENCE]
     )
-    # what the learning route does to the grammar it learns into: the image agent's own grammar, learned into
+    # what the learning route does to the grammar it learns into: the image agent's own grammar, learned into. That
+    # replaces the shared agent's grammar, so the agent is marked spent first and no later test can be handed it.
+    extraction.spent = "test_extraction_side_construction learned straight into the image agent (its grammar replaced)"
     agent.learn_grammar_from_conll_file(str(conll))
     replaced = extraction.size(agent.grammar.id)
     record(

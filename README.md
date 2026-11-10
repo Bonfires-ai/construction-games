@@ -25,12 +25,16 @@ uv pip install --python .venv/bin/python \
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest                              # everything: the guards and the probes (the note is left alone)
+.venv/bin/python -m pytest                              # the fast suite: no engine is started (probes deselected)
 .venv/bin/python -m pytest tests/probe -m needs_fcg -v   # the probes, rewriting docs/findings/05-what-loads.md
 ```
 
+A plain `pytest` deselects the probes (`addopts = "-m 'not needs_fcg'"` in `pyproject.toml`); a later `-m` on the
+command line replaces that default.
+
 - `tests/test_guards.py`: no benchmark data in the tree, and no chat-model call in the write path
-  (`construction_games.guards`). Every later experiment runs under both guards.
+  (`construction_games.guards`; the module docstring states both rules in full). Every later experiment runs under
+  both guards. The no-chat guard works only inside its own process and only for clients built on httpx.
 - `tests/probe/`: what kinds of construction the engine will actually load. Each probe records an outcome (loads,
   does not load with the refusal, or not run with the reason) and never fails on "does not load": the answer is the
   deliverable. The findings note is `docs/findings/05-what-loads.md`; its hand-written part, below the marker line,
@@ -42,6 +46,15 @@ benepar, torch). Set `CG_PARSER_PYTHON` to an interpreter that has it when this 
 kernel's own parser service (from this venv's memory-kernel) on that interpreter. No probe calls a remote service or
 a chat model.
 
-Only the probe command (`-m needs_fcg`) rewrites the note, and only when every probe has an answer and at least one
-ran; a plain `pytest` never touches it. Run it without the parser and the extraction probe's row becomes "not run",
-so check `git diff docs/findings` before committing a rerun.
+Only the probe command (`-m needs_fcg`, exactly) rewrites the note, and only when every probe has an answer and at
+least one ran; a plain `pytest` never touches it. Run it without the parser and the extraction probe's row becomes
+"not run", so check `git diff docs/findings` before committing a rerun. The probes' offline environment (fake key,
+dead proxy, offline flags, the small spaCy model, the chat guard) is package-scoped: it ends with `tests/probe`.
+
+## Commit check (not enabled by default)
+
+`.pre-commit-config.yaml` defines one local hook that runs `tests/test_guards.py` and `tests/test_numbers.py` with
+`.venv/bin/python` before every commit: no benchmark data in the tree, results files that are numeric summaries only,
+and `paper/numbers.tex` current with `results/`. Nothing installs it for you. To enable it, with the `pre-commit` tool
+on your PATH, run `pre-commit install` in the repo; `pre-commit uninstall` removes it. The hook checks the work tree
+(tracked and untracked, not ignored), not only what is staged.

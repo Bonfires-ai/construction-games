@@ -1,5 +1,8 @@
 .venv/
 .tools/
+# credentials never enter the tree
+.env
+.env.*
 __pycache__/
 .pytest_cache/
 .superpowers/

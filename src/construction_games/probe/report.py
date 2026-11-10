@@ -7,12 +7,16 @@ absent) records ``ran=False`` and says why; the note shows it as "not run", neve
 ``write_report`` writes the generated part of the note: a heading, the versions the probes ran on and one table row
 per result. Everything after ``END_MARKER`` in an existing note is kept, so the hand-written reading of the table
 survives a rerun.
+
+``note_is_due`` says whether a test session may rewrite the note: only the probe command (``-m needs_fcg``, exactly),
+with every probe answered and at least one run.
 """
 
 from __future__ import annotations
 
 import importlib.metadata
 import platform
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -36,6 +40,17 @@ class ProbeResult:
         if not self.ran:
             return "not run"
         return "loads" if self.loads else "does not load"
+
+
+def note_is_due(markexpr: str | None, results: Mapping[str, ProbeResult], probes: Collection[str], marker: str) -> bool:
+    """Whether a session's results rewrite the note: the session's ``-m`` expression is exactly ``marker`` (so a plain
+    run, whose default expression is ``not <marker>``, never qualifies), every name in ``probes`` has a result, and at
+    least one of them ran."""
+    return (
+        (markexpr or "").strip() == marker
+        and set(results) == set(probes)
+        and any(r.ran for r in results.values())
+    )
 
 
 def write_report(results: list[ProbeResult], path: Path) -> None:
@@ -78,4 +93,4 @@ def _cell(text: str) -> str:
     return " ".join(text.split()).replace("|", "\\|")
 
 
-__all__ = ["END_MARKER", "ProbeResult", "write_report"]
+__all__ = ["END_MARKER", "ProbeResult", "note_is_due", "write_report"]

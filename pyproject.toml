@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "Experiments for the memory-kernel paper: memory, control, and an office world built by talking."
 requires-python = ">=3.12"
 dependencies = [
+    "httpx>=0.28",
     "memory-kernel @ git+https://github.com/Bonfires-ai/memory-kernel@v2.0.1",
     "pyfcg==3.3",
 ]
@@ -22,6 +23,8 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# a plain `pytest` never boots the engines; the probes run with `pytest tests/probe -m needs_fcg` (a later -m wins)
+addopts = "-m 'not needs_fcg'"
 markers = [
     "needs_fcg: starts the pinned FCG Go engine from the memory-kernel data dir (MK_DATA_DIR); skips when it is absent",
 ]

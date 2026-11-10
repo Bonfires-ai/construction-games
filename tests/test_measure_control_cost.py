@@ -124,8 +124,9 @@ def test_call_counter_counts_a_recorded_request_list():
 
 def test_recorder_sees_chat_requests_at_the_httpx_level(monkeypatch):
     """The recorder wraps whatever the transport is at entry. The network layer is replaced by a canned response so the
-    test needs no socket (and runs under the probe suite's session-wide chat guard)."""
+    test needs no socket."""
     original = httpx.HTTPTransport.handle_request
+    assert original.__module__ == "httpx._transports.default"  # httpx's own: no other test's patch is still in place
 
     def canned(self, request):
         return httpx.Response(200, json={"usage": {"prompt_tokens": 11, "completion_tokens": 4}}, request=request)

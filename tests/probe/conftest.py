@@ -4,12 +4,16 @@ the PropBank grammar image; and how their answers become the findings note.
 Recording. A probe test is named ``test_<probe>`` and records one ``ProbeResult`` through the ``record`` fixture. A
 probe that is skipped (its engine, data dir or parser is absent here) is recorded as "not run" with the skip's reason,
 by ``pytest_runtest_makereport``. A probe whose code fails records nothing. At the end of the session the note is
-written only when the run selected the probes by marker (``-m needs_fcg``, the probe command), every probe in
-``PROBES`` has a result and at least one of them ran: a plain ``pytest`` (every later task's full-suite run), a partial
-run (``-k``), a failing probe or a machine with no engine never overwrites the findings.
+written only when the run's ``-m`` expression is exactly ``needs_fcg`` (the probe command), every probe in ``PROBES``
+has a result and at least one of them ran (``report.note_is_due``): a plain ``pytest`` (which deselects the probes by
+default, ``-m "not needs_fcg"`` in pyproject's ``addopts``), a partial run (``-k``), a failing probe or a machine with
+no engine never overwrites the findings.
 
-Offline. The session runs with a dead HTTPS proxy, a fake OpenRouter key and the Hugging Face hub offline (as the
-kernel's own suite does), and inside ``guards.no_chat_calls()``: a chat call anywhere fails the run.
+Offline. The probe package runs with a dead HTTPS proxy, a fake OpenRouter key and the Hugging Face hub offline (as
+the kernel's own suite does), and inside ``guards.no_chat_calls()``: a chat call anywhere fails the run. Every fixture
+here is package-scoped, so the environment, the guard and the engines start with the package's first test and are
+undone when its last test ends; nothing they set reaches the test files that run after ``tests/probe``
+(``tests/test_probe_isolation.py`` checks).
 
 Engines. The data dir is ``MK_DATA_DIR``, else this repo's ``.tools/mk-data``, else the kernel's default; a probe
 skips when it holds no pinned FCG Go. Ports are private: 9761 (runtime grammar), 9762 (extraction), 9861 (parser).
@@ -17,7 +21,9 @@ Turns are read on ``en_core_web_sm`` unless ``MK_TURN_SPACY_MODEL`` says otherwi
 
 The extraction engine needs the syntactic parser the PropBank grammar's de-render asks (benepar on spaCy: the
 kernel's ``memory-kernel[parser]`` extra). It runs the kernel's own parser service, from this venv's memory-kernel,
-on ``CG_PARSER_PYTHON`` (an interpreter that has the extra), else on this interpreter when it has it.
+on ``CG_PARSER_PYTHON`` (an interpreter that has the extra), else on this interpreter when it has it. Its PropBank
+agent is shared by the package; a probe that replaces the agent's grammar marks it spent (``Extraction.spent``), and
+any later request for ``extraction`` then fails instead of seeing the replaced grammar.
 
 ``office-catalogue.json`` is the memory-kernel 2.0.1 test fixture ``tests/fixtures/office-catalogue.json``, copied as
 it is (Apache-2.0): the office's ten verbs.
@@ -39,7 +45,7 @@ from typing import Any
 import pytest
 
 from construction_games import guards
-from construction_games.probe.report import ProbeResult, write_report
+from construction_games.probe.report import ProbeResult, note_is_due, write_report
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FINDINGS = REPO_ROOT / "docs" / "findings" / "05-what-loads.md"
@@ -113,17 +119,17 @@ def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[None]) ->
 
 def pytest_sessionfinish(session: pytest.Session) -> None:
     results = session.config.stash.get(_RESULTS, {})
-    asked = PROBE_MARKER in (session.config.option.markexpr or "")
-    if asked and set(results) == set(PROBES) and any(r.ran for r in results.values()):
+    if note_is_due(session.config.option.markexpr, results, PROBES, PROBE_MARKER):
         write_report([results[name] for name in PROBES], FINDINGS)
 
 
 # -- offline ---------------------------------------------------------------------------------------------------------
 
 
-@pytest.fixture(scope="session", autouse=True)
+@pytest.fixture(scope="package", autouse=True)
 def offline() -> Iterator[list[str]]:
-    """The blocked env and the chat guard, for the whole session; yields every URL httpx was asked for."""
+    """The blocked env and the chat guard, for the probe package only (every variable is restored and the guard
+    removed when its last test ends); yields every URL httpx was asked for."""
     with pytest.MonkeyPatch.context() as mp:
         for name, value in OFFLINE_ENV.items():
             mp.setenv(name, value)
@@ -137,8 +143,9 @@ def offline() -> Iterator[list[str]]:
 # -- the data dir and the runtime engine -----------------------------------------------------------------------------
 
 
-@pytest.fixture(scope="session")
-def data_dir() -> Path:
+@pytest.fixture(scope="package")
+def data_dir(offline: list[str]) -> Path:
+    """The data dir that holds the pinned engine (requested after ``offline``, so every engine starts offline)."""
     from memory_kernel import setup_runtime
     from memory_kernel.runtime.engine import runtime_binary
 
@@ -152,7 +159,7 @@ def data_dir() -> Path:
     return found
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="package")
 def runtime_engine(data_dir: Path, tmp_path_factory: pytest.TempPathFactory) -> Iterator[Any]:
     """The runtime grammar's FCG Go engine, started once; each probe loads its own store into it."""
     from memory_kernel.runtime.engine import RuntimeEngine
@@ -234,7 +241,7 @@ class MemoryWriter:
         self.stored_catalogue = raw
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="package")
 def office() -> Any:
     """The office's catalogue: its ten tools and their cards."""
     from memory_kernel.runtime.catalogue import parse_catalogue
@@ -339,10 +346,12 @@ def parser_service(python: str, data_dir: Path, out: Path) -> Iterator[str]:
 
 @dataclass
 class Extraction:
-    """The armed extraction engine: ``agent`` is the PropBank agent whose grammar holds the image."""
+    """The armed extraction engine: ``agent`` is the PropBank agent whose grammar holds the image. ``spent`` says why,
+    once a probe has replaced that grammar; the ``extraction`` fixture then refuses to hand it out again."""
 
     agent: Any
     port: int
+    spent: str | None = None
 
     def lisp(self, code: str, timeout: float = 60.0) -> Any:
         """One Lisp form evaluated in ``fcg-go`` on this engine, bounded by ``timeout`` (pyfcg's own call has none)."""
@@ -365,11 +374,20 @@ class Extraction:
         return int(self.lisp(f"(length (constructions-list {self.grammar(grammar_id)}))"))
 
 
-@pytest.fixture(scope="session")
-def extraction(data_dir: Path, tmp_path_factory: pytest.TempPathFactory) -> Iterator[Extraction]:
+@pytest.fixture
+def extraction(extraction_engine: Extraction) -> Extraction:
+    """The package's armed extraction engine, refused (a failure, not a skip) once a probe has spent its agent's
+    grammar: a later probe must not read a replaced grammar as the image."""
+    if extraction_engine.spent is not None:
+        pytest.fail(f"the extraction agent's grammar is no longer the image: {extraction_engine.spent}")
+    return extraction_engine
+
+
+@pytest.fixture(scope="package")
+def extraction_engine(data_dir: Path, tmp_path_factory: pytest.TempPathFactory) -> Iterator[Extraction]:
     """The extraction engine as the kernel arms it (``pipeline.engine.Engine.launch`` + ``arm``: the six shims, the
     parser host, ``PropBankAgent`` and the pinned grammar image, shuffle off), keeping the agent ``arm`` does not
-    return. Its parser is the local parser service."""
+    return. Its parser is the local parser service. The variable arming sets is restored at teardown."""
     from memory_kernel import setup_runtime
     from memory_kernel.pipeline.engine import Engine, EngineConfig, pin_problems, sha_file
 
@@ -389,14 +407,15 @@ def extraction(data_dir: Path, tmp_path_factory: pytest.TempPathFactory) -> Iter
         engine = Engine(cfg, out)
         engine.launch()
         try:
-            yield Extraction(_arm(binary, parser, image), EXTRACTION_PORT)
+            with pytest.MonkeyPatch.context() as mp:
+                mp.setenv("MK_FCG_PARSER_HOST_REQUIRE_REACHABLE", "0")
+                yield Extraction(_arm(binary, parser, image), EXTRACTION_PORT)
         finally:
             engine.teardown()
 
 
 def _arm(binary: Path, parser: str, image: Path) -> Any:
-    """``Engine.arm`` step by step, returning the agent."""
-    os.environ["MK_FCG_PARSER_HOST_REQUIRE_REACHABLE"] = "0"
+    """``Engine.arm`` step by step, returning the agent (the caller sets ``MK_FCG_PARSER_HOST_REQUIRE_REACHABLE=0``)."""
     import pyfcg
     import pyfcg.routes
     from memory_kernel.construction.fcg.comprehend_cancel import install_comprehend_cancel

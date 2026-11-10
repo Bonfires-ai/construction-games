@@ -1,6 +1,32 @@
-"""The findings note: one row per probe, "not run" kept apart from "does not load", the hand-written part kept."""
+"""The findings note: one row per probe, "not run" kept apart from "does not load", the hand-written part kept, and
+only the probe command rewrites it."""
 
-from construction_games.probe.report import END_MARKER, ProbeResult, write_report
+import pytest
+
+from construction_games.probe.report import END_MARKER, ProbeResult, note_is_due, write_report
+
+PROBES = ("a", "b")
+ALL_RAN = {"a": ProbeResult("a", True, "x"), "b": ProbeResult("b", False, "y")}
+
+
+def test_only_the_probe_command_rewrites_the_note():
+    assert note_is_due("needs_fcg", ALL_RAN, PROBES, "needs_fcg")
+    assert note_is_due(" needs_fcg ", ALL_RAN, PROBES, "needs_fcg")
+
+
+@pytest.mark.parametrize(
+    "markexpr",
+    [None, "", "not needs_fcg", "needs_fcg and not slow", "needs_fcg or other", "not (needs_fcg)"],
+)
+def test_a_plain_or_other_run_never_rewrites_the_note(markexpr):
+    # a plain pytest runs with pyproject's addopts expression "not needs_fcg", which contains the marker's name
+    assert not note_is_due(markexpr, ALL_RAN, PROBES, "needs_fcg")
+
+
+def test_a_partial_or_unrun_probe_set_never_rewrites_the_note():
+    assert not note_is_due("needs_fcg", {"a": ALL_RAN["a"]}, PROBES, "needs_fcg")
+    not_run = {name: ProbeResult(name, False, "absent", ran=False) for name in PROBES}
+    assert not note_is_due("needs_fcg", not_run, PROBES, "needs_fcg")
 
 
 def test_one_row_per_result_with_its_outcome(tmp_path):
