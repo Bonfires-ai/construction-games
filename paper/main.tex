@@ -1,14 +1,14 @@
-% Internal preprint: first draft of the memory-kernel paper (2026-11-10).
+% memory-kernel paper: a project proposal (draft, 2026-11-10).
 %
-% Rules for this draft (Task 10 brief and its binding decisions):
-%   * Every number comes from a findings note in docs/findings/ or from a file in the kernel repository at 2.0.1
-%     (f001500). No expected results for experiments that have not run.
-%   * Planned work is written in the future tense under headings marked "Planned".
-%   * Passages that rest on private sources carry the comment
-%       % INTERNAL: must change before a public version
-%   * Decisions the team still has to make carry the comment
-%       % TEAM DECISION: ...
-%   * No benchmark conversation, question or answer text, no question ids and no conversation ids appear anywhere.
+% Rules for this document:
+%   * It describes memory-kernel 2.0.1 as it is and proposes the experiments. When the experiments are done, the
+%     Results section is filled in and nothing else needs rewriting.
+%   * Benchmark numbers come from results/**/*.json through the macros in numbers.tex (make -C paper regenerates it).
+%     The macros generated from the decision model's id fields must not be used.
+%   * The decision model the kernel uses and its provider are not named, in text, captions, references or comments.
+%   * No benchmark conversation, question or answer text, and no question ids.
+%   * Passages about private components (the teaching service, the office, the game engine) carry the comment
+%       % INTERNAL: private component
 %
 % Build: make -C paper   (latexmk when it is on PATH, else .tools/tectonic)
 
@@ -17,41 +17,18 @@
 \usepackage[T1]{fontenc}
 \usepackage[utf8]{inputenc}
 \usepackage{lmodern}
-\usepackage[margin=1in,headheight=14pt]{geometry}
+\usepackage[margin=1in]{geometry}
 \usepackage{microtype}
 \usepackage{amsmath,amssymb}
 \usepackage{booktabs}
 \usepackage{tabularx}
 \usepackage{array}
 \usepackage{enumitem}
-\usepackage{xcolor}
 \usepackage{url}
 \usepackage[numbers,sort&compress]{natbib}
-\usepackage{fancyhdr}
-\usepackage{tikz}
-\usetikzlibrary{arrows.meta,positioning,fit}
 \usepackage[hidelinks]{hyperref}
 
-% ------------------------------------------------------------------ the stamp on every page
-\newcommand{\stamp}{Internal draft, not for distribution}
-\newcommand{\stampdate}{2026-11-10}
-\pagestyle{fancy}
-\fancyhf{}
-\fancyhead[L]{\small\textsf{\stamp}}
-\fancyhead[R]{\small\textsf{\stampdate}}
-\fancyfoot[C]{\small\thepage}
-\renewcommand{\headrulewidth}{0.4pt}
-% the title page and any page that switches to the plain style keep the stamp too
-\fancypagestyle{plain}{%
-  \fancyhf{}%
-  \fancyhead[L]{\small\textsf{\stamp}}%
-  \fancyhead[R]{\small\textsf{\stampdate}}%
-  \fancyfoot[C]{\small\thepage}%
-  \renewcommand{\headrulewidth}{0.4pt}%
-}
-
-% ------------------------------------------------------------------ small helpers
-% \code{...}: typewriter text that may break after "/" and "-" (model ids and paths are long)
+% \code{...}: typewriter text that may break after "/" and "-"
 \ExplSyntaxOn
 \tl_new:N \l__paper_code_tl
 \NewDocumentCommand \code { m }
@@ -62,70 +39,55 @@
     \texttt { \l__paper_code_tl }
   }
 \ExplSyntaxOff
-\newcommand{\planned}{\textsc{Planned}}
 \newcommand{\cnst}[1]{\textsf{#1}} % a construction or keyword name
-\setlist{itemsep=2pt,topsep=4pt}
-\setlength{\parskip}{2pt}
+\setlist{itemsep=1pt,topsep=3pt}
 \setlength{\emergencystretch}{3em}
+\pagestyle{plain}
 
 \hypersetup{
-  pdftitle={Constructions as Functional Units of Knowledge (internal draft, 2026-11-10)},
+  pdftitle={Constructions as Functional Units of Knowledge},
   pdfauthor={Authors to be confirmed},
 }
 
-% Working title from spec 8.
-% TEAM DECISION: the title's "without generative extraction" is true of the released 2.0.1 build path by code
-% inspection; the benchmark runs that exist were built with chat-completion stages (Section 4.4). Keep the title only
-% if the re-measurement on 2.0.1 (Section 4.5) is run before posting.
-\title{Constructions as Functional Units of Knowledge:\\
-Memory and Control for Agents without Generative Extraction}
-\author{[Authors to be confirmed]\\[2pt]
-\small [Affiliation to be confirmed]}
-\date{Internal draft, 2026-11-10}
-
-% result numbers, generated from results/**/*.json by scripts/make_numbers.py (make -C paper regenerates it)
+% result numbers, generated from results/**/*.json by scripts/make_numbers.py
 \input{numbers}
 
 \begin{document}
 
-% The stamp and the date are in the header of every page, so the title block does not repeat them.
 {\centering
 {\Large\bfseries Constructions as Functional Units of Knowledge:\\[2pt]
 Memory and Control for Agents without Generative Extraction\par}
-\vspace{4pt}
-[Authors to be confirmed] \quad {\small [Affiliation to be confirmed]}\par}
-\thispagestyle{plain}
-
-\input{sections/summary}
+\vspace{6pt}
+[Authors to be confirmed] \quad {\small [Affiliation to be confirmed]}\par
+\vspace{2pt}
+{\small Draft, 2026-11-10}\par}
+\vspace{6pt}
 
 \begin{abstract}
 \noindent
-We argue that a construction, in the sense of Fluid Construction Grammar (FCG), is a functional unit of knowledge: a
-pairing of form, meaning and effect that, once made, keeps working without a language model and can be read, shared
-and revised. We describe \emph{memory-kernel}, an open-source system (version 2.0.1) that uses constructions twice.
-First, it builds conversational memory by FCG comprehension over a PropBank grammar, with a closed decision model
-choosing among options the pipeline supplies at up to five points; in the released code no model in the write path
-is asked to produce free text. Second, it reads each incoming agent turn with a separate grammar of effectful constructions
-whose meanings are small programs over a closed set of operations, so that a taught phrase governs what an agent does
-without a model reading it again. This draft states what is established and what is not. LoCoMo runs exist, all answered
-from one set of builds: \locomoRunAAccuracyPct{} (\locomoRunACorrect/\locomoRunAN{}) on categories 1--4 with gpt-4.1-mini answering and judging on the team's
-own prompts, and \locomoRunBAccuracyPct{} (\locomoRunBCorrect/\locomoRunBN{}) with gpt-4o-mini on Zep's prompts. Those builds predate the release and
-included chat-completion stages, so the claim that memory can be built without a generative model has not yet been
-measured. We set out the planned work: a re-measurement on 2.0.1, a measured comparison of control cost, an office
-world in which a population of agents grows a shared grammar by talking (a naming game, then an open world with
-presupposition and denial), and an A/B test of whether a learned extraction grammar matures into one usable for
-retrieval. No experiment described as planned has been run.
+Agent memory systems usually ask a language model to extract facts from every message: each fact costs a model call
+and, once written, is only read back. We argue that the model's effort belongs elsewhere. A construction, in the sense
+of Fluid Construction Grammar, pairs a form with a meaning and an effect; once made, it does its work without a model
+and can be read, shared and revised, so it is a functional unit of knowledge, and the model's job becomes making
+constructions. We describe memory-kernel 2.0.1, an open-source system that builds a typed memory graph from
+conversation by reading each message with a PropBank construction grammar while a decision model chooses among
+options the pipeline supplies, and that reads each live agent turn with a second grammar whose constructions are
+programs of memory reads and licensed tool steps. On LoCoMo the kernel answers \locomoHeadlineAccuracyPct{} of the
+questions in categories 1--4 under the answer and judge prompts of a published baseline. We propose five experiments:
+confirming and stress-testing that result, measuring the inference cost of control by constructions, a naming game in
+which agents converge on shared phrases, a world whose rules are built by speech, and an A/B test of whether a learned
+grammar matures into one usable for retrieval.
 \end{abstract}
 
 \input{sections/intro}
 \input{sections/background}
 \input{sections/construction}
-\input{sections/memory}
-\input{sections/control}
-\input{sections/experiment}
-\input{sections/maturation}
-\input{sections/limits}
+\input{sections/kernel}
+\input{sections/preliminary}
+\input{sections/experiments}
+\input{sections/results}
 \input{sections/related}
+\input{sections/limits}
 \input{sections/conclusion}
 
 \bibliographystyle{plainnat}

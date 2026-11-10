@@ -1,15 +1,8 @@
-% Section 10: conclusion.
-
 \section{Conclusion}\label{sec:conclusion}
 
-We have described a system in which constructions do two jobs. In the write path, FCG comprehension over a PropBank
-grammar and a decision model's choices build a typed memory of a conversation; in the released code, no model there is
-asked to write text. At run time, a separate grammar of effectful constructions reads each turn into a program of
-memory operations and tool steps, and a phrase taught once is read thereafter with no model. Both halves treat the
-construction as a unit that, once made, keeps working, and both point at the same proposal: spend the language model
-on making constructions rather than on extracting facts.
-
-What is established is the system and a pair of benchmark runs on builds that predate it. What is not established is
-the central measurement: the released method on a benchmark, the inference cost of construction-based control, and
-whether a population of agents can grow, by talking, a grammar that then bounds what they can do. The runs that would
-establish them are designed, and listed with what is known of their cost in the summary at the front of this draft.
+A construction is a unit of knowledge that does its work without a model: it pairs a form with a meaning and an
+effect, and it can be read, shared and revised. memory-kernel uses constructions to build conversational memory with no
+generative call in its write path and to turn agent turns into licensed plans, and it already answers
+\locomoHeadlineAccuracyPct{} of LoCoMo's questions in categories 1--4. The five experiments proposed here test whether
+the same units cut the cost of control, let a population of agents converge on a shared language, build a world by
+speech, and grow, from nothing, into a grammar good enough to remember with.

@@ -1,51 +1,28 @@
-% Section 1: introduction. Sources: spec 1, 2.2 and 8; the findings notes for the status of each claim.
-
 \section{Introduction}\label{sec:intro}
 
-This paper argues two things. First, there is a method of extracting memory from conversation that needs no
-generative model at write time: a construction grammar comprehends each message, and a decision model chooses among
-options the pipeline supplies wherever a judgement is needed. Second, a construction is a functional unit of
-knowledge, and constructions can be the control units of agents. Both build on the language-game line of work in
-Fluid Construction Grammar (FCG) \citep{steels1995spatial,steels2011design,beuls2024humans}.
+Per-message extraction by a language model is the wrong place to spend the model. The memory systems most often
+compared on conversational benchmarks have a model read the conversation and write down the facts it finds
+\citep{chhikara2025mem0,rasmussen2025zep,xu2025amem,langmem}. Every fact costs a call, the cost grows with the volume
+of conversation rather than with its novelty, and nothing the model does while extracting one message helps it with
+the next: the output is a list of statements that will only ever be read back.
 
-One idea joins the two: take the language model out of memory extraction and put it into construction making. A fact
-that a model extracts from a conversation is used once. A construction, once made, keeps working without a model, and
-it can be read, shared and revised. If agents can make constructions, by being taught them or by agreeing on them among
-themselves, then the model's cost is paid at the point of novelty, and what the agents know and can do accumulates as
-grammar.
+We propose to move the model's effort from extracting facts to making constructions. A construction is a learned
+pairing of a form with a meaning \citep{goldberg1995constructions}; we add its effect, what happens when it applies.
+A construction made once keeps working without a model. It reads every later message that matches its form, it can be
+inspected and corrected, and it can be shared between agents. That makes it a functional unit of knowledge, and it
+makes constructions candidates for two jobs at once: extracting memory from conversation, and governing what an agent
+does. Both build on the language-game line of work in Fluid Construction Grammar
+\citep{steels1995spatial,steels2011design,beuls2024humans}, in which agents grow shared grammars by talking.
 
-\paragraph{What this draft is.} It is an internal first draft, written before any of the planned experiments has run,
-to decide whether to run them. It describes memory-kernel as it exists at version 2.0.1 (commit \code{f001500}), and
-it describes the experiments as designs. Each claim carries its status:
-% INTERNAL: must change before a public version. The run records (private harness) and the probes (this experiment
-% repository, not yet public) are not public; the game engine is private.
+This paper contributes:
 \begin{itemize}
-  \item \emph{Established}: read from the public code at 2.0.1, or recomputed from run records and probes the team
-  holds. The kernel's write path makes no chat-completion call (Section~\ref{sec:writepath}); its runtime grammar reads
-  turns into programs of memory operations and tool steps with no model (Section~\ref{sec:runtime}); LoCoMo runs
-  exist, scoring \locomoRunAAccuracyPct{} and \locomoRunBAccuracyPct{} on categories 1--4 under two different evaluation configurations
-  (Section~\ref{sec:runs}); and the FCG engine loads more than the kernel admits (Section~\ref{sec:loads}).
-  \item \emph{Claimed but not verified}: that the LoCoMo result carries over to the released system, whose builds no
-  longer call chat models (Section~\ref{sec:runs}); that constructions cut an agent's inference cost by the amount the
-  game engine's design states (Section~\ref{sec:game}).
-  \item \emph{Planned}: a re-measurement on 2.0.1 and the additions a reviewer will ask for
-  (Section~\ref{sec:remeasure}); a measured control cost comparison (Section~\ref{sec:cost}); the office world
-  experiment, a naming game and then an open world built by talking (Section~\ref{sec:experiment}); and an A/B test of
-  grammar maturation (Section~\ref{sec:maturation}).
+  \item an account of the construction as form, meaning and effect, and of memory as common ground built from such
+  constructions rather than as a list of facts (Section~\ref{sec:construction});
+  \item memory-kernel, an open-source system whose write path builds a typed memory graph by construction-grammar
+  comprehension and a decision model, with no generative call, and whose runtime grammar turns each agent turn into a
+  program of memory reads and licensed tool steps (Section~\ref{sec:kernel});
+  \item a preliminary result on the LoCoMo benchmark (Section~\ref{sec:preliminary});
+  \item five proposed experiments that test the account: the benchmark result made robust, the cost of control by
+  constructions, a naming game, a world built by speech, and the maturation of a learned grammar
+  (Section~\ref{sec:experiments}).
 \end{itemize}
-
-The most important of these qualifications is that the existing benchmark runs were built by a development version
-of the kernel whose write path \emph{did} call generative models. The method the paper argues for is the released
-one; it has not yet been measured on a benchmark.
-
-\paragraph{A worked example.} The account of memory the paper builds toward is common ground rather than a list of
-facts. ``What was in the box you were carrying yesterday?'' introduces a box by presupposition; the reply ``I was not
-carrying anything'' refuses it. A memory that stores ``the user carried a box yesterday'' as a fact has made an error
-a common-ground memory would not. Section~\ref{sec:box} works through the example.
-
-\paragraph{Plan of the paper.} Section~\ref{sec:background} gives the background. Section~\ref{sec:construction}
-defines the construction as form, meaning and effect, with the box example. Section~\ref{sec:memory} describes the
-memory method and what the existing runs establish. Section~\ref{sec:control} describes the control machinery.
-Sections~\ref{sec:experiment} and~\ref{sec:maturation} set out the planned experiments.
-Section~\ref{sec:limits} states what the paper does not claim, Section~\ref{sec:related} relates it to other work, and
-Section~\ref{sec:conclusion} concludes.

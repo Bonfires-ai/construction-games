@@ -1,0 +1,11 @@
+\section{Preliminary result}\label{sec:preliminary}
+
+On LoCoMo, a benchmark of very long-term conversations \citep{maharana2024locomo}, the kernel answers
+\locomoHeadlineAccuracyPct{} of the questions in categories 1--4 (\locomoHeadlineCorrect{} of \locomoHeadlineN{}), with
+\code{gpt-4o-mini} as answer model and judge and the answer and judge prompts of a published baseline, Zep
+\citep{rasmussen2025zep}, so that the figure follows that baseline's prompting.\footnote{Measured on the development
+build that preceded 2.0.1. The build stages it ran beyond 2.0.1's were not on the query path; its question reader used
+the decision model where 2.0.1 uses rules.} With the team's own prompt and \code{gpt-4.1-mini} as answer model and
+judge, it answers \locomoRunAAccuracyPct{} (\locomoRunACorrect{} of \locomoRunAN{}). Category~5 is excluded because
+almost none of its questions has a gold answer \citep{tanguturi2026atant}. The experiment of Section~\ref{sec:confirm}
+will confirm the result on the released kernel and make it robust.

@@ -1,77 +1,30 @@
-% Section 2: background. Sources: the cited works (refs.bib); PyFCG's paper text for FCG Go and the naming game; the
-% OpenRouter and TypeSafe pages for Jev; the kernel's docs and code at 2.0.1 for what the kernel uses.
-
 \section{Background}\label{sec:background}
 
-\subsection{Fluid Construction Grammar}\label{sec:fcg}
+Four ideas underlie the system: Fluid Construction Grammar, language games, PropBank frames and decision models.
 
-A \emph{construction} is a conventional pairing of a form with a meaning, at any size from a word to a clause
-pattern \citep{goldberg1995constructions}. Fluid Construction Grammar (FCG) is a computational formalism and
-processing engine for construction grammars \citep{steels2011design,steels2017basics,beuls2023fcgstate}. In FCG a
-construction is a rule over feature structures (attribute--value descriptions of the units of an utterance) with a
-form side and a meaning side, and the same constructions are used in both directions:
-\begin{itemize}
-  \item \emph{comprehension} maps an utterance's form to a meaning, here a set of predicates over variables;
-  \item \emph{formulation} (production) maps a meaning to a form.
-\end{itemize}
-An analysis applies constructions one after another to a growing description of the utterance until no more apply or
-its goal tests (the conditions a finished analysis must meet) pass. Grammars are written by hand, learned from corpora, or grown by agents during interaction
-\citep{doumen2024learning,beuls2024humans}. The FCG Editor is one environment for writing them \citep{vantrijp2022editor}.
+\paragraph{Fluid Construction Grammar.} Fluid Construction Grammar (FCG) is a computational formalism and processing
+engine for construction grammars \citep{steels2011design,steels2017basics,beuls2023fcgstate}. Its constructions are
+used in both directions: \emph{comprehension} maps an utterance's form to a meaning, a set of predicates over
+variables, and \emph{formulation} maps a meaning to a form. An analysis applies constructions one after another to a
+growing description of the utterance until no more apply. Grammars are written by hand, learned from corpora, or grown
+by agents during interaction \citep{doumen2024learning,beuls2024humans}. PyFCG exposes FCG to Python through FCG Go, a
+stand-alone build of the reference implementation that runs as a local process \citep{vaneecke2025pyfcg}.
 
-PyFCG is a Python library that exposes FCG \citep{vaneecke2025pyfcg}. It is a bridge to FCG Go, a stand-alone executable
-build of the reference FCG implementation, which PyFCG downloads, starts as a background process and talks to over
-HTTP. The kernel uses FCG only through PyFCG and FCG Go.
+\paragraph{Language games.} In a language game, two agents of a population take part in a scripted, task-oriented
+interaction, and a long series of such games lets the population converge on a shared communication system
+\citep{steels1995spatial,steels2011modeling,nevens2020guide}. The naming game is the smallest case: agents start with
+no words, a speaker names an object, a hearer tries to identify it, the outcome updates both, and over many rounds the
+population settles on one name per object \citep{steels2012grounded,baronchelli2006sharp,vaneecke2022naming}. PyFCG
+ships a runnable canonical naming game \citep{vaneecke2025pyfcg}. Later games grow grammatical categories and
+constructions the same way \citep{steels2018usage}.
 
-\subsection{Language games and the naming game}\label{sec:naming}
+\paragraph{PropBank.} PropBank annotates each verb sense as a \emph{roleset} (for example \code{give.01}) with numbered
+roles \citep{palmer2005propbank}. Large FCG grammars of PropBank constructions can be learned from annotated corpora
+\citep{vaneecke2026method}; the kernel loads an FCG grammar of about 39,000 PropBank constructions distributed for FCG
+Go. Read through it, ``I gave
+flowers to my mother'' comprehends to \code{give.01} with \code{arg0} ``I'', \code{arg1} ``flowers'' and \code{arg2}
+``to my mother''.
 
-A language game is a scripted, task-oriented interaction between two agents of a population. Each game is played by
-two agents, and a long series of games lets the population converge on a shared communication system
-\citep{steels1995spatial,steels2011modeling,nevens2020guide}. The \emph{naming game} is the smallest case. Agents
-start with no words. In each round a speaker names an object and a hearer tries to identify it; the outcome updates
-both agents' inventories, and over many rounds the population settles on one name per object
-\citep{steels1995spatial,steels2012grounded,baronchelli2006sharp,vaneecke2022naming}. Later language-game experiments
-grow grammatical categories and constructions in the same way \citep{steels2018usage,beuls2024humans}. PyFCG ships a
-runnable implementation of the canonical naming game in which agents start with an empty grammar and converge on a
-naming convention \citep{vaneecke2025pyfcg}. The experiment in Section~\ref{sec:experiment} uses it as a check.
-
-\subsection{PropBank}\label{sec:propbank}
-
-PropBank annotates verbs with their predicate--argument structure \citep{palmer2005propbank}. Each sense of a verb is
-a \emph{roleset} (for example \code{give.01}) with numbered roles (\code{arg0}, \code{arg1}, \dots) and modifier
-roles. The kernel fetches the PropBank frames at a pinned commit and ships a 24-roleset annex of relational nouns,
-licensed CC BY-SA 4.0. Its extraction engine loads a grammar image (a saved, precompiled grammar that the engine loads
-whole) of PropBank constructions, distributed for FCG Go (Section~\ref{sec:writepath}). % INTERNAL: must change before a public version (the probe record is in this experiment repository, not yet public).
-Read through that image, an invented sentence such as ``I gave flowers to my mother.''
-comprehends to the frame \code{give.01} with \code{arg0} ``I'', \code{arg1} ``flowers'' and \code{arg2} ``to my mother''
-(probe record, Section~\ref{sec:loads}).
-
-\subsection{Decision models}\label{sec:decision}
-
-A \emph{decision model}, in the vendor's usage, takes a passage of text and a typed question and returns one of the
-options the caller defined in advance, with a probability for each option and an overall confidence; it returns no
-free-form text \citep{openrouter2026jev}. Jev is TypeSafe's decision model. Its weights and training are not published,
-and it is called as a hosted service, here through OpenRouter's decisions route \citep{openrouter2026jev}. TypeSafe
-states that Jev ``is not trained to generate text'' and documents known failure modes, among them a lean toward the
-option that comes first in a choice \citep{typesafe2026jaggedness}. An independent study reports that typed decision
-models, Jev among them, can follow an option's name rather than the definition bound to it \citep{sun2026typesafe}.
-
-The kernel pins \code{typesafe/jev-1.13}; whether that version stays available is a limit
-(Section~\ref{sec:limits}). Every Jev result in this paper names its version.
-
-\subsection{Agent memory systems}\label{sec:memsystems}
-
-Memory systems for language-model agents store what a conversation said and retrieve it later. In the systems most
-often compared on conversational benchmarks, a language model reads the conversation and writes what is stored:
-Mem0 extracts, consolidates and retrieves salient information from ongoing conversations, with a graph-based variant
-\citep{chhikara2025mem0}; Zep builds on Graphiti, a temporally aware knowledge-graph engine that synthesises
-conversational and structured data \citep{rasmussen2025zep,graphiti}; A-MEM writes a structured note for each new
-memory and links it to earlier ones \citep{xu2025amem}; LangMem provides tools that extract information from
-conversations and maintain long-term memory \citep{langmem}. Each extracted entry is produced by a model call at write
-time.
-
-LoCoMo is a benchmark of very long-term conversations whose tasks include question answering and event
-summarisation \citep{maharana2024locomo}. Its question-answering set is split into categories; category~5 holds
-adversarial questions, and 444 of its 446 items have no gold answer \citep{tanguturi2026atant}. Reported LoCoMo scores
-depend on the answer model, the judge model and the prompts, which differ from paper to paper; LLM judges have known
-biases of their own \citep{zheng2023judge}. LoCoMo is licensed CC BY-NC 4.0; no text from it appears in this paper,
-only counts and scores (such as the number of questions per category).
+\paragraph{Decision models.} A decision model takes a passage of text and a typed question and returns one of the
+options the caller supplied, with a probability for each, instead of free text. It is the model to use wherever a
+pipeline needs a judgement but not a sentence.

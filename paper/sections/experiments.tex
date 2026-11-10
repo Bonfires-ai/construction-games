@@ -1,0 +1,70 @@
+\section{Proposed experiments}\label{sec:experiments}
+
+Five experiments will test the account: one will confirm the memory result, one will measure the cost of control, and
+three will test whether constructions made in use can carry an agent population's shared knowledge. All five will run
+from a public repository that carries its own office and teaching layer, so that others can repeat them.
+
+\subsection{Confirming the benchmark result and making it robust}\label{sec:confirm}
+
+\emph{Question:} does the result of Section~\ref{sec:preliminary} hold on the released kernel, and how much does it
+depend on the judge, the run and the decision model? \emph{Setup:} we will build the ten LoCoMo conversations with the
+released kernel, at the decision-model version its public configuration pins, and answer them under both evaluation
+configurations of Section~\ref{sec:preliminary}. \emph{Measures:} accuracy per category, with category~5 reported
+separately; a second judge that is not the answer model \citep{zheng2023judge}; three runs, with their variance; the
+decision model's option order shuffled, to see whether its choices follow position; an open model in the decision
+model's place, so that the result does not rest on a commercial service; and cost and latency per message, measured in
+one run, with the local compute named. \emph{Compared against:} Mem0 and Graphiti
+\citep{chhikara2025mem0,graphiti}, run on the same answer model and judge as the kernel.
+
+\subsection{The cost of control}\label{sec:controlcost}
+
+\emph{Question:} does control by constructions cut the model calls an agent spends per action? \emph{Setup:} the
+team's game engine has two ways to resolve a player's action: a pipeline of language-model crews, and a construction
+path in which a matched construction's typed effect template runs with no model. We will send the same thirty actions,
+ten moves, ten attacks and ten takes built from one seed, through both. Read from its code, the crew pipeline makes 3--10
+model calls per move, 8--19 per attack and 6--13 per take before any tool rounds, and the construction path makes
+none. \emph{Measures:} model calls, input and output tokens, and wall time per action, with tool rounds included.
+\emph{Compared against:} each other, on paths that read different worlds (a knowledge graph for the crews, the engine's
+own world for the constructions) matched by action type and seed.
+% INTERNAL: private component (the team's game engine and its crew pipeline).
+
+\subsection{A naming game in the office}\label{sec:namingoffice}
+
+\emph{Question:} do agents that each hold their own grammar converge on shared phrases for a fixed set of actions, and
+does their inference fall as they do? \emph{Setup:} the office is a small world of ten verbs (look, take, put, give,
+comment, make, archive, write, read, search) over tickets, an inbox, the lanes of a board, people's desks and a
+notepad. A population of agents will share it. In each round two agents will meet: one will phrase a task its own way,
+the other will try to plan it with its own grammar. On success both tallies will go up; on failure the speaker's phrase
+will be taught to the hearer and adopted, as a fixed rule, as in the canonical naming game, and competing phrases for
+the same task will lose standing. A chat model will only draft phrases; it will never judge whether to accept one. In a
+smaller condition, team members will confirm each new phrase, to measure what a human gate changes. \emph{Measures:} communicative success per round; the
+number of distinct phrases per task over time; model calls and tokens per task over time; the drafting failure rate
+per chat model. \emph{Compared against:} plain language-model tool calling over the same ten verbs, and a replication
+of PyFCG's canonical naming game \citep{vaneecke2025pyfcg}.
+% INTERNAL: private component (the office service and the teaching layer it is built on).
+
+\subsection{A world built by speech}\label{sec:world}
+
+\emph{Question:} can a population grow a shared world by speaking, with the grammar it builds then bounding what it can
+do, and does its memory keep false presuppositions out of that world? \emph{Setup:} the same agents will play with no fixed
+task list. They will introduce things, verbs and rules by speaking; others will take them up or refuse them; taught
+phrases with effects will change the office, which will grow its own catalogue under its licence and consent checks. We will extend the
+kernel's compiler and runtime to admit new slot types, operations and kinds of object; the FCG engine underneath
+already loads them. Each entity's standing (proposed, taken up, refused, contested) will be decided by constructions
+and decision-model choices, with no generative model. False presuppositions and denials, as in the box example, will be
+seeded into the conversation. \emph{Measures:} the size of the grammar over time and the share of new phrases that survive;
+the share of attempted actions refused for want of a licence, before and after a phrase is taught; and, for each
+seeded presupposition, whether it is stored as taken up, proposed or contested. \emph{Compared against:} a memory that
+extracts with a language model, on the same conversations.
+% INTERNAL: private component (the office the world is built in).
+
+\subsection{Grammar maturation}\label{sec:maturation}
+
+\emph{Question:} how does a grammar learned from nothing mature into one usable for retrieval? \emph{Setup:} a
+language model will annotate frames on conversation the system has seen; the engine's own PropBank learner will turn
+the annotations into constructions in a fresh grammar; and the kernel will extract with that learned grammar alone. The
+model's job here is annotation for construction making, at learning time; extraction stays model-free. Learning and
+testing will use different conversations. \emph{Measures:} retrieval and answer quality as a function of how much conversation the
+grammar has learned from; coverage, the share of clauses it can read; the number of constructions; and the one-off cost
+of making them. \emph{Compared against:} the shipped PropBank grammar, drawn as a flat line. Where the learned grammar
+crosses it, or how far below it levels off, will be the result either way.
