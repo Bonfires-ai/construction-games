@@ -10,11 +10,20 @@ The rule, exactly:
 
 1. LaTeX comments are removed first: from the first ``%`` not preceded by an odd number of backslashes to the end of
    the line (so ``\\%`` is an escaped percent sign, not a comment).
-2. A percentage hit is a digit sequence, with optional ``.`` or ``,`` groups of digits (``86``, ``84.03``, ``1,294``),
-   immediately followed by ``\\%`` (optionally with ``\\,`` or ``~`` between them).
-3. A dollar hit is ``\\$`` or ``USD`` followed by optional spaces, ``~`` or ``\\,`` and then a digit sequence as in rule 2.
-4. Everything else is ignored. Numbers produced by a macro never match, because a macro name has no digits and the
+2. A number is a digit sequence with optional ``.`` or ``,`` groups of digits (``86``, ``84.03``, ``1,294``,
+   ``1,294.50``), always taken whole.
+3. A percentage hit is a number followed by ``\\%``, either at once or after one ``\\,``, ``~``, ``\\ `` or run of
+   spaces (``86\\%``, ``86 \\%``, ``86\\ \\%``). A range written ``A--B``, ``A-B`` or ``A–B`` before the ``\\%``
+   (``85.5--86.5\\%``) is one hit holding both numbers, so the first number is flagged too.
+4. A dollar hit is ``\\$`` or ``USD`` followed by optional spaces, ``~`` or ``\\,`` and then a number. Further numbers
+   joined to it by ``--``, ``-``, ``–``, `` and ``, `` to `` or `` or `` (each optionally with its own ``\\$`` or
+   ``USD``) belong to the same hit (``USD 0.88 and 1.77``, ``\\$5--\\$7``), unless such a number is itself followed by
+   ``\\%``: then the dollar hit stops before the joiner and the percentage is its own hit (rule 3). A joined number
+   that is not an amount (``USD 5 and 3 runs``) is flagged with it: a false positive, never a missed number.
+5. Everything else is ignored. Numbers produced by a macro never match, because a macro name has no digits and the
    value lives in ``numbers.tex``, which is not scanned.
+
+The count is of hits: a range or a joined list of amounts is one hit, listed with all of its numbers.
 
 There is no allow-list: a percentage or amount that is not a result (a threshold, a price quoted from a source) is
 flagged too. A false positive costs nothing in report mode; in strict mode, turn it into a macro in a results file.
@@ -29,8 +38,17 @@ from dataclasses import dataclass
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-NUM = r"\d+(?:[.,]\d+)*"
-HAND_TYPED = re.compile(rf"{NUM}(?:\\,|~)?\\%|(?:\\\$|USD)(?:\s|~|\\,)*{NUM}")
+#: a number, matched atomically so that no rule can take part of one (rule 2)
+NUM = r"(?>\d+(?:[.,]\d+)*)"
+#: what may stand between a number and its percent sign (rule 3)
+PCT_GAP = r"(?:\\,|~|\\ | +)?"
+#: a range's dash, with optional spaces around it (rules 3 and 4)
+DASH = r"\s*(?:--|–|-)\s*"
+PERCENT = rf"{NUM}(?:{DASH}{NUM})?{PCT_GAP}\\%"
+CURRENCY = r"(?:\\\$|USD)(?:\s|~|\\,)*"
+#: a further amount joined to a dollar hit (rule 4), not taken when it is a percentage
+JOINED = rf"(?:{DASH}|\s+(?:and|to|or)\s+)(?:{CURRENCY})?{NUM}(?!{PCT_GAP}\\%)"
+HAND_TYPED = re.compile(rf"{PERCENT}|{CURRENCY}{NUM}(?:{JOINED})*")
 
 
 @dataclass(frozen=True)
