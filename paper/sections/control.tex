@@ -118,9 +118,11 @@ call per turn. That figure comes from a design document; Section~\ref{sec:cost} 
 \paragraph{What will be run.} The same thirty actions (ten moves, ten attacks, ten takes, built from a fixed seed)
 will be sent through the game engine's older pipeline and through its construction path, counting, per action,
 chat-completion requests, input and output tokens as the provider reports them, and wall time. The measurement script
-exists and its offline parts are tested; it has not been run against the engine (control-cost note). It caps a runaway
-action at 60 chat calls, and its first action is a smoke test that stops the run, with no figure written for the older
-pipeline, if that pipeline cannot complete a turn. Reading its code, the older pipeline is probably importable but is
+exists and its offline parts are tested, both of its request-recording hooks (synchronous and asynchronous) included;
+it has not been run against the engine (control-cost note). It tries to stop a runaway action at 60 chat calls, a
+best-effort cap, and its first action is a smoke test that stops the run, with no figure written for the older
+pipeline, if that pipeline cannot complete a turn; a smoke test that records no call is reported with the caveat that
+calls through a client other than httpx would not have been seen. Reading its code, the older pipeline is probably importable but is
 no longer reachable from the engine, and it depends on a knowledge-graph service its own design calls archived. If the older pipeline cannot complete a turn, the comparison falls back to the office's verbs through plain tool calling against the
 construction path, and becomes part of the experiment of Section~\ref{sec:experiment}.
 
@@ -154,7 +156,16 @@ range, and 13--17 with narration and art, above it.
 
 \paragraph{What is measured and what counts as a result.} For each path and action type: the number of runs, and the
 mean, minimum and maximum of calls, input tokens, output tokens and seconds, with tool rounds included and the two
-limits printed beside them. The result is that table, whichever way it falls. The cost of the run is partly known: on
-the older path, 170--420 chat calls before tool rounds for the thirty actions, and at most 1,800 under the per-action
-cap, on the engine's default model \code{openrouter/google/gemini-2.5-flash}; tokens per call, and therefore dollars, are unknown until it
-runs.
+limits printed beside them. The result is that table, whichever way it falls.
+
+\paragraph{What the run would cost.} Partly known, from the control-cost note's arithmetic, on the engine's default
+model \code{openrouter/google/gemini-2.5-flash}. The protocol clears the narration cooldown before every action, so
+narration and memory consolidation fire on every accepted action and are part of its floor: 6 calls for a move, 11
+for an attack (on the ability branch) and 9 for a take, before tool rounds. The thirty actions therefore take 260--420
+chat calls on the older path before tool rounds, and the smoke action 6--10 more. Neither bound is hard. A plausibility
+rejection ends an action at 4, below the floor; an inclusive classifier and tool rounds add calls. The per-action cap
+would stop each of the script's 31 windows (the smoke action and the thirty) at 60 chat calls, 1,860 in all, if it
+held, but it is best-effort: it counts a request only when the request completes, so concurrent requests can pass it
+together; it sees only clients built on httpx; and calls the art thread makes after its join timeout fall outside every
+window. The only hard spend limit is a credit limit set on the provider key; the cap is to be agreed
+(Section~\ref{sec:waiting}). Tokens per call, and therefore dollars, are unknown until the run.

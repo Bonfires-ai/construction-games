@@ -1,7 +1,11 @@
 % Section 8: limits. Carries spec 2.4 in full (the first three paragraphs), refined by the probe findings, and every
 % other limit the findings notes record. Where a limit is set out in full elsewhere, this section names it and points
 % there. The third-party terms paragraph rests on docs/findings/01-third-party-terms.md as revised on 2026-11-10,
-% which is still under review and is not legal advice; it reports what the note says and draws no legal conclusion.
+% which awaits the team's review and is not legal advice; it reports what the note says and draws no legal conclusion.
+% Section 8.1 (what each waiting run needs) rests on docs/findings/06-control-cost.md, the terms note (rows 8 and 9),
+% docs/findings/02-locomo-run-record.md, the plan's Tasks 3 and 7-9, and the installed kernel 2.0.1's cli.py
+% (--cap-usd, default 20.0), pipeline/config.py (cap_usd = 20.0), pipeline/llm.py (unit_guard, Meter) and
+% pipeline/embed.py (the Voyage check follows the request).
 
 \section{Limits: what the paper does not claim}\label{sec:limits}
 
@@ -9,8 +13,8 @@
 \paragraph{Both directions.}\label{sec:bidir} FCG constructions work for comprehension and for formulation. The
 kernel uses comprehension only: no code path in 2.0.1 formulates. The probes refine this. The engine does formulate
 on the runtime grammar, but not as speech. A literal construction renders its own text back only when the numeric
-constants of its meaning are passed as the symbols the engine holds; passed as comprehension returns them, PyFCG's
-public formulation call returns nothing. A taught phrase renders only its normalised template, with the slot filler's
+constants of its meaning are passed as the symbols the engine holds; passed as comprehension returns them, the engine's
+formulation route, called with PyFCG's own formulation payload, returns nothing. A taught phrase renders only its normalised template, with the slot filler's
 pattern in place of the slot's words, because the slot's words are not in the meaning, only their offsets in the turn
 (probe record). Agents therefore do not speak through their grammar, and ``one unit, both directions'' is future work.
 In the planned experiment the speaking side renders phrases outside the engine, from the form and the slot text.
@@ -41,33 +45,36 @@ once, with no variance; temperature~0 not in fact sent; the judge the answer mod
 published LoCoMo scores were obtained on other answer models, judges and prompts, and are not comparable to ours as
 reported.
 
-% INTERNAL: must change before a public version (cites the internal third-party terms note, under review).
+% INTERNAL: must change before a public version (cites the internal third-party terms note, awaiting the team's review).
 \paragraph{A closed decision model.} Jev's weights and training are not published. The kernel pins
 \code{typesafe/jev-1.13}; TypeSafe lists 1.14 as its newest model from 2026-10-14, and 1.13 is absent from
 OpenRouter's live model list although its endpoint record still resolves (terms note, row 8), so the version every
 measurement rests on may be withdrawn. Its known failure modes (Section~\ref{sec:decision}) are what the planned option
 shuffle and open stand-in address.
 
-% INTERNAL: must change before a public version: the terms note is internal and under review; the public paper should
+% INTERNAL: must change before a public version: the terms note is internal and awaits the team's review; the public paper should
 % state only the terms as settled. The note says not to publish Jev performance measurements before TypeSafe answers
 % request E, and that reporting what was paid for Jev touches a category the agreement names as confidential; how a
 % public version treats the cost figures is the team's decision.
-\paragraph{Third-party terms (under review).} The terms were compiled on 2026-11-10 for the team to review; the note
+\paragraph{Third-party terms (awaiting the team's review).} The terms were compiled on 2026-11-10 for the team to review; the note
 says it is not legal advice and that nobody has checked it with a lawyer (third-party terms note, as revised on
 2026-11-10). It found no stated term that forbids what the paper or the public repository does. It marks six
 components ``ask permission'', because their terms are unstated or ambiguous, and the tiktoken vocabulary file the
 kernel fetches as well. The permission requests are drafted and have not been sent.
 \begin{itemize}[itemsep=1pt]
   \item The FCG Go binary and its PropBank grammar image: fetched from a distributor that states no licence for them.
-  \item The \code{benepar\_en3} parser model: no licence stated; trained on a treebank distributed under a
-  non-commercial research agreement.
+  \item The \code{benepar\_en3} parser model: no licence stated; trained on a treebank (LDC2015T13) whose standard
+  non-member agreement, as the distributor publishes it, limits the licensee to ``non-commercial linguistic education,
+  research and technology development''. Which agreement the model's author holds, if any, is unknown, and the note found nothing on
+  whether any such agreement reaches trained weights or their users (terms note, row 4).
   \item The NLTK English stopword list, which the kernel redistributes.
   \item LoCoMo, CC BY-NC 4.0: the note says the licence does not settle whether a company's paper reporting a score is
   non-commercial use. The first two planned runs (Section~\ref{sec:remeasure}) report LoCoMo scores.
   \item Jev 1.13, for the reasons below.
 \end{itemize}
 The engine, the grammar image and the parser model are in the write path, and Jev is called by the paid build stages;
-the note says that if a permission were refused, replacing them would invalidate the headline measurement.
+the note says that if a permission were refused, replacing them would invalidate the LoCoMo measurements made with
+them, existing and planned (no run has been named the headline).
 
 On Jev, the note reports two clauses of TypeSafe's customer agreement, and says it is unknown whether that agreement
 governs calls routed through OpenRouter. First, its definition of confidential information (section 14.1) names
@@ -102,5 +109,54 @@ route was shown on one sentence, its merge is untested at scale, and the probes 
 rather than the production transformer model (Section~\ref{sec:abroute}). The catalogue gate was not probed; what it
 admits is taken from the kernel's runtime contract.
 
-\paragraph{The control cost is not measured.} The per-action call counts are counted from code, are floors, and carry
-the two limits stated beside them in Section~\ref{sec:cost}.
+\paragraph{The control cost is not measured.} The per-action call counts are counted from code, are floors before
+tool rounds, and carry the two limits stated beside them in Section~\ref{sec:cost}.
+
+% INTERNAL: must change before a public version (the waiting runs, their prerequisites and caps are the team's
+% internal plan; the control-cost run concerns the private game engine).
+\subsection{What each waiting run needs before it starts}\label{sec:waiting}
+
+The summary page lists six runs waiting for the green light; none has started. For each, what must exist first, what
+its cost is known from, and what could cap it. Every cap named here is enforced in software by the code that spends,
+so none is a hard limit: the only hard spend limit is a credit limit set on the provider's key. The caps are to be
+agreed with the team; this draft proposes none.
+
+\paragraph{Run 1, LoCoMo re-measured on 2.0.1.} Before it can start:
+\begin{itemize}[itemsep=1pt]
+  \item the Jev version assertion (a run stops if any Jev response's \code{model} field is not the pinned model). It is
+  to be built: it is step~2 of the plan's task for the reviewer additions, deferred out of the preparation phase;
+  \item a driver that runs the build under \code{guards.no\_chat\_calls()} in the guard's own process, keeping the paid
+  stages there (Section~\ref{sec:remeasure}). It is to be built; nothing in the repository does this yet;
+  \item the team's choice of run A's configuration, run B's, or both;
+  \item a decision on the embedding provider's training opt-out: its terms say that unless the customer opts out it may
+  use submitted content to train and improve the service, and the terms note leaves the choice for evaluation data to
+  the team (terms note, row 9);
+  \item a check that \code{typesafe/jev-1.13} is still callable: it is absent from OpenRouter's live model list, though
+  its endpoint record still resolves (terms note, row 8).
+\end{itemize}
+Its cost on 2.0.1 is not estimated. For reference, the changelog reports USD 2.36 for building the ten reference
+conversations on 1.8 (the team's figure, not checked here; Section~\ref{sec:writepath}), and answering and judging run
+B cost USD 2.2266 (run record). Cap: the kernel's \code{mk build} takes \code{--cap-usd} (default 20.0), which refuses
+a paid Jev request that would take the paid total in the build's cost ledger past it; for the embedding provider the
+check follows the request, so one request can pass it (\code{cli.py}, \code{pipeline/llm.py},
+\code{pipeline/embed.py}). In the existing runs answering and judging ran in the private evaluation harness, whose
+caps were not read for this draft.
+
+\paragraph{Run 2, the reviewer additions.} Everything run~1 needs, and the list itself agreed with the team (step~1 of
+the same task). Two additions, the option shuffle and the open stand-in, measure Jev's behaviour, which the terms note
+says not to publish until TypeSafe answers (the third-party terms paragraph above). Cost: not estimated. Cap: to be
+agreed, per addition.
+
+\paragraph{Run 3, the control cost comparison.} Before it can start (control-cost note): the knowledge-graph backend
+the older pipeline reads, up and seeded with the world it names; a location, a player and their identifiers chosen from
+that graph; the provider and graph credentials; and an interpreter with the game engine's dependencies. The note's
+reading, an inference, is that unless the backend is brought up and seeded first, the likeliest outcome is the smoke
+test's ``old pipeline not runnable'', and the comparison then moves to the office's verbs (Section~\ref{sec:cost}).
+Cost: 260--420 chat calls on the older path before tool rounds for the thirty actions, and 6--10 for the smoke action;
+tokens and dollars unknown. Cap: the script stops sending chat requests in an action's window at 60, 1,860 over its 31
+windows if the cap holds; it is best-effort (Section~\ref{sec:cost}).
+
+\paragraph{Runs 4--6, the naming game, the open world and the maturation A/B.} Their plans are not written yet, and
+each depends on decisions still open (Sections~\ref{sec:experiment} and~\ref{sec:maturation}): the naming game needs
+adoption, competition, acting phrases and a harness built first; the open world needs entity standing and kernel
+changes; the A/B needs its variant chosen. They cannot be costed until their plans exist. Caps: to be agreed.
