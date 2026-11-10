@@ -190,8 +190,8 @@ Thank you,
 
 ## E. Jev 1.13 (row 8)
 
-**To:** TypeSafe AI, Inc., customer support / the contact for customer agreements (the support address published in
-the TypeSafe Acceptable Use Policy is support@typesafe.ai).
+**To:** TypeSafe AI, Inc., the contact for customer agreements (section 16.5 of the agreement gives sales@typesafe.ai
+for notices and consents; the Acceptable Use Policy gives support@typesafe.ai for support).
 **From:** [sender], [organisation]
 **Subject:** Publishing evaluation results that include measurements of Jev 1.13
 
@@ -210,13 +210,21 @@ asking:
 1. Does the Master Customer Agreement apply to our use through OpenRouter? If not, which terms apply?
 2. May we publish, in a paper and in a public repo, results of our own evaluation of Jev 1.13 as one component of our
    system, namely: the accuracy of the end-to-end system, the number of Jev requests and tokens used, the cost we paid,
-   request latency, and observations about how Jev's answers vary with the order of the options we send?
+   request latency, and other measurements of the service's behaviour on our inputs? [team may choose to be more
+   specific about the last item; it is kept neutral on purpose]
 3. If any of those is Confidential Information, which may we publish, and would you give written consent for them?
-4. May we name TypeSafe and Jev 1.13 and link to your documentation (section 16.4 of the agreement concerns announcing
-   the agreement; we are not announcing one)?
+4. Section 16.4 says "Nothing in this Agreement grants either Party the right to use the name, brand, or logo of the
+   other Party, and neither Party may publicly announce that the Parties have entered into the Agreement, except with
+   the other Party's prior consent". May we, in the paper and the public repo, name TypeSafe and Jev 1.13 and link to
+   your documentation? We are not announcing an agreement or using your logo; we would name the model and the
+   company as the source of a component. Please give your consent in writing if it is needed.
 5. Is there a form of acknowledgement you want?
 
-We will not use Jev outputs to train or distil a model. A short written answer is all we need.
+A short written answer is all we need.
+
+[team decision, not part of the letter: whether to state that Jev outputs will not be used to train or distil a model.
+Section 2.3(b) of the agreement already bars that if it applies, but a promise in the letter is a commitment the team
+has not made.]
 
 Thank you,
 [sender], [organisation]
