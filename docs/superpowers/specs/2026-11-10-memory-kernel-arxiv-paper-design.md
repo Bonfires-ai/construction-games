@@ -409,5 +409,13 @@ and are not yet rewritten here.
   its own public office and teaching layer.
 - **LoCoMo conversation ids are fair game** **[decided]**. Ids such as `conv-26` may appear in findings notes and in
   the paper. Benchmark conversation, question and answer text still may not.
-- **Grammar maturation A/B: which variant** is open. B1 is the learned grammar on its own, grown from nothing; B2 is
-  learned constructions merged beside the shipped PropBank grammar.
+- **Grammar maturation A/B runs variant B1** **[decided]**: the learned grammar on its own, grown from nothing,
+  against the shipped PropBank grammar as a flat line. B2 (learned constructions merged beside PropBank) is not
+  planned.
+- **The paper leads with run B: 86.9%** **[decided]** (1338/1540 on categories 1-4; gpt-4o-mini as answerer and judge;
+  Zep's prompts). Run A (84.0%) is reported beside it. The conditions of the run are stated with the number.
+- **The paper does not name the decision model or its vendor** **[decided]**. It speaks of "a decision model" and of
+  decision models as a class. Consequence **[call]**: the paper cannot itself name the model version, so the public
+  repository's pinned configuration is where a reader finds exactly what was run, and the paper says so. Internal
+  records (findings notes, results files) keep the exact model ids. This replaces the earlier constraint that every
+  result in the paper names the Jev version.
