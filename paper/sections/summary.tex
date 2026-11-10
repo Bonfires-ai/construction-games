@@ -7,19 +7,19 @@
 {\small
 \noindent This draft describes memory-kernel 2.0.1 as it is and the experiments as designs; nothing marked planned
 has run. The earlier sentence ``86\% on LoCoMo, measured on 1.8'' is replaced: no existing run was made on 1.8, and no
-run recomputes to 86\% (Section~\ref{sec:runs}).
+run on all ten conversations recomputes into the run record's 85.5--86.5\% band (Section~\ref{sec:runs}).
 
-\paragraph{Established.}
+\par\smallskip\noindent\textbf{Established.}
 \begin{itemize}[leftmargin=*,itemsep=0pt,topsep=1pt]
   \item The 2.0.1 write path is a local parse, FCG comprehension over a PropBank grammar, and Jev choices at five
   points (four in a first build). By code inspection no stage calls a chat model; Voyage embeds text
   (Section~\ref{sec:writepath}).
   \item The runtime grammar: 50 base constructions over a closed set of operations; it plans tool steps and never runs
-  them; teaching compiles phrases with no model; standing orders competitors (Section~\ref{sec:control}). Teaching
+  them; teaching compiles phrases with no model; standing orders competitors (Section~\ref{sec:control}); teaching
   through a chat model worked on one model and failed on another (Section~\ref{sec:teaching}).
-  \item LoCoMo runs on one set of builds, each made once (categories 1--4): A, gpt-4.1-mini answering and
-  judging on the team's prompts, 1294/1540 = 84.0\%; B, gpt-4o-mini on Zep's prompts, 1338/1540 = 86.9\%.
-  Category 5 is not meaningful (placeholder gold answers).
+  \item LoCoMo runs on one set of builds, each run made once (categories 1--4): A, gpt-4.1-mini answering and judging
+  on the team's prompts, 1294/1540 = 84.0\%; B, gpt-4o-mini on Zep's prompts, 1338/1540 = 86.9\%. Category 5 is not
+  meaningful (placeholder gold answers).
   \item Those builds came from a pre-1.8 tree and \emph{included chat-completion stages} (gpt-4.1-mini for taxonomy; a
   second chat model for questions and re-mining) beside Jev 1.13.
   \item The FCG engine loads more than the kernel admits; learned extraction constructions load beside the PropBank
@@ -27,34 +27,41 @@ run recomputes to 86\% (Section~\ref{sec:runs}).
   (Sections~\ref{sec:loads}, \ref{sec:abroute}, \ref{sec:limits}).
 \end{itemize}
 
-\paragraph{Claimed but not verified.}
+\par\smallskip\noindent\textbf{Claimed but not verified.}
 \begin{itemize}[leftmargin=*,itemsep=0pt,topsep=1pt]
-  \item ``No generative model in the write path'' holds for 2.0.1 by inspection; it has not been measured.
-  \item That the LoCoMo figures carry over to 2.0.1: the changelog says search keys are byte-identical from 1.7 to
-  1.8 (5,882 of 5,882); the measured builds were neither (Section~\ref{sec:runs}).
-  \item The game design's ``8--12 calls'' per action. The code gives 3--10 (move), 8--19 (attack) and 6--13 (take),
-  counted, not measured, across two different worlds (Section~\ref{sec:cost}).
+  \item ``No generative model in the write path'' holds for 2.0.1 by inspection, under the proposed working definition
+  (Section~\ref{sec:nongen}); it has not been measured.
+  \item That the LoCoMo figures carry over to 2.0.1: the changelog compares 1.7's search keys with 1.8's (5,882 of
+  5,882 byte-identical), but the measured builds came from a pre-1.8 development tree rather than the 1.7 release
+  (Section~\ref{sec:runs}).
+  \item The game design's ``8--12 calls'' per action, neither confirmed nor refuted. The old path's code gives 3--10
+  (move), 8--19 (attack) and 6--13 (take), counted from the code (floors, before tool rounds), not measured; the
+  comparison's two paths read different worlds, and the construction path's zero is a lower bound
+  (Section~\ref{sec:cost}).
 \end{itemize}
 
-\paragraph{Planned, and what the green light is asked for:} these runs, none started (costs from the findings notes;
-``unknown'' where they give none).
-\par\smallskip\noindent\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{8.4cm}>{\raggedright\arraybackslash}X@{}}
+\par\smallskip\noindent\textbf{Planned, and what the green light is asked for:} these runs, none started (costs from
+the findings notes; ``unknown'' where they give none).
+\par\smallskip\noindent{\footnotesize\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{8.4cm}>{\raggedright\arraybackslash}X@{}}
 \toprule
 Run & Cost \\
 \midrule
-1. LoCoMo re-measured on 2.0.1, Jev 1.13, under the no-chat guard (first) & Unknown. For reference: the earlier
-chat-stage programme paid USD 15.9068; answering and judging run B cost USD 2.2266. \\
+1. LoCoMo re-measured on 2.0.1, Jev 1.13, under the no-chat guard (first) & Unknown (for reference: the earlier
+programme paid USD 15.9068; run B's answering and judging USD 2.2266). \\
 2. Reviewer additions: second judge, three runs, option shuffle, open Jev stand-in, baselines, cost per message & Unknown. \\
 3. Control cost comparison, 30 actions on each path & 170--420 chat calls (old path, before tool rounds), at most 1,800; tokens and dollars unknown. \\
 4. Office naming game (after building adoption, competition, acting phrases, a harness) & Unknown. \\
 5. Open world (needs entity standing and kernel changes) & Unknown. \\
 6. Grammar maturation A/B & Unknown. \\
 \bottomrule
-\end{tabularx}\par\smallskip
-\noindent\emph{Risks before spending:} Jev 1.13 is absent from OpenRouter's live model list (its endpoint still
-resolves); FCG Go, its grammar image, the parser model and Jev itself are ``ask permission'' in the terms note (under
-review), the requests are drafts, not sent, and until TypeSafe answers the note advises not publishing Jev
-measurements.
+\end{tabularx}}\par\smallskip
+\noindent\emph{Risks before spending} (terms note, under review; requests drafted, not sent): six components are
+``ask permission'', plus the tiktoken file: FCG Go, its grammar image and the parser model (write path), the stopword
+list, LoCoMo (runs 1--2 report on it) and Jev 1.13. Until TypeSafe answers, the note advises publishing neither Jev
+measurements nor what was paid for Jev; the programme figure above covers builds that paid for Jev, and run 2's
+shuffle and stand-in measure Jev itself. TypeSafe's agreement grants no right to use its name, or to announce the agreement, without
+consent; whether it governs calls through OpenRouter is unknown. Jev 1.13 is absent from OpenRouter's live model list
+(its endpoint still resolves).
 \emph{Decisions left to the team:} the lead LoCoMo run; the definition of ``non-generative''
 (Section~\ref{sec:nongen}); the game engine as a second system or not; the A/B variant; post-hoc subsets; the title;
 authors.

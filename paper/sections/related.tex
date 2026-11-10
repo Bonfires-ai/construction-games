@@ -24,15 +24,13 @@ an agent memory, and to use effectful constructions, taught in conversation, as 
 \citep{rasmussen2025zep,graphiti}, A-MEM \citep{xu2025amem} and LangMem \citep{langmem} build memory for
 language-model agents by having a language model extract, write or organise what is stored. We replace that write-time
 extraction with comprehension and a decision model. LoCoMo \citep{maharana2024locomo} is the benchmark most of these
-systems report on; its category~5 has almost no gold answers \citep{tanguturi2026atant}, and LLM judges, which these
-evaluations use, have biases of their own \citep{zheng2023judge}.
+systems report on; its evaluation caveats are in Section~\ref{sec:memsystems}.
 
 \paragraph{Decision models and constrained decoding.} Constrained or guided generation restricts a generative model's
 output to a regular expression or a grammar, guaranteeing the structure of the generated text
-\citep{willard2023guided}. A decision model goes further: it returns one of a set of options defined in advance, with a
-probability for each, and no text \citep{openrouter2026jev}. Its failure modes are of a different kind: a lean toward
-the first option \citep{typesafe2026jaggedness}, and following an option's name rather than its definition
-\citep{sun2026typesafe}. The kernel uses a decision model wherever its write path needs a judgement.
+\citep{willard2023guided}. A decision model (Section~\ref{sec:decision}) returns a choice among options defined in
+advance instead of text, and has failure modes of its own. The kernel uses one wherever its write path needs a
+judgement.
 
 \paragraph{Skill and tool learning for agents.} Voyager keeps an ever-growing library of executable code for storing
 and retrieving behaviours \citep{wang2023voyager}; Toolformer trains a model to decide which APIs to call, when and

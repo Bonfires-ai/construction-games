@@ -92,7 +92,7 @@ three places.**
    the plausibility answer and the permadeath substring test, so no single range is the old pipeline's cost.
 2. MOVE, before narration (the document's own scope), is 3 requests at the floor, not 8–12. It reaches 8–12 only through
    tool rounds in the context crew (inferred), or by counting narration, memory and art, which the document excludes.
-3. ATTACK at the floor is already 10 before narration and 13–17 with it, so it sits at or above the top of the range. The
+3. ATTACK at the floor is already 10 before narration, inside the range, and 13–17 with narration and art, above it. The
    document's own line 24 says combat is "3 LLM calls", and its §1.2 table says "assessment + resolution = 2"; the code has
    assessment 1 + resolution 3 + consequence 1 = 5, because the attack crew has three tasks.
 

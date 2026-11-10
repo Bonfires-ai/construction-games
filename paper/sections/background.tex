@@ -8,14 +8,14 @@
 A \emph{construction} is a conventional pairing of a form with a meaning, at any size from a word to a clause
 pattern \citep{goldberg1995constructions}. Fluid Construction Grammar (FCG) is a computational formalism and
 processing engine for construction grammars \citep{steels2011design,steels2017basics,beuls2023fcgstate}. In FCG a
-construction is a rule over feature structures with a form side and a meaning side, and the same constructions are
-used in both directions:
+construction is a rule over feature structures (attribute--value descriptions of the units of an utterance) with a
+form side and a meaning side, and the same constructions are used in both directions:
 \begin{itemize}
   \item \emph{comprehension} maps an utterance's form to a meaning, here a set of predicates over variables;
   \item \emph{formulation} (production) maps a meaning to a form.
 \end{itemize}
 An analysis applies constructions one after another to a growing description of the utterance until no more apply or
-the goal tests pass. Grammars are written by hand, learned from corpora, or grown by agents during interaction
+its goal tests (the conditions a finished analysis must meet) pass. Grammars are written by hand, learned from corpora, or grown by agents during interaction
 \citep{doumen2024learning,beuls2024humans}. The FCG Editor is one environment for writing them \citep{vantrijp2022editor}.
 
 PyFCG is a Python library that exposes FCG \citep{vaneecke2025pyfcg}. It is a bridge to FCG Go, a stand-alone executable
@@ -39,8 +39,8 @@ naming convention \citep{vaneecke2025pyfcg}. The experiment in Section~\ref{sec:
 PropBank annotates verbs with their predicate--argument structure \citep{palmer2005propbank}. Each sense of a verb is
 a \emph{roleset} (for example \code{give.01}) with numbered roles (\code{arg0}, \code{arg1}, \dots) and modifier
 roles. The kernel fetches the PropBank frames at a pinned commit and ships a 24-roleset annex of relational nouns,
-licensed CC BY-SA 4.0. Its extraction engine loads a grammar image of PropBank constructions distributed for FCG Go
-(Section~\ref{sec:writepath}). % INTERNAL: must change before a public version (the probe record is in this experiment repository, not yet public).
+licensed CC BY-SA 4.0. Its extraction engine loads a grammar image (a saved, precompiled grammar that the engine loads
+whole) of PropBank constructions, distributed for FCG Go (Section~\ref{sec:writepath}). % INTERNAL: must change before a public version (the probe record is in this experiment repository, not yet public).
 Read through that image, an invented sentence such as ``I gave flowers to my mother.''
 comprehends to the frame \code{give.01} with \code{arg0} ``I'', \code{arg1} ``flowers'' and \code{arg2} ``to my mother''
 (probe record, Section~\ref{sec:loads}).
@@ -55,10 +55,8 @@ states that Jev ``is not trained to generate text'' and documents known failure 
 option that comes first in a choice \citep{typesafe2026jaggedness}. An independent study reports that typed decision
 models, Jev among them, can follow an option's name rather than the definition bound to it \citep{sun2026typesafe}.
 
-% INTERNAL: must change before a public version (cites the internal third-party terms note, which is under review).
-The kernel pins \code{typesafe/jev-1.13}. TypeSafe lists Jev 1.14 as its newest model from 2026-10-14, and
-\code{typesafe/jev-1.13} is absent from OpenRouter's live model list while its endpoint record still resolves
-(third-party terms note, row 8). Every Jev result in this paper names its version.
+The kernel pins \code{typesafe/jev-1.13}; whether that version stays available is a limit
+(Section~\ref{sec:limits}). Every Jev result in this paper names its version.
 
 \subsection{Agent memory systems}\label{sec:memsystems}
 

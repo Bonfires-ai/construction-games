@@ -7,15 +7,17 @@
 team made and that the team cannot change; the constructions the team does make (Section~\ref{sec:control}) only
 control. Hand-made constructions, on the other hand, are not good for extracting natural speech until they reach a
 saturation. The A/B asks how a learned grammar matures into one usable for retrieval. It is what joins the two halves
-of the paper: the same construction making that steers agents, pointed at the write path.
+of the paper: the same construction making that steers agents, pointed at the write path. In the terms of
+Section~\ref{sec:construction}, B would change which forms and meanings comprehension has to work with, while the
+effect, the rows the projection writes, would stay the kernel's own.
 
 \subsection{Design}\label{sec:abdesign}
 
 \begin{itemize}
   \item \emph{A, fixed:} the PropBank grammar as shipped, the system of Section~\ref{sec:memory}.
-  \item \emph{B, learned:} a grammar that starts small and grows. A language model makes extraction constructions from
-  conversation it has seen (by the route of Section~\ref{sec:abroute}); the kernel then extracts with them, with no
-  model in the write path.
+  \item \emph{B, learned:} a grammar that would start small and grow. A language model would annotate frames on
+  conversation it has seen, and the engine's own learner would make extraction constructions from those annotations
+  (the route of Section~\ref{sec:abroute}); the kernel would then extract with them, with no model in the write path.
   \item \emph{What will be measured:} retrieval and answer quality for B as a function of how much conversation it has
   learned from, plotted against A as a flat line. Beside it: coverage (the share of clauses the learned grammar can
   read), the number of constructions, and the language-model spend on making them, which is paid once and then
@@ -47,9 +49,11 @@ time: once the constructions exist, extraction is FCG comprehension as before, w
 conversation.
 
 The extraction probe established each step on one sentence (probe record). PyFCG's PropBank learner
-(\code{PropBankAgent.learn\_grammar\_from\_conll\_file}) turned one sentence annotated in CoNLL columns, for an invented
-verb the grammar did not know, into three constructions. Added to the grammar that holds the shipped image, with 18 typed links into its categorial network (39,046
-constructions before, 39,049 after, and 36,017 categories after the merge), they made
+(\code{PropBankAgent.learn\_grammar\_from\_conll\_file}) turned one sentence, annotated in the one-token-per-line,
+tab-separated CoNLL format that PyFCG's demonstration uses, for an invented verb the grammar did not know, into three
+constructions. Added to the grammar that holds the shipped image, with 18 typed links into its categorial network (the
+network of grammatical categories that links the grammar's constructions; 39,046 constructions before, 39,049 after,
+and 36,017 categories after the merge), they made
 the new verb's sentence yield its frame with both roles, generalised to an unseen sentence with the same verb, and left
 the image's own reading of a control sentence unchanged. The kernel does not ship this merge route.
 
@@ -58,9 +62,9 @@ the image's own reading of a control sentence unchanged. The kernel does not shi
   \item \emph{Learning straight into the image's agent replaces its grammar}: 39,049 constructions became 3. The
   learned constructions have to be learned apart and merged.
   \item \emph{The merge goes through Lisp and is untested at scale.} PyFCG's public route for adding categories had not
-  returned after about three minutes on the image's network of 36,014 categories, while the engine's Lisp merge with
-  the transitive closure left unrecomputed returned at once (that the public route recomputes the closure is the
-  team's inference).
+  returned after about three minutes on the image's network of 36,014 categories, while the engine's Lisp merge, told
+  not to recompute the network's transitive closure (the links implied by chains of links), returned at once (that the
+  public route recomputes the closure is the team's inference).
   \item \emph{A learned construction competes with the image's rather than replacing it.} The training sentence yields
   both the new frame and the image's misreading of it, so B needs a rule for which frames count.
 \end{enumerate}

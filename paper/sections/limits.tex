@@ -1,6 +1,7 @@
 % Section 8: limits. Carries spec 2.4 in full (the first three paragraphs), refined by the probe findings, and every
-% other limit the findings notes record. The third-party terms paragraph rests on docs/findings/01-third-party-terms.md,
-% which is still under review and is not legal advice.
+% other limit the findings notes record. Where a limit is set out in full elsewhere, this section names it and points
+% there. The third-party terms paragraph rests on docs/findings/01-third-party-terms.md as revised on 2026-11-10,
+% which is still under review and is not legal advice; it reports what the note says and draws no legal conclusion.
 
 \section{Limits: what the paper does not claim}\label{sec:limits}
 
@@ -34,58 +35,70 @@ probabilities, but it is metered per output token (Section~\ref{sec:nongen}). Wh
 definitional question for the authors. This draft proposes a definition; the team has to confirm it before the word
 is used in the title or the abstract of a public version.
 
-\paragraph{The evaluation as it stands.} Each run was made once, with no variance, and temperature~0 was not in
-fact sent, so each figure is one sample. In both runs the judge is the answer model. The two runs differ in answer
-model, judge and prompts at once, and run D, on B's models with the team's own prompts, scores lower than B
-(Table~\ref{tab:runs}), so the prompts move the figure. The build recipe was frozen after tuning on one of the ten
-conversations; the run record also computes a nine-conversation subset that leaves that conversation out, but the
-subset is post hoc, so this draft does not report it.
-% TEAM DECISION: whether to report the nine-conversation subsets (they are post hoc; the run record marks run B's
-% subset "do not cite"), or to leave them out as this draft does.
-Category~5 is not reported: the benchmark has no gold answer for 444 of its 446 questions \citep{tanguturi2026atant},
-and the harness passed a placeholder to the judge in their place (run record). Other systems' published LoCoMo scores were obtained on other answer models, judges and
-prompts, and are not comparable to ours as reported.
+\paragraph{The evaluation as it stands.} Its conditions are set out once, in Section~\ref{sec:runs}: each run made
+once, with no variance; temperature~0 not in fact sent; the judge the answer model; prompts that move the figure
+(Table~\ref{tab:runs}); a build recipe tuned on one of the ten conversations; and category~5 unusable. Other systems'
+published LoCoMo scores were obtained on other answer models, judges and prompts, and are not comparable to ours as
+reported.
 
+% INTERNAL: must change before a public version (cites the internal third-party terms note, under review).
 \paragraph{A closed decision model.} Jev's weights and training are not published. The kernel pins
-\code{typesafe/jev-1.13}; TypeSafe lists 1.14 as its newest model, and 1.13 is absent from OpenRouter's live model list
-although its endpoint still resolves, so the version every measurement rests on may be withdrawn. TypeSafe documents
-a lean toward the first option of a choice \citep{typesafe2026jaggedness}, and typed decision models can follow an
-option's name over its definition \citep{sun2026typesafe}. The planned option shuffle and open stand-in address these.
+\code{typesafe/jev-1.13}; TypeSafe lists 1.14 as its newest model from 2026-10-14, and 1.13 is absent from
+OpenRouter's live model list although its endpoint record still resolves (terms note, row 8), so the version every
+measurement rests on may be withdrawn. Its known failure modes (Section~\ref{sec:decision}) are what the planned option
+shuffle and open stand-in address.
 
-\paragraph{Third-party terms (under review).} The terms of the components were compiled on 2026-11-10 for the team to
-review; they are not legal advice and nobody has checked them with a lawyer (third-party terms note, as revised on
-2026-11-10). No stated term was found that forbids what the paper or the public repository does. Six components have
-terms that are unstated or ambiguous and are marked ``ask permission'': the FCG Go binary and its PropBank grammar
-image (both fetched from their distributor, which states no licence for them); the \code{benepar\_en3} parser model (no
-licence stated; trained on a treebank under a non-commercial research licence); the NLTK English stopword list the
-kernel redistributes; Jev 1.13, because the TypeSafe customer agreement's definition of confidential information names
-fees and pricing and ``other non-public information with respect to the Services'', and does not settle whether
-measurements a customer makes of the service fall under it; and LoCoMo (CC BY-NC 4.0; the licence does not settle
-whether a company's paper reporting a score is non-commercial use). The tiktoken vocabulary file the kernel fetches is
-also unstated. Three of these components, the engine, the grammar image and the parser model, are in the write path,
-and Jev is called by the paid build stages. The permission requests are drafted and have not been sent. Until TypeSafe
-answers, the terms note advises not publishing Jev performance measurements; this draft reports Jev token counts and
-costs that include Jev fees (Section~\ref{sec:memory}) and is internal for that reason as well. If a permission were
-refused, the component would have to be replaced, and that would invalidate every measurement built on it. The kernel's
-NOTICE file omits the default transformer parser model and still lists a removed dependency. Message text is sent to
-OpenRouter (Jev) and to Voyage AI during a build.
 % INTERNAL: must change before a public version: the terms note is internal and under review; the public paper should
-% state only the terms as settled, and must not report Jev measurements or what was paid for Jev before TypeSafe
+% state only the terms as settled, and must not report Jev measurements, or what was paid for Jev, before TypeSafe
 % answers request E.
+\paragraph{Third-party terms (under review).} The terms were compiled on 2026-11-10 for the team to review; the note
+says it is not legal advice and that nobody has checked it with a lawyer (third-party terms note, as revised on
+2026-11-10). It found no stated term that forbids what the paper or the public repository does. It marks six
+components ``ask permission'', because their terms are unstated or ambiguous, and the tiktoken vocabulary file the
+kernel fetches as well. The permission requests are drafted and have not been sent.
+\begin{itemize}[itemsep=1pt]
+  \item The FCG Go binary and its PropBank grammar image: fetched from a distributor that states no licence for them.
+  \item The \code{benepar\_en3} parser model: no licence stated; trained on a treebank distributed under a
+  non-commercial research agreement.
+  \item The NLTK English stopword list, which the kernel redistributes.
+  \item LoCoMo, CC BY-NC 4.0: the note says the licence does not settle whether a company's paper reporting a score is
+  non-commercial use. The first two planned runs (Section~\ref{sec:remeasure}) report LoCoMo scores.
+  \item Jev 1.13, for the reasons below.
+\end{itemize}
+The engine, the grammar image and the parser model are in the write path, and Jev is called by the paid build stages;
+the note says that if a permission were refused, replacing them would invalidate the headline measurement.
+
+On Jev, the note reports two clauses of TypeSafe's customer agreement, and says it is unknown whether that agreement
+governs calls routed through OpenRouter. First, its definition of confidential information (section 14.1) names
+fees and all pricing information and ``other non-public information with respect to the Services''. The note cannot
+tell whether measurements a customer makes of the service (it lists accuracy, cost, latency and option-order
+behaviour) fall under that definition, and says that reporting what was paid for Jev, as opposed to the public list
+price, touches the named category. Until TypeSafe answers, it advises not publishing Jev performance measurements.
+This draft reports Jev token counts (Section~\ref{sec:nongen}) and build costs that cover paid Jev stages
+(Sections~\ref{sec:writepath} and~\ref{sec:runs}, and the summary page); two planned additions, the option shuffle and
+the open stand-in, measure Jev's behaviour; and the first planned run's provider receipts would be figures of the same
+kind. The note does not say whether the kernel's own benchmark accuracy counts as a Jev measurement. Second, its
+publicity clause (section 16.4) says the agreement grants neither party the right to use the other's name, brand or
+logo, and that neither may announce the agreement, without the other's consent. The paper and the public repository
+name TypeSafe and Jev throughout, including a cited TypeSafe documentation page; the note says the words do not settle
+whether naming a vendor's model as a component is use of its name.
+
+Separately, the kernel's NOTICE file omits the default transformer parser model and still lists a removed dependency,
+and message text is sent to OpenRouter (Jev) and to Voyage AI during a build.
 
 \paragraph{Reproducibility and private sources.} The evaluation harness, the teaching service, the office service and
 the game engine are private. The LoCoMo figures, the teaching result on two chat models, the office service and the
 control-cost design are described here from private sources; a public version needs either released, tagged versions
 of them or a description without code, said in so many words.
 
-\paragraph{Teaching depends on the chat model.} Teaching worked on one chat model and failed on another
-(Section~\ref{sec:teaching}). The planned experiment reports the drafting failure rate per model rather than hiding it.
+% INTERNAL: must change before a public version (the teaching result comes from the private integration).
+\paragraph{Teaching depends on the chat model.} It worked on one chat model and failed on another
+(Section~\ref{sec:teaching}); the planned experiment reports the drafting failure rate per model.
 
 \paragraph{What the probes do and do not show.} The probes test single constructions on one engine. The extraction
 route was shown on one sentence, its merge is untested at scale, and the probes parsed with the small spaCy model
 rather than the production transformer model (Section~\ref{sec:abroute}). The catalogue gate was not probed; what it
 admits is taken from the kernel's runtime contract.
 
-\paragraph{The control cost is not measured.} The per-action call counts of Section~\ref{sec:cost} are read from code,
-are floors, and compare paths that read different worlds; the construction path's zero is a lower bound on the final
-design. The game design's ``8--12 calls'' is neither confirmed nor refuted.
+\paragraph{The control cost is not measured.} The per-action call counts are counted from code, are floors, and carry
+the two limits stated beside them in Section~\ref{sec:cost}.
