@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "construction-games"
+version = "0.1.0"
+description = "Experiments for the memory-kernel paper: memory, control, and an office world built by talking."
+requires-python = ">=3.12"
+dependencies = [
+    "memory-kernel @ git+https://github.com/Bonfires-ai/memory-kernel@v2.0.1",
+    "pyfcg==3.3",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "needs_fcg: starts the pinned FCG Go engine from the memory-kernel data dir (MK_DATA_DIR); skips when it is absent",
+]
