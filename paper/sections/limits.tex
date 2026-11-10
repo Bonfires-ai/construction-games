@@ -22,7 +22,7 @@ released code), and teaching uses a chat model to draft phrases. The claim is ab
 by embedding similarity alone; that sentence does not match the ranking code and has to be corrected before the paper
 points at the repository.
 
-\paragraph{The benchmark result was not obtained on the released system.} The two existing sweeps were built from a
+\paragraph{The benchmark result was not obtained on the released system.} The existing runs were built from a
 pre-1.8 development tree whose write path included chat-completion stages, and their read path used a Jev query frame
 (Section~\ref{sec:runs}). No sentence in this paper should be read as saying that a LoCoMo score was obtained without
 generative models. That the earlier figures carry over to 2.0.1 rests on the changelog's unverified statement that the
@@ -34,16 +34,16 @@ probabilities, but it is metered per output token (Section~\ref{sec:nongen}). Wh
 definitional question for the authors. This draft proposes a definition; the team has to confirm it before the word
 is used in the title or the abstract of a public version.
 
-\paragraph{The evaluation as it stands.} Each full sweep was run once, with no variance, and temperature~0 was not in
+\paragraph{The evaluation as it stands.} Each run was made once, with no variance, and temperature~0 was not in
 fact sent, so each figure is one sample. In both runs the judge is the answer model. The two runs differ in answer
-model, judge and prompts at once, and a replay on the same models with the team's own prompts scores lower than B
+model, judge and prompts at once, and run D, on B's models with the team's own prompts, scores lower than B
 (Table~\ref{tab:runs}), so the prompts move the figure. The build recipe was frozen after tuning on one of the ten
 conversations; the run record also computes a nine-conversation subset that leaves that conversation out, but the
 subset is post hoc, so this draft does not report it.
 % TEAM DECISION: whether to report the nine-conversation subsets (they are post hoc; the run record marks run B's
 % subset "do not cite"), or to leave them out as this draft does.
-Category~5 is not reported, because the gold answer passed to the judge was a placeholder for 444 of its 446 questions
-\citep{tanguturi2026atant}. Other systems' published LoCoMo scores were obtained on other answer models, judges and
+Category~5 is not reported: the benchmark has no gold answer for 444 of its 446 questions \citep{tanguturi2026atant},
+and the harness passed a placeholder to the judge in their place (run record). Other systems' published LoCoMo scores were obtained on other answer models, judges and
 prompts, and are not comparable to ours as reported.
 
 \paragraph{A closed decision model.} Jev's weights and training are not published. The kernel pins

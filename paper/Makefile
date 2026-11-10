@@ -4,27 +4,29 @@
 # (tectonic 0.17.0, x86_64-unknown-linux-musl, from the project's GitHub releases). Tectonic fetches the TeX files it
 # needs into its own user cache on first run.
 #
-#   make          build main.pdf, then fail if the log reports an undefined reference or citation
-#   make check    only the log check
+#   make          rebuild main.pdf (always: main.pdf is tracked, so file times cannot be trusted), then check the log
+#   make check    fail unless main.log exists and reports no undefined reference or citation
 #   make clean    remove build by-products (keeps main.pdf)
 
 TECTONIC := $(abspath $(CURDIR)/../.tools/tectonic)
 LATEXMK  := $(shell command -v latexmk 2>/dev/null)
-SOURCES  := main.tex refs.bib $(wildcard sections/*.tex)
 
-.PHONY: all check clean
+.PHONY: all pdf check clean
 
-all: main.pdf check
+all: pdf
+	@$(MAKE) --no-print-directory check
 
-main.pdf: $(SOURCES)
+pdf:
+	rm -f main.log
 ifneq ($(LATEXMK),)
-	$(LATEXMK) -pdf -interaction=nonstopmode -halt-on-error main.tex
+	$(LATEXMK) -g -pdf -interaction=nonstopmode -halt-on-error main.tex
 else
 	@test -x "$(TECTONIC)" || { echo "neither latexmk on PATH nor $(TECTONIC) found" >&2; exit 2; }
 	"$(TECTONIC)" --keep-logs main.tex
 endif
 
-check: main.pdf
+check:
+	@test -f main.log || { echo "main.log is missing: build first (make pdf)" >&2; exit 1; }
 	@if grep -E "undefined (reference|citation)|Citation .* undefined|Reference .* undefined|There were undefined" main.log; then \
 	  echo "main.log reports undefined references or citations" >&2; exit 1; \
 	else echo "main.log: no undefined references or citations"; fi

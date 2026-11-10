@@ -62,7 +62,7 @@ that is not the most probable option is corrected to the top option and recorded
 an occurrence becomes an \code{Event} node; a state becomes a fact edge or a line of an entity's summary; a speech act,
 or an evaluation with no holder, becomes the act of the message envelope. Only referring fillers (people, names,
 identifying noun phrases) become entities, deduplicated by a deterministic ladder; their kinds (Person, Organisation,
-Artifact, Place) come from WordNet \citep{miller1995wordnet} lexicographer files. Each message is stored with its
+Artifact, Place) come from WordNet lexicographer files. Each message is stored with its
 envelope (sender, addressee, act, mood, time told).
 
 \paragraph{No chat completion in the build.} The kernel holds one chat-completion sender (\code{OpenRouterChat} in
@@ -106,17 +106,17 @@ the grammar; the README's sentence saying otherwise does not match the ranking c
 
 % INTERNAL: must change before a public version. Everything in this subsection rests on private run files (the
 % private evaluation harness and its run reports), recomputed from per-question rows in
-% docs/findings/02-locomo-run-record.md. A public version needs a public way to rerun the result (Section 4.6).
-\paragraph{What is established.} Two full sweeps of the ten LoCoMo conversations exist, answered from the same builds
-(each report names the same build as its data source). They differ in answer model, judge and prompts
-(Table~\ref{tab:runs}). Run~A, with \code{gpt-4.1-mini} answering and judging on the team's own prompts, scores
+% docs/findings/02-locomo-run-record.md. A public version needs a public way to rerun the result (Section 4.5).
+\paragraph{What is established.} Four runs over the ten LoCoMo conversations exist, all answered from the same
+builds (each report names the same build as its data source); each was made once. They differ in answer model, judge
+and prompts (Table~\ref{tab:runs}). Two of them are the candidates for the paper. Run~A, with \code{gpt-4.1-mini} answering and judging on the team's own prompts, scores
 1294/1540 = 84.0\% on categories 1--4. Run~B, with \code{gpt-4o-mini} answering and judging on Zep's answer and judge
 prompts, scores 1338/1540 = 86.9\%. The team has not yet said which it leads with, and this draft calls neither the
 headline.
 % TEAM DECISION: which of runs A and B the paper leads with. They are not comparable to each other as a model or
 % prompt ablation of the kernel; they are two evaluation configurations over one set of builds.
-Two further replays over the same retrieval, C and D, show how much the configuration moves the figure: on the same
-models as B, the team's own prompts give 79.16\% (D). All figures are recomputed from per-question rows, not from
+The other two runs, C and D, use the same builds and retrieval and show how much the configuration moves the figure:
+on the same models as B, the team's own prompts give 79.16\% (D). All figures are recomputed from per-question rows, not from
 summary fields.
 
 \begin{table}[t]
@@ -178,9 +178,9 @@ from wh-word rules with no model call (Section~\ref{sec:readpath}).
 2.0.1 system by code inspection and has \emph{not} been measured on a benchmark. The runs above measure a pipeline in
 which generative models wrote taxonomy labels, questions and construction cards that later stages consumed.
 
-\paragraph{Conditions of the runs.} Each full sweep was run once; there is no repeated ten-conversation sweep and so
-no run-to-run spread for the aggregate. Two conversations were built more than once, and their single-conversation
-accuracies moved by up to about 3--4 points between builds. Temperature~0 was not in fact sent on either run, so each
+\paragraph{Conditions of the runs.} Each run was made once; no configuration was repeated over the ten
+conversations, so there is no run-to-run spread for the aggregate. Two conversations were built more than once, and their single-conversation
+accuracies moved by up to about 3--4 points between builds. Temperature~0 was not in fact sent in any of the runs, so each
 answer is a single sample at the provider's default (run record). Category~5 scores from these runs are not
 meaningful: the gold answer passed to the judge was a placeholder for 444 of its 446 questions, so no category-5 or
 all-category figure is quoted here. The build recipe was frozen after tuning on one of the ten conversations, and
@@ -191,7 +191,7 @@ for a head-to-head comparison; the run record finds that true for runs B and C o
 % INTERNAL: must change before a public version. The terms note (row 8, under review) advises not publishing what
 % was paid for Jev, or Jev measurements, before TypeSafe answers; the costs below include Jev fees.
 \paragraph{Cost of the runs.} The programme ledger paid USD 15.9068 for the build programme; per-conversation build
-cost was in the range USD 0.88--1.77. The replays cost USD 2.2266 for B (provider-reported), USD 0.2006 for C, and
+cost was in the range USD 0.88--1.77. Answering and judging cost USD 2.2266 for run B (provider-reported), USD 0.2006 for C, and
 about USD 1.71 for D (estimated) (run record). These are costs of the pre-1.8 pipeline, chat stages included, not of
 2.0.1.
 
@@ -211,9 +211,14 @@ record; and the read path of the runs (a Jev query frame) differs from 2.0.1's. 
 with every Jev response's \code{model} field asserted, and answered under the configuration the team leads with
 (Run~A's, Run~B's, or both). The build will run under the experiment repository's guard
 \code{guards.no\_chat\_calls()}, which records every request sent through httpx and stops any request to a
-chat-completion endpoint before it is sent. The guard does not cover clients that do not use httpx (PyFCG uses
-\code{requests} to talk to the local engine), and the paper will say so. This run turns ``non-generative by
-inspection'' into ``non-generative and measured''. What is measured: accuracy on categories 1--4, per category, with
+chat-completion endpoint before it is sent. The guard has two limits, and the paper will state both. It does not
+cover clients that do not use httpx (PyFCG uses \code{requests} to talk to the local engine). And it patches httpx in
+its own process only: the kernel's driver always runs \code{capture} as a child process, and runs every stage as a
+child when its build lock is held or \code{MK\_STAGE\_CHILDREN=1} is set (\code{docs/architecture.md}, section 2). The
+run will therefore keep the paid stages in the driver's process (no concurrent build, the variable unset, checked in
+the driver's event log), and will add an independent check: the provider's own request log for the run's key, read
+for any chat-completion request made during the build. With both, the run turns ``non-generative by inspection''
+into ``non-generative and measured''. What is measured: accuracy on categories 1--4, per category, with
 the build's provider receipts. What counts as a result: the figure itself, set beside runs A and B, whether it is
 higher, lower or equal; no threshold is set in advance. If Jev 1.13 is withdrawn before the run, the run is made on its
 replacement and that is stated.

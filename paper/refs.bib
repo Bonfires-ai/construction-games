@@ -1,8 +1,9 @@
 % refs.bib for the internal preprint (2026-11-10).
 %
-% Every entry below was checked on 2026-11-10 against a primary record: the arXiv API (export.arxiv.org), the ACL
-% Anthology's own BibTeX, Crossref's DOI record (api.crossref.org), the publisher's page, or the page itself for web
-% sources. Where only Crossref answered (the publisher page refused automated access), that is noted on the entry.
+% Every entry below was checked on 2026-11-10 against one of the sources the brief names: the arXiv API
+% (export.arxiv.org), the ACL Anthology's own BibTeX, or the publisher's page (fetched, or, where the publisher
+% refused automated fetches, found by a web search restricted to the publisher's domain). Web sources were fetched.
+% Crossref was used to find DOIs, not as the check. Each entry's `verified` field (ignored by the style) says which.
 % Search queries contained only the cited works' titles and authors.
 %
 % TODO: unverified reference -- left out of this file:
@@ -16,6 +17,9 @@
 %   * The KTH cost comparison cited by the kernel's demo page (arXiv 2601.07978): not checked; no figure from it is
 %     used.
 %   * spaCy (software): its concept DOI resolves to a later release than the one the kernel pins; not cited.
+%   * Miller (1995), "WordNet: A Lexical Database for English", Communications of the ACM 38(11): Crossref has it, but
+%     the ACM page refused automated access and DBLP served a bot challenge, so it is not cited; WordNet is named
+%     in the text without a citation.
 
 % ---------------------------------------------------------------- FCG, construction grammar, language games
 
@@ -38,7 +42,8 @@
   archivePrefix = {arXiv},
   primaryClass = {cs.CL},
   howpublished = {arXiv:2603.12754},
-  note         = {The arXiv record says: accepted for oral presentation at CoNLL 2026}
+  note         = {The arXiv record says: accepted for oral presentation at CoNLL 2026},
+  verified     = {arXiv API}
 }
 
 @inproceedings{beuls2023fcgstate,
@@ -51,10 +56,13 @@
   address   = {Washington, D.C.},
   publisher = {Association for Computational Linguistics},
   url       = {https://aclanthology.org/2023.cxgsnlp-1.6/},
-  pages     = {41--50}
+  pages     = {41--50},
+  verified     = {ACL Anthology 2023.cxgsnlp-1.6 (its BibTeX)}
 }
 
 @article{beuls2024humans,
+  url      = {https://aclanthology.org/2024.cl-4.3/},
+  publisher = {MIT Press},
   author  = {Beuls, Katrien and Van Eecke, Paul},
   title   = {Humans Learn Language from Situated Communicative Interactions. {What} about Machines?},
   journal = {Computational Linguistics},
@@ -63,7 +71,7 @@
   pages   = {1277--1311},
   year    = {2024},
   doi     = {10.1162/coli_a_00534},
-  verified    = {Checked on Crossref}
+  verified = {ACL Anthology 2024.cl-4.3 (its BibTeX)}
 }
 
 @misc{beuls2023cxgai,
@@ -74,7 +82,8 @@
   archivePrefix = {arXiv},
   primaryClass = {cs.CL},
   howpublished = {arXiv:2309.00135},
-  note         = {Author's draft of a chapter for the Cambridge Handbook of Construction Grammar}
+  note         = {Author's draft of a chapter for the Cambridge Handbook of Construction Grammar},
+  verified     = {arXiv API}
 }
 
 @misc{doumen2024learning,
@@ -85,7 +94,8 @@
   archivePrefix = {arXiv},
   primaryClass = {cs.CL},
   howpublished = {arXiv:2407.07606},
-  note         = {Author's draft of an article for Constructions and Frames}
+  note         = {Author's draft of an article for Constructions and Frames},
+  verified     = {arXiv API}
 }
 
 @book{steels2011design,
@@ -97,7 +107,7 @@
   address   = {Amsterdam},
   year      = {2011},
   doi       = {10.1075/cal.11},
-  verified      = {Checked on Crossref}
+  verified = {publisher page (benjamins.com/catalog/cal.11) via a search restricted to the publisher domain}
 }
 
 @article{steels2017basics,
@@ -109,7 +119,7 @@
   pages   = {178--225},
   year    = {2017},
   doi     = {10.1075/cf.00002.ste},
-  verified    = {Checked on Crossref}
+  verified = {publisher page (benjamins.com/catalog/cf.00002.ste) via a search restricted to the publisher domain}
 }
 
 @article{vantrijp2022editor,
@@ -121,7 +131,7 @@
   pages   = {e0269708},
   year    = {2022},
   doi     = {10.1371/journal.pone.0269708},
-  verified    = {Checked on Crossref}
+  verified = {publisher page (journals.plos.org), fetched}
 }
 
 @misc{steels2018usage,
@@ -132,7 +142,8 @@
   archivePrefix = {arXiv},
   primaryClass = {cs.CL},
   howpublished = {arXiv:2204.10201},
-  note         = {Belgian/Netherlands Artificial Intelligence Conference (BNAIC) 2018 preproceedings, pp.~253--264, per the arXiv record}
+  note         = {Belgian/Netherlands Artificial Intelligence Conference (BNAIC) 2018 preproceedings, pp.~253--264, per the arXiv record},
+  verified     = {arXiv API}
 }
 
 @article{steels1995spatial,
@@ -144,7 +155,7 @@
   pages   = {319--332},
   year    = {1995},
   doi     = {10.1162/artl.1995.2.3.319},
-  verified    = {Checked on Crossref; the publisher page refused automated access}
+  verified = {publisher page (direct.mit.edu/artl/article/2/3/319/2251) via a search restricted to the publisher domain; direct fetch refused}
 }
 
 @incollection{steels2012grounded,
@@ -159,7 +170,7 @@
   pages     = {41--59},
   year      = {2012},
   doi       = {10.1075/ais.3.04ste},
-  verified      = {Checked on Crossref; the publisher page refused automated access}
+  verified = {publisher page (benjamins.com/catalog/ais.3.04ste) via a search restricted to the publisher domain; direct fetch refused}
 }
 
 @article{steels2011modeling,
@@ -171,7 +182,7 @@
   pages   = {339--356},
   year    = {2011},
   doi     = {10.1016/j.plrev.2011.10.014},
-  verified    = {Checked on Crossref}
+  verified = {publisher page (sciencedirect.com, pii S1571064511001060) via a search restricted to the publisher domain; direct fetch refused}
 }
 
 @article{baronchelli2006sharp,
@@ -183,7 +194,7 @@
   pages   = {P06014},
   year    = {2006},
   doi     = {10.1088/1742-5468/2006/06/P06014},
-  verified    = {Checked on Crossref}
+  verified = {publisher page (iopscience.iop.org), fetched}
 }
 
 @article{vaneecke2022naming,
@@ -195,7 +206,7 @@
   pages   = {213--223},
   year    = {2022},
   doi     = {10.1093/jole/lzad001},
-  verified    = {Checked on Crossref}
+  verified = {publisher page (academic.oup.com/jole/article/7/2/213/7067873), fetched; online 2023-04-18, issue 7(2) 2022}
 }
 
 @misc{nevens2020guide,
@@ -206,7 +217,8 @@
   archivePrefix = {arXiv},
   primaryClass = {cs.CL},
   howpublished = {arXiv:2004.09218},
-  note         = {Published at the L2A2 Symposium of the AISB 2019 Convention, per the arXiv record}
+  note         = {Published at the L2A2 Symposium of the AISB 2019 Convention, per the arXiv record},
+  verified     = {arXiv API}
 }
 
 @book{goldberg1995constructions,
@@ -230,7 +242,8 @@
   year    = {2005},
   url     = {https://aclanthology.org/J05-1004/},
   doi     = {10.1162/0891201053630264},
-  pages   = {71--106}
+  pages   = {71--106},
+  verified     = {ACL Anthology J05-1004 (its BibTeX)}
 }
 
 @inproceedings{kitaev2018constituency,
@@ -244,20 +257,10 @@
   publisher = {Association for Computational Linguistics},
   url       = {https://aclanthology.org/P18-1249/},
   doi       = {10.18653/v1/P18-1249},
-  pages     = {2676--2686}
+  pages     = {2676--2686},
+  verified     = {ACL Anthology P18-1249 (its BibTeX)}
 }
 
-@article{miller1995wordnet,
-  author  = {Miller, George A.},
-  title   = {{WordNet}: A Lexical Database for {E}nglish},
-  journal = {Communications of the ACM},
-  volume  = {38},
-  number  = {11},
-  pages   = {39--41},
-  year    = {1995},
-  doi     = {10.1145/219717.219748},
-  verified    = {Checked on Crossref (which records the title as ``WordNet'')}
-}
 
 % ---------------------------------------------------------------- Agent memory and its evaluation
 
@@ -272,7 +275,8 @@
   publisher = {Association for Computational Linguistics},
   url       = {https://aclanthology.org/2024.acl-long.747/},
   doi       = {10.18653/v1/2024.acl-long.747},
-  pages     = {13851--13870}
+  pages     = {13851--13870},
+  verified     = {ACL Anthology 2024.acl-long.747 (its BibTeX)}
 }
 
 @misc{chhikara2025mem0,
@@ -314,7 +318,8 @@
   archivePrefix = {arXiv},
   primaryClass = {cs.CL},
   howpublished = {arXiv:2502.12110},
-  note         = {The arXiv record names NeurIPS 2025}
+  note         = {The arXiv record names NeurIPS 2025},
+  verified     = {arXiv API}
 }
 
 @misc{langmem,
@@ -345,7 +350,8 @@
   archivePrefix = {arXiv},
   primaryClass = {cs.CL},
   howpublished = {arXiv:2306.05685},
-  note         = {The arXiv record names the NeurIPS 2023 Datasets and Benchmarks Track}
+  note         = {The arXiv record names the NeurIPS 2023 Datasets and Benchmarks Track},
+  verified     = {arXiv API}
 }
 
 % ---------------------------------------------------------------- Decision models and constrained output
@@ -355,7 +361,8 @@
   title        = {What Is {Jev}? {TypeSafe}'s Decision Model Explained for Developers},
   howpublished = {OpenRouter blog, \url{https://openrouter.ai/blog/insights/what-is-jev/}},
   year         = {2026},
-  note         = {Dated 2026-09-21, updated 2026-10-16; accessed 2026-11-10}
+  note         = {Dated 2026-09-21, updated 2026-10-16; accessed 2026-11-10},
+  verified     = {the page itself, fetched 2026-11-10}
 }
 
 @misc{typesafe2026jaggedness,
@@ -363,7 +370,8 @@
   title        = {Model jaggedness},
   howpublished = {TypeSafe documentation, \url{https://docs.typesafe.ai/model-jaggedness/jev-1.13}},
   year         = {2026},
-  note         = {Accessed 2026-11-10}
+  note         = {Accessed 2026-11-10},
+  verified     = {the page itself, fetched 2026-11-10 (the first-option lean is under "Choice option order")}
 }
 
 @misc{sun2026typesafe,
@@ -423,10 +431,11 @@
   pages   = {701--721},
   year    = {2002},
   doi     = {10.1023/A:1020867916902},
-  verified    = {Checked on Crossref; the publisher page refused automated access}
+  verified = {publisher page (link.springer.com), fetched}
 }
 
 @article{stalnaker1973presuppositions,
+  pages    = {447--457},
   author  = {Stalnaker, Robert},
   title   = {Presuppositions},
   journal = {Journal of Philosophical Logic},
@@ -434,10 +443,11 @@
   number  = {4},
   year    = {1973},
   doi     = {10.1007/BF00262951},
-  verified    = {Checked on Crossref}
+  verified = {publisher page (link.springer.com), fetched}
 }
 
 @article{lewis1979scorekeeping,
+  pages    = {339--359},
   author  = {Lewis, David},
   title   = {Scorekeeping in a language game},
   journal = {Journal of Philosophical Logic},
@@ -445,10 +455,11 @@
   number  = {1},
   year    = {1979},
   doi     = {10.1007/BF00258436},
-  verified    = {Checked on Crossref}
+  verified = {publisher page (link.springer.com), fetched}
 }
 
 @incollection{clark1991grounding,
+  editor   = {Resnick, Lauren B. and Levine, John M. and Teasley, Stephanie D.},
   author    = {Clark, Herbert H. and Brennan, Susan E.},
   title     = {Grounding in communication},
   booktitle = {Perspectives on Socially Shared Cognition},
@@ -456,5 +467,5 @@
   pages     = {127--149},
   year      = {1991},
   doi       = {10.1037/10096-006},
-  verified      = {Checked on Crossref}
+  verified = {publisher's front matter (psycnet.apa.org/fulltext/1991-98452-000-FRM.pdf): chapter 7, p. 127; chapter 8 starts p. 150}
 }
