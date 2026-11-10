@@ -118,7 +118,7 @@ tool rounds, and carry the two limits stated beside them in Section~\ref{sec:cos
 
 The summary page lists six runs waiting for the green light; none has started. For each, what must exist first, what
 its cost is known from, and what could cap it. Every cap named here is enforced in software by the code that spends,
-so none is a hard limit: the only hard spend limit is a credit limit set on the provider's key. The caps are to be
+so none is a hard limit: the only hard spend limit is a credit limit set on each provider's key. The caps are to be
 agreed with the team; this draft proposes none.
 
 \paragraph{Run 1, LoCoMo re-measured on 2.0.1.} Before it can start:
@@ -140,7 +140,9 @@ B cost USD 2.2266 (run record). Cap: the kernel's \code{mk build} takes \code{--
 a paid Jev request that would take the paid total in the build's cost ledger past it; for the embedding provider the
 check follows the request, so one request can pass it (\code{cli.py}, \code{pipeline/llm.py},
 \code{pipeline/embed.py}). In the existing runs answering and judging ran in the private evaluation harness, whose
-caps were not read for this draft.
+caps were not read for this draft. Run~1 spends through two providers, OpenRouter (Jev, and the answer and judge
+models) and the embedding provider; a credit limit on one key does not bind the other, and whether the embedding
+provider's keys can carry a credit limit was not checked.
 
 \paragraph{Run 2, the reviewer additions.} Everything run~1 needs, and the list itself agreed with the team (step~1 of
 the same task). Two additions, the option shuffle and the open stand-in, measure Jev's behaviour, which the terms note
