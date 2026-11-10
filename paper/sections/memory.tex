@@ -68,13 +68,16 @@ Artifact, Place) come from WordNet lexicographer files. Each message is stored w
 envelope (sender, addressee, act, mood, time told).
 
 \paragraph{No chat completion in the build.} The kernel holds one chat-completion sender (\code{OpenRouterChat} in
-\code{pipeline/llm.py}), and its only caller is the answer step (\code{serve/answer.py}). The driver records that
-kernel 1.8 archived the taxonomy and question layer, nine stages in all (\code{pipeline/runner.py};
-\code{CHANGELOG.md}, 1.8); in the measured builds four of the nine called chat models and four called Jev (run record;
-Section~\ref{sec:runs}).
-% INTERNAL: must change before a public version. These build totals cover the paid Jev stages, and the terms note (row 8,
-% under review) says the TypeSafe agreement's confidentiality definition names fees and pricing. They are already in
-% the public changelog, which is itself a question for the team.
+\code{pipeline/llm.py}), and its only caller is the answer step (\code{serve/answer.py}). The changelog and the
+driver record that kernel 1.8 archived the taxonomy and question layer, nine stages it names (\code{taxonomy},
+\code{jev1\_pilot}, \code{jev1}, \code{taxonomy\_events}, \code{taxq}, \code{labelq}, \code{jev2}, \code{remine},
+\code{graph\_b}; \code{CHANGELOG.md}, 1.8; \code{pipeline/runner.py}). Separately, the run record's stage table for
+the measured builds lists four stages that called chat models and six that called Jev, counting \code{jev1} and its
+pilot as one row (Section~\ref{sec:runs}); neither source maps one list onto the other.
+% INTERNAL: must change before a public version. These build totals cover the paid Jev stages. The terms note (row 8,
+% under review) says the TypeSafe agreement's confidentiality definition names fees and all pricing information, and
+% that reporting what was paid for Jev, as opposed to the public list price, touches that named category. The totals
+% are already in the public changelog, which is itself a question for the team.
 The changelog reports that building the ten reference conversations cost USD 2.36 on 1.8 against USD 8.21 on 1.7,
 from provider receipts; we have not re-checked those figures, and they cover the paid Jev stages (see Section~\ref{sec:limits}
 on terms). Message text leaves the machine in this path: Jev (through OpenRouter) and Voyage both receive it. The
@@ -202,8 +205,10 @@ tuning conversation out, but they are post hoc, so this draft does not report th
 The team's notes said Zep's prompts were used for a head-to-head comparison; the run record finds that true for runs
 B and C only.
 
-% INTERNAL: must change before a public version. The terms note (row 8, under review) advises not publishing what
-% was paid for Jev, or Jev measurements, before TypeSafe answers; the build costs below cover stages that called Jev.
+% INTERNAL: must change before a public version. The terms note (row 8, under review) says not to publish Jev
+% performance measurements until TypeSafe answers, and that reporting what was paid for Jev, as opposed to the public
+% list price, touches a category the agreement names as confidential; the build costs below cover stages that called
+% Jev.
 \paragraph{Cost of the runs.} The programme ledger paid USD 15.9068 for the programme the run record calls ``C2'';
 its per-conversation build rows total USD 14.9167, each between USD 0.88 and 1.77, and the record does not say what the
 difference covers. Answering and judging cost USD 2.2266 for run B (provider-reported), USD 0.2006 for C, and about
@@ -213,11 +218,12 @@ stages that called Jev and chat models.
 \paragraph{Why the result may carry over, and why that is not yet shown.} The kernel's changelog states that on all
 ten reference conversations the 1.8 search keys are byte-identical to 1.7's (5,882 of 5,882), and that retrieval reads
 only the boundaries, the picks and the eventuality, none of which the archived stages touched (\code{CHANGELOG.md},
-1.8). If that holds, the archived chat stages did not change what retrieval sees, and the earlier accuracy may carry
-over to the released build. We treat it as the team's own claim, not checked here, and three links in the chain are
+1.8). If that holds, the stages 1.8 archived did not change what retrieval sees, and the earlier accuracy may carry
+over to the released build. We treat it as the team's own claim, not checked here, and four links in the chain are
 unverified: the changelog compares 1.7 with 1.8, but the measured builds came from a pre-1.8 development tree rather
-than the 1.7 release; the statement that 2.0.1 changed nothing in retrieval is a team statement for which we found no
-record; and the read path of the runs (a Jev query frame) differs from 2.0.1's. Only a run on 2.0.1 settles it.
+than the 1.7 release; neither the changelog nor the run record says that the chat stages of the measured builds are
+among the stages 1.8 archived; the statement that 2.0.1 changed nothing in retrieval is a team statement for which we
+found no record; and the read path of the runs (a Jev query frame) differs from 2.0.1's. Only a run on 2.0.1 settles it.
 
 \subsection{\planned: re-measurement on 2.0.1 and the additions a reviewer will ask for}\label{sec:remeasure}
 
@@ -251,7 +257,7 @@ replacement and that is stated.
   \item cost and latency per message, measured in one run, with the local compute it needs named.
 \end{itemize}
 The option shuffle and the open stand-in measure Jev's own behaviour (its sensitivity to option order, and the result
-with and without it). The terms note advises not publishing Jev performance measurements until TypeSafe answers, and
+with and without it). The terms note says not to publish Jev performance measurements until TypeSafe answers, and
 names option-order behaviour among the measurements it cannot place under the agreement (Section~\ref{sec:limits}).
 
 \paragraph{A public route to the number.} The evaluation harness is private. A public script that reruns the
