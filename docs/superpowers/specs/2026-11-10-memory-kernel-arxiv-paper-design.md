@@ -425,3 +425,6 @@ and are not yet rewritten here.
   query path. The "summary for the team" is not part of the paper. Once the experiments are run, a Results section is
   added and nothing else changes. The internal decision material (waiting runs, what each needs, caps, open decisions)
   lives in `docs/green-light.md`.
+- **The benchmark figure is stated as the kernel's, with no provenance footnote** **[decided]**. Carlos: the question
+  reader was covered by the team's check too; retrieving with the kernel gave exactly the same results when the change
+  was made. The record of that check is still to be located for citation.
