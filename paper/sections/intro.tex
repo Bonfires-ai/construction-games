@@ -6,7 +6,7 @@ compared on conversational benchmarks have a model read the conversation and wri
 of conversation rather than with its novelty, and nothing the model does while extracting one message helps it with
 the next: the output is a list of statements that will only ever be read back.
 
-We propose to move the model's effort from extracting facts to making constructions. A construction is a learned
+We propose to move the model's effort from extracting facts to making constructions. Figure~\ref{fig:thesis} shows the difference. A construction is a learned
 pairing of a form with a meaning \citep{goldberg1995constructions}; we add its effect, what happens when it applies.
 A construction made once keeps working without a model. It reads every later message that matches its form, it can be
 inspected and corrected, and it can be shared between agents. That makes it a functional unit of knowledge, and it

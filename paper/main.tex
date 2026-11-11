@@ -27,6 +27,15 @@
 \usepackage{url}
 \usepackage[numbers,sort&compress]{natbib}
 \usepackage[hidelinks]{hyperref}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc,fit,shapes.geometric,shapes.misc}
+\usepackage[font=small,labelfont=bf]{caption}
+% Figure colours: the navy headers and green units follow the look of the FCG web interface.
+\definecolor{cxnnavy}{RGB}{16,24,110}
+\definecolor{cxngreen}{RGB}{205,228,212}
+\definecolor{modelred}{RGB}{176,58,40}
+\definecolor{okgreen}{RGB}{34,120,74}
+\definecolor{amber}{RGB}{178,120,10}
 
 % \code{...}: typewriter text that may break after "/" and "-"
 \ExplSyntaxOn
@@ -78,6 +87,16 @@ confirming and stress-testing that result, measuring the inference cost of contr
 which agents converge on shared phrases, a world whose rules are built by speech, and an A/B test of whether a learned
 grammar matures into one usable for retrieval.
 \end{abstract}
+
+\begin{figure}[!ht]
+\centering
+\resizebox{\textwidth}{!}{\input{figures/fig-thesis}}
+\caption{Where the model's effort goes. (a)~A memory that extracts with a language model pays for a generative call on
+every message and keeps a list of facts. (b)~We propose that the model make constructions instead. A construction pairs
+a form with a meaning and an effect; once made, it reads every later message and every agent turn that matches its
+form, writing memory or handing the agent a plan, with no generative call.}
+\label{fig:thesis}
+\end{figure}
 
 \input{sections/intro}
 \input{sections/background}

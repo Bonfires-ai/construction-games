@@ -12,7 +12,17 @@ artefact: it keeps working without a model, it is data that can be read, it can 
 revised with a record of what replaced what, and its uses can be counted. So the model's job becomes making
 constructions, and the constructions do the work.
 
-The kernel already holds constructions of this kind. A user teaches the phrase ``file \{X\}'' to mean ``make a ticket
+\begin{figure}[t]
+\centering
+\resizebox{\textwidth}{!}{\input{figures/fig-two-jobs}}
+\caption{One unit, two jobs. Top: on the memory side, the grammar reads a message into a frame, and the frame is
+written to the memory graph. Bottom: on the control side, the grammar reads an agent turn through a taught phrase into
+a program, and the program becomes a plan the agent carries out. Both are constructions: a form, a meaning and an
+effect. Boxes and units are drawn in the manner of the FCG web interface.}
+\label{fig:twojobs}
+\end{figure}
+
+Figure~\ref{fig:twojobs} shows one construction of each kind. The kernel already holds constructions of this kind. A user teaches the phrase ``file \{X\}'' to mean ``make a ticket
 from \{X\}''. The kernel compiles the definition, with no model, into a construction whose form is the word \emph{file}
 followed by a noun-phrase slot and whose meaning is a one-step procedure calling the office tool \cnst{make} with the
 slot's text as its title. When another user later says ``file broken printer'', the kernel reads the turn through that
@@ -22,7 +32,8 @@ effect are each inspectable, and none of them involves a model at read time.
 \subsection{Memory as common ground}\label{sec:box}
 
 Memory is common ground, not a list of facts. Speech introduces entities; the other party's uptake or denial changes
-their standing; and a claim that the world's own record contradicts is a mistake or a lie. Consider this exchange:
+their standing; and a claim that the world's own record contradicts is a mistake or a lie. Consider this exchange,
+traced in Figure~\ref{fig:box}:
 \begin{enumerate}[label=\arabic*.]
   \item ``Help me carry this box.'' A box is introduced to the world, and agents can interact with it.
   \item ``What was in the box you were carrying yesterday?'' A box is introduced by presupposition. Whether it exists
@@ -34,6 +45,16 @@ their standing; and a claim that the world's own record contradicts is a mistake
   \end{enumerate}
   \item A lie is therefore also an entity, and it can be verified only against a world state.
 \end{enumerate}
+
+\begin{figure}[t]
+\centering
+\resizebox{\textwidth}{!}{\input{figures/fig-common-ground}}
+\caption{Memory as common ground. Each utterance changes the standing of an entity in the common ground. Saying
+something introduces or proposes an entity; the other party's answer takes it up or refuses it. Only an entity that
+is introduced or taken up reaches the world. A refusal leaves a dispute, which only the world's own record can settle.
+A memory that stored ``A's partner carried a box yesterday'' at the second utterance would have skipped the answer.}
+\label{fig:box}
+\end{figure}
 
 On this reading, speech puts entities into memory, each with a \emph{standing} (proposed, taken up, refused,
 contested) and a record of who said what to whom. Only a construction that has an effect moves something into the

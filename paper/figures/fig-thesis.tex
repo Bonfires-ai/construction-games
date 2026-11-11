@@ -1,0 +1,59 @@
+% Figure 1: where the model's effort goes. Drawn for this paper.
+\begin{tikzpicture}[
+  font=\sffamily\footnotesize, >={Stealth[length=4.5pt]},
+  msg/.style={draw=black!55, rounded corners=2.5pt, fill=white, minimum width=1.6cm, minimum height=0.52cm, inner sep=2pt},
+  llm/.style={draw=modelred, line width=0.7pt, fill=modelred!10, rounded corners=2.5pt, minimum width=1.05cm,
+              minimum height=0.52cm, inner sep=2pt, text=modelred!80!black, font=\sffamily\footnotesize\bfseries},
+  res/.style={draw=black!55, fill=black!6, minimum width=1.6cm, minimum height=0.52cm, inner sep=2pt},
+  unit/.style={draw=black!45, fill=cxngreen, minimum height=0.46cm, inner sep=2.5pt, anchor=west, text width=3.2cm,
+               font=\sffamily\scriptsize},
+  note/.style={font=\sffamily\scriptsize, text=black!75, align=left, anchor=north west, inner sep=0pt},
+  ttl/.style={font=\sffamily\small\bfseries, anchor=west, inner sep=0pt},
+  lab/.style={font=\sffamily\scriptsize, text=black!70, inner sep=1.5pt},
+]
+% ---------------------------------------------------------------- (a)
+\node[ttl] at (0,3.95) {(a)\; Extraction memory};
+\node[note, anchor=west] at (0,3.57) {The model reads every message.};
+\foreach \y/\i in {2.95/1, 2.25/2, 1.55/3} {
+  \node[msg] (am\i) at (0.85,\y) {message \i};
+  \node[llm] (al\i) at (3.0,\y) {LLM};
+  \node[res] (af\i) at (5.15,\y) {fact \i};
+  \draw[->] (am\i) -- (al\i);
+  \draw[->] (al\i) -- (af\i);
+}
+\node at (0.85,1.02) {$\vdots$}; \node at (3.0,1.02) {$\vdots$}; \node at (5.15,1.02) {$\vdots$};
+\node[note] at (0,0.55) {\textbf{One generative call per message.}\\[1pt]
+  Cost grows with how much is said.\\[1pt] Facts are written once and only read back.};
+% separator
+\draw[black!25, line width=0.5pt] (6.6,-0.55) -- (6.6,4.15);
+% ---------------------------------------------------------------- (b)
+\begin{scope}[xshift=7.25cm]
+\node[ttl] at (0,3.95) {(b)\; Construction memory};
+\node[note, anchor=west] at (0,3.57) {The model makes the reader; the reader reads the messages.};
+% the construction
+\node[draw=cxnnavy, line width=0.8pt, minimum width=3.7cm, minimum height=2.42cm, anchor=north west] (frame) at (3.0,3.38) {};
+\node[fill=cxnnavy, text=white, minimum width=3.4cm, minimum height=0.46cm, anchor=north west,
+      font=\sffamily\footnotesize\bfseries] (hdr) at (3.15,3.24) {a construction};
+\node[unit] (u1) at (3.15,2.42) {\textbf{form}\quad ``file \{X\}''};
+\node[unit] (u2) at (3.15,1.88) {\textbf{meaning}\quad make(title = X)};
+\node[unit] (u3) at (3.15,1.34) {\textbf{effect}\quad a ticket is made};
+% the model makes it once
+\node[llm] (bl) at (0.85,3.0) {LLM};
+\draw[->, modelred, line width=0.7pt] (bl) -- node[lab, above, text=modelred!80!black] {made once} (bl -| frame.west);
+% what it then reads
+\node[msg] (bm1) at (0.85,2.15) {message};
+\node[msg] (bm2) at (0.85,1.6) {message};
+\node[msg] (bt)  at (0.85,1.05) {agent turn};
+\node[res, minimum height=1.07cm, align=center] (bg) at (8.3,1.875) {memory\\graph};
+\node[res, align=center] (bp) at (8.3,1.05) {plan: tool step};
+\draw[->] (bm1) -- (bm1 -| frame.west);
+\draw[->] (bm2) -- (bm2 -| frame.west);
+\draw[->] (bt)  -- (bt  -| frame.west);
+\draw[->] (bm1 -| frame.east) -- (bm1 -| bg.west);
+\draw[->] (bm2 -| frame.east) -- (bm2 -| bg.west);
+\draw[->] (bt  -| frame.east) -- (bp.west);
+\node[note] at (0,0.55) {\textbf{No generative call per message.} Where the grammar leaves a choice open,\\[1pt]
+  a decision model picks among the options it is given.\\[1pt]
+  The construction is data: it can be read, shared, revised, and its uses counted.};
+\end{scope}
+\end{tikzpicture}

@@ -1,0 +1,60 @@
+% Figure 3: the box example. Speech changes an entity's standing in common ground; only uptake reaches the world.
+\begin{tikzpicture}[
+  font=\sffamily\footnotesize, >={Stealth[length=4.5pt]},
+  say/.style={draw=black!50, rounded corners=5pt, fill=white, text width=4.35cm, inner sep=4pt, anchor=west,
+              font=\sffamily\footnotesize\itshape, align=left},
+  who/.style={font=\sffamily\scriptsize\bfseries, text=black!65, anchor=east, inner sep=1pt},
+  ent/.style={draw=black!55, fill=white, minimum height=0.5cm, inner sep=3pt, anchor=west, font=\sffamily\footnotesize},
+  badge/.style={rounded corners=6pt, inner sep=2.5pt, minimum height=0.42cm, anchor=west, font=\sffamily\scriptsize\bfseries},
+  stok/.style={badge, draw=okgreen, fill=okgreen!14, text=okgreen!70!black},
+  stopen/.style={badge, draw=amber, dashed, fill=amber!10, text=amber!75!black},
+  stno/.style={badge, draw=black!55, fill=black!10, text=black!70},
+  stbad/.style={badge, draw=modelred, fill=modelred!10, text=modelred!80!black},
+  wor/.style={draw=black!55, fill=black!6, text width=3.6cm, inner sep=4pt, anchor=west, align=left,
+              font=\sffamily\scriptsize},
+  hd/.style={fill=cxnnavy, text=white, minimum height=0.48cm, anchor=south west, font=\sffamily\footnotesize\bfseries},
+  sub/.style={font=\sffamily\scriptsize, text=black!65, anchor=west, inner sep=0pt},
+]
+% column headers
+\node[hd, minimum width=5.15cm] at (0.45,5.45) {WHAT IS SAID};
+\node[hd, minimum width=5.6cm] at (5.9,5.45) {COMMON GROUND \normalfont\; (memory)};
+\node[hd, minimum width=4.35cm] at (11.9,5.45) {WORLD \normalfont\; (its own record)};
+% lanes
+\draw[black!20] (5.75,-0.75) -- (5.75,5.45);
+\draw[black!20] (11.7,-0.75) -- (11.7,5.45);
+% ---------------- 1
+\node[who] at (0.42,4.75) {A};
+\node[say] (s1) at (0.5,4.75) {``Help me carry this box.''};
+\node[ent] (b1) at (6.05,4.75) {box$_1$};
+\node[stok] (k1) at ($(b1.east)+(0.12,0)$) {introduced};
+\node[wor] (w1) at (12.05,4.75) {box$_1$ is here; agents can act on it};
+\draw[->] (k1.east) -- (w1.west);
+% ---------------- 2
+\node[who] at (0.42,3.45) {A};
+\node[say] (s2) at (0.5,3.45) {``What was in the box you were carrying yesterday?''};
+\node[ent] (b2) at (6.05,3.6) {box$_2$};
+\node[stopen] (k2) at ($(b2.east)+(0.12,0)$) {proposed};
+\node[sub] at (6.05,3.12) {presupposed, not yet agreed; in the past only};
+\node[sub, text=black!45] at (12.05,3.45) {nothing yet};
+% fork
+\draw[black!35, dashed] (0.1,2.62) -- (16.25,2.62);
+\node[font=\sffamily\scriptsize\bfseries, text=black!65, fill=white, inner sep=3pt, anchor=west] at (0.45,2.62) {B answers one way or the other};
+% ---------------- 2a
+\node[who] at (0.42,1.8) {B};
+\node[say] (s3) at (0.5,1.8) {``I had clothes in it.''};
+\node[ent] (b3) at (6.05,1.8) {box$_2$};
+\node[stok] (k3) at ($(b3.east)+(0.12,0)$) {taken up};
+\node[wor] (w3) at (12.05,1.8) {box$_2$ existed yesterday};
+\draw[->] (k3.east) -- (w3.west);
+\node[sub, anchor=east, text=black!55] at (5.6,1.25) {or};
+% ---------------- 2b
+\node[who] at (0.42,0.25) {B};
+\node[say] (s4) at (0.5,0.25) {``I was not carrying anything.''};
+\node[ent] (b4) at (6.05,0.6) {box$_2$};
+\node[stno] (k4) at ($(b4.east)+(0.12,0)$) {refused};
+\node[ent] (d4) at (6.05,-0.1) {a dispute};
+\node[stbad] (k5) at ($(d4.east)+(0.12,0)$) {contested};
+\node[sub] at (6.05,-0.55) {A is mistaken, or B is lying};
+\node[wor] (w4) at (12.05,-0.1) {settled only by checking the world's record};
+\draw[->, dashed] (k5.east) -- node[above, font=\sffamily\scriptsize\bfseries, text=modelred!80!black, inner sep=1.5pt] {?} (w4.west);
+\end{tikzpicture}

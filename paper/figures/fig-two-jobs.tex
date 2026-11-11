@@ -1,0 +1,64 @@
+% Figure 2: one unit, two jobs. Form, meaning and effect on the memory side and on the control side.
+\begin{tikzpicture}[
+  font=\sffamily\footnotesize, >={Stealth[length=4.5pt]},
+  cell/.style={draw=cxnnavy, line width=0.7pt, minimum width=4.3cm, minimum height=2.05cm, anchor=north west},
+  hdr/.style={fill=cxnnavy, text=white, text width=4.06cm, align=left, inner xsep=3.4pt, minimum height=0.48cm, anchor=north west,
+              font=\sffamily\footnotesize\bfseries},
+  unit/.style={draw=black!45, fill=cxngreen, inner sep=2.5pt, minimum height=0.42cm, font=\sffamily\scriptsize},
+  slot/.style={draw=black!45, fill=white, inner sep=2.5pt, minimum height=0.42cm, font=\sffamily\scriptsize},
+  txt/.style={font=\sffamily\scriptsize, align=left, anchor=north west, inner sep=0pt},
+  stp/.style={font=\sffamily\scriptsize, text=black!70, align=center, inner sep=1pt},
+  rowl/.style={font=\sffamily\footnotesize\bfseries, rotate=90, anchor=center},
+]
+% column headers
+\node[hdr] at (0.75,5.55) {FORM \normalfont\scriptsize\; what was said};
+\node[hdr] at (6.2,5.55) {MEANING \normalfont\scriptsize\; what it yields};
+\node[hdr] at (11.65,5.55) {EFFECT \normalfont\scriptsize\; what follows from it};
+% ------------------------------------------------ row 1: memory
+\node[rowl] at (0.3,3.95) {Memory};
+\node[cell] (f1) at (0.75,4.97) {};
+\node[cell] (m1) at (6.2,4.97) {};
+\node[cell] (e1) at (11.65,4.97) {};
+\node[txt] at (0.9,4.83) {a message:};
+\node[txt, font=\sffamily\footnotesize\itshape] at (0.9,4.47) {``I gave flowers to my mother.''};
+\node[slot, anchor=west] (p1) at (0.9,3.52) {I};
+\node[unit, anchor=west] (p2) at ($(p1.east)+(0.1,0)$) {gave};
+\node[slot, anchor=west] (p3) at ($(p2.east)+(0.1,0)$) {flowers};
+\node[slot, anchor=west] (p4) at ($(p3.east)+(0.1,0)$) {to my mother};
+\node[txt, text=black!65] at (0.9,3.2) {a verb and its noun phrases};
+\node[txt] at (6.35,4.83) {a frame:};
+\node[unit, anchor=west] (g) at (6.35,4.27) {give.01};
+\node[txt] at (7.65,4.47) {arg0\; \textit{I}};
+\node[txt] at (7.65,4.07) {arg1\; \textit{flowers}};
+\node[txt] at (7.65,3.67) {arg2\; \textit{to my mother}};
+\node[txt, text=black!65] at (6.35,3.2) {who did what to whom};
+\node[txt] at (11.8,4.83) {rows in the memory graph:};
+\node[unit, anchor=west] at (11.8,4.27) {event \;give.01};
+\node[txt] at (11.8,3.92) {its participants in their roles,};
+\node[txt] at (11.8,3.57) {who said it, and when};
+\node[txt, text=black!65] at (11.8,3.2) {later questions read these rows};
+\draw[->, line width=0.7pt] (f1.east) -- node[stp, above] {read} (m1.west);
+\draw[->, line width=0.7pt] (m1.east) -- node[stp, above] {written} (e1.west);
+% ------------------------------------------------ row 2: control
+\node[rowl] at (0.3,1.4) {Control};
+\node[cell] (f2) at (0.75,2.42) {};
+\node[cell] (m2) at (6.2,2.42) {};
+\node[cell] (e2) at (11.65,2.42) {};
+\node[txt] at (0.9,2.28) {an agent turn:};
+\node[txt, font=\sffamily\footnotesize\itshape] at (0.9,1.92) {``file broken printer''};
+\node[unit, anchor=west] (q1) at (0.9,0.97) {file};
+\node[slot, anchor=west] (q2) at ($(q1.east)+(0.1,0)$) {\{X\}\; = broken printer};
+\node[txt, text=black!65] at (0.9,0.65) {a taught phrase and its slot};
+\node[txt] at (6.35,2.28) {a program:};
+\node[unit, anchor=west] at (6.35,1.72) {make};
+\node[txt] at (7.4,1.92) {title = \textit{broken printer}};
+\node[txt, text=black!65] at (6.35,1.15) {a step that names one of the};
+\node[txt, text=black!65] at (6.35,0.8) {agent's declared tools};
+\node[txt] at (11.8,2.28) {a plan handed to the agent:};
+\node[unit, anchor=west] at (11.8,1.72) {run \;make};
+\node[txt] at (11.8,1.37) {under a licence the agent enforces;};
+\node[txt] at (11.8,1.02) {a ticket is made};
+\node[txt, text=black!65] at (11.8,0.65) {the kernel never runs the tool};
+\draw[->, line width=0.7pt] (f2.east) -- node[stp, above] {read} (m2.west);
+\draw[->, line width=0.7pt] (m2.east) -- node[stp, above] {planned} (e2.west);
+\end{tikzpicture}
