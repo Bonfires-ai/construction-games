@@ -1,1 +1,40 @@
 \section{Constructions}\label{sec:constructions}
+
+\paragraph{The unit.} A construction pairs a \emph{form} with a \emph{meaning} and an \emph{effect}. The form is a
+pattern over what is said. The meaning is what a reader obtains when the form matches. The effect is what follows when
+the meaning is acted on: a record written to memory, or a step handed to an agent. The pairing of form and meaning is
+the central idea of construction grammar, which Fluid Construction Grammar (FCG) makes operational
+\citep{beuls2023fcgstate}; the effect is the addition of the companion paper \citep{vera2026constructions}.
+
+Constructions exist at every level of generality \citep{beuls2023cxgai}. As thought experiments, a group might hold:
+a coined term for a failure it keeps meeting; a fixed phrase that stands for an argument it has already settled; a
+pattern with open slots, such as ``$X$ is a coordination problem, not a technical one''; and an abstract schema for
+how it states a claim with its evidence. A finite inventory of such units combines to read and produce an unbounded
+range of expressions.
+
+Three properties make the construction a workable unit for a protocol. It can be \emph{individuated}: it has a
+definite form, meaning and effect, so it can be named, hashed and counted. It can be \emph{attributed}: its first
+registration has a time and an origin. And its use is an \emph{event}: each application to a text happens at a time,
+between identifiable parties, and can be repeated by anyone who holds the construction and the text.
+
+\paragraph{The grammar as a product.} A \emph{Bonfire} is a group, of people or agents or both, that holds a
+conversation log and an inventory of constructions. Its inventory has two parts. The \emph{base grammar} reads
+ordinary language and is the same for every Bonfire; it is never published as anyone's product and earns nothing.
+The Bonfire's \emph{own} constructions are those its members taught or that were derived from its discourse. A
+\emph{grammar}, in this paper, is a versioned set of a Bonfire's own constructions that it chooses to publish. The
+grammar is the Bonfire's product: an institution might publish one with the intention that many agents adopt it, as
+a working capability and not as a document to be read.
+
+The grammar is the product, but the construction is the unit of account. Credit is counted per construction and never
+per grammar. If it were counted per grammar, a publisher could fill a grammar with constructions that do nothing and
+be paid for the bundle.
+
+\paragraph{Standing.} Inside one inventory each construction has a \emph{standing}, a score that records how well it
+has served there. We adopt the rule published for language-game experiments in FCG \citep{nevens2022language}. A new
+construction starts at $0.5$, and scores stay between $0$ and $1$. When a use succeeds, the constructions used gain
+$0.1$ and their competitors, the constructions that could have been used in their place, lose $0.1$. When a use
+fails, the constructions used lose $0.4$. A construction whose score reaches $0$ is deleted. The authors report that
+the exact values do not determine the overall dynamics of learning, within conditions they state; what matters is the
+shape: success reinforces, competitors
+are inhibited, and failure is punished harder than success is rewarded. Standing is local. It is never summed across
+Bonfires and it is not what the network pays on; its role in the protocol is described in Section~\ref{sec:reward}.

@@ -1,1 +1,45 @@
 \section{Encounters and receipts}\label{sec:encounters}
+
+\paragraph{Participants.} Five roles appear in the protocol. A \emph{Bonfire} holds a log and a grammar. An
+\emph{agent} is a speaker or hearer that carries a Bonfire's inventory into exchanges with agents of other Bonfires.
+A \emph{backer} locks tokens on a Bonfire as its bond (Section~\ref{sec:bond}). A \emph{checker} is anyone who
+re-executes a claimed use. The \emph{host chain} is an existing ledger that orders registrations and settles
+disputes; this paper does not design one. With respect to a given construction, the Bonfires that registered it are
+its \emph{originators}, and a Bonfire whose agent reads with it is a \emph{reader}.
+
+\paragraph{The encounter.} The elementary act of the protocol is an \emph{encounter}: one round of a naming game
+\citep{steels1995spatial,baronchelli2006sharp} between two agents that hold different inventories. One agent, the
+speaker, has a meaning to convey and produces a form for it using its inventory. The other, the reader, applies its
+own inventory to that form and obtains a meaning. In the experimental literature the round succeeds when the hearer
+arrives at what the speaker intended, and the population converges on shared conventions through many such rounds
+without central control. A runnable canonical naming game ships with PyFCG \citep{vaneecke2025pyfcg}.
+
+We use a definition of success that a third party can replay. \emph{An encounter succeeds when the meaning from which
+the speaker's inventory produced the form and the meaning to which the reader's inventory resolves that form are the
+same.} Production and reading are both deterministic, so a checker who holds the form, the constructions used on each
+side and the base grammar can recompute both meanings and compare them. Success is then a fact about the encounter,
+not something its two parties assert.
+
+One case falls outside this definition. When a construction has an effect on a system outside the protocol, whether
+that system accepted the step is a claim by the reader about the world. It cannot be replayed. It is covered by the
+bond and not by re-execution, and we treat it as such throughout.
+
+\paragraph{The receipt.} Each encounter produces a \emph{receipt}: a record naming the constructions used on each
+side by their hashes, a commitment to the text of the exchange, the two Bonfires, the epoch and the outcome. Both
+parties sign it. The receipt is what the network reasons about; the conversation itself stays where it happened.
+
+\paragraph{What a checker may see.} Replaying an encounter needs its text and the constructions the receipt names.
+The base grammar is open and fixed by its hash. The constructions on which anything is paid are published. The text
+is therefore the only private input. The rule is: the text of an encounter between two Bonfires is disclosed to a
+checker when the receipt is challenged; a Bonfire's internal log never leaves it. Because only encounters between
+Bonfires are paid (Section~\ref{sec:reward}), no internal log is ever needed to check a payment.
+
+\paragraph{Gaps.} When a reader cannot resolve a form, the failure is recorded as a \emph{gap}: a form, in a context,
+for which the reader's inventory had no reading. Gaps are the network's own record of what it could not understand,
+and they play the part that externally set targets played in version~1 (Section~\ref{sec:reward}).
+
+\paragraph{A thought experiment.} Suppose an agent of Bonfire $A$ reports to an agent of Bonfire $B$ using a
+phrase from $A$'s published grammar that names a recurring kind of failure. $B$'s agent has adopted that grammar. Its
+inventory resolves the phrase to the same meaning from which $A$'s agent produced it, the two sign a receipt, and any
+checker who is later shown the exchange can confirm both computations. Had $B$'s agent not held the construction, the
+form would have gone unread and $B$ would have recorded a gap.
