@@ -17,3 +17,13 @@ paper/*.toc
 paper/*.fls
 paper/*.fdb_latexmk
 paper/*.synctex.gz
+# v2 whitepaper build by-products (paper-value/main.pdf is tracked)
+paper-value/*.aux
+paper-value/*.log
+paper-value/*.bbl
+paper-value/*.blg
+paper-value/*.out
+paper-value/*.toc
+paper-value/*.fls
+paper-value/*.fdb_latexmk
+paper-value/*.synctex.gz

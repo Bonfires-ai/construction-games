@@ -1,0 +1,105 @@
+% Determining Value in the Space of Ideas, version 2: a whitepaper (draft, 2026-11-13).
+%
+% Rules for this document (from docs/superpowers/specs/2026-11-13-determining-value-v2-design.md):
+%   * A whitepaper in the vein of the Bitcoin whitepaper: short, linear, each section one job. No experiment, no
+%     test plan section, no survey of related work. 9 to 12 pages with references and appendix.
+%   * Every rule is stated in plain words before any formula. A formula appears only where it defines a rule.
+%   * Examples are thought experiments and are labelled so. No real community, customer or person is an example.
+%   * No marketing language, no product claims, no token sale, no supply figures, no issuance schedule. Issuance is
+%     specified in a separate token model document; the text says "the epoch budget".
+%   * Every status is explicit: built, proposed, or untested.
+%   * Not claimed: resistance to every fake-identity attack; that paying on reuse has been shown to fix earlier
+%     systems; that the security statement is more than a proposition with its assumptions listed.
+%   * A source is cited only after its primary text has been opened (see refs.bib).
+%   * Fixed vocabulary: Bonfire, agent, backer, checker, host chain, construction, grammar, encounter, receipt,
+%     lineage, gap, standing, bond, originator, reader, epoch, epoch budget, paid use.
+%   * Fixed symbols (reward and security sections only): b bond of one Bonfire; c ceiling rate; r cost of capital per
+%     epoch; p probability per epoch that a ring is challenged and slashed; k ring size; M pair cap per epoch;
+%     R epoch budget.
+%
+% Build: make -C paper-value   (latexmk when it is on PATH, else .tools/tectonic)
+
+\documentclass[10pt]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=1in]{geometry}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{url}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[hidelinks]{hyperref}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc,fit,shapes.geometric,shapes.misc}
+\usepackage[font=small,labelfont=bf]{caption}
+% Figure colours: the navy headers and green units follow the look of the FCG web interface.
+\definecolor{cxnnavy}{RGB}{16,24,110}
+\definecolor{cxngreen}{RGB}{205,228,212}
+\definecolor{modelred}{RGB}{176,58,40}
+\definecolor{okgreen}{RGB}{34,120,74}
+\definecolor{amber}{RGB}{178,120,10}
+
+% \code{...}: typewriter text that may break after "/" and "-"
+\ExplSyntaxOn
+\tl_new:N \l__paper_code_tl
+\NewDocumentCommand \code { m }
+  {
+    \tl_set:Nn \l__paper_code_tl {#1}
+    \tl_replace_all:Nnn \l__paper_code_tl { / } { / \allowbreak }
+    \tl_replace_all:Nnn \l__paper_code_tl { - } { - \allowbreak }
+    \texttt { \l__paper_code_tl }
+  }
+\ExplSyntaxOff
+\newcommand{\cnst}[1]{\textsf{#1}} % a construction or keyword name
+\newtheorem{proposition}{Proposition}
+\setlist{itemsep=1pt,topsep=3pt}
+\setlength{\emergencystretch}{3em}
+\pagestyle{plain}
+
+\hypersetup{
+  pdftitle={Determining Value in the Space of Ideas (version 2)},
+  pdfauthor={Carlos A. Vera, M.D.},
+}
+
+\begin{document}
+
+{\centering
+{\Large\bfseries Determining Value in the Space of Ideas\par}
+\vspace{3pt}
+{\large Version 2\par}
+\vspace{6pt}
+Carlos A. Vera, M.D.\par
+\vspace{1pt}
+{\small Bonfires.ai}\par
+\vspace{2pt}
+{\small Draft, 2026-11-13}\par}
+\vspace{6pt}
+
+\begin{abstract}
+\noindent This paper specifies a protocol that pays for knowledge by paying for checkable use of constructions.
+\end{abstract}
+
+\input{sections/intro}
+\input{sections/constructions}
+\input{sections/encounters}
+\input{sections/agreements}
+\input{sections/lineage}
+\input{sections/reward}
+\input{sections/bond}
+\input{sections/security}
+\input{sections/prior}
+\input{sections/open}
+\input{sections/conclusion}
+
+\bibliographystyle{plainnat}
+\bibliography{refs}
+
+\appendix
+\input{sections/appendix}
+
+\end{document}
