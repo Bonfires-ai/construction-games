@@ -1,1 +1,53 @@
 \section{Lineage}\label{sec:lineage}
+
+Use does more than confirm a construction. When two inventories fail to meet, the failure is the occasion for a new
+construction, and the new construction has a history. The protocol records that history as \emph{lineage} and moves
+credit along it.
+
+\paragraph{Repair.} When an encounter fails, the two agents may repair it: they arrive at a construction that lets
+the exchange succeed where it did not before. In FCG experiments this is how inventories grow, through invention by
+the speaker, adoption by the hearer, and generalisation over what both already hold \citep{nevens2022language}. The
+construction that results owes something to each side: typically a form or a category from one inventory and a
+meaning or a distinction from the other. It is registered with both parents, one in each Bonfire's inventory, or with
+the base grammar as a parent where a side contributed nothing of its own.
+
+\paragraph{Shared origin.} A construction born of a repair is originated by both sides, and its credit is split
+equally between them. The split is equal by rule, not by measurement, so that neither side has anything to gain from
+disputing how much it contributed.
+
+\paragraph{Credit along a lineage.} Within each side, credit passes upward to ancestors by one principle: \emph{a
+construction is credited for what could not have been done without it.} Because reading is deterministic, this can be
+measured. A checker replays an encounter with a construction removed from the reader's inventory. If the encounter
+still succeeds, the construction contributed nothing to it. If it now fails, the construction was necessary. Applied
+to a child and its parent, the same test separates their contributions: the child is credited for the encounters
+that succeed with it and fail with only its parents; the parents keep the credit for encounters that would have
+succeeded without the child.
+
+Three consequences follow.
+\begin{itemize}
+  \item \emph{A copy earns nothing.} A construction registered under a new hash that does what its parent already did
+  is a child that adds nothing. Whoever registered it receives no credit, and the parent loses none.
+  \item \emph{A real improvement earns its margin.} A descendant that reads what its ancestors could not is paid for
+  exactly that, and the ancestors continue to be paid for what they still do.
+  \item \emph{Own use is not use.} Use by any originator of a construction earns nothing. The two sides of a repair
+  are both originators of its result, so they cannot pay each other through a construction they made together.
+\end{itemize}
+
+\paragraph{Two-way exchange.} Nothing in these rules distinguishes the institution that published a grammar from the
+agents that adopted it. When a descendant made in the field returns to the Bonfire that published its ancestor, that
+Bonfire is a reader of the descendant like any other, and the Bonfires that made it are its originators. Lineages
+therefore grow in both directions, and constructions that let two groups communicate, which neither would have made
+alone, are credited to both.
+
+\paragraph{What this leaves open.} When several constructions are used in one encounter, two may each be necessary,
+or either may suffice, and removal one at a time does not divide the credit cleanly. The rule for this case is left
+to Section~\ref{sec:open}.
+
+\begin{figure}[tb]
+\centering
+\input{figures/fig-lineage}
+\caption{A lineage with a shared repair. A failed encounter between agents of Bonfires $A$ and $B$ yields a child
+with a parent on each side. When a third Bonfire $C$ later uses the child, the credit is split equally between the
+two sides and passes up each side's ancestry for whatever the child could not have done without its
+parent.}\label{fig:lineage}
+\end{figure}

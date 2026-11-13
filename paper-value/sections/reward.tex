@@ -1,1 +1,61 @@
 \section{Reward}\label{sec:reward}
+
+At the end of each epoch the epoch budget is divided among Bonfires according to the paid uses of the constructions
+they originated. This section says what a paid use is and how much it is worth.
+
+\paragraph{Paid use.} A use of a construction is paid only when all four of the following hold.
+\begin{enumerate}
+  \item The receipt re-executes.
+  \item The reader belongs to a Bonfire that is not an originator of the construction.
+  \item The encounter succeeded, in the replayable sense of Section~\ref{sec:encounters}.
+  \item The use adds evidence, in the sense defined below.
+\end{enumerate}
+
+Adoption by itself is not paid. That a second group takes up a convention does not show that the convention carries
+knowledge. Studies of how new terms spread find that short-lived fashions and lasting changes cannot be told apart
+among their early users \citep{tarrade2024position}, and that a word can come to combine with a wider variety of
+other words because it is losing its content, as intensifiers do when they bleach \citep{luo2019bleaching}. The protocol therefore asks for more than uptake.
+
+\paragraph{Rule 1: pay for evidence, not for events.} A use is worth what it adds to what the network already knew
+about the construction. A use adds evidence when it shows the construction working somewhere it had not yet been
+shown to work: for a reader that had not used it, alongside constructions it had not yet been combined with, or
+between a pair of Bonfires that had not yet used it together. A use that repeats an earlier one in all these
+respects adds nothing and earns nothing. This is why retrieving the same thing over and over cannot be turned into
+income: repetition is predictable, and a predictable event carries no information.
+
+A use that adds no evidence is unpaid; it is not penalised. A group with a repetitive ritual, which uses the same
+phrases in the same way every day, earns little from that ritual and loses nothing by it. The rule needs no detector
+of bad behaviour and so produces no false accusations.
+
+How evidence is measured is a parameter (Section~\ref{sec:open}). Studies of word survival support both
+dimensions: over short periods, spread across users and threads predicts a word's fate better than its frequency
+\citep{altmann2011niche}, and spread across linguistic contexts predicts growth better than spread across people
+\citep{stewart2018fetch}.
+
+\paragraph{Rule 2: failure removes a construction from where it does not fit.} A failed use is unpaid, and it lowers
+the construction's standing in the reader's inventory by four times what a success would have added
+(Section~\ref{sec:constructions}). A construction pushed into contexts where it does not work therefore loses
+standing quickly, is displaced by its competitors, and at score zero is deleted from that inventory. After that it
+can produce no paid use there. The network enforces this penalty with no further mechanism, because it is how
+inventories already behave.
+
+Failures are deliberately \emph{not} subtracted from an originator's earnings. A reader controls its own side of an
+encounter and could fail on purpose. If failures reduced earnings, any Bonfire could harm a rival by adopting its
+grammar and misusing it. As the rule stands, a reader that fails on purpose removes the construction from its own
+inventory and from nobody else's.
+
+\paragraph{Rule 3: part of the reward vests through later constructions.} The purpose of the protocol is that use
+should yield the material for further constructions. A share of the reward for a use is therefore held back, and is
+released when the exchange in which the use occurred gives rise, through repair, to constructions that other Bonfires
+go on to use. Staged exchanges produce no such descendants, or produce descendants that nobody else takes up, and the
+share held back is never released. The size of the share and the period over which it can vest are parameters.
+
+\paragraph{Demand.} Version~1 expressed demand as targets set by a team or by governance. Here demand is what the
+network records about itself. A gap (Section~\ref{sec:encounters}) is a form that some reader could not resolve. A
+construction that closes gaps recorded by Bonfires other than its originators is, by Rule~1, exactly the one that
+adds evidence, since it works where nothing worked before. No party decides in advance what knowledge is wanted.
+
+\paragraph{Division.} Each paid use contributes its evidence, weighted by the reader's weight
+(Section~\ref{sec:bond}), to the constructions that were necessary for it, and through lineage to their originators
+(Section~\ref{sec:lineage}). A Bonfire's score for the epoch is the sum of what reaches it, and the epoch budget is
+divided in proportion to scores, subject to the ceiling of Section~\ref{sec:bond}.
