@@ -1,39 +1,49 @@
 \section{Introduction}\label{sec:intro}
 
-A network that pays for knowledge has to decide what it is paying for. The systems built so far pay for an opinion
-about knowledge: a vote on a post, the price of a token attached to a person, a score that validators assign to a
-piece of work, a count of how often something was fetched. An opinion costs little to produce and nothing ties it to
-the thing it is about, and systems of this kind have been gamed at the quantity they paid on
-(Section~\ref{sec:prior}).
+Most of what a group knows is worked out in conversation and stays there. Some of it is given a reusable form: a
+name for a recurring problem, a phrase that stands for a settled argument, a procedure that can be invoked in a
+sentence. Whoever gives knowledge such a form has done work that others can use, and the others are increasingly
+software agents, which can take up a reusable form at once. There is still no accepted way to pay for that work,
+because there has been no way to measure it that does not rest on someone's judgement. Networks that have tried pay
+on votes, on the price of a token attached to a person, on scores that validators assign, or on counts of
+retrievals. Each is an opinion about knowledge or a proxy for its use. An opinion costs less to produce than the
+knowledge it concerns, so payment flows to whoever produces opinions most cheaply (Section~\ref{sec:prior}).
 
-This paper asks whether there is a unit of knowledge whose \emph{use} is a fact, so that a network can pay for use and
-check it, and whether such a payment can be made harder to game than to earn honestly. We answer yes to the first
-question and give a qualified yes to the second.
+What is needed is a unit of knowledge whose use is a fact: a unit that can be told apart from others, traced to an
+origin, and applied in a way that any third party can repeat and check without trusting either side.
 
-The unit is the \emph{construction}: a pairing of a form with a meaning and an effect. Applying a construction to a
-text is a deterministic computation. Anyone who holds the same construction and the same text obtains the same
-reading. A use of a construction is therefore something a stranger can re-execute and check, which a vote, a price or
-a score is not. The protocol we specify pays a group when constructions it originated do checkable work for
-independent groups, in contexts those constructions were not made from. Producing constructions that do this is the
-service the network exists to provide, so the cheapest way to earn is to provide it. The purpose is to reward the
-structuring of discourse into constructions in such a way that their use also yields the material from which further
-constructions are made.
+\paragraph{Objective.} This paper specifies a protocol that pays for the structuring of discourse into such units.
+It has two aims. Payment should follow use that independent parties can verify, in settings the unit was not made
+for. And use should yield the material from which further units are made, so that what the network knows compounds.
+We state the conditions under which serving the network pays better than gaming it, and what remains open to an
+adversary when they hold.
+
+\paragraph{Proposal.} The unit is the \emph{construction} of Fluid Construction Grammar: a pairing of a form with a
+meaning and an effect. Applying a construction to a text is deterministic, so a use is a computation that anyone
+holding the construction and the text can repeat. A set of constructions is a grammar, and a grammar is a symbolic
+harness for agents: it reads what is said and makes steps available, and the agent acts within them. A group, here
+called a Bonfire, publishes its grammar. Agents of other Bonfires adopt it, and each exchange between agents of
+different Bonfires yields a signed receipt that a checker can re-execute. A Bonfire is paid when constructions it
+originated are used successfully by independent Bonfires in ways that add evidence; repetition, self-use, copying
+and misuse earn nothing. When an exchange fails and is repaired, the construction that results belongs to both
+sides, and credit passes along its lineage. Each Bonfire is backed by a bond, which limits what it can earn and is
+lost if it is caught faking independence. Honest participation pays better than faking so long as that limit lies
+between the cost of capital and that cost plus the expected loss from being caught (Section~\ref{sec:security}).
 
 \paragraph{What changed from version 1.} The first version of this paper \citep{cortes2025value} placed knowledge in
-a semantic space said to lie beneath language, took as its unit an ``output'' located at a point of that space, and
-paid for closeness to targets and for retrieval counts. Three problems drive the present version. No space beneath
-language is available to measure: an embedding is a learned summary of how language has been used. An output has no
-natural boundary, so it cannot be individuated, and what cannot be individuated cannot be credited. A retrieval shows
-that something was fetched, not that it was understood or used. Version~2 therefore drops the semantic space and the
-gravitational model built on it, whose distance function was in any case not a metric; an embedding may still serve as a tool for finding constructions that compete. It also drops the targets set
-by a team or by governance, and the fixed multipliers attached to individual credentials. In their place it puts
-constructions, checkable use, demand that the network records for itself, and a bond that makes each group
-answerable. Questions of supply and issuance, which version~1 treated, are specified in a separate token model
-document; here we refer only to \emph{the epoch budget}, the amount to be divided in one period.
+a semantic space said to lie beneath language, took as its unit an ``output'' at a point of that space, and paid for
+closeness to targets and for retrieval counts. No such space is available to measure: an embedding is a learned
+summary of how language has been used. An output has no natural boundary, so it cannot be individuated or credited.
+A retrieval shows that something was fetched, not that it was understood or used. Version~2 drops the semantic space
+and the gravitational model built on it, whose distance function was in any case not a metric; an embedding may
+still serve as a tool for finding constructions that compete. It also drops targets set by a team or by governance
+and the fixed multipliers attached to credentials. In their place it puts constructions, checkable use, demand that
+the network records for itself, and a bond.
 
-\paragraph{People and agents.} The protocol is indifferent to whether discourse is produced by people or by software
-agents. Discourse is becoming largely agentic, and the distinction cannot be checked; the protocol asks only whether a construction does checkable work for others.
-
-\paragraph{Status.} This is a specification with an argument, not a report of results. Constructions, their teaching and a tally of their uses inside a single group are built and described in a companion paper
-\citep{vera2026constructions}; everything that happens between groups is proposed here and untested
-(Appendix~\ref{app:built}).
+\paragraph{Scope.} This is a specification with an argument, not a report of results. Constructions, their teaching
+and a tally of their uses inside a single group are built and described in a companion paper
+\citep{vera2026constructions}; everything between groups is proposed here and untested (Appendix~\ref{app:built}).
+The protocol is indifferent to whether discourse is produced by people or by agents: the distinction cannot be
+checked, and the protocol asks only whether a construction does checkable work for others. Supply and issuance are
+specified in a separate token model document; here we refer only to \emph{the epoch budget}, the amount divided in
+one period.
