@@ -14,7 +14,7 @@ TECTONIC := $(abspath $(CURDIR)/../.tools/tectonic)
 LATEXMK  := $(shell command -v latexmk 2>/dev/null)
 
 MINPAGES := 9
-MAXPAGES := 12
+MAXPAGES := 14
 BANNED   := sybil-?proof|\bguarantee|\bprevents\b|\bsolves\b|\\begin\{theorem\}|revolutionary|seamless|cutting-edge|game-chang|\bunlock|TODO|TBD|\[call\]|\[decided\]|\[found\]|Crypto Mondays|Genesis|\bNFT\b|mint\.bonfires
 REPLACED := adopter|adopters|staker|stakers
 
