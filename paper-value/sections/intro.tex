@@ -3,7 +3,7 @@
 A network that pays for knowledge has to decide what it is paying for. The systems built so far pay for an opinion
 about knowledge: a vote on a post, the price of a token attached to a person, a score that validators assign to a
 piece of work, a count of how often something was fetched. An opinion costs little to produce and nothing ties it to
-the thing it is about, so each of these systems has been gamed at exactly the quantity it paid on
+the thing it is about, and systems of this kind have been gamed at the quantity they paid on
 (Section~\ref{sec:prior}).
 
 This paper asks whether there is a unit of knowledge whose \emph{use} is a fact, so that a network can pay for use and
@@ -25,17 +25,15 @@ paid for closeness to targets and for retrieval counts. Three problems drive the
 language is available to measure: an embedding is a learned summary of how language has been used. An output has no
 natural boundary, so it cannot be individuated, and what cannot be individuated cannot be credited. A retrieval shows
 that something was fetched, not that it was understood or used. Version~2 therefore drops the semantic space and the
-gravitational model built on it, whose distance function was in any case not a metric. It also drops the targets set
+gravitational model built on it, whose distance function was in any case not a metric; an embedding may still serve as a tool for finding constructions that compete. It also drops the targets set
 by a team or by governance, and the fixed multipliers attached to individual credentials. In their place it puts
 constructions, checkable use, demand that the network records for itself, and a bond that makes each group
 answerable. Questions of supply and issuance, which version~1 treated, are specified in a separate token model
 document; here we refer only to \emph{the epoch budget}, the amount to be divided in one period.
 
 \paragraph{People and agents.} The protocol is indifferent to whether discourse is produced by people or by software
-agents. Discourse is becoming largely agentic, and a protocol that depended on telling the two apart would depend on a
-distinction that cannot be checked. The protocol asks only whether a construction does checkable work for others.
+agents. Discourse is becoming largely agentic, and the distinction cannot be checked; the protocol asks only whether a construction does checkable work for others.
 
-\paragraph{Status.} This is a specification with an argument, not a report of results. Constructions, their
-entrenchment and their teaching inside a single group are built and described in a companion paper
+\paragraph{Status.} This is a specification with an argument, not a report of results. Constructions, their teaching and a tally of their uses inside a single group are built and described in a companion paper
 \citep{vera2026constructions}; everything that happens between groups is proposed here and untested
 (Appendix~\ref{app:built}).

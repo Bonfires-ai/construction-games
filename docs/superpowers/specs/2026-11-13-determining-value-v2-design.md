@@ -483,3 +483,34 @@ Answered on 2026-11-13 **[decided]**:
 - **Venue.** A self-published whitepaper; see "Form" in section 1.
 
 Nothing is open.
+
+## 15. Amendments after the referee's review (2026-11-13)
+
+A fresh reviewer read the finished paper against this design and found holes in the mechanism as designed above.
+The paper was changed; these are the changes, all **[call]** until Carlos accepts them.
+
+- **Slashed stake no longer goes wholly to the challenger (5.8).** If it did, an owner could challenge its own
+  Bonfires through another identity and lose nothing. A fraction goes to the challenger and the rest is destroyed.
+  Spot checks are paid from the epoch budget whether or not they find a fault.
+- **The ring bound changed (6).** With that fraction written as phi, a ring does not profit when
+  c <= r + (1 - phi) p, and the protocol is set with r < c < r + (1 - phi) p, strictly, because a ring that only
+  breaks even still takes income from honest Bonfires. The bound's assumptions are listed beside it, including that a
+  successful challenge takes every bond in the ring, whole.
+- **Minimum bond; lock tied to challenge time (5.8).** A bond too small to be worth challenging would escape
+  challenge.
+- **Credit by replay is tested on the meaning, not the form (5.6).** Removing a renamed copy made the encounter
+  "fail", so a renamed copy earned. The test now asks whether the meaning could have been conveyed without the
+  construction, and anyone may show an earlier registration that would have served; credit then moves to it.
+- **Purchased receipts (6).** Paying an independent Bonfire to sign receipts is not common ownership. Side payment is
+  now a judged fault, the proposition names it, and the paper concedes it is bounded and not excluded.
+- **Rule 3 restated (5.6).** "Vests when the exchange gives rise to constructions through repair" contradicted the
+  rule that only successful encounters are paid. The deferred share is now released as the construction, or
+  constructions descended from it, go on adding evidence in later epochs.
+- **Provable faults are two, not three (5.8).** "A copy registered as original" is not a provable fault: an identical
+  hash cannot be registered twice, and a near copy earns nothing under the lineage rule. A false claim that an
+  outside system accepted an effect is added as a judged fault.
+- **Conceded in the paper:** an honest Bonfire earning under its ceiling is tempted to fill the remainder with faked
+  use; a break-even ring dilutes honest income.
+- **Length.** 15 pages, not 9 to 12: about 12 of text, the rest references and appendix.
+- **Science table.** The rows on the priority rule, on standing from others' use, on preregistration and on citation
+  cartels were dropped: no opened source confirmed the first two, and the last two had no citation.

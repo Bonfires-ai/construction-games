@@ -5,18 +5,18 @@ The protocol leaves the following unresolved.
   \item \emph{The measure of evidence.} Rule~1 pays for what a use adds to what was known. The paper gives the
   dimensions (reader, combination, pair) and not the measure. A measure must be computable from receipts alone and
   must not be raised by trivial variation of a staged exchange.
-  \item \emph{Vesting.} The share of reward held back under Rule~3 and the period over which it can be released.
+  \item \emph{Deferral and checking.} The share held back under Rule~3 and its period; the rate of spot checks,
+  what they are paid, and the fraction $\varphi$ of a slash that reaches a challenger.
   \item \emph{Several constructions in one encounter.} Credit by replay needs a rule that does not depend on the order
   in which constructions are removed. Attribution rules of the Shapley kind have this property but are vulnerable
   when a participant can appear under more than one name \citep{ohta2008anonymity}; the lineage rule narrows the
   problem by paying only measured margins, and does not remove it.
   \item \emph{Deciding a judged challenge.} Who votes, what bond a challenger posts, and what a mistaken slash costs
   an honest Bonfire. The argument of Section~\ref{sec:security} assumes mistaken slashes are rare.
-  \item \emph{The value of $p$.} The condition $r < c \le r + p$ can be met only if the chance that a ring is caught
+  \item \emph{The value of $p$.} The condition $r < c < r + (1-\varphi)\,p$ can be met only if the chance that a ring is caught
   is known to within a margin. It must be measured against adversaries that try to evade challenge.
-  \item \emph{Trust from the bond.} The bound of Section~\ref{sec:security} treats a ring with no outside links. A
-  full treatment of how trust flows along checked encounters, and of what a ring gains from each real link beyond
-  the pair cap, is not given here.
+  \item \emph{Trust from the bond.} How trust flows along checked encounters, and what a ring gains from each real
+  link, is not worked out here.
   \item \emph{Effects.} Whether a system outside the protocol accepted a step rests on the reader's word. Effects
   whose acceptance can itself be checked would move this from the bond to re-execution.
 \end{itemize}

@@ -12,12 +12,12 @@ Table~\ref{tab:agreements} separates them.
 \midrule
 Which constructions exist and who registered each first &
 Signed, hashed registration, ordered by the host chain &
-The host chain orders messages honestly. With unforgeable signatures, agreement tolerates any number of traitors
-\citep{lamport1982byzantine} \\
+The host chain's own, for the order. Who said what needs none: unforgeable signatures settle it for any number of
+traitors \citep{lamport1982byzantine} \\
 \addlinespace
 Whether a use happened and succeeded &
 Re-execution of the constructions against the committed text; paid spot checks; a challenge on mismatch &
-One honest checker examines the receipt \citep{canetti2011delegation}, and checking is paid for
+An honest checker is among those who examine the receipt \citep{canetti2011delegation}, and checking is paid for
 \citep{luu2015verifier} \\
 \addlinespace
 Whether the use mattered &
@@ -30,17 +30,14 @@ Economic: gaming costs more than it earns \\
 
 \paragraph{The registry.} A construction is registered by publishing its hash, signed by its originator. The earliest
 registration of a hash fixes its origin. This is agreement on the order of signed messages, the problem that existing
-ledgers already address \citep{nakamoto2008bitcoin}, and the protocol takes that order from a host chain. With unforgeable
-signatures such agreement tolerates any number of traitors \citep{lamport1982byzantine}, and a registration is a
-signed message.
+ledgers already address \citep{nakamoto2008bitcoin}, and the protocol takes that order from a host chain. What a participant registered is not in question, since unforgeable signatures settle who said what for any number of traitors \citep{lamport1982byzantine}; only the order is, and for that the protocol relies on the host chain's assumption.
 
 \paragraph{The use.} A receipt claims that particular constructions were applied to a particular text with a
 particular result. That claim is a deterministic computation over committed inputs, and its verification is the
 problem of refereed delegation: the result is correct as long as a single honest party re-executes it
 \citep{canetti2011delegation}. This is a weaker requirement than the honest majority, or honest two thirds, that
 agreement on an order needs. It carries a known difficulty. Checking costs effort, and when checks almost always pass,
-rational parties stop checking \citep{luu2015verifier}. The protocol therefore pays checkers, from the bond of
-whoever signed a receipt that fails (Section~\ref{sec:bond}).
+rational parties stop checking \citep{luu2015verifier}. The protocol therefore pays for spot checks whether or not they find a fault (Section~\ref{sec:bond}).
 
 \paragraph{The value.} That a use happened does not show that it mattered. Two parties can stage any number of
 correct, successful and pointless encounters. No computation distinguishes these from useful ones, so this agreement
@@ -48,9 +45,7 @@ cannot be reached by re-execution. It is reached instead by making a claim of va
 for use that adds evidence (Section~\ref{sec:reward}), by weighting each reader according to capital at risk, and by
 a bond that is lost when independence was faked (Section~\ref{sec:bond}).
 
-The first two agreements are borrowed. The protocol contributes nothing to them except the observation that
-structuring discourse into constructions is what makes the second one available at all. The third is where the
-difficulty lies, and Sections~\ref{sec:reward} to~\ref{sec:security} are about it.
+The first two agreements are borrowed; the protocol adds only that structuring discourse into constructions is what makes the second available. The third is where the difficulty lies (Sections~\ref{sec:reward} to~\ref{sec:security}).
 
 \paragraph{The life of a construction.} Figure~\ref{fig:life} shows the six steps through which a construction
 passes.

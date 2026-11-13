@@ -7,12 +7,12 @@ re-executes a claimed use. The \emph{host chain} is an existing ledger that orde
 disputes; this paper does not design one. With respect to a given construction, the Bonfires that registered it are
 its \emph{originators}, and a Bonfire whose agent reads with it is a \emph{reader}.
 
-\paragraph{The encounter.} The elementary act of the protocol is an \emph{encounter}: one round of a naming game
+\paragraph{The encounter.} The elementary act of the protocol is an \emph{encounter}, also called a round: one round of a naming game
 \citep{steels1995spatial,baronchelli2006sharp} between two agents that hold different inventories. One agent, the
 speaker, has a meaning to convey and produces a form for it using its inventory. The other, the reader, applies its
 own inventory to that form and obtains a meaning. In the experimental literature the round succeeds when the hearer
 arrives at what the speaker intended, and the population converges on shared conventions through many such rounds
-without central control. A runnable canonical naming game ships with PyFCG \citep{vaneecke2025pyfcg}.
+without central control.
 
 We use a definition of success that a third party can replay. \emph{An encounter succeeds when the meaning from which
 the speaker's inventory produced the form and the meaning to which the reader's inventory resolves that form are the
@@ -30,8 +30,7 @@ parties sign it. The receipt is what the network reasons about; the conversation
 
 \paragraph{What a checker may see.} Replaying an encounter needs its text and the constructions the receipt names.
 The base grammar is open and fixed by its hash. The constructions on which anything is paid are published. The text
-is therefore the only private input. The rule is: the text of an encounter between two Bonfires is disclosed to a
-checker when the receipt is challenged; a Bonfire's internal log never leaves it. Because only encounters between
+is therefore the only private input. The rule is: the text of an encounter between two Bonfires is disclosed to a checker who samples or challenges the receipt; a Bonfire's internal log never leaves it. Because only encounters between
 Bonfires are paid (Section~\ref{sec:reward}), no internal log is ever needed to check a payment.
 
 \paragraph{Gaps.} When a reader cannot resolve a form, the failure is recorded as a \emph{gap}: a form, in a context,
