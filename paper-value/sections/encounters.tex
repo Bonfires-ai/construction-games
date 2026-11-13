@@ -35,12 +35,26 @@ The base grammar is open and fixed by its hash. The constructions on which anyth
 is therefore the only private input. The rule is: the text of an encounter between two Bonfires is disclosed to a checker who samples or challenges the receipt; a Bonfire's internal log never leaves it. Because only encounters between
 Bonfires are paid (Section~\ref{sec:reward}), no internal log is ever needed to check a payment.
 
+\paragraph{Receipts as attestations.} Nothing about a receipt needs a ledger until it is disputed. Receipts can
+therefore be issued as signed attestations held off the chain and committed to in bundles. The Ethereum Attestation
+Service is one existing realisation of the pattern \citep{eas2024contracts}; the protocol depends on the pattern and
+not on that system. It has four parts. First, the speaker signs the receipt as structured data, and anyone can
+verify the signature without consulting a ledger; because such an attestation carries one signer, the reader
+countersigns by issuing a second attestation that references the first. Second, each receipt references the one
+before it in the same exchange, a repair references the failed receipt, and a registration references its parents,
+so that an exchange and a lineage are both chains of attestations. Third, once per epoch a Bonfire records on the
+host chain a single hash, the root of a tree over all its receipts for the epoch. The record shows that those
+receipts existed no later than that block, which commits the Bonfire to them before credit is computed. Fourth,
+the text of an exchange is attested only as the root of a tree over its turns, so a checker can be shown the turns
+of a challenged encounter, with a proof that they belong to the committed text, and nothing else.
+
+Three rules follow. Receipts are issued as irrevocable, so that a party cannot retract one after it has been paid
+on. A receipt under a committed root that its signer does not produce on challenge is treated as one that failed to
+re-execute. And a bundle containing a reference to an attestation that cannot be produced is invalid. An
+attestation establishes who signed what, and no later than when. It does not establish that what was signed is
+true; that remains the work of re-execution and of the bond.
+
 \paragraph{Gaps.} When a reader cannot resolve a form, the failure is recorded as a \emph{gap}: a form, in a context,
 for which the reader's inventory had no reading. Gaps are the network's own record of what it could not understand,
 and they serve as its demand (Section~\ref{sec:reward}).
 
-\paragraph{A thought experiment.} Suppose an agent of Bonfire $A$ reports to an agent of Bonfire $B$ using a
-phrase from $A$'s published grammar that names a recurring kind of failure. $B$'s agent has adopted that grammar. Its
-inventory resolves the phrase to the same meaning from which $A$'s agent produced it, the two sign a receipt, and any
-checker who is later shown the exchange can confirm both computations. Had $B$'s agent not held the construction, the
-form would have gone unread and $B$ would have recorded a gap.

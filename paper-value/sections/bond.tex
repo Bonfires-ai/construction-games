@@ -46,8 +46,9 @@ self-interested selectors calls strategyproofness, under which no agent benefits
 
 \paragraph{Slashing.} A bond is lost for two kinds of fault.
 \begin{itemize}
-  \item \emph{Provable faults} are slashed automatically: a receipt that does not re-execute, and a log altered
-  after its commitment.
+  \item \emph{Provable faults}: a receipt that does not re-execute, a receipt withheld on challenge, and a log
+  altered after its commitment. A ledger does not run the grammar engine, so a claim that a receipt does not
+  re-execute is settled by a bonded vote among checkers. Re-execution has one right answer, so honest voters agree.
   \item \emph{Judged faults} are slashed after a challenge: common ownership of, or coordination or side payment
   between, Bonfires that presented themselves as independent; and a claim that an outside system accepted an effect,
   shown to be false. A successful challenge of faked independence takes the whole bond of every Bonfire involved.

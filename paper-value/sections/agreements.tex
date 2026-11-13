@@ -36,8 +36,7 @@ ledgers already address \citep{nakamoto2008bitcoin}, and the protocol takes that
 particular result. That claim is a deterministic computation over committed inputs, and its verification is the
 problem of refereed delegation: the result is correct as long as a single honest party re-executes it
 \citep{canetti2011delegation}. This is a weaker requirement than the honest majority, or honest two thirds, that
-agreement on an order needs. It carries a known difficulty. Checking costs effort, and when checks almost always pass,
-rational parties stop checking \citep{luu2015verifier}. The protocol therefore pays for spot checks whether or not they find a fault (Section~\ref{sec:bond}).
+agreement on an order needs. It carries a known difficulty. Where checking is costly, rational parties have an incentive to accept results unchecked \citep{luu2015verifier}. The protocol therefore pays for spot checks whether or not they find a fault (Section~\ref{sec:bond}).
 
 \paragraph{The value.} That a use happened does not show that it mattered. Two parties can stage any number of
 correct, successful and pointless encounters. No computation distinguishes these from useful ones, so this agreement

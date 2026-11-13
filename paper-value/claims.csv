@@ -1,0 +1,42 @@
+id,section,claim,source,what_was_opened,support,human_verified
+C01,4 Three agreements,With unforgeable signatures agreement on who said what holds for any number of traitors,lamport1982byzantine,PDF pages 1-2 (abstract),yes,no
+C02,9 One ledger,Without signatures Byzantine agreement tolerates fewer than one third traitors,lamport1982byzantine,PDF pages 1-2 (abstract),yes,no
+C03,4 Three agreements,A delegated computation is correct if a single server is honest,canetti2011delegation,ePrint abstract only,yes,no
+C04,4 Three agreements,Costly checking gives rational parties an incentive to accept results unchecked,luu2015verifier,ePrint abstract only,yes,no
+C05,4 Three agreements,Existing ledgers address the ordering of signed messages,nakamoto2008bitcoin,PDF page 1,partly (general characterisation; year not printed on the document),no
+C06,7 The bond,"Symmetric mechanisms with independence of disconnected nodes and parallel-report responsiveness admit a beneficial fake-identity attack (Theorem 5.2)",stannat2021sybil,PDF pages 1263-1267,yes,no
+C07,7 and 8,Seeded rankings bound fake accounts ranked above honest ones per attack edge,cao2012sybilrank,PDF section 4.3 (section 4.6 not fully read),yes,no
+C08,7 The bond,A pairwise cap bounds what k colluders extract at k(k-1)M,buterin2019pairwise,forum post (quote relayed by the fetch tool),yes; ordered versus unordered pairs not re-checked,no
+C09,7 The bond,Strategyproof selection: no agent benefits from misreporting about others,alon2011sum,arXiv abstract only,partly (abstract wording: cannot benefit from misreporting outgoing edges),no
+C10,10 Open problems,Shapley-style solution concepts are vulnerable to false names,ohta2008anonymity,PDF pages 1-2,yes,no
+C11,7 and 9,Validators' rewards track stake (0.80-0.95); miners' rewards track performance weakly (0.10-0.30),lui2025bittensor,arXiv PDF body (Fig. 4),yes; per-subnet Pearson correlations,no
+C12,9 Consensus over opinions,The study covered 64 sub-networks,lui2025bittensor,arXiv page (reported by the first research pass),yes; not re-read in the bibliography pass,no
+C13,9 Consensus over opinions,A weight copier can earn more dividends per stake than an honest validator,bittensor2026weightcopy,documentation page,yes,no
+C14,9 Paying on speech,Friend.tech collected almost $90 million in fees; daily fees once $2 million and under $100 by September 2024,craig2024friendtech,news article,yes; a news source and not a study,no
+C15,9 Paying on speech,More than 16% of Steemit transfers went to accounts suspected of being bots selling votes,li2019steem,arXiv PDF,yes,no
+C16,9 Paying on speech,Token rewards raised posting volume but often not quality; 92.4% of one token's tipping transactions came from two bot accounts,yang2025farcaster,arXiv PDF,yes,no
+C17,9 Volume rewards,Almost 80% of wash-trading operations on LooksRare closed at a profit,lamorgia2023nft,arXiv PDF,yes,no
+C18,9 One ledger,On networks with strong community structure naming games keep coexisting conventions,lu2009naming,arXiv abstract,yes,no
+C19,9 One ledger,Metastable multi-convention states on some community-structured networks,dallasta2006nonequilibrium,arXiv abstract only,partly (abstract says metastable phases can be observed),no
+C20,9 One ledger,A committed minority near 10% changes consensus time from exponential to logarithmic on complete graphs,xie2011social,arXiv abstract,yes,no
+C21,9 One ledger,Populations of language-model agents form conventions,ashery2025emergent,arXiv abstract,yes,no
+C22,6 Reward,"Over short periods, spread across users and threads predicts word fate better than frequency",altmann2011niche,PLOS ONE page,yes,no
+C23,6 Reward,Spread across linguistic contexts predicts growth better than spread across people,stewart2018fetch,ACL Anthology abstract,yes,no
+C24,6 Reward,Early adopters of fads and lasting changes are similar,tarrade2024position,PLOS page,yes,no
+C25,6 Reward,A bleaching intensifier combines with a wider variety of words,luo2019bleaching,ACL Anthology PDF,yes; scoped to intensifiers and the adjectives they modify,no
+C26,10 Open problems,A random-copying null model for vocabulary,bentley2008drift,arXiv abstract,yes,no
+C27,2 Constructions,Score rule: start 0.5; +0.1 on success; -0.1 to competitors; -0.4 on failure; deleted at 0; exact values do not determine the dynamics within stated conditions,nevens2022language,ACL Anthology PDF,yes; the condition after 'as long as' was not captured,no
+C28,5 Lineage,FCG agents acquire constructions through interaction by intention reading and pattern finding,nevens2022language,title and score passage only,unchecked against the body: a human should confirm,no
+C29,3 Encounters,Naming games converge on shared conventions without central control,baronchelli2006sharp; steels1995spatial,entries copied from the companion bibliography; Baronchelli abstract read in the research pass,yes for Baronchelli; Steels 1995 not opened in this work,no
+C30,2 Constructions,FCG makes construction grammar operational,beuls2023fcgstate,entry copied from the companion bibliography,unchecked in this work,no
+C31,2 Constructions,Constructions exist at every level of generality,beuls2023cxgai,entry copied from the companion bibliography,unchecked in this work,no
+C32,2 Symbolic harness,A neural network learns heuristics that speed constructional search (CLEVR case study),vaneecke2022neural,journal page and abstract,yes; the abstract does not name FCG or say which construction is chosen next,no
+C33,3 Receipts as attestations,"Off-chain attestations signed as typed data and verified locally; one signer per attestation; references between attestations; anchoring a hash proves existence no later than a block; private data as a Merkle root with selective proofs",eas2024contracts,contract and SDK sources and the documentation repository,yes; that resolvers do not run for off-chain attestations is an inference and is not stated in the paper,no
+C34,9 Scientific process,Falsifiability as the criterion of science,popper1959logic,catalogue record plus Stanford Encyclopedia entry,secondary source only,no
+C35,9 Scientific process,A research programme is progressive when it predicts novel facts,lakatos1970falsification,Cambridge record plus Stanford Encyclopedia entry,secondary source only,no
+C36,9 Scientific process,Accumulating anomalies bring a crisis from which a new theory comes,kuhn1962structure,catalogue listing plus Stanford Encyclopedia entry,secondary source only; partly,no
+C37,9 Scientific process,Prediction markets predicted 71% of replication outcomes,dreber2015markets,PubMed Central full text,yes,no
+C38,9 Scientific process,Trading zones in which groups coordinate,galison1997image,publisher description and contents,secondary source only; 'pidgin' was not confirmed and is not used,no
+C39,1 and 4,Version 1's unit and reward signals,cortes2025value,the 17-page PDF read in full,yes,no
+C40,Appendix B,What memory-kernel 2.0.1 does today,vera2026constructions; memorykernel2026,the companion paper's kernel section in this repository; the code was not inspected,yes as a report of the companion's text,no
+C41,8 Security,"The ring bound r < c < r + (1 - phi) p",none,the paper's own derivation,not a published result; rests on the assumptions listed beside it,no
