@@ -1,1 +1,64 @@
 \section{The bond}\label{sec:bond}
+
+The rules of Section~\ref{sec:reward} decide what a use is worth. They do not decide whose word is taken that a use
+was between independent parties. That is the work of the bond.
+
+\paragraph{Backers.} A backer locks tokens on a Bonfire. The sum locked on a Bonfire is its \emph{bond}, written $b$.
+Backers share in the Bonfire's rewards and lose their tokens if the Bonfire is found at fault: they underwrite it.
+The bond is the accountability engine of the protocol. It makes a Bonfire answerable; it does not score it.
+
+\paragraph{The ceiling.} The bond limits how much a Bonfire can earn. In words: in one epoch a Bonfire is paid at
+most a fixed multiple of its bond, however high its score. Writing $c$ for that multiple, the \emph{ceiling rate},
+and $e$ for the Bonfire's earnings in the epoch,
+\begin{equation}\label{eq:ceiling}
+  e \;\le\; c\, b .
+\end{equation}
+The ceiling is linear in the bond on purpose. If one owner divides a bond among several Bonfires, the ceilings add
+up to the same total, so nothing is gained by dividing it. Earnings below the ceiling come only from paid use; the
+bond adds nothing to a score. The distinction matters. In a network where stake raised a participant's score
+directly, an empirical study found that rewards followed stake closely and followed measured performance weakly
+\citep{lui2025bittensor}. What becomes of an amount above a Bonfire's ceiling is a question of issuance and is left
+to the token model.
+
+\paragraph{How much a reader's use counts.} A rule that pays in proportion to reports, and treats all reporters
+alike, cannot withstand fake identities. For reputation mechanisms that are symmetric, that ignore agents with no
+connection to the rest, and that respond to reports made in parallel, there is always a profitable attack in which
+one party poses as several \citep[Theorem~5.2]{stannat2021sybil}. The protocol therefore does not treat readers
+alike. A reader's use counts in proportion to a \emph{weight} with three properties.
+\begin{itemize}
+  \item \emph{Weight starts from the bond.} Trust begins at each Bonfire in proportion to its bond and flows along
+  checked encounters to the Bonfires it deals with. A reader's weight is the trust that reaches it. No party chooses
+  a set of trusted Bonfires. Rankings of this kind that start from a trusted seed bound the number of fake accounts
+  that outrank honest ones by the number of real links an attacker has into the honest region
+  \citep{cao2012sybilrank}; here the seed is capital at risk, and Section~\ref{sec:security} states what bound
+  results.
+  \item \emph{Each pair is capped.} However many encounters two Bonfires have with each other in an epoch, and
+  however many constructions they involve, the credit that pair can generate is at most $M$. This is the pairwise
+  bound proposed for matching funds, under which a group of $k$ colluding parties extracts at most $k(k-1)M$
+  \citep{buterin2019pairwise}.
+  \item \emph{Weight grows with the reader's own grammar.} A group with a history has a developed inventory that
+  differs from the originator's. A set of fake Bonfires has shallow inventories, or near copies of one another. The
+  patterns of co-occurrence that separate the two are measured between Bonfires, where no single party controls both
+  sides, and not inside one log, where the party that wrote the log controls everything.
+\end{itemize}
+One further property holds throughout: a Bonfire's own receipts never raise its own income. A reader's receipts
+affect only the originators of what it read. This is the condition that the literature on selecting among
+self-interested selectors calls strategyproofness, under which no agent benefits from misreporting about others
+\citep{alon2011sum}.
+
+\paragraph{Slashing.} A bond is lost, in whole or in part, for two kinds of fault.
+\begin{itemize}
+  \item \emph{Provable faults} are slashed automatically: a receipt that does not re-execute; a log altered after
+  its commitment; a construction registered as original that is a copy of an earlier registration.
+  \item \emph{Judged faults} are slashed after a challenge: common ownership of, or coordination between, Bonfires
+  that presented themselves as independent. Because the protocol is indifferent to who or what produced a piece of
+  discourse, generated conversation is not a fault. Faked independence is the fault. A challenge of this kind
+  cannot be settled by computation; it is decided by a bonded vote, a procedure we name and leave open
+  (Section~\ref{sec:open}). The statistics of the previous paragraph are admissible evidence in it.
+\end{itemize}
+Slashed tokens pay the challenger. This is what funds checking, and it answers the difficulty noted in
+Section~\ref{sec:agreements} that unpaid checks are not carried out.
+
+\paragraph{The lock.} A scientist's stake in a claim is reputation, which is slow to build and cannot be lent. A
+token bond can be borrowed for a day. The bond is therefore locked for a period, and a backer who has asked to
+withdraw remains liable for faults committed while the tokens were locked.
