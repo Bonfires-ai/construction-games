@@ -150,7 +150,7 @@ Message: `paper-value: scaffold for the v2 whitepaper (builds; lint fails on len
   Fake identities and collusion: `stannat2021sybil`, `cao2012sybilrank`, `buterin2019pairwise`,
   `ohta2008anonymity`, `alon2011sum`.
   Prior systems: `cortes2025value` (v1, as an unpublished whitepaper), `lui2025bittensor`,
-  `bittensor2026weightcopy` (the documentation page), `li2019steem`, `yang2025farcaster`, `vonwachter2022nft`
+  `bittensor2026weightcopy` (the documentation page), `li2019steem`, `yang2025farcaster`, `lamorgia2023nft`
   (the LooksRare study, arXiv 2212.01225; confirm the first author's name on the page and rename the key if wrong).
   Language: `nevens2022language`, `baronchelli2006sharp`, `dallasta2006nonequilibrium`, `lu2009naming`,
   `xie2011social`, `ashery2025emergent`, `altmann2011niche`, `stewart2018fetch`, `tarrade2024position`,

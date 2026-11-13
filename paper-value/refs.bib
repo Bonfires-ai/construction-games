@@ -4,3 +4,465 @@
 % publisher's page or an author-hosted PDF. Each entry's `verified` field (ignored by the style) says what was opened
 % and when; `make lint` fails on an entry without one. Entries shared with paper/refs.bib are copied whole.
 % Search queries contained only the cited works' titles and authors.
+%
+% Left out, with the reason (the sentences that needed them were dropped or reworded):
+%   * Cheng and Friedman (2005), "Sybilproof reputation mechanisms": no primary copy could be opened; the result is
+%     cited through Stannat et al. (2021), Theorem 5.2, which was read.
+%   * Merton (1957), "Priorities in Scientific Discovery", and Dasgupta and David (1994), "Toward a new economics of
+%     science": the bibliographic records were found, but no opened page confirmed the claim about the priority rule
+%     that the text would have attached to them, so the priority-rule row was dropped.
+%   * Hull (1988), "Science as a Process": the record was found; no opened page supported the claim that standing
+%     comes from others' use of one's work, so that row was dropped.
+%   * Centola et al. (2018): the 25 percent figure is not in the abstract and is not used.
+%   * Miller, Weyl and Erichsen (COCM): the definition could not be opened; not used.
+
+% ---------------------------------------------------------------- shared with paper/refs.bib (copied whole)
+
+@article{baronchelli2006sharp,
+  author  = {Baronchelli, Andrea and Felici, Maddalena and Loreto, Vittorio and Caglioti, Emanuele and Steels, Luc},
+  title   = {Sharp transition towards shared vocabularies in multi-agent systems},
+  journal = {Journal of Statistical Mechanics: Theory and Experiment},
+  volume  = {2006},
+  number  = {06},
+  pages   = {P06014},
+  year    = {2006},
+  doi     = {10.1088/1742-5468/2006/06/P06014},
+  verified = {publisher page (iopscience.iop.org), fetched}
+}
+
+@article{steels1995spatial,
+  author  = {Steels, Luc},
+  title   = {A Self-Organizing Spatial Vocabulary},
+  journal = {Artificial Life},
+  volume  = {2},
+  number  = {3},
+  pages   = {319--332},
+  year    = {1995},
+  doi     = {10.1162/artl.1995.2.3.319},
+  verified = {publisher page (direct.mit.edu/artl/article/2/3/319/2251) via a search restricted to the publisher domain; direct fetch refused}
+}
+
+@misc{vaneecke2025pyfcg,
+  author       = {Van Eecke, Paul and Beuls, Katrien},
+  title        = {{PyFCG}: {Fluid Construction Grammar} in {Python}},
+  year         = {2025},
+  eprint       = {2505.12920},
+  archivePrefix = {arXiv},
+  primaryClass = {cs.CL},
+  howpublished = {arXiv:2505.12920},
+  verified         = {Checked on the arXiv API}
+}
+
+@inproceedings{beuls2023fcgstate,
+  title     = {{Fluid Construction Grammar}: State of the Art and Future Outlook},
+  author    = {Beuls, Katrien and Van Eecke, Paul},
+  editor    = {Bonial, Claire and Tayyar Madabushi, Harish},
+  booktitle = {Proceedings of the First International Workshop on Construction Grammars and {NLP} ({C}x{G}s+{NLP}, {GURT}/{S}yntax{F}est 2023)},
+  month     = mar,
+  year      = {2023},
+  address   = {Washington, D.C.},
+  publisher = {Association for Computational Linguistics},
+  url       = {https://aclanthology.org/2023.cxgsnlp-1.6/},
+  pages     = {41--50},
+  verified     = {ACL Anthology 2023.cxgsnlp-1.6 (its BibTeX)}
+}
+
+@misc{beuls2023cxgai,
+  author       = {Beuls, Katrien and Van Eecke, Paul},
+  title        = {Construction Grammar and Artificial Intelligence},
+  year         = {2023},
+  eprint       = {2309.00135},
+  archivePrefix = {arXiv},
+  primaryClass = {cs.CL},
+  howpublished = {arXiv:2309.00135},
+  note         = {Author's draft of a chapter for the Cambridge Handbook of Construction Grammar},
+  verified     = {arXiv API}
+}
+
+% ---------------------------------------------------------------- consensus, verification, fake identities
+
+@article{lamport1982byzantine,
+  author   = {Leslie Lamport and Robert Shostak and Marshall Pease},
+  title    = {The {B}yzantine Generals Problem},
+  journal  = {ACM Transactions on Programming Languages and Systems},
+  volume   = {4},
+  number   = {3},
+  pages    = {382--401},
+  year     = {1982},
+  verified = {https://lamport.azurewebsites.net/pubs/byz.pdf (PDF pages 1-2 read; footer prints the journal, Vol. 4, No. 3, July 1982, Pages 382-401), 2026-11-13}
+}
+
+@misc{canetti2011delegation,
+  author       = {Ran Canetti and Ben Riva and Guy N. Rothblum},
+  title        = {Two 1-Round Protocols for Delegation of Computation},
+  howpublished = {Cryptology ePrint Archive, Paper 2011/518},
+  year         = {2011},
+  url          = {https://eprint.iacr.org/2011/518},
+  verified     = {https://eprint.iacr.org/2011/518 (ePrint landing page and abstract; the page gives no published venue, so the ePrint is cited), 2026-11-13}
+}
+
+@inproceedings{luu2015verifier,
+  author    = {Loi Luu and Jason Teutsch and Raghav Kulkarni and Prateek Saxena},
+  title     = {Demystifying Incentives in the Consensus Computer},
+  booktitle = {22nd ACM Conference on Computer and Communications Security (CCS 2015)},
+  year      = {2015},
+  note      = {Cryptology ePrint Archive, Paper 2015/702},
+  url       = {https://eprint.iacr.org/2015/702},
+  verified  = {https://eprint.iacr.org/2015/702 (ePrint landing page and abstract; publication info names CCS 2015; no DOI or pages on the page), 2026-11-13}
+}
+
+@misc{teutsch2019truebit,
+  author        = {Jason Teutsch and Christian Reitwie{\ss}ner},
+  title         = {A scalable verification solution for blockchains},
+  year          = {2019},
+  eprint        = {1908.04756},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.CR},
+  howpublished  = {arXiv:1908.04756},
+  verified      = {https://arxiv.org/abs/1908.04756 (arXiv abstract page), 2026-11-13}
+}
+
+@misc{ball2018useful,
+  author       = {Marshall Ball and Alon Rosen and Manuel Sabin and Prashant Nalini Vasudevan},
+  title        = {Proofs of Useful Work},
+  howpublished = {Cryptology ePrint Archive, Paper 2017/203},
+  year         = {2017},
+  url          = {https://eprint.iacr.org/2017/203},
+  verified     = {https://eprint.iacr.org/2017/203 (ePrint landing page and abstract; the page says it is a major revision of a CRYPTO 2018 publication, whose own title and pages are not on the page, so the ePrint is cited), 2026-11-13}
+}
+
+@misc{nakamoto2008bitcoin,
+  author   = {Satoshi Nakamoto},
+  title    = {Bitcoin: A Peer-to-Peer Electronic Cash System},
+  year     = {2008},
+  url      = {https://bitcoin.org/bitcoin.pdf},
+  verified = {https://bitcoin.org/bitcoin.pdf (PDF page 1 read: title and author; no date is printed on the document, the year 2008 is the commonly given release year and was not read from the page), 2026-11-13}
+}
+
+@inproceedings{stannat2021sybil,
+  author    = {Alexander Stannat and Can Umut Ileri and Dion Gijswijt and Johan Pouwelse},
+  title     = {Achieving Sybil-Proofness in Distributed Work Systems},
+  booktitle = {Proceedings of the 20th International Conference on Autonomous Agents and Multiagent Systems (AAMAS 2021)},
+  year      = {2021},
+  pages     = {1263--1271},
+  publisher = {IFAAMAS},
+  verified  = {https://archive.illc.uva.nl/AAMAS-2021/pdfs/p1263.pdf (PDF pages 1263-1267 read, including Theorems 5.1 to 5.3; end page computed from the stated 9 pages), 2026-11-13}
+}
+
+@inproceedings{cao2012sybilrank,
+  author    = {Qiang Cao and Michael Sirivianos and Xiaowei Yang and Tiago Pregueiro},
+  title     = {Aiding the Detection of Fake Accounts in Large Scale Social Online Services},
+  booktitle = {9th USENIX Symposium on Networked Systems Design and Implementation (NSDI 12)},
+  address   = {San Jose, CA},
+  year      = {2012},
+  pages     = {197--210},
+  publisher = {USENIX Association},
+  verified  = {USENIX page with its BibTeX, and the paper PDF (pages 1-2 and 4-7 read, including Section 4.3), 2026-11-13}
+}
+
+@misc{buterin2019pairwise,
+  author       = {Vitalik Buterin},
+  title        = {Pairwise coordination subsidies: a new quadratic funding design},
+  howpublished = {Ethereum Research forum post},
+  year         = {2019},
+  url          = {https://ethresear.ch/t/pairwise-coordination-subsidies-a-new-quadratic-funding-design/5553},
+  verified     = {https://ethresear.ch/t/pairwise-coordination-subsidies-a-new-quadratic-funding-design/5553 (forum post dated June 4, 2019, under the username vbuterin), 2026-11-13}
+}
+
+@inproceedings{ohta2008anonymity,
+  author    = {Naoki Ohta and Vincent Conitzer and Yasufumi Satoh and Atsushi Iwasaki and Makoto Yokoo},
+  title     = {Anonymity-proof {S}hapley Value: Extending {S}hapley Value for Coalitional Games in Open Environments},
+  booktitle = {Proceedings of the 7th International Conference on Autonomous Agents and Multiagent Systems (AAMAS 2008)},
+  address   = {Estoril, Portugal},
+  year      = {2008},
+  pages     = {927--934},
+  publisher = {International Foundation for Autonomous Agents and Multiagent Systems},
+  verified  = {the paper PDF at ifaamas.csc.liv.ac.uk (pages 1-2 read; its "Cite as" line gives the venue and pages), 2026-11-13}
+}
+
+@misc{alon2011sum,
+  author        = {Noga Alon and Felix Fischer and Ariel D. Procaccia and Moshe Tennenholtz},
+  title         = {Sum of Us: Strategyproof Selection from the Selectors},
+  year          = {2009},
+  eprint        = {0910.4699},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.GT},
+  howpublished  = {arXiv:0910.4699},
+  verified      = {https://arxiv.org/abs/0910.4699 (arXiv abstract page; no published venue shown, so the arXiv year 2009 is used; the key keeps 2011), 2026-11-13}
+}
+
+% ---------------------------------------------------------------- prior systems
+
+@misc{lui2025bittensor,
+  title         = {Bittensor Protocol: The Bitcoin in Decentralized Artificial Intelligence? A Critical and Empirical Analysis},
+  author        = {Lui, Elizabeth and Sun, Jiahao},
+  year          = {2025},
+  eprint        = {2507.02951},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.CR},
+  howpublished  = {arXiv:2507.02951},
+  verified      = {https://arxiv.org/abs/2507.02951 (abstract page and PDF body, Fig. 4 correlations read; no journal reference listed), 2026-11-13}
+}
+
+@misc{bittensor2026weightcopy,
+  title        = {The Weight Copying Problem},
+  author       = {{Learn Bittensor}},
+  year         = {2026},
+  howpublished = {Learn Bittensor, Developer Guides},
+  url          = {https://guides.learnbittensor.org/learn/weight-copying-in-bittensor},
+  note         = {Accessed 2026-11-13},
+  verified     = {https://guides.learnbittensor.org/learn/weight-copying-in-bittensor (page read; it shows no date, the year is the access year), 2026-11-13}
+}
+
+@inproceedings{li2019steem,
+  title     = {Incentivized Blockchain-based Social Media Platforms: A Case Study of Steemit},
+  author    = {Li, Chao and Palanisamy, Balaji},
+  booktitle = {Proceedings of the ACM Conference on Web Science (WebSci '19)},
+  year      = {2019},
+  address   = {Boston, MA, USA},
+  publisher = {ACM},
+  note      = {arXiv:1904.07310},
+  verified  = {https://arxiv.org/abs/1904.07310 (abstract page and PDF read; venue from the PDF header, pages and DOI not verified and omitted), 2026-11-13}
+}
+
+@article{yang2025farcaster,
+  title    = {Beyond Single-Tokenomics: How {Farcaster}'s Pluralistic Incentives Reshape Social Networking},
+  author   = {Yang, Wen and Ye, Qiming and Ascigil, Onur and Sokoto, Saidu and Balduf, Leonhard and Kr{\'o}l, Micha{\l} and Tyson, Gareth},
+  journal  = {Proceedings of the ACM on Measurement and Analysis of Computing Systems},
+  volume   = {9},
+  number   = {3},
+  year     = {2025},
+  doi      = {10.1145/3771565},
+  note     = {Article 50. arXiv:2511.00827},
+  verified = {https://arxiv.org/abs/2511.00827 (abstract page and PDF read; journal details from the ACM reference line in the PDF), 2026-11-13}
+}
+
+@inproceedings{lamorgia2023nft,
+  title     = {A Game of {NFTs}: Characterizing {NFT} Wash Trading in the {Ethereum} Blockchain},
+  author    = {La Morgia, Massimo and Mei, Alessandro and Mongardini, Alberto Maria and Nemmi, Eugenio Nerio},
+  booktitle = {2023 IEEE 43rd International Conference on Distributed Computing Systems (ICDCS)},
+  publisher = {IEEE},
+  year      = {2023},
+  doi       = {10.1109/ICDCS57875.2023.00018},
+  note      = {arXiv:2212.01225},
+  verified  = {https://arxiv.org/abs/2212.01225 (abstract page and PDF read; pages omitted, the IEEE page did not load), 2026-11-13}
+}
+
+% ---------------------------------------------------------------- language games, diffusion of conventions
+
+@inproceedings{nevens2022language,
+  title     = {Language Acquisition through Intention Reading and Pattern Finding},
+  author    = {Nevens, Jens and Doumen, Jonas and Van Eecke, Paul and Beuls, Katrien},
+  booktitle = {Proceedings of the 29th International Conference on Computational Linguistics},
+  year      = {2022},
+  address   = {Gyeongju, Republic of Korea},
+  publisher = {International Committee on Computational Linguistics},
+  pages     = {15--25},
+  url       = {https://aclanthology.org/2022.coling-1.2/},
+  verified  = {https://aclanthology.org/2022.coling-1.2/ (Anthology page and PDF; the passage on construction scores read), 2026-11-13}
+}
+
+@article{dallasta2006nonequilibrium,
+  title    = {Non-equilibrium dynamics of language games on complex networks},
+  author   = {Dall'Asta, Luca and Baronchelli, Andrea and Barrat, Alain and Loreto, Vittorio},
+  journal  = {Physical Review E},
+  volume   = {74},
+  pages    = {036105},
+  year     = {2006},
+  doi      = {10.1103/PhysRevE.74.036105},
+  verified = {https://arxiv.org/abs/physics/0607054 (abstract page with its journal reference), 2026-11-13}
+}
+
+@article{lu2009naming,
+  title    = {The Naming Game in Social Networks: Community Formation and Consensus Engineering},
+  author   = {Lu, Qiming and Korniss, G. and Szymanski, B. K.},
+  journal  = {Journal of Economic Interaction and Coordination},
+  volume   = {4},
+  pages    = {221--235},
+  year     = {2009},
+  doi      = {10.1007/s11403-009-0057-7},
+  verified = {https://arxiv.org/abs/1008.1096 (abstract page with its journal reference), 2026-11-13}
+}
+
+@article{xie2011social,
+  title    = {Social consensus through the influence of committed minorities},
+  author   = {Xie, J. and Sreenivasan, S. and Korniss, G. and Zhang, W. and Lim, C. and Szymanski, B. K.},
+  journal  = {Physical Review E},
+  volume   = {84},
+  pages    = {011130},
+  year     = {2011},
+  doi      = {10.1103/PhysRevE.84.011130},
+  verified = {https://arxiv.org/abs/1102.3931 (abstract page with its journal reference), 2026-11-13}
+}
+
+@article{ashery2025emergent,
+  title    = {Emergent social conventions and collective bias in {LLM} populations},
+  author   = {Ashery, Ariel Flint and Aiello, Luca Maria and Baronchelli, Andrea},
+  journal  = {Science Advances},
+  volume   = {11},
+  pages    = {eadu9368},
+  year     = {2025},
+  doi      = {10.1126/sciadv.adu9368},
+  verified = {https://arxiv.org/abs/2410.08948 (abstract page with its journal reference), 2026-11-13}
+}
+
+@article{altmann2011niche,
+  title    = {Niche as a Determinant of Word Fate in Online Groups},
+  author   = {Altmann, Eduardo G. and Pierrehumbert, Janet B. and Motter, Adilson E.},
+  journal  = {PLOS ONE},
+  volume   = {6},
+  number   = {5},
+  pages    = {e19009},
+  year     = {2011},
+  doi      = {10.1371/journal.pone.0019009},
+  verified = {https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0019009, 2026-11-13}
+}
+
+@inproceedings{stewart2018fetch,
+  title     = {Making ``fetch'' happen: The influence of social and linguistic context on nonstandard word growth and decline},
+  author    = {Stewart, Ian and Eisenstein, Jacob},
+  booktitle = {Proceedings of the 2018 Conference on Empirical Methods in Natural Language Processing},
+  year      = {2018},
+  address   = {Brussels, Belgium},
+  publisher = {Association for Computational Linguistics},
+  pages     = {4360--4370},
+  doi       = {10.18653/v1/D18-1467},
+  verified  = {https://aclanthology.org/D18-1467/, 2026-11-13}
+}
+
+@article{tarrade2024position,
+  title    = {How position in the network determines the fate of lexical innovations on {Twitter}},
+  author   = {Tarrade, Louise and Chevrot, Jean-Pierre and Magu{\'e}, Jean-Philippe},
+  journal  = {PLOS Complex Systems},
+  volume   = {1},
+  number   = {1},
+  pages    = {e0000005},
+  year     = {2024},
+  doi      = {10.1371/journal.pcsy.0000005},
+  verified = {https://journals.plos.org/complexsystems/article?id=10.1371/journal.pcsy.0000005, 2026-11-13}
+}
+
+@inproceedings{luo2019bleaching,
+  title     = {From Insanely Jealous to Insanely Delicious: Computational Models for the Semantic Bleaching of {English} Intensifiers},
+  author    = {Luo, Yiwei and Jurafsky, Dan and Levin, Beth},
+  booktitle = {Proceedings of the 1st International Workshop on Computational Approaches to Historical Language Change},
+  year      = {2019},
+  address   = {Florence, Italy},
+  publisher = {Association for Computational Linguistics},
+  pages     = {1--13},
+  doi       = {10.18653/v1/W19-4701},
+  verified  = {https://aclanthology.org/W19-4701/ (Anthology page and PDF read), 2026-11-13}
+}
+
+@article{bentley2008drift,
+  title    = {Random drift versus selection in academic vocabulary: an evolutionary analysis of published keywords},
+  author   = {Bentley, R. Alexander},
+  journal  = {PLoS ONE},
+  volume   = {3},
+  pages    = {e3057},
+  year     = {2008},
+  doi      = {10.1371/journal.pone.0003057},
+  verified = {https://arxiv.org/abs/0807.1182 (abstract page with its journal reference), 2026-11-13}
+}
+
+% ---------------------------------------------------------------- the scientific process
+% Books are verified against a publisher or library catalogue record only; the claims the text attaches to them were
+% checked against the Stanford Encyclopedia of Philosophy entries or publisher descriptions named below.
+
+@book{popper1959logic,
+  author    = {Popper, Karl},
+  title     = {The Logic of Scientific Discovery},
+  publisher = {Hutchinson},
+  address   = {London},
+  year      = {1959},
+  verified  = {Open Library edition record OL19779533M; bibliographic record only. Falsifiability as the criterion of demarcation checked against the Stanford Encyclopedia of Philosophy entry "Karl Popper", 2026-11-13}
+}
+
+@incollection{lakatos1970falsification,
+  author    = {Lakatos, Imre},
+  title     = {Falsification and the Methodology of Scientific Research Programmes},
+  booktitle = {Criticism and the Growth of Knowledge},
+  editor    = {Lakatos, Imre and Musgrave, Alan},
+  publisher = {Cambridge University Press},
+  year      = {1970},
+  pages     = {91--196},
+  doi       = {10.1017/CBO9781139171434.009},
+  verified  = {Cambridge Core book-part page; bibliographic record only. Novel prediction as the mark of a progressive programme checked against the Stanford Encyclopedia of Philosophy entry "Imre Lakatos", 2026-11-13}
+}
+
+@book{kuhn1962structure,
+  author    = {Kuhn, Thomas S.},
+  title     = {The Structure of Scientific Revolutions},
+  publisher = {University of Chicago Press},
+  address   = {Chicago},
+  year      = {1962},
+  verified  = {Open Library editions listing for work OL3259254W (1962 edition row); bibliographic record only. Anomalies, crisis and revolution checked against the Stanford Encyclopedia of Philosophy entry "Thomas Kuhn", 2026-11-13}
+}
+
+@article{merton1968matthew,
+  author   = {Merton, Robert K.},
+  title    = {The {M}atthew Effect in Science},
+  journal  = {Science},
+  volume   = {159},
+  number   = {3810},
+  pages    = {56--63},
+  year     = {1968},
+  doi      = {10.1126/science.159.3810.56},
+  verified = {Crossref registry record for the DOI, which carries the abstract; the publisher page refused automated access, 2026-11-13}
+}
+
+@article{dreber2015markets,
+  author   = {Dreber, Anna and Pfeiffer, Thomas and Almenberg, Johan and Isaksson, Siri and Wilson, Brad and Chen, Yiling and Nosek, Brian A. and Johannesson, Magnus},
+  title    = {Using prediction markets to estimate the reproducibility of scientific research},
+  journal  = {Proceedings of the National Academy of Sciences},
+  volume   = {112},
+  number   = {50},
+  pages    = {15343--15347},
+  year     = {2015},
+  doi      = {10.1073/pnas.1516179112},
+  verified = {PubMed Central full text PMC4687569 (abstract and results read: 71 percent of replication outcomes predicted correctly), 2026-11-13}
+}
+
+@book{galison1997image,
+  author    = {Galison, Peter},
+  title     = {Image and Logic: A Material Culture of Microphysics},
+  publisher = {University of Chicago Press},
+  year      = {1997},
+  verified  = {University of Chicago Press catalogue page (description and contents: "trading zones", chapter 9 "The Trading Zone: Coordinating Action and Belief"); bibliographic record only, 2026-11-13}
+}
+
+% ---------------------------------------------------------------- this project
+
+@misc{cortes2025value,
+  author       = {Cortes, Axel and Vera, Carlos A. and Bate, Joshua},
+  title        = {Determining Value in the Space of Ideas},
+  year         = {2025},
+  howpublished = {Whitepaper, DeSciWorld and CEL, November 2025},
+  verified     = {the 17-page PDF of version 1, read in full, 2026-11-13}
+}
+
+@misc{vera2026constructions,
+  author       = {Vera, Carlos A.},
+  title        = {Constructions as Functional Units of Knowledge: Memory and Control for Agents without Generative Extraction},
+  year         = {2026},
+  howpublished = {Draft, in preparation},
+  verified     = {paper/main.tex in this repository (title block, draft of 2026-11-10), 2026-11-13}
+}
+
+@misc{memorykernel2026,
+  author       = {{Bonfires.ai}},
+  title        = {memory-kernel, version 2.0.1},
+  year         = {2026},
+  howpublished = {Software},
+  url          = {https://github.com/Bonfires-ai/memory-kernel},
+  verified     = {named with this version in the companion paper (paper/sections/kernel.tex); the repository page itself was not fetched, 2026-11-13}
+}
+
+@misc{craig2024friendtech,
+  author       = {Craig, Tim},
+  title        = {Friend.tech creators walk off with \$44m as project shuts down},
+  year         = {2024},
+  howpublished = {DL News, 9 September 2024},
+  url          = {https://www.dlnews.com/articles/defi/friend-tech-shuts-down-after-revenue-and-users-plummet/},
+  verified     = {the article page (headline, author, date and fee figures read; the page notes its headline was later updated to say the protocol continues to operate), 2026-11-13}
+}
