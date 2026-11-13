@@ -1,1 +1,84 @@
 \section{Relation to prior systems and to the scientific process}\label{sec:prior}
+
+Each system below is cited for the rule it motivates. None failed for a single reason, and none paid on observed
+reuse, so nothing here shows that this design would have fared better.
+
+\paragraph{Consensus over opinions.} Bittensor rewards participants according to scores that validators assign to
+one another's work, combined by stake. What the chain agrees on is the validators' scores; how the work is judged is
+left to each sub-network. An empirical study of 64 sub-networks found that validators' rewards tracked their stake,
+with correlations between $0.80$ and $0.95$, while miners' rewards tracked measured performance only weakly, between
+$0.10$ and $0.30$ \citep{lui2025bittensor}. The project's own documentation states that a validator who copies the
+expected consensus can earn more per unit of stake than one who evaluates honestly \citep{bittensor2026weightcopy}.
+Both follow from agreeing on opinions: an opinion can be copied without doing the work behind it, and where stake
+weights opinions, stake is rewarded. This is the reason the second agreement of Section~\ref{sec:agreements} is
+reached by re-execution, where there is nothing to copy, and the reason the bond is a ceiling and not a score
+(Section~\ref{sec:bond}).
+
+\paragraph{Paying on speech and attention.} Several systems have attached payment to posts or to persons.
+Friend.tech let users buy ``keys'' in individuals; it collected almost \$90 million in fees, and its daily fees fell
+from a peak of \$2 million to under \$100 within about a year \citep{craig2024friendtech}. On Steemit, where
+stake-weighted votes on posts directed rewards, more than 16\% of transfers went to accounts suspected of being bots
+that sold votes \citep{li2019steem}. On Farcaster, token rewards raised the volume of posting while often failing to
+raise, and sometimes lowering, its quality, and 92.4\% of the tipping transactions of one token came from two bot
+accounts \citep{yang2025farcaster}. In each case the quantity paid on was a proxy at the level of the person or the
+post, and it was the proxy that was farmed. These systems had other weaknesses as well, and the last example shows
+that even payment from one user to another can be automated. We draw a narrow conclusion: a use that a third party
+can re-execute is a different kind of evidence from a vote, a price or a tip, and it still needs a defence against
+fake identities, which is why the protocol has one.
+
+\paragraph{Rewards in proportion to reported volume.} A marketplace that rewarded trading volume saw that volume
+manufactured: almost 80\% of the wash-trading operations identified on LooksRare closed at a profit
+\citep{lamorgia2023nft}. A rule that paid Bonfires in proportion to uses they report would have the same shape. This
+is the reason for the evidence rule, the pair cap and the ceiling.
+
+\paragraph{One ledger, many languages.} A protocol built on naming games might be expected to drive its
+participants toward a single shared language. The literature suggests it would not and should not. On networks with
+strong community structure, naming games settle into clusters that keep different conventions for long periods, in some cases indefinitely
+\citep{lu2009naming,dallasta2006nonequilibrium}. And a convention can be captured by a small committed group: on a complete graph,
+a committed minority of about 10\% changes the time to consensus from exponential in the population to logarithmic
+\citep{xie2011social}, far below the one third of traitors that Byzantine agreement tolerates without signatures
+\citep{lamport1982byzantine}. Populations of language-model agents form conventions in the same way
+\citep{ashery2025emergent}. Agreement on meaning is therefore neither stable enough nor secure enough to carry
+payment. The protocol asks for agreement only on the ledger: what was registered, what was used, what is owed.
+Meaning stays plural, and the constructions born of repair (Section~\ref{sec:lineage}) let groups that keep their
+own conventions deal with one another.
+
+\paragraph{Useful work.} Useful proofs of work are built to be hard on average and not cheaply batched
+\citep{ball2018useful}. A use of a construction is cheap and chosen by whoever reports it, so use is a service that
+is paid for and checked, and the bond, not use, stands against fake identities.
+
+\paragraph{The scientific process.} Science is the longest-running arrangement that rewards the structuring of
+knowledge so that its use produces more of it. Table~\ref{tab:science} lists the practices the protocol borrows.
+
+\begin{table}[tb]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}p{0.40\textwidth}X@{}}
+\toprule
+\textbf{Practice in science} & \textbf{Rule in the protocol} \\
+\midrule
+A claim counts as scientific only if it could be shown false \citep{popper1959logic} &
+A bond is staked only on what can be shown false: each fault is defined so that it can be established
+(Section~\ref{sec:bond}) \\
+\addlinespace
+A research programme is progressive when it predicts novel facts \citep{lakatos1970falsification} &
+A construction earns by reading what it was not made from (Rule~1) \\
+\addlinespace
+Accumulating anomalies bring on the crisis from which a new theory comes \citep{kuhn1962structure} &
+Gaps are the demand for new constructions (Section~\ref{sec:reward}) \\
+\addlinespace
+Markets in which researchers bet on replications predicted 71\% of outcomes correctly
+\citep{dreber2015markets} &
+Outsiders with money at risk judge a claim: backers and challengers (Section~\ref{sec:bond}) \\
+\addlinespace
+Recognition accrues disproportionately to those already recognised \citep{merton1968matthew} &
+The bond is a ceiling and adds nothing to a score (Section~\ref{sec:bond}) \\
+\addlinespace
+Groups with different theories coordinate in ``trading zones'' \citep{galison1997image} &
+Constructions born of repair between grammars (Section~\ref{sec:lineage}) \\
+\bottomrule
+\end{tabularx}
+\caption{Practices of science and the rules of the protocol that correspond to them.}\label{tab:science}
+\end{table}
+
+The analogy fails at one point, noted in Section~\ref{sec:bond}: a scientist's stake is reputation, which cannot be
+transferred, and a token can. The lock exists for that reason.

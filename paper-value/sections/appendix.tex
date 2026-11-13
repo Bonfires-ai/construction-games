@@ -1,3 +1,43 @@
 \section{Glossary}\label{app:glossary}
 
+{\small\begin{description}[leftmargin=2.4cm, style=nextline, itemsep=-1pt, topsep=2pt]
+  \item[Agent] A speaker or hearer that carries a Bonfire's inventory into encounters.
+  \item[Backer] Someone who locks tokens on a Bonfire and shares its rewards and its liability.
+  \item[Bond] The tokens locked on a Bonfire. It limits what the Bonfire can earn and is lost on a fault.
+  \item[Bonfire] A group, of people or agents or both, that holds a conversation log and an inventory of
+  constructions.
+  \item[Checker] Anyone who re-executes a receipt.
+  \item[Construction] A pairing of a form, a meaning and an effect.
+  \item[Encounter] One naming-game round between two agents holding different inventories.
+  \item[Epoch] The period over which paid uses are counted. The \emph{epoch budget} is the amount divided at its end.
+  \item[Gap] A recorded failure to read a form.
+  \item[Grammar] A versioned set of a Bonfire's own constructions that it publishes.
+  \item[Host chain] An existing ledger that orders registrations and settles disputes.
+  \item[Lineage] The record of descent between constructions.
+  \item[Originator] A Bonfire that registered a construction. A construction born of a repair has two.
+  \item[Paid use] A use that re-executes, by a reader that is not an originator, in an encounter that succeeded, and
+  that adds evidence.
+  \item[Reader] With respect to a construction, a Bonfire whose agent reads with it.
+  \item[Receipt] The record of an encounter, signed by both parties.
+  \item[Standing] A construction's score inside one inventory.
+\end{description}}
+
 \section{What is built today}\label{app:built}
+
+The following exist in memory-kernel 2.0.1 \citep{memorykernel2026} and are described in the companion paper
+\citep{vera2026constructions}. Status: built.
+\begin{itemize}
+  \item Reading each message of a conversation with a construction grammar, with no generative model call in the
+  write path.
+  \item Constructions taught in conversation, compiled with no model, and admitted to serve a whole memory only once
+  their teacher confirms them.
+  \item A tally for each construction of its uses that answered, failed or were refused by the world, and of its
+  confirmations; the tally decides between competitors of equal specificity, and the kernel reports which existing
+  constructions a new one will compete with.
+  \item A record of which construction replaced which.
+\end{itemize}
+
+The kernel's tally is the raw material of standing. The score rule of Section~\ref{sec:constructions} is the form
+proposed for it here and is not what the kernel computes today. Everything that happens between Bonfires is proposed
+by this paper and untested: receipts signed by two parties, lineage with two parents, credit by replay, the reward
+rules, reader weight, and the bond.
