@@ -31,10 +31,9 @@ Economic: posing as many costs more than it earns \\
 The first agreement is on the order of signed messages, which existing ledgers already provide
 \citep{nakamoto2008bitcoin}; the protocol takes it from a host chain. The second is the verification of a
 deterministic computation over committed inputs, for which a single honest party that re-executes is enough to find
-an error \citep{canetti2011delegation}. That is a weaker requirement than the honest majority that ordering needs, though a finding that the accused
-disputes is settled by a vote, which needs honest voting stake.
-It carries a known difficulty: where checking is costly, rational parties have an incentive to accept results
-unchecked \citep{luu2015verifier}, so the protocol pays for spot checks whether or not they find a fault.
+an error \citep{canetti2011delegation}, though a finding that the accused disputes is settled by a vote. Where
+checking is costly, rational parties have an incentive to accept results unchecked \citep{luu2015verifier}, so the
+protocol pays for spot checks whether or not they find a fault.
 
 The third is where the difficulty lies. That a use happened does not show that it was anyone's but the
 claimant's. Any party can produce correct and pointless conversations in any number, and no computation tells them
@@ -48,7 +47,8 @@ adds only that structuring discourse into constructions is what makes the second
 \begin{figure}[!htb]
 \centering
 \input{figures/fig-life}
-\caption{The life of a construction. A Bonfire publishes it; nodes pledge to the Bonfire and serve it; each use
-yields a receipt that other nodes re-execute; a gap is repaired by a new construction that declares its parents;
-the epoch is settled from the committed receipts.}\label{fig:life}
+\caption{The life of a construction. Members' discourse yields it and their Bonfire registers and publishes it;
+nodes pledge to the Bonfire and serve it; another Bonfire's gap becomes a lookup; the construction is tried and
+adopted; each epoch the Bonfires that hold it are counted; the epoch budget is divided. A Bonfire that changes it
+registers a variant with its parent.}\label{fig:life}
 \end{figure}

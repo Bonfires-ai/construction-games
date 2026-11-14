@@ -1,31 +1,20 @@
 \section{Glossary}\label{app:glossary}
 
 {\footnotesize\begin{multicols}{2}\begin{description}[leftmargin=1.9cm, style=nextline, itemsep=-1pt, topsep=0pt]
-  \item[Agent] Software run by a node that applies its inventory in encounters with people and other agents.
-  \item[Bond] Tokens locked on a Bonfire by its members, or posted by a node.
-  \item[Bonfire] An institution whose members stake to join, govern its grammar and publish it for open use.
-  \item[Ceiling] The most that can be earned on stake in an epoch: the ceiling rate times the stake.
-  \item[Construction] A pairing of a form, a meaning and an effect.
-  \item[Credit] A reading is worth one unit, divided among the constructions necessary to it and counted once per
-  node per epoch.
-  \item[Encounter] One round of a naming game in which at least one party is an agent.
-  \item[Epoch] The period over which paid uses are counted. The \emph{epoch budget} is the amount divided at its end.
-  \item[Gap] A recorded failure to read a form.
-  \item[Grammar] A versioned set of a Bonfire's own constructions that it publishes.
-  \item[Host chain] An existing ledger that orders registrations and commitments and settles each epoch.
-  \item[Inventory] The constructions a node holds: the grammars it serves and the base grammar.
-  \item[Lineage] The record of which constructions a construction was built from.
-  \item[Member] Someone whose stake a Bonfire has accepted.
-  \item[Node] A bonded operator that serves grammars to users, issues receipts and re-executes those of others.
-  \item[Originator] The Bonfire, or pair of Bonfires, that registered a construction.
-  \item[Own node] A node that a Bonfire or a member runs, or that it pays other than through its published share.
-  \item[Paid use] The first necessary, replayable use of a construction in an epoch, where originator, node and
-  user are independent and the node has pledged to the originator.
-  \item[Pledge] The part of a node's bond committed to one Bonfire.
-  \item[Receipt] The record of an encounter, signed by the node that served it.
-  \item[Share] The published fraction of a Bonfire's earnings from a node's receipts that it passes to that node.
-  \item[Standing] A construction's score inside one inventory.
-  \item[User] Anyone who speaks to an agent that a node runs.
+  \item[Adoption] A Bonfire's signed confirmation of a construction taken from another, by reference to its registration.
+  \item[Bond] The stake its stakeholders hold in a Bonfire.
+  \item[Bonfire] A community with a grammar, which it publishes for open use.
+  \item[Breadth] The number of independent, bonded Bonfires that hold a construction in an epoch.
+  \item[Ceiling] The most a Bonfire can be paid in an epoch: the ceiling rate times the pledges committed to it.
+  \item[Holds] A Bonfire holds a construction in an epoch when it has adopted it and it did necessary work there.
+  \item[Lookup] A query that takes a gap to the grammars other Bonfires have published.
+  \item[Member] Anyone who takes part in a Bonfire's discourse.
+  \item[Node] An operator that supplies computation, issues receipts and re-executes those of others.
+  \item[Pledge] The fixed stake a node commits to one Bonfire it serves.
+  \item[Signal] A Bonfire's published statement of what its grammar is for.
+  \item[Stakeholder] A member who holds stake in a Bonfire, earned through contribution or locked.
+  \item[Trial] The state of a construction taken from another Bonfire before it is adopted: it reads, and its effect is off.
+  \item[Uptake] The adoption and continued holding of a construction by Bonfires other than its originator.
 \end{description}\end{multicols}}
 
 \section{What is built today}\label{app:built}
@@ -33,8 +22,6 @@
 The following exist in memory-kernel 2.0.1 \citep{memorykernel2026} and are described in the companion paper
 \citep{vera2026constructions}: reading each message of a conversation with a construction grammar, with no
 generative model call in the write path; constructions taught in conversation, compiled with no model and admitted
-to serve a whole memory once their teacher confirms them; a tally for each construction of its uses that answered,
-failed or were refused by the world, and of its confirmations, which decides between competitors of equal
-specificity; and a record of which construction replaced which. The score rule of
-Section~\ref{sec:constructions} and the network of Bonfires and nodes (receipts, lineage, the reward rules and
-stake) are proposed by this paper.
+once their teacher confirms them; a tally for each construction of its uses that answered, failed or were refused
+by the world; and a record of which construction replaced which. The score rule of
+Section~\ref{sec:constructions} and the network of Bonfires and nodes are proposed by this paper.
