@@ -22,18 +22,19 @@ adversary when they hold.
 meaning and an effect. Applying a construction to a text is deterministic, so a use is a computation that anyone
 holding the construction and the text can repeat. A set of constructions is a grammar, and a grammar is a symbolic
 harness for agents: it reads what is said and makes steps available, and the agent acts within them. A group, here
-called a Bonfire, publishes its grammar. Agents of other Bonfires adopt it, and each exchange between agents of
-different Bonfires yields a signed receipt that a checker can re-execute. A Bonfire is paid when constructions it
+called a Bonfire, publishes its grammar. Agents of other Bonfires adopt it. Each use, whether in an exchange between agents or between an agent and a
+person, yields a signed receipt that a checker can re-execute. A Bonfire is paid when constructions it
 originated are used successfully by independent Bonfires in ways that add evidence; repetition, self-use, copying
 and misuse earn nothing. When an exchange fails and is repaired, the construction that results belongs to both
 sides, and credit passes along its lineage. Each Bonfire is backed by a bond, which limits what it can earn and is
 lost if it is caught faking independence. Honest participation pays better than faking so long as that limit lies
 between the cost of capital and that cost plus the expected loss from being caught (Section~\ref{sec:security}).
 
-\paragraph{Scope.} This is a specification with an argument, not a report of results. It supersedes the first
+\paragraph{Scope.} This paper is a specification with an argument. It supersedes the first
 version of this paper \citep{cortes2025value}. Constructions, their teaching
 and a tally of their uses inside a single group are built and described in a companion paper
-\citep{vera2026constructions}; everything between groups is proposed here and untested (Appendix~\ref{app:built}).
+\citep{vera2026constructions}; everything between groups is proposed here (Appendix~\ref{app:built}), with the tests that would settle its
+parameters in Section~\ref{sec:open}.
 The protocol is indifferent to whether discourse is produced by people or by agents: the distinction cannot be
 checked, and the protocol asks only whether a construction does checkable work for others. Supply and issuance are
 specified in a separate token model document; here we refer only to \emph{the epoch budget}, the amount divided in
