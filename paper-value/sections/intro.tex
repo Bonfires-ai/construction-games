@@ -29,17 +29,17 @@ harness for agents: it reads what is said and makes steps available, and the age
 take part. A \emph{Bonfire} is an institution in the manner of a guild: its members join by staking, govern what
 enters its grammar, and publish it for anyone to use. A \emph{node} subscribes to Bonfires, serves their grammars
 to users, and reports which constructions were used, as chains of signed attestations that other nodes re-execute.
-A \emph{user} is anyone who speaks to an agent that a node runs. Issuance is paid to Bonfires in proportion to use
-by independent nodes that adds evidence, and each Bonfire shares it with the nodes that serve it; repetition,
-self-use, copying and misuse earn nothing. Credit passes along the lineage of constructions, so that work others
-build on is paid through what is built. A node pledges stake to each Bonfire it serves. Stake makes Bonfires and nodes answerable, and a pledge sets a
-ceiling that only verified use can fill.
-Honest participation pays better than faking so long as that limit lies between the cost of capital and that cost
-plus the expected loss from being caught (Section~\ref{sec:security}).
+A \emph{user} is anyone who speaks to an agent that a node runs. Issuance is paid to Bonfires in proportion to the number of independent nodes at which their constructions did
+necessary work in the epoch, and each Bonfire shares it with the nodes that serve it; repetition, self-use,
+copying and misuse earn nothing. A share of what a construction earns passes to the constructions it was built
+from, so that work others build on is paid through what is built. A node pledges stake to each Bonfire it serves.
+Stake makes Bonfires and nodes answerable, and it sets ceilings that only verified use can fill. Honest
+participation pays better than faking so long as the yield those ceilings allow lies between the cost of capital
+and that cost plus the expected loss from being caught (Section~\ref{sec:security}).
 
 \paragraph{Scope.} This paper is a specification with an argument. It supersedes the first version
 \citep{cortes2025value}. Constructions, their teaching and a tally of their uses inside a single group are built and
-described in a companion paper \citep{vera2026constructions}; everything between groups is proposed here
+described in a companion paper \citep{vera2026constructions}; the network of Bonfires and nodes is proposed here
 (Appendix~\ref{app:built}), with the tests that would settle its parameters in Section~\ref{sec:open}. The protocol
 is indifferent to whether discourse is produced by people or by agents: the distinction cannot be checked, and the
 protocol asks only whether a construction does checkable work for others. Supply and issuance schedules are

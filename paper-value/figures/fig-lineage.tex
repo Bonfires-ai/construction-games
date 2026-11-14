@@ -1,29 +1,23 @@
-% fig:lineage -- a lineage with a shared repair
+% fig:lineage -- a gap, a repair that declares a parent, and credit flowing back along the lineage
 \begin{tikzpicture}[
   font=\small,
-  cxn/.style={draw=cxnnavy, fill=cxngreen, rounded corners=2pt, minimum width=2.6cm, minimum height=0.75cm,
+  cxn/.style={draw=cxnnavy, fill=cxngreen, rounded corners=2pt, minimum width=3.0cm, minimum height=0.8cm,
               align=center},
-  head/.style={font=\small\bfseries, text=cxnnavy},
+  plain/.style={draw=black!60, rounded corners=2pt, minimum width=3.0cm, minimum height=0.8cm, align=center},
   desc/.style={-{Stealth[length=5pt]}, thick, cxnnavy},
   credit/.style={-{Stealth[length=5pt]}, thick, okgreen, dashed},
   note/.style={font=\scriptsize, text=black!70, align=center}
 ]
-  \node[head] (ha) at (0,0) {Bonfire $A$};
-  \node[head] (hb) at (8,0) {Bonfire $B$};
-  \node[cxn] (pa) at (0,-0.9) {parent $a$};
-  \node[cxn] (pb) at (8,-0.9) {parent $b$};
-  \node[draw=modelred, text=modelred, rounded corners=2pt, minimum height=0.7cm, align=center, font=\scriptsize]
-    (fail) at (4,-0.9) {failed encounter\\between $A$ and $B$};
-  \draw[modelred, thick] (pa) -- (fail);
-  \draw[modelred, thick] (pb) -- (fail);
-  \node[cxn] (child) at (4,-2.6) {child $ab$\\[-1pt]{\scriptsize registered with two parents}};
-  \draw[desc] (pa.south) -- (child.north west);
-  \draw[desc] (pb.south) -- (child.north east);
-  \node[note] at (4,-1.75) {repair};
-  \node[draw=black!60, rounded corners=2pt, minimum width=2.6cm, minimum height=0.7cm, align=center] (use)
-    at (4,-4.3) {later use by Bonfire $C$};
-  \draw[desc, black!60] (use) -- (child);
-  \draw[credit] (child.west) -| node[pos=0.25, above, font=\scriptsize, text=okgreen] {half} (0,-1.3);
-  \draw[credit] (child.east) -| node[pos=0.25, above, font=\scriptsize, text=okgreen] {half} (8,-1.3);
-  \node[note, text=okgreen] at (4,-5.0) {dashed: credit \qquad solid: descent};
+  \node[cxn] (pa) at (0,0) {parent\\[-1pt]{\scriptsize registered by Bonfire $A$}};
+  \node[draw=modelred, text=modelred, rounded corners=2pt, minimum height=0.8cm, align=center, font=\scriptsize]
+    (gap) at (4.4,0) {gap reported\\by a node};
+  \node[cxn] (ch) at (8.8,0) {child\\[-1pt]{\scriptsize registered by Bonfire $B$}};
+  \node[plain] (use) at (8.8,-1.9) {use served by\\an independent node};
+  \draw[modelred, thick] (pa) -- (gap);
+  \draw[desc] (gap) -- node[above, font=\scriptsize, text=black!70] {repair} (ch);
+  \draw[desc, black!60] (use) -- (ch);
+  \draw[credit] (use.west) -| node[pos=0.25, above, font=\scriptsize, text=okgreen] {share $\lambda$ of the credit}
+    (pa.south);
+  \node[note, text=okgreen, anchor=west] at (11.35,-0.95) {credit to $B$};
+  \draw[credit] (use.east) -- ++(0.9,0) |- (ch.east);
 \end{tikzpicture}

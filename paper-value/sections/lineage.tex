@@ -1,56 +1,41 @@
 \section{Lineage}\label{sec:lineage}
 
-Use does more than confirm a construction. A failed encounter is the occasion for a new construction, and the new
-construction has a history. The protocol records that history as \emph{lineage} and moves
-credit along it.
+Use does more than confirm a construction. A gap is the occasion for a new one, and the new construction has a
+history. The protocol records that history as \emph{lineage} and moves credit along it.
 
-\paragraph{Repair.} A failed encounter can be repaired by a construction that lets the exchange succeed where it did not before. In
-the ordinary case a node reports the gap, and members of a Bonfire answer it in the next version of their grammar.
-Where agents of two Bonfires fail to understand each other, the repair draws on both. In language-game experiments with FCG, agents acquire constructions through interaction, by reading the other's intention and finding patterns in what they already hold \citep{nevens2022language}. The
-construction that results owes something to each side: typically a form or a category from one inventory and a
-meaning or a distinction from the other. A new construction is registered with its parents: the constructions it was derived from, in one grammar or in
-two.
+\paragraph{Repair.} A gap is repaired by a construction that reads what could not be read before. In the ordinary
+case a node reports the gap, and members of a Bonfire answer it in the next version of their grammar. In
+language-game experiments with FCG, agents acquire constructions in this way, through interaction, by reading the
+other's intention and finding patterns in what they already hold \citep{nevens2022language}. A new construction is
+seldom made from nothing. It specialises, generalises or combines constructions that exist, in the same grammar or
+in another Bonfire's. Those are its \emph{parents}, and they are declared when it is registered.
 
-\paragraph{Shared origin.} A construction born of a repair between two Bonfires is originated by both, and its credit
-is split equally between them. A repair made within one Bonfire is originated by that Bonfire alone. The split is equal by rule, not by measurement, so that neither side has anything to gain from
-disputing how much it contributed.
+\paragraph{Origin.} The Bonfire that registers a construction is its originator. Two Bonfires may register one
+jointly, as when their agents could not understand each other and the repair draws on both grammars. A jointly
+registered construction is credited to both in equal parts. The split is equal by rule, not by measurement, so that
+neither has anything to gain from disputing how much it contributed.
 
-\paragraph{Credit along a lineage.} Within each side, credit passes upward to ancestors by one principle: \emph{a
-construction is credited for what could not have been done without it.} Because production and reading are
-deterministic, this can be measured, and it is measured on the meaning, not on the form. A checker asks whether the
-meaning of an encounter could have been conveyed between the same two parties without the construction. Concretely,
-the checker removes the construction from the inventories involved and asks whether what remains still carries
-that meaning from speaker to reader. If so, the construction contributed nothing. If not, it was necessary. Applied to a child
-and its parents, the test separates their contributions: the child is credited for the meanings that pass only with
-it, and the parents keep the credit for those that would have passed without it.
+\paragraph{Credit along a lineage.} Two rules move credit between a construction and its ancestors.
 
-Parents are declared at registration, and a registrant might declare none. The test is therefore open to anyone:
-whoever shows an earlier registration with which the meaning would have been conveyed moves the credit to that
-earlier registration. Priority belongs to the first to register.
+\emph{A copy earns nothing.} A construction is credited only for what could not have been read without it, and this
+is tested on the meaning, not on the form. Anyone may show an earlier registration with which the same text would
+have received the same reading. The credit then belongs to the earlier registration. A construction registered under
+a new hash or a renamed form that does what an earlier one already did therefore earns nothing, whether or not it
+declared a parent. Priority belongs to the first to register.
 
-Three consequences follow.
-\begin{itemize}
-  \item \emph{A copy earns nothing.} A construction that does what an earlier one already did, under a new hash or a
-  renamed form, adds nothing. Whoever registered it receives no credit, and the earlier one loses none.
-  \item \emph{A real improvement earns its margin.} A descendant that reads what its ancestors could not is paid for
-  exactly that, and the ancestors continue to be paid for what they still do.
-  \item \emph{Own use is not use.} Use served by any originator of a construction earns nothing. The two sides of a repair
-  are both originators of its result, so they cannot pay each other through a construction they made together.
-\end{itemize}
+\emph{A descendant pays its parents.} A fixed share $\lambda$ of the credit a construction earns passes to its
+declared parents, and from them to theirs. A construction that few use directly, but on which much is built, is paid
+through what is built on it. This is the rule that funds foundational work, and it is what makes use yield the
+material for further structure: whoever extends a grammar pays those who made the extension possible, and is paid in
+turn by whoever extends theirs.
 
-\paragraph{Two-way exchange.} Nothing in these rules favours the Bonfire that published first. When another Bonfire builds on a grammar and
-publishes the result, the first Bonfire's nodes may serve the descendant like any other, and its makers are its
-originators. Lineages therefore grow in both directions. This is also how foundational work is paid: a construction
-that few use directly earns through what is built on it.
+Nothing in these rules favours the Bonfire that published first over one that builds on it. Both are originators of
+what they registered, and nodes may serve either.
 
-\paragraph{What this leaves open.} When several constructions are used in one encounter, removal one at a time does
-not always divide the credit cleanly (Section~\ref{sec:open}).
-
-\begin{figure}[tb]
+\begin{figure}[!htb]
 \centering
 \input{figures/fig-lineage}
-\caption{A lineage with a shared repair. A failed encounter between agents of Bonfires $A$ and $B$ yields a child
-with a parent on each side. When a third Bonfire $C$ later uses the child, the credit is split equally between the
-two sides and passes up each side's ancestry for whatever the child could not have done without its
-parent.}\label{fig:lineage}
+\caption{Lineage. A node serving Bonfire $A$'s grammar reports a gap. Bonfire $B$ registers a construction that
+closes it, declaring $A$'s construction as its parent. When an independent node later serves the child, $B$ is
+credited, and a share $\lambda$ of that credit passes to $A$.}\label{fig:lineage}
 \end{figure}

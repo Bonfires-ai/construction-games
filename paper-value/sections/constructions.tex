@@ -25,25 +25,25 @@ to the agent. The engine's own search decides which construction applies, with n
 turn yields the same affordances every time. An earlier combination of the two technologies runs the other way: a
 neural network learns heuristics that speed the symbolic search \citep{vaneecke2022neural}. There the network serves
 the grammar; here the grammar governs the model. A harness written in constructions can be taught in conversation,
-read, attributed, and served to another group's agents. That is why it can be published.
+read, attributed, and served to anyone's agents. That is why it can be published.
 
-\paragraph{The grammar as a product.} A \emph{Bonfire} is an institution that holds an \emph{inventory} of constructions. The inventory has two parts. The \emph{base grammar}
-reads ordinary language and is the same for every Bonfire; it is never published as anyone's product and earns
-nothing. The Bonfire's \emph{own} constructions are those its members taught or that were derived from its
-discourse. A \emph{grammar}, in this paper, is a versioned set of a Bonfire's own constructions that it chooses to
-publish. The grammar is the Bonfire's product. An institution publishes one so that many nodes serve it, as a working capability and not as a document to be
+\paragraph{The grammar as a product.} Constructions are of two kinds. The \emph{base grammar} reads ordinary language and is the same everywhere; it is
+nobody's product and earns nothing. A Bonfire's \emph{own} constructions are those its members taught or derived
+from its discourse. A \emph{grammar}, in this paper, is a versioned set of a Bonfire's own constructions that it
+chooses to publish. The grammar is the Bonfire's product. An institution publishes one so that many nodes serve it, as a working capability and not as a document to be
 read.
 
 The grammar is the product, but the construction is the unit of account. Credit is counted per construction and
 never per grammar. If it were counted per grammar, a publisher could fill a grammar with constructions that do
 nothing and be paid for the bundle.
 
-\paragraph{Standing.} Inside one inventory each construction has a \emph{standing}, a score that records how well it
+\paragraph{Standing.} A node holds the grammars it serves, with the base grammar, as its \emph{inventory}. Inside an inventory each
+construction has a \emph{standing}, a score that records how well it
 has served there. We adopt the rule published for language-game experiments in FCG \citep{nevens2022language}. A new
 construction starts at $0.5$, and scores stay between $0$ and $1$. When a use succeeds, the constructions used gain
 $0.1$, and their competitors, the constructions that could have been used in their place, lose $0.1$. When a use
 fails, the constructions used lose $0.4$. A construction whose score reaches $0$ is deleted. The authors report
 that, within conditions they state, the exact values do not determine the overall dynamics of learning. The shape
 of the rule is what matters here: success reinforces, competitors are inhibited, and failure costs more than
-success earns. Standing is local. It is never summed across Bonfires, and it is not what the network pays on; its
-role in the protocol is described in Section~\ref{sec:reward}.
+success earns. Standing is local. It is never summed across nodes, and it is not what the network pays on; its role is described in
+Section~\ref{sec:reward}.

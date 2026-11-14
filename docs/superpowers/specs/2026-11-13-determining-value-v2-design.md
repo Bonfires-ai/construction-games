@@ -560,3 +560,33 @@ Decided by Carlos after debate; the paper follows these.
   is a ceiling and not a weight.
 - **Determinism is now an explicit requirement:** a receipt fixes the engine version, base grammar and search order.
 - **Length.** 17 pages.
+
+## 18. Coherence rewrite (2026-11-13)
+
+A fresh reviewer found that the mechanism, after a day of changes, contradicted itself. The mechanism sections were
+rewritten as one consistent whole. This section supersedes sections 5, 6, 15, 16 and 17 wherever they differ. All of
+it is **[call]** until Carlos accepts it, except where marked.
+
+- **Three roles [decided].** Bonfire (members stake to join and govern the grammar; use is open); node (serves
+  grammars, pledges stake to each Bonfire it serves, signs receipts, re-executes others'); user (anyone, no stake).
+- **Paid use.** (1) The receipt replays and the construction was necessary to the reading. (2) The node has a pledge
+  to the originator and is not the originator's own node. (3) It is the first use of that construction at that node
+  in the epoch. Each paid use is one unit of credit. Payment rests only on replayable facts; a user's satisfaction
+  and an outside system's acceptance move local standing and are not paid.
+- **Removed.** Node weight and trust flow; the fixed pair cap; the deferred share (Rule 3); the member sign-in rule;
+  "evidence in new combinations"; the claim that faking is worse than honest pledging.
+- **Own node.** A node a Bonfire runs, or pays other than through its published share. Its use earns the Bonfire no
+  credit. Renting compute is allowed and declared; undeclared payment is faked independence.
+- **Lineage.** A copy earns nothing (tested on the meaning; credit moves to the earliest registration). A
+  descendant passes a fixed share lambda of its credit to its declared parents. Two Bonfires may register jointly
+  and split equally **[the equal split was decided; joint registration is how it now arises]**.
+- **Two ceilings [ceiling decided].** What a node's receipts earn a Bonfire is at most c times the node's pledge;
+  what a Bonfire is paid is at most c times its bond. A Bonfire passes a published share s to the node.
+- **Security condition.** For each side, r < sigma c < r + (1 - phi) p, with sigma in {s, 1 - s}. It covers a node
+  that is its own user, a ring, and an honest party with room under its ceiling. Stricter while stake is locked.
+- **Faults.** A table: receipts that fail, are withheld or altered (node's pledge; re-execution, then a stake-weighted
+  vote); faked independence (node's pledge and the Bonfire's bond; judged vote).
+- **Price.** The stake a grammar can support is its price; stake follows verified use.
+- **Citations dropped as no longer supported by the text:** SybilRank, the pairwise funding bound, strategyproof
+  selection, Stannat et al., and several others now uncited.
+- **Length.** 14 pages.

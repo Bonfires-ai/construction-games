@@ -5,9 +5,6 @@ C03,4 Three agreements,A delegated computation is correct if a single server is 
 C04,4 Three agreements,Costly checking gives rational parties an incentive to accept results unchecked,luu2015verifier,ePrint abstract only,yes,no
 C05,4 Three agreements,Existing ledgers address the ordering of signed messages,nakamoto2008bitcoin,PDF page 1,partly (general characterisation; year not printed on the document),no
 C06,7 The bond,"Symmetric mechanisms with independence of disconnected nodes and parallel-report responsiveness admit a beneficial fake-identity attack (Theorem 5.2)",stannat2021sybil,PDF pages 1263-1267,yes,no
-C07,7 and 8,Seeded rankings bound fake accounts ranked above honest ones per attack edge,cao2012sybilrank,PDF section 4.3 (section 4.6 not fully read),yes,no
-C08,7 The bond,A pairwise cap bounds what k colluders extract at k(k-1)M,buterin2019pairwise,forum post (quote relayed by the fetch tool),yes; ordered versus unordered pairs not re-checked,no
-C09,7 The bond,Strategyproof selection: no agent benefits from misreporting about others,alon2011sum,arXiv abstract only,partly (abstract wording: cannot benefit from misreporting outgoing edges),no
 C10,10 Open problems,Shapley-style solution concepts are vulnerable to false names,ohta2008anonymity,PDF pages 1-2,yes,no
 C11,7 and 9,Validators' rewards track stake (0.80-0.95); miners' rewards track performance weakly (0.10-0.30),lui2025bittensor,arXiv PDF body (Fig. 4),yes; per-subnet Pearson correlations,no
 C12,9 Consensus over opinions,The study covered 64 sub-networks,lui2025bittensor,arXiv page (reported by the first research pass),yes; not re-read in the bibliography pass,no
@@ -21,13 +18,10 @@ C19,9 One ledger,Metastable multi-convention states on some community-structured
 C20,9 One ledger,A committed minority near 10% changes consensus time from exponential to logarithmic on complete graphs,xie2011social,arXiv abstract,yes,no
 C21,9 One ledger,Populations of language-model agents form conventions,ashery2025emergent,arXiv abstract,yes,no
 C22,6 Reward,"Over short periods, spread across users and threads predicts word fate better than frequency",altmann2011niche,PLOS ONE page,yes,no
-C23,6 Reward,Spread across linguistic contexts predicts growth better than spread across people,stewart2018fetch,ACL Anthology abstract,yes,no
 C24,6 Reward,Early adopters of fads and lasting changes are similar,tarrade2024position,PLOS page,yes,no
 C25,6 Reward,A bleaching intensifier combines with a wider variety of words,luo2019bleaching,ACL Anthology PDF,yes; scoped to intensifiers and the adjectives they modify,no
-C26,10 Open problems,A random-copying null model for vocabulary,bentley2008drift,arXiv abstract,yes,no
 C27,2 Constructions,Score rule: start 0.5; +0.1 on success; -0.1 to competitors; -0.4 on failure; deleted at 0; exact values do not determine the dynamics within stated conditions,nevens2022language,ACL Anthology PDF,yes; the condition after 'as long as' was not captured,no
 C28,5 Lineage,FCG agents acquire constructions through interaction by intention reading and pattern finding,nevens2022language,title and score passage only,unchecked against the body: a human should confirm,no
-C29,3 Encounters,Naming games converge on shared conventions without central control,baronchelli2006sharp; steels1995spatial,entries copied from the companion bibliography; Baronchelli abstract read in the research pass,yes for Baronchelli; Steels 1995 not opened in this work,no
 C30,2 Constructions,FCG makes construction grammar operational,beuls2023fcgstate,entry copied from the companion bibliography,unchecked in this work,no
 C31,2 Constructions,Constructions exist at every level of generality,beuls2023cxgai,entry copied from the companion bibliography,unchecked in this work,no
 C32,2 Symbolic harness,A neural network learns heuristics that speed constructional search (CLEVR case study),vaneecke2022neural,journal page and abstract,yes; the abstract does not name FCG or say which construction is chosen next,no
@@ -36,7 +30,6 @@ C34,9 Scientific process,Falsifiability as the criterion of science,popper1959lo
 C35,9 Scientific process,A research programme is progressive when it predicts novel facts,lakatos1970falsification,Cambridge record plus Stanford Encyclopedia entry,secondary source only,no
 C36,9 Scientific process,Accumulating anomalies bring a crisis from which a new theory comes,kuhn1962structure,catalogue listing plus Stanford Encyclopedia entry,secondary source only; partly,no
 C37,9 Scientific process,Prediction markets predicted 71% of replication outcomes,dreber2015markets,PubMed Central full text,yes,no
-C38,9 Scientific process,Trading zones in which groups coordinate,galison1997image,publisher description and contents,secondary source only; 'pidgin' was not confirmed and is not used,no
 C39,1 and 4,Version 1's unit and reward signals,cortes2025value,the 17-page PDF read in full,yes,no
 C40,Appendix B,What memory-kernel 2.0.1 does today,vera2026constructions; memorykernel2026,the companion paper's kernel section in this repository; the code was not inspected,yes as a report of the companion's text,no
 C41,8 Security,"The ring bound r < c < r + (1 - phi) p",none,the paper's own derivation,not a published result; rests on the assumptions listed beside it,no
@@ -49,4 +42,7 @@ C47,9 Issuance that follows stake,"The Graph: staked indexers serve published da
 C48,9 Issuance that follows stake,"Neither signal nor allocation measures whether an indexer served a query; 15.2% of 2025 indexing rewards went to indexers not delivering value; an eligibility test on served queries was added",thegraph2026eligibility,blog post via a summarising fetcher,yes; a human should re-read the figure and its definition,no
 C49,9 Issuance that follows stake,Curve gauge weights direct emissions and markets exist in which those votes are bought,curve2026gauges; votium2026docs,documentation pages via a summarising fetcher,yes,no
 C50,10 Open problems,The Graph resolves disputes arising from non-deterministic execution as a draw,thegraph2026docs,reported from GIP-0009 by the research pass; the GIP itself is not a separate bibliography entry,partly: cite the GIP directly after a human check,no
-C51,8 Security,Faking is worse than honest pledging by the expected slash whenever honest ceilings have room,none,the paper's own argument,not a published result,no
+C52,3 Encounters,Naming games converge on shared conventions without central control,baronchelli2006sharp; steels1995spatial,entries copied from the companion bibliography; Baronchelli abstract read in the research pass,yes for Baronchelli; Steels 1995 not opened in this work,no
+C53,9 A studied system,"Card game shown Turing complete; synergy defined formally; real games have a cyclic non-transitive dimension; cards auctioned in a real market; rare cards sell above functionally equivalent substitutes",churchill2021magic; kritz2025synergy; czarnecki2020spinning; luckingreiley1999magic; hughes2022rarity,abstracts and records,yes; Kritz and Gaina is a preprint; Czarnecki is on games in general and not card games,no
+C54,8 Security,"The yield window r < sigma c < r + (1 - phi) p for each side, and its consequences for a ring and for a party with room under its ceiling",none,the paper's own derivation,not a published result; rests on the assumptions listed beside it,no
+C55,7 Stake,The stake behind a grammar approaches expected earnings over the prevailing yield,none,the paper's own argument,not a published result,no

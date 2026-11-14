@@ -1,44 +1,25 @@
 \section{Relation to prior institutions and systems}\label{sec:prior}
 
-Each system below is cited for the rule it motivates.
+Each institution or system below is cited for the rule it motivates.
 
 \paragraph{The guild.} The craft guilds of preindustrial Europe are the nearest historical model for an institution
 that holds and transmits working knowledge, and historians disagree about them in an instructive way. On one
 account guilds existed to provide transferable skills through apprenticeship, and they spread technique through
 migrant labour \citep{epstein1998craft}. On another they excluded competitors, manipulated markets, blocked
 innovations and denied apprenticeships to outsiders, to the benefit of their members and of political elites
-\citep{ogilvie2019guilds}. Both accounts describe one institution. A guild could pay for the keeping of knowledge
-only out of the returns of exclusion. A Bonfire keeps the first function and has no need of the second: it is paid
-from issuance for use by others, so it gains by publishing and loses nothing when anyone uses what it publishes.
-Membership remains the institution's to govern; use does not.
+\citep{ogilvie2019guilds}. Both accounts describe one institution, and we read them together as follows: a guild
+could pay for the keeping of knowledge only out of the returns of exclusion. A Bonfire keeps the first function and
+has no need of the second. It is paid from issuance for use by others, so it gains by publishing and loses nothing
+when anyone uses what it publishes. Membership remains the institution's to govern; use does not.
 
-\paragraph{Funding public goods.} Mechanisms that fund public goods from a common budget usually allocate it by what contributors signal, as in the
-design that sets a good's funding to the square of the sum of the square roots of individual contributions
-\citep{buterin2019flexible}. Such signals are opinions. The protocol allocates a common budget by use that can be
-re-executed.
-
-\paragraph{Consensus over opinions.} Bittensor rewards participants according to scores that validators assign to
-one another's work, combined by stake. What the chain agrees on is the validators' scores; how the work is judged is
-left to each sub-network. An empirical study of 64 sub-networks found that validators' rewards tracked their stake,
-with correlations between $0.80$ and $0.95$, while miners' rewards tracked measured performance only weakly, between
-$0.10$ and $0.30$ \citep{lui2025bittensor}. The project's own documentation states that a validator who copies the
-expected consensus can earn more per unit of stake than one who evaluates honestly \citep{bittensor2026weightcopy}.
-Both are consistent with a design that agrees on opinions: an opinion can be copied without doing the work behind
-it, and where stake weights opinions, stake is rewarded. This is the reason the second agreement of Section~\ref{sec:agreements} is
-reached by re-execution, where there is nothing to copy, and the reason the bond is a ceiling and not a score
-(Section~\ref{sec:bond}).
-
-\paragraph{Paying on speech and attention.} Several systems have attached payment to posts or to persons.
-Friend.tech let users buy ``keys'' in individuals; it collected almost \$90 million in fees, and its daily fees, which once reached \$2 million, stood below \$100 by September 2024 \citep{craig2024friendtech}. On Steemit, where
-stake-weighted votes on posts directed rewards, more than 16\% of transfers went to accounts suspected of being bots
-that sold votes \citep{li2019steem}. On Farcaster, token rewards raised the volume of posting while often failing to
-raise, and sometimes lowering, its quality, and 92.4\% of the tipping transactions of one token came from two bot
-accounts \citep{yang2025farcaster}. In all three the quantity paid on was a proxy at the level of the person or the post, and in the
-last two the proxy was produced by bots. These systems had other weaknesses as well. We draw a narrow conclusion: a use that a third party can re-execute
-is a different kind of evidence from a vote, a price or a tip, and it still needs a defence against fake
-identities.
-
-\paragraph{Issuance that follows stake or volume.} The closest existing design is The Graph. Developers publish
+\paragraph{Issuance that follows opinion, stake or volume.} Mechanisms that fund public goods from a common budget
+usually allocate it by what contributors signal, as in the design that sets a good's funding to the square of the
+sum of the square roots of individual contributions \citep{buterin2019flexible}. Bittensor allocates by the scores
+validators assign to one another's work, combined by stake. An empirical study of 64 of its sub-networks found that
+validators' rewards tracked their stake, with correlations between $0.80$ and $0.95$, while miners' rewards tracked
+measured performance only weakly, between $0.10$ and $0.30$ \citep{lui2025bittensor}, and the project's own
+documentation states that a validator who copies the expected consensus can earn more per unit of stake than one who
+evaluates honestly \citep{bittensor2026weightcopy}. The closest existing design is The Graph. Developers publish
 data definitions, staked indexers serve them, and an indexer's signed attestation of a query response can be
 disputed and re-run by an arbitrator \citep{thegraph2026docs}. Its issuance, however, follows stake and not use:
 indexing rewards are distributed in proportion to the signal curators place on a definition and the stake indexers
@@ -48,46 +29,45 @@ eligibility test based on queries served \citep{thegraph2026eligibility}. Where 
 as with Curve's gauge weights \citep{curve2026gauges}, markets have formed in which those votes are bought
 \citep{votium2026docs}. And a marketplace that rewarded reported trading volume saw the volume manufactured: almost
 80\% of the wash-trading operations identified on LooksRare closed at a profit \citep{lamorgia2023nft}. These are
-the reasons a pledge is a ceiling and not a weight, and that what fills it is evidence and not volume.
+the reasons the second agreement is reached by re-execution, where there is nothing to copy; that stake is a
+ceiling and not a weight; and that what fills the ceiling is breadth and not volume.
 
-\paragraph{One ledger, many languages.} A protocol built on naming games might be expected to drive its participants toward a single shared language. The
-literature suggests otherwise. On networks with
-strong community structure, naming games settle into clusters that keep different conventions for long periods, in some cases indefinitely
-\citep{lu2009naming,dallasta2006nonequilibrium}. And a convention can be captured by a small committed group: on a complete graph,
-a committed minority of about 10\% changes the time to consensus from exponential in the population to logarithmic
-\citep{xie2011social}, far below the one third of traitors that Byzantine agreement tolerates without signatures
-\citep{lamport1982byzantine}. Populations of language-model agents form conventions in the same way
-\citep{ashery2025emergent}. We take this to mean that agreement on meaning is neither stable enough nor secure enough to carry payment. The protocol asks for agreement only on the ledger. Meaning stays plural, and constructions born of repair
-(Section~\ref{sec:lineage}) let groups that keep their own conventions deal with one another.
+\paragraph{Paying on speech and attention.} Several systems have attached payment to posts or to persons.
+Friend.tech let users buy ``keys'' in individuals; it collected almost \$90 million in fees, and its daily fees,
+which once reached \$2 million, stood below \$100 by September 2024 \citep{craig2024friendtech}. On Steemit, where
+stake-weighted votes on posts directed rewards, more than 16\% of transfers went to accounts suspected of being bots
+that sold votes \citep{li2019steem}. On Farcaster, token rewards raised the volume of posting while often failing to
+raise, and sometimes lowering, its quality, and 92.4\% of the tipping transactions of one token came from two bot
+accounts \citep{yang2025farcaster}. In all three the quantity paid on was a proxy at the level of the person or the
+post, and in the last two the proxy was produced by bots. These systems had other weaknesses as well. We draw a
+narrow conclusion: a use that a third party can re-execute is a different kind of evidence from a vote, a price or a
+tip, and it still needs a defence against faked independence.
 
-\paragraph{The scientific process.} Science is a long-standing arrangement that rewards the structuring of knowledge so that its use produces more of
-it. Table~\ref{tab:science} lists the practices the protocol borrows.
+\paragraph{One ledger, many languages.} A protocol built on naming games might be expected to drive its
+participants toward a single shared language. The literature suggests otherwise. On networks with strong community
+structure, naming games settle into clusters that keep different conventions for long periods, in some cases
+indefinitely \citep{lu2009naming,dallasta2006nonequilibrium}. A convention can also be captured by a small committed
+group: on a complete graph, a committed minority of about 10\% changes the time to consensus from exponential in the
+population to logarithmic \citep{xie2011social}, far below the one third of traitors that Byzantine agreement
+tolerates without signatures \citep{lamport1982byzantine}. Populations of language-model agents form conventions in
+the same way \citep{ashery2025emergent}. We take this to mean that agreement on meaning is neither stable enough nor
+secure enough to carry payment. The protocol asks for agreement only on the ledger, and meaning stays plural.
 
-\begin{table}[tb]
-\centering\small
-\begin{tabularx}{\textwidth}{@{}p{0.40\textwidth}X@{}}
-\toprule
-\textbf{Practice in science} & \textbf{Rule in the protocol} \\
-\midrule
-A claim counts as scientific only if it could be shown false \citep{popper1959logic} &
-A bond is staked only on what can be shown false: each fault is defined so that it can be established
-(Section~\ref{sec:bond}) \\
-\addlinespace
-A research programme is progressive when it predicts novel facts \citep{lakatos1970falsification} &
-A construction earns by reading what it was not made from (Rule~1) \\
-\addlinespace
-Accumulating anomalies bring on the crisis from which a new theory comes \citep{kuhn1962structure} &
-Gaps are the demand for new constructions (Section~\ref{sec:reward}) \\
-\addlinespace
-Markets in which researchers bet on replications predicted 71\% of outcomes correctly
-\citep{dreber2015markets} &
-Outsiders with money at risk judge a claim: members and challengers (Section~\ref{sec:bond}) \\
-\addlinespace
-Groups with different theories coordinate in ``trading zones'' \citep{galison1997image} &
-Constructions born of repair between grammars (Section~\ref{sec:lineage}) \\
-\bottomrule
-\end{tabularx}
-\caption{Practices of science and the rules of the protocol that correspond to them.}\label{tab:science}
-\end{table}
+\paragraph{A studied system of discrete rules.} Collectible card games are a studied case of a population using
+discrete rules with definite effects. The cards of one such game are rules precise enough that the game has been
+shown to be Turing complete \citep{churchill2021magic}. What a card contributes depends on what it is combined with,
+a property that has been defined formally as synergy \citep{kritz2025synergy}, and the field of strategies does not
+settle on one winner: real games have a cyclic, non-transitive dimension alongside a ranking of strength
+\citep{czarnecki2020spinning}. The cards also trade in a real market \citep{luckingreiley1999magic}, in which cards
+designated rare sell for more than functionally equivalent substitutes \citep{hughes2022rarity}. That market prices
+scarcity over and above function. A protocol built on open use has no scarcity to price; what it prices is the claim
+on issuance (Section~\ref{sec:bond}).
 
-
+\paragraph{The scientific process.} Science rewards the structuring of knowledge so that its use produces more of
+it, and several of its practices have counterparts here. A claim counts as scientific only if it could be shown
+false \citep{popper1959logic}; stake answers only for faults that can be established. A research programme is
+progressive when it predicts novel facts \citep{lakatos1970falsification}; a construction earns by doing necessary
+work at nodes it was not made for. Accumulating anomalies bring on the crisis from which a new theory comes
+\citep{kuhn1962structure}; gaps are the demand for new constructions. And markets in which researchers bet on
+replications predicted 71\% of outcomes correctly \citep{dreber2015markets}, which is some reason to expect that
+parties with stake at risk can judge a challenge.

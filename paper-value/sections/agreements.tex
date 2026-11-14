@@ -1,9 +1,10 @@
 \section{Three agreements}\label{sec:agreements}
 
-A protocol that pays for use must bring its participants to agree on three different things. They differ in kind and rest on different assumptions, and treating them as one problem hides where the difficulty lies.
+A protocol that pays for use must bring its participants to agree on three different things. They differ in kind
+and rest on different assumptions, and treating them as one problem hides where the difficulty lies.
 Table~\ref{tab:agreements} separates them.
 
-\begin{table}[tb]
+\begin{table}[!htb]
 \centering\small
 \begin{tabularx}{\textwidth}{@{}p{0.23\textwidth}XX@{}}
 \toprule
@@ -14,48 +15,37 @@ Signed, hashed registration, ordered by the host chain &
 The host chain's own, for the order. Who said what needs none: unforgeable signatures settle it for any number of
 traitors \citep{lamport1982byzantine} \\
 \addlinespace
-Whether a use happened and succeeded &
-Re-execution of the constructions against the committed text; paid spot checks; a challenge on mismatch &
-An honest node is among those that examine the receipt \citep{canetti2011delegation}, and checking is paid for
-\citep{luu2015verifier} \\
+Whether a use happened &
+Re-execution of the receipt against the committed text; paid spot checks; a challenge on mismatch &
+An honest node is among those that examine the receipt \citep{canetti2011delegation}; checking is paid for
+\citep{luu2015verifier}; a disputed finding needs honest voting stake \\
 \addlinespace
-Whether the use mattered &
-Cannot be re-executed. Anchored in a bond that can be lost &
-Economic: gaming costs more than it earns \\
+Whether the use was independent &
+Cannot be re-executed. Anchored in stake that can be lost &
+Economic: faking costs more than it earns \\
 \bottomrule
 \end{tabularx}
 \caption{The three agreements of the protocol, each with the assumption it rests on.}\label{tab:agreements}
 \end{table}
 
-\paragraph{The registry.} A construction is registered by publishing its hash, signed by its originator. The earliest
-registration of a hash fixes its origin. This is agreement on the order of signed messages, the problem that existing
-ledgers already address \citep{nakamoto2008bitcoin}, and the protocol takes that order from a host chain. What a participant registered is not in question: unforgeable signatures settle who said what for any number of
-traitors \citep{lamport1982byzantine}. Only the order is in question, and for that the protocol relies on the host
-chain's own assumption.
+The first agreement is on the order of signed messages, which existing ledgers already provide
+\citep{nakamoto2008bitcoin}; the protocol takes it from a host chain. The second is the verification of a
+deterministic computation over committed inputs, for which a single honest party that re-executes is enough to find
+an error \citep{canetti2011delegation}. That is a weaker requirement than the honest majority that ordering needs.
+It carries a known difficulty: where checking is costly, rational parties have an incentive to accept results
+unchecked \citep{luu2015verifier}, so the protocol pays for spot checks whether or not they find a fault.
 
-\paragraph{The use.} A receipt claims that particular constructions were applied to a particular text with a
-particular result. That claim is a deterministic computation over committed inputs, and its verification is the
-problem of refereed delegation: the result is correct as long as a single honest party re-executes it
-\citep{canetti2011delegation}. This is a weaker requirement than the honest majority, or honest two thirds, that
-agreement on an order needs. It carries a known difficulty. Where checking is costly, rational parties have an incentive to accept results unchecked \citep{luu2015verifier}. The protocol therefore pays for spot checks whether or not they find a fault (Section~\ref{sec:bond}).
+The third is where the difficulty lies. That a use happened does not show that it was anyone's but the claimant's.
+A node can produce any number of correct and pointless conversations, and no computation tells them from useful
+ones. This agreement is reached by making independence costly to fake: a construction earns once per node per
+epoch (Section~\ref{sec:reward}), stake caps what can be earned, and stake is lost when independence was faked
+(Section~\ref{sec:bond}). The first two agreements are borrowed; the protocol adds only that structuring discourse
+into constructions is what makes the second available.
 
-\paragraph{The value.} That a use happened does not show that it mattered. Two parties can stage any number of
-correct, successful and pointless encounters. No computation distinguishes these from useful ones, so this agreement
-cannot be reached by re-execution. It is reached instead by making a claim of value costly to fake. The protocol pays only
-for use that adds evidence (Section~\ref{sec:reward}). It weights each node by capital at risk, and it takes a bond when independence was faked (Section~\ref{sec:bond}).
-
-The first two agreements are borrowed; the protocol adds only that structuring discourse into constructions is what makes the second available. The third is where the difficulty lies (Sections~\ref{sec:reward} to~\ref{sec:security}).
-
-\paragraph{The life of a construction.} Figure~\ref{fig:life} shows the six steps through which a construction
-passes. A Bonfire \emph{publishes} a version of its grammar, recording each construction's hash, origin and epoch.
-Nodes \emph{serve} it; subscribing is free and cannot be refused, and in a node's inventory a construction competes
-with whatever already serves the same form. Users \emph{encounter} the agents a node runs, and each encounter
-produces a receipt, which is open to \emph{checking} by re-execution. A failed encounter is recorded as a gap and can
-be \emph{repaired} with a new construction, registered with its parents (Section~\ref{sec:lineage}). At
-the end of an epoch the epoch budget is \emph{settled} by the reward rule (Section~\ref{sec:reward}).
-
-\begin{figure}[tb]
+\begin{figure}[!htb]
 \centering
 \input{figures/fig-life}
-\caption{The life of a construction. Subscribing is free and cannot be refused; payment follows only checked use served by independent nodes. A repair returns a new construction, with its parents, to the start.}\label{fig:life}
+\caption{The life of a construction. A Bonfire publishes it; nodes pledge to the Bonfire and serve it; each use
+yields a receipt that other nodes re-execute; a gap is repaired by a new construction that declares its parents;
+the epoch is settled from the committed receipts.}\label{fig:life}
 \end{figure}

@@ -1,26 +1,28 @@
 \section{Glossary}\label{app:glossary}
 
 {\footnotesize\begin{multicols}{2}\begin{description}[leftmargin=1.9cm, style=nextline, itemsep=-1pt, topsep=0pt]
-  \item[Agent] Software run by a node that applies an inventory in encounters with people and other agents.
-  \item[Bond] Tokens locked on a Bonfire by its members, or by a node. It limits earnings and is lost on a fault.
+  \item[Agent] Software run by a node that applies its inventory in encounters with people and other agents.
+  \item[Bond] Tokens locked on a Bonfire by its members, or posted by a node.
   \item[Bonfire] An institution whose members stake to join, govern its grammar and publish it for open use.
+  \item[Ceiling] The most that can be earned on stake in an epoch: the ceiling rate times the stake.
   \item[Construction] A pairing of a form, a meaning and an effect.
-  \item[Encounter] One round of a naming game between a speaker and a reader, at least one of them an agent. A
-  sequence of them is an exchange.
+  \item[Credit] One unit for each independent node at which a construction did necessary work in an epoch.
+  \item[Encounter] One round of a naming game in which at least one party is an agent.
   \item[Epoch] The period over which paid uses are counted. The \emph{epoch budget} is the amount divided at its end.
   \item[Gap] A recorded failure to read a form.
   \item[Grammar] A versioned set of a Bonfire's own constructions that it publishes.
   \item[Host chain] An existing ledger that orders registrations and commitments and settles each epoch.
-  \item[Inventory] The constructions a node holds, drawn from the grammars it subscribes to.
-  \item[Lineage] The record of descent between constructions.
+  \item[Inventory] The constructions a node holds: the grammars it serves and the base grammar.
+  \item[Lineage] The record of which constructions a construction was built from.
   \item[Member] Someone whose stake a Bonfire has accepted.
   \item[Node] A bonded operator that serves grammars to users, issues receipts and re-executes those of others.
-  \item[Own use] Use of a Bonfire's constructions by its signed-in members or through a node it controls. Unpaid.
-  \item[Pledge] The part of a node's bond committed to one Bonfire. It caps what the node's reports can earn it.
-  \item[Originator] A Bonfire that registered a construction.
-  \item[Paid use] A use that re-executes, served by a node independent of every originator, in an encounter that
-  succeeded, and that adds evidence.
+  \item[Originator] The Bonfire, or pair of Bonfires, that registered a construction.
+  \item[Own node] A node that a Bonfire runs, or pays other than through its published share.
+  \item[Paid use] The first necessary, replayable use of a construction in an epoch at a node that has pledged to
+  its originator and is not the originator's own.
+  \item[Pledge] The part of a node's bond committed to one Bonfire.
   \item[Receipt] The record of an encounter, signed by the node that served it.
+  \item[Share] The published fraction of a Bonfire's earnings from a node's receipts that it passes to that node.
   \item[Standing] A construction's score inside one inventory.
   \item[User] Anyone who speaks to an agent that a node runs.
 \end{description}\end{multicols}}
@@ -33,5 +35,5 @@ generative model call in the write path; constructions taught in conversation, c
 to serve a whole memory once their teacher confirms them; a tally for each construction of its uses that answered,
 failed or were refused by the world, and of its confirmations, which decides between competitors of equal
 specificity; and a record of which construction replaced which. The score rule of
-Section~\ref{sec:constructions} and everything between Bonfires (receipts, lineage, credit by replay, the reward
-rules, nodes, node weight and stake) are proposed by this paper.
+Section~\ref{sec:constructions} and the network of Bonfires and nodes (receipts, lineage, the reward rules and
+stake) are proposed by this paper.

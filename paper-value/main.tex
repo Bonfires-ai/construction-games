@@ -2,7 +2,7 @@
 %
 % Rules for this document (from docs/superpowers/specs/2026-11-13-determining-value-v2-design.md):
 %   * A whitepaper in the vein of the Bitcoin whitepaper: short, linear, each section one job. No experiment, no
-%     test plan section, no survey of related work. 9 to 12 pages with references and appendix.
+%     test plan section, no survey of related work.
 %   * Every rule is stated in plain words before any formula. A formula appears only where it defines a rule.
 %   * Examples are thought experiments and are labelled so. No real community, customer or person is an example.
 %   * No marketing language, no product claims, no token sale, no supply figures, no issuance schedule. Issuance is
@@ -13,9 +13,9 @@
 %   * A source is cited only after its primary text has been opened (see refs.bib).
 %   * Fixed vocabulary: Bonfire, member, node, user, agent, host chain, construction, grammar, inventory, encounter,
 %     exchange, receipt, lineage, gap, standing, bond, originator, epoch, epoch budget, paid use.
-%   * Fixed symbols (reward and security sections only): b bond of one Bonfire; c ceiling rate; r cost of capital per
-%     epoch; p probability per epoch that a ring is challenged and slashed; k ring size; M pair cap per epoch;
-%     R epoch budget.
+%   * Fixed symbols: b stake in question (a bond or a pledge); q a pledge; c ceiling rate; s published share of a
+%     Bonfire's earnings passed to a node; lambda share of credit passed to parents; r cost of capital per epoch;
+%     p probability per epoch that faked independence is challenged and slashed; phi challenger's fraction.
 %
 % Build: make -C paper-value   (latexmk when it is on PATH, else .tools/tectonic)
 
@@ -32,6 +32,7 @@
 \usepackage{array}
 \usepackage{enumitem}
 \usepackage{multicol}
+\usepackage[section]{placeins} % floats stay inside the section that owns them
 \usepackage{url}
 \usepackage[numbers,sort&compress]{natbib}
 \usepackage[hidelinks]{hyperref}
@@ -83,16 +84,16 @@ Carlos A. Vera, M.D.\par
 
 \begin{abstract}
 \noindent Structured knowledge is a public good, and paying for it needs a unit of knowledge whose use can be
-verified without trusting anyone's judgement of it. Existing systems pay on votes, prices, scores or retrieval
-counts. These are opinions, and they cost less to manufacture than the knowledge they stand for. We propose the
+verified without trusting anyone's judgement of it. Existing systems pay on votes, prices, scores or stake. These
+are opinions or proxies, and they cost less to manufacture than the knowledge they stand for. We propose the
 construction, a pairing of form, meaning and effect, as that unit. Applying a construction to a text is
 deterministic, so a use is a computation that any third party can repeat. An institution in the manner of a guild
 publishes its constructions as a grammar that anyone may use. Nodes serve grammars to users and report each use as
-a signed attestation that other nodes re-execute. Issuance is paid to institutions for use by independent nodes that
-adds evidence, and is shared with the nodes that serve them; credit passes along the lineage of constructions.
-Nodes pledge stake to the grammars they serve; stake makes each party answerable and sets a ceiling that only
-verified use can fill. Honest use is the better strategy so long as that
-limit stays below the cost of capital plus the expected loss from being caught faking independence.
+a signed attestation that other nodes re-execute. Issuance is paid to institutions according to how many independent
+nodes their constructions did necessary work at, is shared with those nodes, and passes in part to the constructions
+each was built from. Nodes pledge stake to the grammars they serve, and stake sets ceilings that only verified use
+can fill. Honest use is the better strategy so long as the yield those ceilings allow stays above the cost of
+capital and below that cost plus the expected loss from being caught faking independence.
 \end{abstract}
 
 \input{sections/intro}

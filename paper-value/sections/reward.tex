@@ -1,71 +1,45 @@
 \section{Reward}\label{sec:reward}
 
 At the end of each epoch the epoch budget is divided among Bonfires according to the paid uses of the constructions
-they originated, and each Bonfire shares what it receives with the nodes that served it. This section says what a
-paid use is and how much it is worth.
+they originated, and each Bonfire shares what it receives with the nodes that served it.
 
-\paragraph{Paid use.} A use of a construction is paid only when all four of the following hold.
+\paragraph{Paid use.} A use of a construction is paid when all three of the following hold.
 \begin{enumerate}
-  \item The receipt re-executes.
-  \item The use is not an originator's own: the user is not a signed-in member of an originator, and the node is not
-  under an originator's control.
-  \item The encounter succeeded, in the sense of Section~\ref{sec:encounters}.
-  \item The use adds evidence, in the sense defined below.
+  \item \emph{It replays.} The receipt re-executes, and the construction was necessary to the reading: with it
+  removed from the inventory, the same text does not receive the same reading.
+  \item \emph{It is not the originator's own.} The node that served it has a pledge to the originating Bonfire and
+  is not that Bonfire's own node.
+  \item \emph{It is the first in its epoch.} It is the first use of that construction at that node in the current
+  epoch.
 \end{enumerate}
-That a node subscribes to a grammar is not paid. Uptake of a convention does not show that it carries knowledge.
-Among the early users of a new term, short-lived fashions and lasting changes look alike
-\citep{tarrade2024position}. A word can also come to combine with a wider variety of other words because it is
-losing its content, as intensifiers do when they bleach \citep{luo2019bleaching}. The protocol therefore asks for
-more than uptake.
+Each paid use is worth one unit of \emph{credit} to the construction. A construction's credit in an epoch is thus
+the number of independent nodes at which it did necessary work, and a Bonfire's credit is the sum over its
+constructions, after the transfers of Section~\ref{sec:lineage}.
 
-\paragraph{Rule 1: pay for evidence, not for events.} A use is worth what it adds to what the network already knew
-about the construction. A use adds evidence when it shows the construction working somewhere it had not yet been
-shown to work. There are two such respects: a node at which it had not been used in the current epoch, and constructions it had
-not yet been combined with. A use that repeats an earlier one in both adds nothing and earns nothing. This is why retrieving the
-same thing over and over cannot be turned into income: repetition is predictable, and a predictable event carries
-no information. It is also why a node gains little by inventing users: within an epoch, the hundredth use of a construction at one
-node counts as the first did, which is to say once. Evidence is counted afresh each epoch. A construction still in
-use at a node in a later epoch counts again, at a rate that is a parameter, so a grammar that stays in use keeps
-being funded while repetition still cannot be farmed.
+That a node subscribes to a grammar is not paid. Uptake of a convention does not show that it carries knowledge:
+among the early users of a new term, short-lived fashions and lasting changes look alike
+\citep{tarrade2024position}, and a word can come to combine with a wider variety of other words because it is
+losing its content \citep{luo2019bleaching}. The protocol asks that the construction do work a checker can repeat.
 
-A use that adds no evidence is unpaid; it is not penalised. A group with a repetitive ritual, which uses the same
-phrases in the same way every day, earns little from that ritual and loses nothing by it. The rule needs no detector
-of bad behaviour, and so it accuses nobody.
+\paragraph{Why once per node per epoch.} The third condition is what makes repetition worthless. Within an epoch,
+the hundredth use of a construction at a node counts as the first did, so neither retrieving the same thing over and
+over nor inventing users turns volume into credit. Counting breadth and not volume also has empirical support: over
+short periods, a word's spread across users and threads predicts its fate better than its frequency does
+\citep{altmann2011niche}. Evidence is counted afresh each epoch, so a grammar that stays in use keeps being funded.
+Use that earns no credit is not penalised. A group that says the same things in the same way every day gains
+nothing by it and loses nothing.
 
-How evidence is measured is a parameter (Section~\ref{sec:open}). Studies of word survival support measuring
-breadth in more than one way. Over short periods, spread across users and threads predicts a word's fate better
-than its frequency \citep{altmann2011niche}. Spread across linguistic contexts predicts growth better than spread
-across people \citep{stewart2018fetch}.
+\paragraph{Failure.} A failed reading is unpaid, and it lowers the standing of the constructions tried in the
+node's inventory by four times what a success would have added (Section~\ref{sec:constructions}). A construction
+pushed into contexts where it does not work loses standing quickly, is displaced by its competitors, and at score
+zero is deleted from that inventory. The network enforces this with no further mechanism, because it is how
+inventories already behave. Failures are deliberately not subtracted from an originator's earnings. A node controls
+the encounters it serves and could fail on purpose; if failures reduced earnings, a node could harm a Bonfire by
+misusing its grammar.
 
-\paragraph{Rule 2: failure removes a construction from where it does not fit.} A failed use is unpaid, and it lowers
-the construction's standing in the node's inventory by four times what a success would have added
-(Section~\ref{sec:constructions}). A construction pushed into contexts where it does not work therefore loses
-standing quickly, is displaced by its competitors, and at score zero is deleted from that inventory. After that it
-can produce no paid use there. The network enforces this penalty with no further mechanism, because it is how
-inventories already behave.
-
-Failures are deliberately \emph{not} subtracted from an originator's earnings. A node controls its own side of an
-encounter and could fail on purpose. If failures reduced earnings, a node could harm a Bonfire by subscribing to its
-grammar and misusing it. As the rule stands, a node that fails on purpose removes the construction from its own
-inventory and from nobody else's.
-
-\paragraph{Rule 3: part of the reward is deferred until the use proves fruitful.} The purpose of the protocol is
-that use should yield the material for further constructions. A share of what a construction earns in an epoch is
-therefore held back. It is released in later epochs to the extent that the construction goes on adding evidence, or
-that constructions descended from it (Section~\ref{sec:lineage}) do. A burst of use that leads nowhere, with no
-further nodes and no descendants that anyone takes up, forfeits the share. The size of the share and the period
-over which it is released are parameters.
-
-\paragraph{Demand.} Demand is not set by a team or by governance. It is what the network records about itself. A
-gap (Section~\ref{sec:encounters}) is a form that an agent could not resolve for a user, reported by the node to the
-Bonfires it subscribes to. A construction that closes gaps recorded by independent nodes is, by Rule~1, one that
-adds evidence, since it works where nothing worked before. The public reveals what it wants structured by trying to
-say it.
-
-\paragraph{Division.} Each paid use contributes its evidence, scaled by the weight of the node that served it
-(Section~\ref{sec:bond}), to the constructions that were necessary for it, and through lineage to their originators
-(Section~\ref{sec:lineage}). A Bonfire's \emph{credit} for the epoch is the sum of what reaches it. The epoch budget is divided among Bonfires in proportion to credit, subject to the ceilings of
-Section~\ref{sec:bond}. Each Bonfire
-then passes to each node a share, at a rate the Bonfire publishes, of what that node's receipts earned it. Bonfires
+\paragraph{Division.} A fixed fraction of the epoch budget is set aside to pay for spot checks
+(Section~\ref{sec:bond}). The rest is divided among Bonfires in proportion to credit, subject to the ceilings of
+Section~\ref{sec:bond}. Each Bonfire then passes to each node a share $s$ of what that node's receipts earned it.
+The Bonfire publishes $s$, and it is the only payment between a Bonfire and a node that is not its own. Bonfires
 compete for nodes through this rate and nodes choose the grammars their users need, so the split between those who
 structure and those who serve is set by the participants and not by the protocol.
