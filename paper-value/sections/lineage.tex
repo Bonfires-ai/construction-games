@@ -1,14 +1,13 @@
 \section{Lineage}\label{sec:lineage}
 
-Use does more than confirm a construction. A gap is the occasion for a new one, and the new construction has a
-history. The protocol records that history as \emph{lineage} and moves credit, defined in Section~\ref{sec:reward}, along it.
+A construction that is adopted is often changed, and a new construction is seldom made from nothing. The protocol
+records that history as \emph{lineage} and moves credit, defined in Section~\ref{sec:reward}, along it.
 
-\paragraph{Repair.} A gap is repaired by a construction that reads what could not be read before. In the ordinary
-case a node reports the gap, and members of a Bonfire answer it in the next version of their grammar. In
-language-game experiments with FCG, agents acquire constructions in this way, through interaction, by reading the
-other's intention and finding patterns in what they already hold \citep{nevens2022language}. A new construction is
-seldom made from nothing. It specialises, generalises or combines constructions that exist, in the same grammar or
-in another Bonfire's. Those are its \emph{parents}, and they are declared when it is registered.
+\paragraph{Variation.} A Bonfire that specialises, generalises or combines constructions that exist, its own or
+another's, registers the result as a new construction. Those it was made from are its \emph{parents}, and they are
+declared when it is registered. In language-game experiments with FCG, agents acquire constructions in this way,
+through interaction, by reading the other's intention and finding patterns in what they already hold
+\citep{nevens2022language}.
 
 \paragraph{Origin.} The Bonfire that registers a construction is its originator. Two Bonfires may register one
 jointly, as when their agents could not understand each other and the repair draws on both grammars. A jointly
@@ -19,23 +18,16 @@ neither has anything to gain from disputing how much it contributed.
 
 \emph{A copy earns nothing.} A construction is credited only for what could not have been read without it, and this
 is tested on the meaning, not on the form. Anyone may show an earlier registration with which the same text would
-have received the same reading. The credit then belongs to the earlier registration. A construction registered under
-a new hash or a renamed form that does what an earlier one already did therefore earns nothing, whether or not it
-declared a parent. Priority belongs to the first to register.
+have received the same reading. The credit then belongs to the earlier registration. A construction registered
+under a new hash or a renamed form that does what an earlier one already did therefore earns nothing, whether or
+not it declared a parent. Priority belongs to the first to register. Use is open to all, and credit is what is
+exclusive.
 
-\emph{A descendant pays its parents.} A fixed share $\lambda$ of the credit a construction earns passes to its
-declared parents, and from them to theirs. A construction that few use directly, but on which much is built, is paid
-through what is built on it. This is the rule that funds foundational work, and it is what makes use yield the
-material for further structure: whoever extends a grammar pays those who made the extension possible, and is paid in
-turn by whoever extends theirs.
+\emph{A descendant pays its parents.} A fixed share $\lambda$ of the credit a construction earns passes to the
+parents it declares, and from them to theirs. A construction that few hold directly, but on which much is built,
+is paid through what is built on it. This is the rule intended to fund foundational work, and to make use yield
+the material for further structure. It reaches only parents that are declared. Declaring a parent gives up credit,
+and beyond the copy rule nothing yet compels it (Section~\ref{sec:open}).
 
 Nothing in these rules favours the Bonfire that published first over one that builds on it. Both are originators of
-what they registered, and nodes may serve either.
-
-\begin{figure}[!htb]
-\centering
-\input{figures/fig-lineage}
-\caption{Lineage. A node serving Bonfire $A$'s grammar reports a gap. Bonfire $B$ registers a construction that
-closes it, declaring $A$'s construction as its parent. When an independent node later serves the child, $B$ is
-credited, and a share $\lambda$ of that credit passes to $A$.}\label{fig:lineage}
-\end{figure}
+what they registered.
