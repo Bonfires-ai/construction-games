@@ -29,8 +29,8 @@ Economic: posing as many costs more than it earns \\
 \end{table}
 
 The first agreement is on the order of signed messages, which existing ledgers already provide
-\citep{nakamoto2008bitcoin}; the protocol takes it from a host chain. The second is the verification of a
-deterministic computation over committed inputs, for which a single honest party that re-executes is enough to find
+\citep{nakamoto2008bitcoin}; the protocol takes it from a host chain. The second is the verification of a computation over committed inputs that the protocol requires to be
+deterministic, for which a single honest party that re-executes is enough to find
 an error \citep{canetti2011delegation}, though a finding that the accused disputes is settled by a vote. Where
 checking is costly, rational parties have an incentive to accept results unchecked \citep{luu2015verifier}, so the
 protocol pays for spot checks whether or not they find a fault.
@@ -38,7 +38,7 @@ protocol pays for spot checks whether or not they find a fault.
 The third is where the difficulty lies. That a use happened does not show that it was anyone's but the
 claimant's. Any party can produce correct and pointless conversations in any number, and no computation tells them
 from useful ones. So the protocol does not count uses. It counts the independent Bonfires that have taken a
-construction up and still hold it (Section~\ref{sec:reward}), and it pays little until they are many. One party
+construction up and still hold it (Section~\ref{sec:reward}), and it pays nothing until they are several. One party
 can pose as many Bonfires, and whether it has done so cannot be computed. That question is answered by stake: each
 Bonfire that counts is bonded, what can be earned is capped by the stake committed, and stake is lost when several
 Bonfires are found to be one party (Section~\ref{sec:bond}). The first two agreements are borrowed; the protocol

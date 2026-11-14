@@ -24,8 +24,8 @@ Three properties make the construction a workable unit for a protocol. It can be
 named, hashed and counted. It can be \emph{attributed}: its first registration has a time and an origin. And its use
 is an \emph{event} that anyone holding the construction and the text can repeat.
 
-\paragraph{A symbolic harness.} An agent built on a language model is governed today by a harness of prompts, tool
-definitions and control code, which engineers write and which is seldom visible outside the team that wrote it. A
+\paragraph{A symbolic harness.} An agent built on a language model is governed by a harness of prompts, tool
+definitions and control code that engineers write. A
 set of constructions does the same work. It reads each turn, and what it reads determines which steps are available
 to the agent. The engine's own search decides which construction applies, with no model in the loop, and the
 protocol requires that the same turn yield the same affordances every time (Section~\ref{sec:encounters}). A harness written in constructions can be taught in conversation,
@@ -42,7 +42,8 @@ The grammar is the product, but the construction is the unit of account. Credit 
 counted per construction and never per grammar. If it were counted per grammar, a publisher could fill a grammar
 with constructions that do nothing and be credited for the bundle.
 
-\paragraph{Standing.} The constructions held for a Bonfire, with the base grammar, are its \emph{inventory}. Inside
+\paragraph{Standing.} A Bonfire's \emph{inventory} is everything its agents read with: its own grammar, the constructions it has
+taken from others (Section~\ref{sec:adoption}), and the base grammar. Inside
 an inventory each construction has a \emph{standing}, a score that records how well it has served there. We adopt
 the rule published for language-game experiments in FCG \citep{nevens2022language}: a new construction starts at
 $0.5$; on a successful use the constructions used gain $0.1$ and their competitors lose $0.1$; on a failed use the

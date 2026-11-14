@@ -2,8 +2,10 @@
 
 \begin{proposition}\label{prop:service}
 To earn under the protocol, a Bonfire must originate constructions that at least $n_0$ independent Bonfires adopt
-and go on holding. The one way to earn without that is for one party to pose as several Bonfires. It is a fault,
-and what it can earn is bounded by the stake that party puts at risk.
+and go on holding, or constructions from which such constructions are declared to descend. A party that wants to
+earn without that must make its constructions appear widely held. Where it does so by posing as several Bonfires,
+it commits a fault, and under the assumptions and limits below what it can earn is bounded by the stake it puts at
+risk.
 \end{proposition}
 
 The argument rests on four assumptions: (1)~the host chain orders registrations and commitments honestly; (2)~every
@@ -34,8 +36,8 @@ Signing a false receipt & Re-execution by an honest node, a vote if disputed; th
 Challenging oneself to recover stake & Only a fraction $\varphi$ of a slash reaches any challenger \\
 Borrowing stake for a day & The lock \\
 One party posing as several Bonfires & Bounded by the ceiling, the bonds and the chance of challenge (below) \\
-Many independent Bonfires agreeing to hold one another's constructions & Accepted. At the scale the threshold
-demands, it costs what uptake costs and is not told from it \\
+Paying independent Bonfires to hold a construction & Open (Limits) \\
+Many independent Bonfires agreeing to hold one another's constructions & Accepted. The threshold sets how many must agree; where it should sit is open \\
 A committed minority capturing a convention & Accepted. The network agrees on a ledger, not on one language
 (Section~\ref{sec:prior}) \\
 \bottomrule
@@ -43,9 +45,8 @@ A committed minority capturing a convention & Accepted. The network agrees on a 
 \caption{Attacks and the rules that answer them.}\label{tab:attacks}
 \end{table}
 
-Every row but the last three is answered by a rule under which the attack earns nothing or is caught by
-computation. The last two are accepted. Posing as several Bonfires is bounded, and the rest of this section is
-about it.
+The last four rows are not answered by a rule. Two are accepted and one is open. Posing as several Bonfires is
+bounded, and the rest of this section is about it.
 
 \paragraph{Posing as many.} A party that wants breadth it has not earned must supply the Bonfires itself. It founds
 at least $n_0$ of them, bonds each, has them adopt the constructions of a Bonfire it also controls, and generates
@@ -72,14 +73,15 @@ must therefore satisfy
 \begin{equation}\label{eq:ring}
   \frac{r}{s} \;<\; c \;\le\; r + (1-\varphi)\,p ,
 \end{equation}
-with a margin on the right. The ceiling rate sits high enough that serving pays a node its cost of capital, and no
+with a margin on the right. The window is not empty only if $r\,(1-s)/s < (1-\varphi)\,p$, which sets a least
+share that a Bonfire must pass to its nodes. The ceiling rate sits high enough that serving pays a node its cost of capital, and no
 higher than that cost plus the chance of being caught, discounted by what a challenger can recover. The bonds of
 the sham Bonfires are a further cost that does not depend on being caught: below a certain scale they exceed
 anything the ceiling admits.
 
-The same reasoning covers an honest Bonfire with room under its ceiling that is tempted to add sham holders. What
-it could gain is at most what the ceiling admits, and what it exposes is its own bond as well as the sham bonds
-and its pledges.
+The same reasoning covers an honest Bonfire that serves itself, has room under its ceiling and is tempted to
+add sham holders. What it could gain is at most what the ceiling admits, and what it exposes is its own bond as
+well as the sham bonds and its pledges.
 
 The bound uses the following and nothing else. (a)~The ceiling and the minimum bond are enforced. (b)~A successful
 challenge takes the whole of the stake listed in Table~\ref{tab:faults}. (c)~Of slashed stake at most $\varphi$
@@ -97,10 +99,12 @@ pledge is the same size, so dividing capital among more Bonfires or nodes raises
   \item The bound assumes that the party supplies the nodes itself. If honest nodes pledge to a Bonfire whose breadth
   is a sham, they set its ceiling while only the sham bonds are certainly at risk. The case then rests on whether
   those nodes can lose their pledges, which is left open.
+  \item Breadth can be bought. A Bonfire that holds a construction earns nothing by it and needs one reading an
+  epoch to do so, so an originator can pay independent Bonfires, outside the protocol, to hold what they do not
+  need. No rule answers this. It costs what $n_0$ holders ask, which is a reason for a threshold that is not small.
   \item The evidence that several Bonfires are one party is their histories, and it is a matter of judgement.
   Deciding it reintroduces opinion at one point of the protocol.
-  \item While stake is locked its holding cost is already paid. A party with stake it cannot yet withdraw is
-  deterred only if $c < (1-\varphi)\,p$, which is stricter than (\ref{eq:ring}). The lock should be no longer than
+  \item While stake is locked its holding cost is already paid. A party with stake it cannot yet withdraw is surely deterred only if $c < (1-\varphi)\,p$, which is stricter than (\ref{eq:ring}). The lock should be no longer than
   challenges require.
   \item The epoch budget is shared. Faked breadth that only breaks even still takes income from honest parties,
   which is why the right-hand inequality needs a margin.

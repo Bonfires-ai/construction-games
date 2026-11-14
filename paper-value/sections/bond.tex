@@ -21,8 +21,7 @@ the multiple, the \emph{ceiling rate}, and $e$ for what the Bonfire is paid in t
 \end{equation}
 Breadth fills the ceiling, and the nodes committed to serving a grammar set it: uptake by other communities is the
 demand, and committed capacity is the limit. A pledge earns nothing of itself. The ceiling is linear in the number
-of pledges, so dividing or combining nodes changes nothing. A new Bonfire serves itself, and its ceiling is its own
-pledge. Pledges move toward grammars whose breadth earns more than their ceilings admit, and away from those that
+of pledges, so dividing or combining nodes changes nothing. A new Bonfire serves itself, and its ceiling is set by its own pledge. Pledges move toward grammars whose breadth earns more than their ceilings admit, and away from those that
 cannot fill them, so capital follows uptake and does not direct it. An amount above a ceiling is not paid; what
 becomes of it is a question of issuance, left to the token model. The reason for a ceiling and not a weight is
 empirical: where stake has raised rewards directly, rewards have followed stake and not service
@@ -50,8 +49,7 @@ A judged challenge, settled by a bonded vote \\
 \caption{Faults, what is lost, and how each is decided.}\label{tab:faults}
 \end{table}
 
-The first kind of fault is a matter of computation. One honest node suffices to find it, since re-execution has one
-right answer. A ledger does not run the grammar engine, however, so when the accused node disputes the finding the
+The first kind of fault is a matter of computation. One honest node suffices to find it, since re-execution has one right answer where the engine is deterministic. A ledger does not run the grammar engine, however, so when the accused node disputes the finding the
 dispute goes to a vote of nodes weighted by stake, and the vote is sound while most of the voting stake is honest.
 The second kind cannot be settled by computation at all. The question put to the vote is narrow: whether the
 governing stake of several Bonfires is controlled by one party. Each real Bonfire has a history to show for

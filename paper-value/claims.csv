@@ -17,7 +17,6 @@ C20,10 One ledger,A committed minority near 10% changes consensus time from expo
 C21,10 One ledger,Populations of language-model agents form conventions,ashery2025emergent,arXiv abstract,yes,no
 C22,7 Reward,"Over short periods, spread across users and threads predicts word fate better than frequency",altmann2011niche,PLOS ONE page,yes,no
 C24,7 Reward,Early adopters of fads and lasting changes are similar,tarrade2024position,PLOS page,yes,no
-C25,7 Reward,A bleaching intensifier combines with a wider variety of words,luo2019bleaching,ACL Anthology PDF,yes; scoped to intensifiers and the adjectives they modify,no
 C27,2 Constructions,Score rule: start 0.5; +0.1 on success; -0.1 to competitors; -0.4 on failure; deleted at 0; exact values do not determine the dynamics within stated conditions,nevens2022language,ACL Anthology PDF,yes; the condition after 'as long as' was not captured,no
 C28,6 Lineage,FCG agents acquire constructions through interaction by intention reading and pattern finding,nevens2022language,title and score passage only,unchecked against the body: a human should confirm,no
 C30,2 Constructions,FCG makes construction grammar operational,beuls2023fcgstate,entry copied from the companion bibliography,unchecked in this work,no
@@ -41,3 +40,5 @@ C58,7 Reward,Worked epoch: credits 4.2 and 1.8; shares 700 and 300; ceilings 500
 C59,10 The scientific process,Science is a precedent for open use with exclusive credit (priority and citation); citation groups and divided results are its failures,none,stated in the paper's own words,uncited general claim: a human should decide whether to cite it,no
 C60,10 Paying on speech,"A reward for transmission is a reward for attention, paid before it is known whether what spread was kept",none,the paper's own inference from C15 and C16,interpretation; not a claim made by either source,no
 C61,2 Constructions,"The phrase 'file X' taught to mean 'make a ticket from X', compiled with no model",vera2026constructions,the companion paper's construction section in this repository,yes as a report of the companion's text,no
+C62,2 Symbolic harness,Agents built on language models are governed by a harness of prompts tool definitions and control code written by engineers,none,stated in the paper's own words,uncited general claim: a human should decide whether to cite it,no
+C63,9 Security,"The window r/s < c <= r + (1 - phi) p is not empty only if r (1 - s)/s < (1 - phi) p",none,the paper's own derivation,not a published result,no
