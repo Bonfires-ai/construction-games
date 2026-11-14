@@ -1,41 +1,41 @@
 \section{Security}\label{sec:security}
 
 \begin{proposition}\label{prop:service}
-To earn under the protocol, a Bonfire must publish constructions that do necessary, replayable work for users and
-at nodes it does not control, and a node must serve such work to users it does not control. The one way to earn
-without doing so is to fake that independence. It is a fault, and the gain from it is bounded by the stake of the parties involved.
+To earn under the protocol, a Bonfire must originate constructions that at least $n_0$ independent Bonfires adopt
+and go on holding. The one way to earn without that is for one party to pose as several Bonfires. It is a fault,
+and what it can earn is bounded by the stake that party puts at risk.
 \end{proposition}
 
 The argument rests on four assumptions: (1)~the host chain orders registrations and commitments honestly; (2)~every
 receipt is open to challenge, a random sample is spot-checked, at least one of the nodes that examine a receipt is
 honest, and most of the stake that votes on a dispute is honest; (3)~the text of an encounter is available to a
-node that samples or challenges its receipt; (4)~faked independence is challenged and slashed with probability at
-least $p$ in each epoch.
+node that samples or challenges its receipt; (4)~one party posing as several Bonfires is challenged and slashed
+with probability at least $p$ in each epoch.
 
 \paragraph{Attacks.} Table~\ref{tab:attacks} lists the ways of seeking payment without providing the service, with
 the rule that answers each.
 
 \begin{table}[!htb]
 \centering\small
-\begin{tabularx}{\textwidth}{@{}p{0.36\textwidth}X@{}}
+\begin{tabularx}{\textwidth}{@{}p{0.38\textwidth}X@{}}
 \toprule
 \textbf{Attack} & \textbf{What answers it} \\
 \midrule
-Repeating a use, or serving many invented users & A construction earns once per node per epoch
+Repeating a use, or inventing members & A Bonfire counts once per epoch toward a construction's breadth
 (Section~\ref{sec:reward}) \\
-A Bonfire using its own grammar & Use at its own nodes, run or rented, is unpaid (Section~\ref{sec:reward}) \\
+A Bonfire using its own grammar & Use inside the originating Bonfire counts nothing \\
+A few Bonfires adopting one another's constructions & Breadth below the threshold $n_0$ earns nothing \\
+Registering many constructions & Each needs its own breadth \\
 Copying a construction, or renaming its form & Credit belongs to the earliest registration that gives the same
 reading (Section~\ref{sec:lineage}) \\
-Padding or splitting a grammar & A construction never necessary to a reading earns nothing, and a reading's unit is
-divided among those necessary to it (Section~\ref{sec:reward}) \\
-Forcing a construction where it does not fit & The reading fails and is unpaid; standing falls until the
-construction leaves that inventory \\
-Failing on purpose to harm a Bonfire & Failures are never subtracted from earnings \\
+Adopting a construction in order to misuse it & Failures are never subtracted from credit \\
 Signing a false receipt & Re-execution by an honest node, a vote if disputed; the pledge is lost
 (Section~\ref{sec:bond}) \\
 Challenging oneself to recover stake & Only a fraction $\varphi$ of a slash reaches any challenger \\
 Borrowing stake for a day & The lock \\
-Faked independence & Bounded by the ceilings and by the chance of challenge (below) \\
+One party posing as several Bonfires & Bounded by the ceiling, the bonds and the chance of challenge (below) \\
+Many independent Bonfires agreeing to hold one another's constructions & Accepted. At the scale the threshold
+demands, it costs what uptake costs and is not told from it \\
 A committed minority capturing a convention & Accepted. The network agrees on a ledger, not on one language
 (Section~\ref{sec:prior}) \\
 \bottomrule
@@ -43,67 +43,71 @@ A committed minority capturing a convention & Accepted. The network agrees on a 
 \caption{Attacks and the rules that answer them.}\label{tab:attacks}
 \end{table}
 
-Every row but the last two is answered by a rule under which the attack earns nothing or is caught by computation.
-Faked independence is bounded instead, and the rest of this section is about it.
+Every row but the last three is answered by a rule under which the attack earns nothing or is caught by
+computation. The last two are accepted. Posing as several Bonfires is bounded, and the rest of this section is
+about it.
 
-\paragraph{Faking independence.} Four arrangements earn without the service. A node can be its own user, producing the conversations it reports. A
-Bonfire can control a node that presents itself as independent, or pay one outside its published share. A Bonfire
-can act as a user, sending contrived conversations to honest nodes that have pledged to it. Or one owner can hold
-all three places: a ring. In each, the receipts re-execute and the
-constructions are necessary to their readings, because the computations are real. Nothing in a receipt shows who
-controls a node or who its users are.
+\paragraph{Posing as many.} A party that wants breadth it has not earned must supply the Bonfires itself. It founds
+at least $n_0$ of them, bonds each, has them adopt the constructions of a Bonfire it also controls, and generates
+discourse in each so that the constructions do necessary work there. Every receipt re-executes, because the
+computations are real. Nothing in a receipt shows who controls a Bonfire.
 
-What limits these arrangements is stated first in words. Stake earns only up to its ceiling. Holding it has a cost.
-In every epoch all the stake involved may be lost, and an owner who brings the challenge itself recovers only the
-challenger's fraction. So the income from faking is at most a multiple of the capital put at risk, and that
-multiple can be set below the cost of the risk.
+What limits the arrangement is stated first in words. Each sham Bonfire must carry the minimum bond. The
+originating Bonfire is paid only up to its ceiling, so the party must also commit the pledges that set it. Holding
+all of that stake has a cost. In every epoch all of it may be lost, and an owner who brings the challenge itself
+recovers only the challenger's fraction. So the income from posing as many is at most a multiple of the capital put
+at risk, and that multiple can be set below the cost of the risk.
 
 Let $r$ be the cost of capital per epoch, the return given up by locking a token; $p$ the probability of
-assumption~4; and $\varphi$ the challenger's fraction. Take first a node that is its own user. On a pledge $q$ it
-receives at most $s\,c\,q$, at a holding cost of $r\,q$ and an expected loss of $(1-\varphi)\,p\,q$. It does not
-profit when $s\,c \le r + (1-\varphi)\,p$. An honest node whose pledge is filled earns $s\,c\,q$ at a cost of
-$r\,q$ and profits when $s\,c > r$. The same holds for a Bonfire's members with $(1-s)$ in place of $s$, and it covers a Bonfire that acts as a
-user: it keeps $(1-s)$ of what its contrived use earns, on a bond exposed to the same loss. The
-protocol and the published shares must therefore satisfy, for each side,
+assumption~4; and $\varphi$ the challenger's fraction. A party that poses as $n_0$ Bonfires and serves its
+originating Bonfire with $k$ nodes of its own is paid at most $c\,k\,q$ in an epoch, keeping both the nodes' share
+and the stakeholders'. Its stake is $n_0\,m + k\,q$, which costs $r\,(n_0 m + k q)$ to hold and is exposed to an
+expected loss of $(1-\varphi)\,p\,(n_0 m + k q)$. It does not profit when
+\[
+  c\,k\,q \;\le\; \bigl(r + (1-\varphi)\,p\bigr)\,(n_0\,m + k\,q),
+\]
+for which it is enough that $c \le r + (1-\varphi)\,p$. An honest node whose Bonfire fills its ceiling earns
+$s\,c\,q$ on a pledge that costs $r\,q$ to hold, and profits when $s\,c > r$. The protocol and the published shares
+must therefore satisfy
 \begin{equation}\label{eq:ring}
-  r \;<\; \sigma\,c \;<\; r + (1-\varphi)\,p, \qquad \sigma \in \{\,s,\; 1-s\,\},
+  \frac{r}{s} \;<\; c \;\le\; r + (1-\varphi)\,p ,
 \end{equation}
-with a margin on the right. Each side's greatest yield sits above the cost of capital and below that cost plus the
-chance of being caught, discounted by what a challenger can recover.
+with a margin on the right. The ceiling rate sits high enough that serving pays a node its cost of capital, and no
+higher than that cost plus the chance of being caught, discounted by what a challenger can recover. The bonds of
+the sham Bonfires are a further cost that does not depend on being caught: below a certain scale they exceed
+anything the ceiling admits.
 
-A ring is covered by the same condition. An owner who holds bond $b$ in a Bonfire and pledges $q$ at its own nodes
-keeps both shares and is paid at most $c\,\min(b,q)$. Its stake $b+q$ costs $(b+q)\,r$ to hold and is exposed to an
-expected loss of $(b+q)(1-\varphi)\,p$. With $b=q$, its best arrangement, the ring earns $c/2$ per unit of stake,
-and adding the two cases of (\ref{eq:ring}) gives $c/2 < r + (1-\varphi)\,p$: the ring does not profit.
+The same reasoning covers an honest Bonfire with room under its ceiling that is tempted to add sham holders. What
+it could gain is at most what the ceiling admits, and what it exposes is its own bond as well as the sham bonds
+and its pledges.
 
-The condition also covers an honest party with room under its ceiling. Suppose its honest yield is $y \ge r$. Faked
-use could raise that to the ceiling, a gain of at most $\sigma c - y$ per unit of stake, against an expected loss
-of $(1-\varphi)\,p$ on stake that is otherwise safe. By (\ref{eq:ring}) the gain is the smaller. Room under a
-ceiling is the normal state, since stake flows toward any grammar that fills its ceilings
-(Section~\ref{sec:bond}), so this case matters more than the ring.
-
-The bound uses the following and nothing else. (a)~The ceilings are enforced. (b)~A successful challenge takes the
-whole of the stake listed in Table~\ref{tab:faults}. (c)~Of slashed stake at most $\varphi$ reaches any challenger
-and the rest is destroyed. (d)~The cost of capital is $r$ for all parties, and they are neutral to risk. (e)~An
-honest party is not slashed by mistake. (f)~$p$ is a floor that holds from the first epoch and for the smallest
-pledge the protocol admits. The bound is on capital, not on the number of identities: the ceilings are linear in
-stake, so dividing capital among more nodes raises nothing, and the minimum pledge is assumed to keep the chance of challenge from falling as pledges are divided.
+The bound uses the following and nothing else. (a)~The ceiling and the minimum bond are enforced. (b)~A successful
+challenge takes the whole of the stake listed in Table~\ref{tab:faults}. (c)~Of slashed stake at most $\varphi$
+reaches any challenger and the rest is destroyed. (d)~The cost of capital is $r$ for all parties, and they are
+neutral to risk. (e)~An honest party is not slashed by mistake. (f)~$p$ is a floor that holds from the first
+epoch. The bound is on capital, not on the number of identities: every Bonfire that counts is bonded and every
+pledge is the same size, so dividing capital among more Bonfires or nodes raises nothing.
 
 \paragraph{Limits.}
 \begin{itemize}
-  \item Faked independence is bounded, and the bound depends on $p$, which is to be measured
-  (Section~\ref{sec:open}). Evidence that a node is its own user, or is controlled by a Bonfire, is statistical: a node with real users serves many grammars and its conversations vary; a captive node serves little else. A node
-  that is its own user can fill its ceiling by touching each construction once an epoch, and a Bonfire that gains
-  from this without taking part has no reason to object. Challenges must therefore come from other nodes, which is
-  what the challenger's fraction pays for.
-  \item While stake is locked its holding cost is already paid. A party with no honest use and stake it cannot yet
-  withdraw is deterred only if $\sigma c < (1-\varphi)\,p$, which is stricter than (\ref{eq:ring}). The lock should
-  be no longer than challenges require.
-  \item The epoch budget is shared. Faked use that only breaks even still takes income from honest parties, which is
-  why the right-hand inequality needs a margin.
-  \item The share $s$ is set by each Bonfire. A share near zero or near one puts one side outside the window; the
-  protocol can bound $s$, or leave Bonfires that set it badly to lose their nodes or their members.
-  \item Deciding a judged challenge reintroduces opinion at one point of the protocol.
+  \item The bound depends on $p$, which is unmeasured (Section~\ref{sec:open}). It is also not a given: it is the
+  result of someone looking. The parties with a reason to look are challengers, paid the fraction $\varphi$, and
+  nodes whose pledges would be exposed under the rule proposed in Section~\ref{sec:bond}. If faking is rare,
+  looking pays little, and a protocol cannot assume that $p$ stays where it was measured.
+  \item The bound assumes that the party supplies its own nodes. If honest nodes pledge to a Bonfire whose breadth
+  is a sham, they set its ceiling while only the sham bonds are certainly at risk. The case then rests on whether
+  those nodes can lose their pledges, which is left open.
+  \item The evidence that several Bonfires are one party is their histories, and it is a matter of judgement.
+  Deciding it reintroduces opinion at one point of the protocol.
+  \item While stake is locked its holding cost is already paid. A party with stake it cannot yet withdraw is
+  deterred only if $c < (1-\varphi)\,p$, which is stricter than (\ref{eq:ring}). The lock should be no longer than
+  challenges require.
+  \item The epoch budget is shared. Faked breadth that only breaks even still takes income from honest parties,
+  which is why the right-hand inequality needs a margin.
+  \item A reward that rises with breadth, from a threshold, favours what is already widely held, and a
+  construction of real use to two communities earns nothing.
+  \item The operating cost of a node is outside the condition. A node that serves real discourse spends more than
+  one that serves generated discourse.
   \item The comparison with earlier systems is a hypothesis: none of them paid on replayable use
   (Section~\ref{sec:prior}).
 \end{itemize}
