@@ -1,9 +1,8 @@
 \section{Open problems}\label{sec:open}
 
-The protocol leaves the following unresolved.
+The following are unresolved.
 \begin{itemize}
-  \item \emph{The measure of evidence.} Rule~1 pays for what a use adds to what was known. The paper gives the
-  dimensions (reader, combination, pair) and not the measure. A measure must be computable from receipts alone and
+  \item \emph{The measure of evidence.} Rule~1 pays for what a use adds to what was known. The paper gives the respects in which a use can be new (speaker or reader, combination, pair) and not the measure. A measure must be computable from receipts alone and
   must not be raised by trivial variation of a staged exchange.
   \item \emph{Deferral and checking.} The share held back under Rule~3 and its period; the rate of spot checks,
   what they are paid, and the fraction $\varphi$ of a slash that reaches a challenger.
@@ -21,8 +20,12 @@ The protocol leaves the following unresolved.
   whose acceptance can itself be checked would move this from the bond to re-execution.
 \end{itemize}
 
-Four tests would settle most of these parameters; none has been run. A naming game between agents that hold
-different grammars, with lineage recorded, extending the experiment the companion paper proposes
-\citep{vera2026constructions}. The same game with adversaries (repeaters, copiers, rings, borrowed bonds),
-measuring what each captures. A test of whether the constructions that earn differ from what random copying would
-select \citep{bentley2008drift}. And a comparison of ranking by raw frequency with ranking by evidence on real logs.
+Four tests would settle most of these parameters; none has been run.
+\begin{enumerate}
+  \item A naming game between agents that hold different grammars, with lineage recorded, extending the experiment
+  the companion paper proposes \citep{vera2026constructions}.
+  \item The same game with adversaries (repeaters, copiers, rings, borrowed bonds), measuring what each captures.
+  \item A test of whether the constructions that earn differ from what random copying would select
+  \citep{bentley2008drift}.
+  \item A comparison, on real logs, of ranking by raw frequency with ranking by evidence.
+\end{enumerate}

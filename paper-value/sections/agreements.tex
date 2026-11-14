@@ -1,7 +1,6 @@
 \section{Three agreements}\label{sec:agreements}
 
-A protocol that pays for use must bring its participants to agree on three different things. They differ in kind,
-they rest on different assumptions, and treating them as one problem is what obscures most proposals of this sort.
+A protocol that pays for use must bring its participants to agree on three different things. They differ in kind and rest on different assumptions, and treating them as one problem hides where the difficulty lies.
 Table~\ref{tab:agreements} separates them.
 
 \begin{table}[tb]
@@ -30,7 +29,9 @@ Economic: gaming costs more than it earns \\
 
 \paragraph{The registry.} A construction is registered by publishing its hash, signed by its originator. The earliest
 registration of a hash fixes its origin. This is agreement on the order of signed messages, the problem that existing
-ledgers already address \citep{nakamoto2008bitcoin}, and the protocol takes that order from a host chain. What a participant registered is not in question, since unforgeable signatures settle who said what for any number of traitors \citep{lamport1982byzantine}; only the order is, and for that the protocol relies on the host chain's assumption.
+ledgers already address \citep{nakamoto2008bitcoin}, and the protocol takes that order from a host chain. What a participant registered is not in question: unforgeable signatures settle who said what for any number of
+traitors \citep{lamport1982byzantine}. Only the order is in question, and for that the protocol relies on the host
+chain's own assumption.
 
 \paragraph{The use.} A receipt claims that particular constructions were applied to a particular text with a
 particular result. That claim is a deterministic computation over committed inputs, and its verification is the
@@ -40,26 +41,19 @@ agreement on an order needs. It carries a known difficulty. Where checking is co
 
 \paragraph{The value.} That a use happened does not show that it mattered. Two parties can stage any number of
 correct, successful and pointless encounters. No computation distinguishes these from useful ones, so this agreement
-cannot be reached by re-execution. It is reached instead by making a claim of value costly to fake: by paying only
-for use that adds evidence (Section~\ref{sec:reward}), by weighting each reader according to capital at risk, and by
-a bond that is lost when independence was faked (Section~\ref{sec:bond}).
+cannot be reached by re-execution. It is reached instead by making a claim of value costly to fake. The protocol pays only
+for use that adds evidence (Section~\ref{sec:reward}). It weights each reader by capital at risk, and it takes a
+bond when independence was faked (Section~\ref{sec:bond}).
 
 The first two agreements are borrowed; the protocol adds only that structuring discourse into constructions is what makes the second available. The third is where the difficulty lies (Sections~\ref{sec:reward} to~\ref{sec:security}).
 
 \paragraph{The life of a construction.} Figure~\ref{fig:life} shows the six steps through which a construction
-passes.
-\begin{enumerate}
-  \item \emph{Publish.} A Bonfire registers a version of its grammar. Each construction's hash, origin and epoch are
-  recorded.
-  \item \emph{Adopt.} Agents of other Bonfires load the grammar. Adoption is free and cannot be refused. An adopted
-  construction competes with whatever already serves the same form.
-  \item \emph{Encounter.} Agents holding different inventories interact, and each round produces a receipt.
-  \item \emph{Check.} Receipts are open to re-execution. A receipt that does not re-execute is a provable fault.
-  \item \emph{Repair.} A failed round can give rise to a new construction that descends from both sides
-  (Section~\ref{sec:lineage}). It is registered with both parents.
-  \item \emph{Settle.} At the end of an epoch the epoch budget is divided by the reward rule
-  (Section~\ref{sec:reward}).
-\end{enumerate}
+passes. A Bonfire \emph{publishes} a version of its grammar, recording each construction's hash, origin and epoch.
+Agents of other Bonfires \emph{adopt} it; adoption is free and cannot be refused, and an adopted construction competes
+with whatever already serves the same form. Agents holding different inventories \emph{encounter} one another, and
+each encounter produces a receipt, which is open to \emph{checking} by re-execution. A failed encounter can be
+\emph{repaired}, yielding a new construction registered with a parent on each side (Section~\ref{sec:lineage}). At
+the end of an epoch the epoch budget is \emph{settled} by the reward rule (Section~\ref{sec:reward}).
 
 \begin{figure}[tb]
 \centering

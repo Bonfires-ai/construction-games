@@ -2,9 +2,9 @@
 
 \begin{proposition}\label{prop:service}
 To earn under the protocol, a participant must produce constructions that independent Bonfires use successfully in
-contexts those constructions were not made from. The ways to earn without doing so are to present Bonfires under
-common control as independent, or to pay an independent Bonfire to sign receipts; both are faults, and the gain from
-either is bounded by the bonds of the Bonfires involved.
+contexts those constructions were not made from. There are two ways to earn without doing so: presenting Bonfires under common control as independent, and paying an
+independent Bonfire to sign receipts. Both are faults, and the gain from either is bounded by the bonds of the
+Bonfires involved.
 \end{proposition}
 
 We give an argument for the proposition, not a proof. It rests on four assumptions: (1)~the host chain orders
@@ -94,9 +94,9 @@ mistake. (f)~$p$ is a floor that holds from a ring's first epoch and for the sma
 protocol therefore sets a minimum bond, and a lock at least as long as a challenge takes to bring. The value of $p$
 is not known and has to be measured (Section~\ref{sec:open}).
 
-Two remarks. First, the bound holds for any arrangement under one owner, not only a closed ring: if fake Bonfires
-direct their uses at a Bonfire of the same owner that also does honest work, that Bonfire is still paid at most $c$
-times its own bond, while every bond involved is exposed. Second, the bound is on capital, not on the number of
+Two remarks. First, the bound holds for any arrangement under one owner, not only a closed ring. Suppose fake
+Bonfires direct their uses at a Bonfire of the same owner that also does honest work. That Bonfire is still paid at
+most $c$ times its own bond, while every bond involved is exposed. Second, the bound is on capital, not on the number of
 identities. Rankings seeded from trusted accounts limit the number of fake accounts per real link into the honest
 region \citep{cao2012sybilrank}. With trust seeded by the bond, the ceiling and the weight are linear in the bond,
 so dividing capital among more identities raises neither; the minimum bond keeps the chance of challenge from

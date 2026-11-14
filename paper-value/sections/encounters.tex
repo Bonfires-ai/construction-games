@@ -1,30 +1,30 @@
 \section{Encounters and receipts}\label{sec:encounters}
 
-\paragraph{Participants.} Five roles appear in the protocol. A \emph{Bonfire} holds a log and a grammar. An
-\emph{agent} is a speaker or hearer that carries a Bonfire's inventory into exchanges with agents of other Bonfires.
+\paragraph{Participants.} Five roles appear in the protocol. A \emph{Bonfire} holds a log and an inventory. An
+\emph{agent} is a speaker or reader that carries a Bonfire's inventory into dealings with agents of other Bonfires.
 A \emph{backer} locks tokens on a Bonfire as its bond (Section~\ref{sec:bond}). A \emph{checker} is anyone who
 re-executes a claimed use. The \emph{host chain} is an existing ledger that orders registrations and settles
 disputes; this paper does not design one. With respect to a given construction, the Bonfires that registered it are
 its \emph{originators}, and a Bonfire whose agent reads with it is a \emph{reader}.
 
-\paragraph{The encounter.} The elementary act of the protocol is an \emph{encounter}, also called a round: one round of a naming game
+\paragraph{The encounter.} The elementary act of the protocol is an \emph{encounter}: one round of a naming game
 \citep{steels1995spatial,baronchelli2006sharp} between two agents that hold different inventories. One agent, the
-speaker, has a meaning to convey and produces a form for it using its inventory. The other, the reader, applies its
-own inventory to that form and obtains a meaning. In the experimental literature the round succeeds when the hearer
-arrives at what the speaker intended, and the population converges on shared conventions through many such rounds
-without central control.
+speaker, has a meaning to convey and produces a form for it from its inventory. The other, the reader, applies its
+own inventory to that form and obtains a meaning. In the experimental literature a round succeeds when the hearer
+arrives at what the speaker intended, and a population converges on shared conventions through many such rounds
+without central control. A sequence of encounters between the same two agents is an \emph{exchange}.
 
 We use a definition of success that a third party can replay. \emph{An encounter succeeds when the meaning from which
 the speaker's inventory produced the form and the meaning to which the reader's inventory resolves that form are the
-same.} Production and reading are both deterministic, so a checker who holds the form, the constructions used on each
-side and the base grammar can recompute both meanings and compare them. Success is then a fact about the encounter,
-not something its two parties assert. For this to hold, the constructions in a paid encounter are selected by the
-engine's deterministic search. Where a model settled a choice the grammar left open, the choice is recorded in the
-receipt, or the use is unpaid.
+same.} Production and reading are both deterministic. A checker who holds the form, the constructions used on each
+side and the base grammar can therefore recompute both meanings and compare them. Success is then a fact about the
+encounter, not something its two parties assert. For this to hold, the constructions in a paid encounter are
+selected by the engine's deterministic search. Where a model settled a choice the grammar left open, the choice is
+recorded in the receipt, or the use is unpaid.
 
 One case falls outside this definition. When a construction has an effect on a system outside the protocol, whether
 that system accepted the step is a claim by the reader about the world. It cannot be replayed. It is covered by the
-bond and not by re-execution, and we treat it as such throughout.
+bond and not by re-execution.
 
 \paragraph{The receipt.} Each encounter produces a \emph{receipt}: a record naming the constructions used on each
 side by their hashes, a commitment to the text of the exchange, the two Bonfires, the epoch and the outcome. Both
@@ -32,29 +32,34 @@ parties sign it. The receipt is what the network reasons about; the conversation
 
 \paragraph{What a checker may see.} Replaying an encounter needs its text and the constructions the receipt names.
 The base grammar is open and fixed by its hash. The constructions on which anything is paid are published. The text
-is therefore the only private input. The rule is: the text of an encounter between two Bonfires is disclosed to a checker who samples or challenges the receipt; a Bonfire's internal log never leaves it. Because only encounters between
-Bonfires are paid (Section~\ref{sec:reward}), no internal log is ever needed to check a payment.
+is therefore the only private input. The rule is that the text of an encounter between two Bonfires is disclosed to
+a checker who samples or challenges its receipt, and that a Bonfire's internal log never leaves it. Only encounters
+between Bonfires are paid (Section~\ref{sec:reward}), so no internal log is needed to check a payment.
 
 \paragraph{Receipts as attestations.} Nothing about a receipt needs a ledger until it is disputed. Receipts can
 therefore be issued as signed attestations held off the chain and committed to in bundles. The Ethereum Attestation
-Service is one existing realisation of the pattern \citep{eas2024contracts}; the protocol depends on the pattern and
-not on that system. It has four parts. First, the speaker signs the receipt as structured data, and anyone can
-verify the signature without consulting a ledger; because such an attestation carries one signer, the reader
-countersigns by issuing a second attestation that references the first. Second, each receipt references the one
-before it in the same exchange, a repair references the failed receipt, and a registration references its parents,
-so that an exchange and a lineage are both chains of attestations. Third, once per epoch a Bonfire records on the
-host chain a single hash, the root of a tree over all its receipts for the epoch. The record shows that those
-receipts existed no later than that block, which commits the Bonfire to them before credit is computed. Fourth,
-the text of an exchange is attested only as the root of a tree over its turns, so a checker can be shown the turns
-of a challenged encounter, with a proof that they belong to the committed text, and nothing else.
-
+Service is one existing realisation of this pattern \citep{eas2024contracts}; the protocol depends on the pattern
+and not on that system. The pattern has four parts.
+\begin{enumerate}
+  \item \emph{Signature.} The speaker signs the receipt as structured data, and anyone can verify the signature
+  without consulting a ledger. Such an attestation carries one signer, so the reader countersigns by issuing a second
+  attestation that references the first.
+  \item \emph{Reference.} Each receipt references the one before it in the same exchange, a repair references the
+  failed receipt, and a registration references its parents. An exchange and a lineage are thus both chains of
+  attestations.
+  \item \emph{Commitment.} Once per epoch a Bonfire records on the host chain a single hash, the root of a tree over
+  all its receipts for the epoch. The record shows that those receipts existed no later than that block, which
+  commits the Bonfire to them before credit is computed.
+  \item \emph{Disclosure.} The text of an exchange is attested only as the root of a tree over its turns. A checker
+  can then be shown the turns of a challenged encounter, with a proof that they belong to the committed text, and
+  nothing else.
+\end{enumerate}
 Three rules follow. Receipts are issued as irrevocable, so that a party cannot retract one after it has been paid
 on. A receipt under a committed root that its signer does not produce on challenge is treated as one that failed to
-re-execute. And a bundle containing a reference to an attestation that cannot be produced is invalid. An
-attestation establishes who signed what, and no later than when. It does not establish that what was signed is
-true; that remains the work of re-execution and of the bond.
+re-execute. A bundle containing a reference to an attestation that cannot be produced is invalid. An attestation
+establishes who signed what, and no later than when. It does not establish that what was signed is true; that
+remains the work of re-execution and of the bond.
 
 \paragraph{Gaps.} When a reader cannot resolve a form, the failure is recorded as a \emph{gap}: a form, in a context,
 for which the reader's inventory had no reading. Gaps are the network's own record of what it could not understand,
 and they serve as its demand (Section~\ref{sec:reward}).
-

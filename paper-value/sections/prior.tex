@@ -9,8 +9,8 @@ left to each sub-network. An empirical study of 64 sub-networks found that valid
 with correlations between $0.80$ and $0.95$, while miners' rewards tracked measured performance only weakly, between
 $0.10$ and $0.30$ \citep{lui2025bittensor}. The project's own documentation states that a validator who copies the
 expected consensus can earn more per unit of stake than one who evaluates honestly \citep{bittensor2026weightcopy}.
-Both follow from agreeing on opinions: an opinion can be copied without doing the work behind it, and where stake
-weights opinions, stake is rewarded. This is the reason the second agreement of Section~\ref{sec:agreements} is
+Both are consistent with a design that agrees on opinions: an opinion can be copied without doing the work behind
+it, and where stake weights opinions, stake is rewarded. This is the reason the second agreement of Section~\ref{sec:agreements} is
 reached by re-execution, where there is nothing to copy, and the reason the bond is a ceiling and not a score
 (Section~\ref{sec:bond}).
 
@@ -19,11 +19,11 @@ Friend.tech let users buy ``keys'' in individuals; it collected almost \$90 mill
 stake-weighted votes on posts directed rewards, more than 16\% of transfers went to accounts suspected of being bots
 that sold votes \citep{li2019steem}. On Farcaster, token rewards raised the volume of posting while often failing to
 raise, and sometimes lowering, its quality, and 92.4\% of the tipping transactions of one token came from two bot
-accounts \citep{yang2025farcaster}. In each case the quantity paid on was a proxy at the level of the person or the
-post, and it was the proxy that was farmed. These systems had other weaknesses as well, and the last example shows
-that even payment from one user to another can be automated. We draw a narrow conclusion: a use that a third party
-can re-execute is a different kind of evidence from a vote, a price or a tip, and it still needs a defence against
-fake identities, which is why the protocol has one.
+accounts \citep{yang2025farcaster}. In all three the quantity paid on was a proxy at the level of the person or the post, and in the
+last two the proxy was produced by bots. These systems had other weaknesses as well, and the last example shows that
+even payment from one user to another can be automated. We draw a narrow conclusion. A use that a third party can
+re-execute is a different kind of evidence from a vote, a price or a tip. It still needs a defence against fake
+identities, and the protocol has one for that reason.
 
 \paragraph{Rewards in proportion to reported volume.} A marketplace that rewarded trading volume saw that volume
 manufactured: almost 80\% of the wash-trading operations identified on LooksRare closed at a profit
@@ -31,19 +31,18 @@ manufactured: almost 80\% of the wash-trading operations identified on LooksRare
 is the reason for the evidence rule, the pair cap and the ceiling.
 
 \paragraph{One ledger, many languages.} A protocol built on naming games might be expected to drive its
-participants toward a single shared language. The literature suggests it would not and should not. On networks with
+participants toward a single shared language. The literature suggests it would not, and the protocol does not require it. On networks with
 strong community structure, naming games settle into clusters that keep different conventions for long periods, in some cases indefinitely
 \citep{lu2009naming,dallasta2006nonequilibrium}. And a convention can be captured by a small committed group: on a complete graph,
 a committed minority of about 10\% changes the time to consensus from exponential in the population to logarithmic
 \citep{xie2011social}, far below the one third of traitors that Byzantine agreement tolerates without signatures
 \citep{lamport1982byzantine}. Populations of language-model agents form conventions in the same way
-\citep{ashery2025emergent}. Agreement on meaning is therefore neither stable enough nor secure enough to carry
-payment. The protocol asks for agreement only on the ledger: what was registered, what was used, what is owed.
+\citep{ashery2025emergent}. We take this to mean that agreement on meaning is neither stable enough nor secure enough to carry payment. The protocol asks for agreement only on the ledger: what was registered, what was used, what is owed.
 Meaning stays plural, and the constructions born of repair (Section~\ref{sec:lineage}) let groups that keep their
 own conventions deal with one another.
 
-\paragraph{The scientific process.} Science is the longest-running arrangement that rewards the structuring of
-knowledge so that its use produces more of it. Table~\ref{tab:science} lists the practices the protocol borrows.
+\paragraph{The scientific process.} Science is a long-standing arrangement that rewards the structuring of knowledge so that its use produces more of
+it. Table~\ref{tab:science} lists the practices the protocol borrows.
 
 \begin{table}[tb]
 \centering\small

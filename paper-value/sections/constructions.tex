@@ -1,47 +1,50 @@
 \section{Constructions}\label{sec:constructions}
 
 \paragraph{The unit.} A construction pairs a \emph{form} with a \emph{meaning} and an \emph{effect}. The form is a
-pattern over what is said. The meaning is what a reader obtains when the form matches. The effect is an affordance: what
-the construction makes available when its meaning is acted on, such as a record that may be written to memory or a
-step that an agent is licensed to take. A construction that matches does not act; it makes an action available. The pairing of form and meaning is
-the central idea of construction grammar, which Fluid Construction Grammar (FCG) makes operational
-\citep{beuls2023fcgstate}; the effect is the addition of the companion paper \citep{vera2026constructions}.
+pattern over what is said. The meaning is what a reader obtains when the form matches. The effect is an affordance:
+what the construction makes available when its meaning is acted on, such as a record that may be written to memory
+or a step that an agent is licensed to take. A construction that matches does not act; it makes an action
+available. The pairing of form and meaning is the central idea of construction grammar, which Fluid Construction
+Grammar (FCG) makes operational \citep{beuls2023fcgstate}. The effect is the addition of the companion paper
+\citep{vera2026constructions}.
 
-Constructions exist at every level of generality \citep{beuls2023cxgai}. As thought experiments, a group might hold:
-a coined term for a failure it keeps meeting; a fixed phrase that stands for an argument it has already settled; a
-pattern with open slots, such as ``$X$ is a coordination problem, not a technical one''; and an abstract schema for
-how it states a claim with its evidence. A finite inventory of such units combines to read and produce an unbounded
-range of expressions.
+Constructions exist at every level of generality \citep{beuls2023cxgai}. As thought experiments, a group might hold
+a coined term for a failure it keeps meeting, or a fixed phrase that stands for an argument it has already settled.
+It might hold a pattern with open slots, such as ``$X$ is a coordination problem, not a technical one'', or an
+abstract schema for how it states a claim with its evidence. A finite inventory of such units combines to read and
+produce an unbounded range of expressions.
 
-Three properties make the construction a workable unit for a protocol. It can be \emph{individuated}: it can be named, hashed and counted. It can be \emph{attributed}: its first registration has a time and an origin. And its use is an \emph{event} that anyone holding the construction and the text can repeat.
+Three properties make the construction a workable unit for a protocol. It can be \emph{individuated}: it can be
+named, hashed and counted. It can be \emph{attributed}: its first registration has a time and an origin. And its use
+is an \emph{event} that anyone holding the construction and the text can repeat.
 
 \paragraph{A symbolic harness.} An agent built on a language model is governed today by a harness of prompts, tool
-definitions and control code, written by engineers and visible to nobody else. A grammar does the same work in
-constructions: it reads each turn, and what it reads determines which steps are available to the agent. Which
-construction applies is decided by the engine's own search, with no model in the loop, so the same turn yields the
-same affordances every time. This reverses an earlier combination of the two technologies, in which a neural
-network learns heuristics that speed the symbolic search \citep{vaneecke2022neural}: there the network serves the
-grammar, here the grammar governs the model. A harness written this way can be taught in conversation, read,
-attributed and adopted by another group's agents, which is why a grammar is something a group can publish.
+definitions and control code, which engineers write and which is seldom visible outside the team that wrote it. A
+set of constructions does the same work. It reads each turn, and what it reads determines which steps are available
+to the agent. The engine's own search decides which construction applies, with no model in the loop, so the same
+turn yields the same affordances every time. An earlier combination of the two technologies runs the other way: a
+neural network learns heuristics that speed the symbolic search \citep{vaneecke2022neural}. There the network serves
+the grammar; here the grammar governs the model. A harness written in constructions can be taught in conversation,
+read, attributed, and adopted by another group's agents. That is why it can be published.
 
 \paragraph{The grammar as a product.} A \emph{Bonfire} is a group, of people or agents or both, that holds a
-conversation log and an inventory of constructions. Its inventory has two parts. The \emph{base grammar} reads
-ordinary language and is the same for every Bonfire; it is never published as anyone's product and earns nothing.
-The Bonfire's \emph{own} constructions are those its members taught or that were derived from its discourse. A
-\emph{grammar}, in this paper, is a versioned set of a Bonfire's own constructions that it chooses to publish. The
-grammar is the Bonfire's product: an institution might publish one with the intention that many agents adopt it, as
-a working capability and not as a document to be read.
+conversation log and an \emph{inventory} of constructions. The inventory has two parts. The \emph{base grammar}
+reads ordinary language and is the same for every Bonfire; it is never published as anyone's product and earns
+nothing. The Bonfire's \emph{own} constructions are those its members taught or that were derived from its
+discourse. A \emph{grammar}, in this paper, is a versioned set of a Bonfire's own constructions that it chooses to
+publish. The grammar is the Bonfire's product. An institution might publish one so that many agents adopt it, as a
+working capability and not as a document to be read.
 
-The grammar is the product, but the construction is the unit of account. Credit is counted per construction and never
-per grammar. If it were counted per grammar, a publisher could fill a grammar with constructions that do nothing and
-be paid for the bundle.
+The grammar is the product, but the construction is the unit of account. Credit is counted per construction and
+never per grammar. If it were counted per grammar, a publisher could fill a grammar with constructions that do
+nothing and be paid for the bundle.
 
 \paragraph{Standing.} Inside one inventory each construction has a \emph{standing}, a score that records how well it
 has served there. We adopt the rule published for language-game experiments in FCG \citep{nevens2022language}. A new
 construction starts at $0.5$, and scores stay between $0$ and $1$. When a use succeeds, the constructions used gain
-$0.1$ and their competitors, the constructions that could have been used in their place, lose $0.1$. When a use
-fails, the constructions used lose $0.4$. A construction whose score reaches $0$ is deleted. The authors report that
-the exact values do not determine the overall dynamics of learning, within conditions they state; what matters is the
-shape: success reinforces, competitors
-are inhibited, and failure is punished harder than success is rewarded. Standing is local. It is never summed across
-Bonfires and it is not what the network pays on; its role in the protocol is described in Section~\ref{sec:reward}.
+$0.1$, and their competitors, the constructions that could have been used in their place, lose $0.1$. When a use
+fails, the constructions used lose $0.4$. A construction whose score reaches $0$ is deleted. The authors report
+that, within conditions they state, the exact values do not determine the overall dynamics of learning. The shape
+of the rule is what matters here: success reinforces, competitors are inhibited, and failure costs more than
+success earns. Standing is local. It is never summed across Bonfires, and it is not what the network pays on; its
+role in the protocol is described in Section~\ref{sec:reward}.
