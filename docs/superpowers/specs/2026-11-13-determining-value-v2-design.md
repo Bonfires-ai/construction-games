@@ -538,3 +538,25 @@ Decided by Carlos in conversation after the first draft; the paper now follows t
   what changed from version 1 is removed. The effect is defined as an affordance and a grammar as a symbolic harness.
   Receipts are described as off-chain attestations, with the Ethereum Attestation Service named as one realisation.
 - **Length.** 16 pages.
+
+## 17. Nodes as a compute market, and the pledge (2026-11-13)
+
+Decided by Carlos after debate; the paper follows these.
+
+- **Nodes are a compute market for serving grammars.** A Bonfire's own members are served by a node it runs or
+  rents. That is own use: unpaid by the network, with the Bonfire paying the node for the compute **[call]**.
+- **The pledge.** A node pledges part of its stake to each Bonfire it serves. The pledge sets a ceiling on what that
+  node's reports can earn the Bonfire; verified use has to fill it; a pledge earns nothing of itself **[decided:
+  "sets a ceiling"]**.
+- **Evidence is counted per epoch [call].** Within an epoch a node's repeated use counts once; a construction still
+  in use at a node in a later epoch counts again, so a grammar that stays in use keeps being funded.
+- **Own use through members [call].** Members are known by their stake; a signed-in member's use of the Bonfire's own
+  constructions is own use. Members posing as the public is faked independence.
+- **Security argument strengthened [call].** A ring's alternative is to pledge the same stake to honest Bonfires for
+  the same yield and no slash, so faking is worse than honesty by the expected slash while honest ceilings have
+  room.
+- **Prior art checked.** The Graph pays indexers by curation signal and allocated stake and not by use, and reports
+  that 15.2% of its 2025 indexing rewards went to indexers not delivering value. This is the paper's reason a pledge
+  is a ceiling and not a weight.
+- **Determinism is now an explicit requirement:** a receipt fixes the engine version, base grammar and search order.
+- **Length.** 17 pages.

@@ -6,18 +6,24 @@ was served by an independent party. That is the work of stake.
 \paragraph{Members and bonds.} Membership of a Bonfire is stake. A person joins by locking tokens on the Bonfire,
 and the Bonfire decides whose stake it accepts. The sum its members have locked is the Bonfire's \emph{bond}. Members
 share in the Bonfire's rewards by its own rule, govern what enters its grammar, and lose their stake if the Bonfire
-is found at fault: they underwrite it, as the masters of a guild answered for its mark. A node posts a bond of its
-own. Stake is the accountability engine of the protocol. It makes a Bonfire or a node answerable; it does not score
+is found at fault: they underwrite it, as the masters of a guild answered for its mark. A node posts a bond of its own.
+
+\paragraph{The pledge.} To serve a Bonfire, a node pledges part of its bond to it. Stake pledged to one Bonfire
+cannot be pledged to another, so where a node places its pledges is a choice with a cost. A pledge ties the node to
+the Bonfire in public: the pledged stake answers for the use the node reports on that Bonfire's behalf. A pledge
+earns nothing of itself. It sets how much verified use the node can turn into credit, as the ceiling below states.
+Stake is the accountability engine of the protocol. It makes a Bonfire or a node answerable; it does not score
 it.
 
-\paragraph{The ceiling.} A bond limits how much its holder can earn. In one epoch a Bonfire or a node is paid at most
-a fixed multiple of its bond, however much credit it has gathered. Writing $b$ for the bond, $c$ for that multiple,
-the \emph{ceiling rate}, and $e$ for the earnings in the epoch,
+\paragraph{The ceiling.} Stake limits what can be earned on it, at two levels. In one epoch, the use a node reports can earn a
+Bonfire at most a fixed multiple of what that node has pledged to it, and a Bonfire is paid in total at most the
+same multiple of its members' bond. Writing $b$ for the stake in question, $c$ for the multiple, the
+\emph{ceiling rate}, and $e$ for the earnings in the epoch,
 \begin{equation}\label{eq:ceiling}
   e \;\le\; c\, b .
 \end{equation}
-The ceiling is linear in the bond on purpose. If one owner divides a bond among several Bonfires or nodes, the
-ceilings add up to the same total, so nothing is gained by dividing it. Earnings below the ceiling come only from
+The ceiling is linear in the bond on purpose. If one owner divides its stake among several Bonfires, nodes or pledges, the ceilings add up to the same total,
+so nothing is gained by dividing it. Earnings below the ceiling come only from
 paid use; the bond adds nothing to credit. In a network where stake raised a participant's score directly, an
 empirical study found that rewards followed stake closely and followed measured performance weakly
 \citep{lui2025bittensor}. What becomes of an amount above a ceiling is a question of issuance and is left to the
@@ -34,10 +40,11 @@ A node's use counts in proportion to a \emph{weight} with three properties.
   of trusted nodes. Rankings of this kind that start from a trusted seed limit the fake accounts that outrank honest
   ones in proportion to the real links an attacker has into the honest region \citep{cao2012sybilrank}. Here the
   seed is capital at risk; Section~\ref{sec:security} states the bound that results.
-  \item \emph{Each pair is capped.} However many encounters a node serves with a Bonfire's constructions in an
-  epoch, what that pair can generate is at most $M$ tokens. This is the pairwise bound proposed for matching funds,
-  under which a group of $k$ colluding parties extracts at most $k(k-1)M$ \citep{buterin2019pairwise}. One node
-  cannot make a grammar's fortune; many independent nodes can.
+  \item \emph{Each pair is capped by its pledge.} However many encounters a node serves with a Bonfire's
+  constructions in an epoch, what that pair can generate is bounded by the pledge between them. This is a pairwise
+  bound of the kind proposed for matching funds, under which a group of $k$ colluding parties extracts at most
+  $k(k-1)M$ for a pair limit $M$ \citep{buterin2019pairwise}; here the limit is set by stake the pair has put at
+  risk. One node cannot make a grammar's fortune; many independent nodes can.
   \item \emph{Weight grows with what the node serves.} A node with real users subscribes to the grammars they need,
   and its inventory is broad and differs from any one Bonfire's. A node set up to pay one Bonfire serves little
   else. The patterns that separate the two are measured across nodes, where no single party controls every side.
@@ -45,16 +52,15 @@ A node's use counts in proportion to a \emph{weight} with three properties.
 One further property holds throughout: a party's own reports never raise its own credit. A node's receipts create
 credit only for the originators of what it served, and the node is paid from that credit at a published rate. This
 keeps the condition that the literature on selecting among self-interested selectors calls strategyproofness, under
-which no agent benefits from misreporting about others \citep{alon2011sum}, except through the published share,
-which is bounded by the pair cap and the node's ceiling.
+which no agent benefits from misreporting about others \citep{alon2011sum}, except through the published share, which is bounded by the pledge.
 
 \paragraph{Slashing.} A bond is lost for two kinds of fault.
 \begin{itemize}
   \item \emph{Provable faults} are a node's: a receipt that does not re-execute, a receipt withheld on challenge,
   and a log altered after its commitment. A ledger does not run the grammar engine, so a claim that a receipt does
   not re-execute is settled by a bonded vote among nodes. Re-execution has one right answer, so honest voters agree.
-  \item \emph{Judged faults} are of three kinds. The first is common control of a node and a Bonfire, or of several
-  nodes, that presented themselves as independent. The second is payment between a Bonfire and a node beyond the
+  \item \emph{Judged faults} are of three kinds. The first is faked independence: common control of a node and a Bonfire that presented themselves as
+  independent, or members of a Bonfire using its grammar as if they were the public. The second is payment between a Bonfire and a node beyond the
   published share. The third is a claim, shown to be false, that a user or an outside system accepted what an agent
   did. A successful challenge of faked independence takes the whole bond of every party involved. Because the
   protocol is indifferent to who or what produced a piece of discourse, generated conversation is not a fault. A

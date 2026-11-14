@@ -2,8 +2,8 @@
 
 The following are unresolved.
 \begin{itemize}
-  \item \emph{The measure of evidence.} Rule~1 pays for what a use adds to what was known. The respects in which a use can be new are fixed (node, combination); the measure over them remains to be
-  chosen. It must be computable from receipts alone and
+  \item \emph{The measure of evidence.} Rule~1 pays for what a use adds to what was known. The respects in which a use can be new are fixed (node and epoch, combination); the measure over them, and the
+  rate at which continued use counts in later epochs, remain to be chosen. It must be computable from receipts alone and
   must not be raised by trivial variation of a staged exchange.
   \item \emph{Deferral and checking.} The share held back under Rule~3 and its period; the rate of spot checks,
   what they are paid, and the fraction $\varphi$ of a slash that reaches a challenger.
@@ -15,9 +15,12 @@ The following are unresolved.
   is known to within a margin. It must be measured against adversaries that try to evade challenge.
   \item \emph{Trust from the bond.} How trust flows along checked encounters, and what a ring gains from each real
   link, remains to be worked out.
-  \item \emph{People.} A user's acceptance and identity are asserted by the node that serves them. The protocol
-  therefore counts nodes and not users, and what a node can assert is limited by Rule~1 and the pair cap.
+  \item \emph{People.} A user's acceptance and identity are asserted by the node that serves them. The protocol therefore counts nodes and not users, and what a node can assert is limited by Rule~1 and its
+  pledge. A rented node also sees the conversation it serves, which a Bonfire with confidential work must weigh.
   \item \emph{The share.} Whether competition between Bonfires for nodes settles on a stable rate.
+  \item \emph{Determinism.} Replay requires that the same engine, grammar and search order give the same reading on
+  every machine. Where implementations differ, a dispute has no right answer; The Graph resolves such cases as a draw
+  \citep{thegraph2026docs}.
   \item \emph{Effects.} Whether a system outside the protocol accepted a step rests on the node's word. Effects
   whose acceptance can itself be checked would move this from the bond to re-execution.
 \end{itemize}

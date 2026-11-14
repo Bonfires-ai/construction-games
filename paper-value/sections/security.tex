@@ -23,10 +23,10 @@ the rule that answers each.
 \textbf{Attack} & \textbf{What answers it} \\
 \midrule
 Repeating the same use & It adds no evidence and earns nothing (Section~\ref{sec:reward}, Rule~1) \\
-A node inventing users & Within one node, further use of a construction in a familiar combination adds no evidence
-(Rule~1); the pair cap and the node's ceiling bound the rest (Section~\ref{sec:bond}) \\
-A Bonfire using its own constructions & Use served by a node under the originator's control is unpaid
-(Section~\ref{sec:reward}) \\
+A node inventing users & Within an epoch, repeated use of a construction at one node counts once (Rule~1); the
+pledge bounds the rest (Section~\ref{sec:bond}) \\
+A Bonfire using its own constructions & Use by a signed-in member, or through a node the originator controls, is
+unpaid (Section~\ref{sec:reward}) \\
 Copying a construction, or renaming its form & A construction is credited only where no earlier registration would
 have conveyed the meaning (Section~\ref{sec:lineage}) \\
 Padding a grammar & Credit is per construction; an unused construction earns nothing
@@ -41,9 +41,9 @@ Signing a false receipt & Re-execution by an honest node, confirmed by vote; sla
 Challenging oneself to recover a bond & Only a fraction of a slash reaches any challenger; the rest is destroyed
 (Section~\ref{sec:bond}) \\
 Borrowing a bond for a day & The lock (Section~\ref{sec:bond}) \\
-A ring: a Bonfire and nodes under one owner & Bounded by the ceiling, the pair cap and judged challenge (below) \\
-Paying an independent node for receipts & A judged fault beyond the published share, bounded by the pair cap and by
-that node's bond (below) \\
+A ring: a Bonfire with its own nodes, or its members posing as the public & Bounded by the ceilings and judged
+challenge (below) \\
+Paying an independent node for receipts & A judged fault beyond the published share, bounded by that node's pledge (below) \\
 A committed minority capturing a convention & Accepted. The network agrees on a ledger, not on one language
 (Section~\ref{sec:prior}) \\
 \bottomrule
@@ -53,14 +53,15 @@ A committed minority capturing a convention & Accepted. The network agrees on a 
 
 The ring and the purchased receipt are bounded, not answered outright; the rest of this section is about them.
 
-\paragraph{The ring.} A ring is a Bonfire and one or more nodes under one owner that present themselves as
-independent. The nodes report use of the Bonfire's constructions. Their encounters are real computations: the
+\paragraph{The ring.} A ring is a Bonfire whose outside use is its own: nodes under the same owner that present themselves
+as independent, or its own members using its grammar as if they were the public. The nodes report use of the
+Bonfire's constructions. Their encounters are real computations: the
 receipts re-execute, the encounters succeed, and by registering new constructions the ring can keep producing uses
 that add evidence. No rule of Section~\ref{sec:reward} stops this, because nothing in a receipt shows who owns a
 node.
 
-What limits the ring is stated first in words. Whatever its nodes report, the Bonfire is paid at most the ceiling
-rate times its bond, and the nodes are paid out of that. Holding the bonds has a cost, and in every epoch all of
+What limits the ring is stated first in words. Whatever is reported, the use a node reports earns at most the ceiling rate times its pledge, the Bonfire is paid
+at most the ceiling rate times its bond, and the nodes are paid out of that. Holding the bonds has a cost, and in every epoch all of
 them may be lost together. If the owner brings the challenge itself, it recovers only the challenger's fraction. So
 the ring's income is at most a multiple of the capital it has put at risk, and that multiple can be set below the
 cost of the risk.
@@ -97,17 +98,21 @@ mistake. (f)~$p$ is a floor that holds from a ring's first epoch and for the sma
 protocol therefore sets a minimum bond, and a lock at least as long as a challenge takes to bring. The value of $p$
 is to be measured (Section~\ref{sec:open}).
 
+A pledge market strengthens this. The owner of a ring could instead pledge the same stake to Bonfires whose
+grammars are in real use, and earn up to the same ceiling rate with no exposure to the slash. Faking is then worse
+than honest pledging by the expected loss, $(1-\varphi)\,p$ per token, whatever the cost of capital. Only when honest
+ceilings are full does idle stake become the alternative, and the inequality above then governs.
+
 The bound is on capital, not on the number of identities. The ceiling and the weight are linear in the bond, so
 dividing capital among more nodes raises neither, and the minimum bond keeps the chance of challenge from falling
 as bonds are divided.
 
 \paragraph{The purchased receipt.} A Bonfire can pay a node it does not own, beyond the published share, to report
 use of its grammar. The node is independent, so its weight is real and no test of ownership finds anything. The
-protocol answers in three ways, which together bound it. The pair cap limits what any one node can generate for any
-one Bonfire to $M$ per epoch, so the Bonfire must buy many nodes. The payment is a judged fault for both parties, so
-the node puts its own bond at risk for less than $M$. And the uses must still succeed and add evidence, which a
-node whose users have no need for the grammar can supply only for a while. What is left is a market in receipts
-priced below $M$, and its size depends on the same $p$.
+protocol answers in three ways, which together bound it. The pledge limits what any one node can generate for any one Bonfire in an epoch, so the Bonfire must buy many
+nodes. The payment is a judged fault for both parties, so the node puts its pledged stake at risk for less than
+the pledge can earn. And the uses must still succeed and add evidence, which a
+node whose users have no need for the grammar can supply only for a while. What is left is a market in receipts priced below what a pledge can earn, and its size depends on the same $p$.
 
 \paragraph{Limits.}
 \begin{itemize}

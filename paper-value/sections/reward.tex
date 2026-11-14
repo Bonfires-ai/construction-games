@@ -7,7 +7,8 @@ paid use is and how much it is worth.
 \paragraph{Paid use.} A use of a construction is paid only when all four of the following hold.
 \begin{enumerate}
   \item The receipt re-executes.
-  \item The node that served the use is independent of every originator of the construction.
+  \item The use is not an originator's own: the user is not a signed-in member of an originator, and the node is not
+  under an originator's control.
   \item The encounter succeeded, in the sense of Section~\ref{sec:encounters}.
   \item The use adds evidence, in the sense defined below.
 \end{enumerate}
@@ -19,11 +20,13 @@ more than uptake.
 
 \paragraph{Rule 1: pay for evidence, not for events.} A use is worth what it adds to what the network already knew
 about the construction. A use adds evidence when it shows the construction working somewhere it had not yet been
-shown to work. There are two such respects: a node that had not yet served it, and constructions it had not yet been
-combined with. A use that repeats an earlier one in both adds nothing and earns nothing. This is why retrieving the
+shown to work. There are two such respects: a node at which it had not been used in the current epoch, and constructions it had
+not yet been combined with. A use that repeats an earlier one in both adds nothing and earns nothing. This is why retrieving the
 same thing over and over cannot be turned into income: repetition is predictable, and a predictable event carries
-no information. It is also why a node gains little by inventing users. Within one node, the hundredth use of a
-construction in a familiar combination counts as the first did, which is to say once.
+no information. It is also why a node gains little by inventing users: within an epoch, the hundredth use of a construction at one
+node counts as the first did, which is to say once. Evidence is counted afresh each epoch. A construction still in
+use at a node in a later epoch counts again, at a rate that is a parameter, so a grammar that stays in use keeps
+being funded while repetition still cannot be farmed.
 
 A use that adds no evidence is unpaid; it is not penalised. A group with a repetitive ritual, which uses the same
 phrases in the same way every day, earns little from that ritual and loses nothing by it. The rule needs no detector
@@ -61,8 +64,8 @@ say it.
 
 \paragraph{Division.} Each paid use contributes its evidence, scaled by the weight of the node that served it
 (Section~\ref{sec:bond}), to the constructions that were necessary for it, and through lineage to their originators
-(Section~\ref{sec:lineage}). A Bonfire's \emph{credit} for the epoch is the sum of what reaches it. The epoch budget
-is divided among Bonfires in proportion to credit, subject to the ceiling of Section~\ref{sec:bond}. Each Bonfire
+(Section~\ref{sec:lineage}). A Bonfire's \emph{credit} for the epoch is the sum of what reaches it. The epoch budget is divided among Bonfires in proportion to credit, subject to the ceilings of
+Section~\ref{sec:bond}. Each Bonfire
 then passes to each node a share, at a rate the Bonfire publishes, of what that node's receipts earned it. Bonfires
 compete for nodes through this rate and nodes choose the grammars their users need, so the split between those who
 structure and those who serve is set by the participants and not by the protocol.
