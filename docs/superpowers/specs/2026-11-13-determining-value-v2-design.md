@@ -605,3 +605,92 @@ Added after a second, verifying review of the rewrite (same day):
 - **New open problems:** constructions designed to be needed by different texts; a test of derivation that would make
   declaring parents enforceable.
 - **Length.** 15 pages.
+
+## 19. First-principles direction: constructions spread between Bonfires (2026-11-14)
+
+Recorded from a discussion with Carlos after a critique of the 15-page draft. The paper text is not yet changed.
+Items marked [decided] are Carlos's; the rest are the writer's calls and await acceptance.
+
+**The problem, restated by Carlos.** Discourse does not materialise into something valuable. Bonfires sits at the
+start of a knowledge supply chain. Two questions: how can people contribute to an asset they derive value from by
+taking part in sensemaking, and how can collaborative work accrue value to the community.
+
+**Holes the critique found in section 18's mechanism.** A Bonfire profits from a node that is its own user without
+being a party; a minority member can trigger a slash of the whole bond and collect the challenger's fraction; one
+operator splitting into many nodes multiplies credit; members using their own grammar is undefined; the copy rule
+is evaded by renaming meaning symbols and priority invites bulk registration; the chance of being caught is treated
+as given although nobody is paid to look.
+
+**Direction.**
+
+- **Constructions spread like memes, and the host is the Bonfire [decided].** A construction is taken up when
+  another Bonfire adopts it into its own grammar by reference to the originator's registration and its members
+  produce it in their own discourse.
+- **Nobody is outside a Bonfire [decided].** A newcomer joins an existing Bonfire, for example by talking to its
+  agent, or starts one and adopts constructions from the network.
+- **Membership is free; stake is separate [decided].** A member is anyone who takes part in a Bonfire's discourse.
+  Stake is earned through contribution or locked. Weight in governing the grammar and sharing its earnings follows
+  stake. This replaces "membership = stake".
+- **Independence has two parties.** Only the originating and the adopting Bonfire must be independent: no party
+  controls the governing stake of both. Shared members are the route of spread and are not a fault. Nodes are
+  compute and leave the trust model; the adopter's use at its own nodes is the evidence.
+- **The pledge moves to the adopter.** An adopting Bonfire pledges part of its bond to what it imports and earns
+  the published share. The ceilings and the yield condition carry over with the adopting Bonfire in the node's place.
+- **Pay on persistence, not on transmission.** Per adopting Bonfire per epoch, for as long as the construction
+  keeps doing necessary work there. No payment for passing a construction on; a variant earns through lineage.
+- **The measure is breadth of uptake (Carlos's argument, replacing the writer's "linear in stake").** Two
+  cooperating Bonfires should not make a dent; network uptake is what pays. A construction earns according to how
+  many independent Bonfires hold it, with little or nothing for the first few, so a small clique sits below the
+  cost of capital. Many independent Bonfires colluding is as hard as real uptake. One owner posing as many is common
+  control: a judged fault, with a minimum bond per Bonfire. The shape of the function is open.
+- **The ceiling comes from the nodes serving a Bonfire (Carlos's proposal; keeps "a pledge sets a ceiling").**
+  Uptake by other Bonfires fills; the nodes committed to serving a grammar cap. Writer's conditions: each node
+  counts by a fixed pledge, so that the count cannot be inflated by splitting; and the pledge is at risk if the
+  Bonfire's uptake is found to be faked, so that the ceiling is backed by capital that can be lost. A node need not
+  be independent of the Bonfire it serves, since nodes no longer attest independent use; a Bonfire's own node is
+  the Bonfire bonding itself. Whether node pledges are slashed for the Bonfire's fault is open.
+- **Adoption is free [decided].** No fee on adoption.
+- **Adoption starts from a network query [decided].** Each Bonfire signals its grammar and its use case. A lookup
+  is routed by those signals into another Bonfire's grammar, and the local Bonfire can then adopt the constructions
+  the lookup triggered. Writer's additions: the lookup starts from a gap; the triggered set is the constructions
+  necessary to the reading, taken by reference; they are on trial with the effect off, selected by standing, and
+  adopted when the local Bonfire's stakeholders confirm; a changed construction is registered with its parent.
+  Since published grammars are open, the lookup can run on the asking Bonfire's own node, so its text is not
+  disclosed. Signals are free to make, so each Bonfire ranks them by its own record of which grammars answered it.
+- **Contribution vests as stake.** A member whose contributions yield a construction earns part of its credit as
+  stake in that Bonfire.
+
+**Open.** Reciprocal adoption between two independent Bonfires; whether any payment from downstream use backs the
+subsidy; bulk registration; the meaning-renaming evasion of the copy rule; the incentive to look for common control.
+
+### 19.1 The mechanism in principle (2026-11-14)
+
+Carlos: the mechanism should be principled; not every answer is needed now. The writer's synthesis of the
+discussion follows. It supersedes section 18 where they differ, once Carlos accepts it.
+
+**Principles.**
+
+1. Pay only on what can be replayed.
+2. A construction is worth what other communities take up and keep. The host is the Bonfire; payment is for
+   persistence there, not for passing a construction on.
+3. Use and adoption are free. What is exclusive is credit: priority of registration, and lineage.
+4. Reward rises with breadth across independent Bonfires, so a small group earns little. Faking then needs either
+   collusion on the scale of the network or one party posing as many.
+5. What cannot be replayed, whether a set of Bonfires is one party, is answered by capital that can be lost, and
+   earnings are capped by the capital committed.
+6. Whoever's capital is exposed is who checks.
+7. Membership is free and contribution becomes stake.
+8. The network agrees on a ledger and not on one language.
+
+**Life of a construction.** Make (members' discourse yields constructions, registered with their contributors and
+parents; the Bonfire signals its grammar and use case). Serve (nodes commit a fixed pledge to serve a grammar).
+Look up (a gap becomes a network query, routed by the signals into another grammar). Adopt (the triggered
+constructions are tried by reference, selected by standing, and confirmed by the local stakeholders). Count (each
+epoch, the independent Bonfires in whose discourse a construction did necessary work, from replayable receipts).
+Pay (credit rises with breadth; a share passes to parents; the total is capped by the nodes' pledges and divided
+between stakeholders and nodes). Answer (a receipt that fails is settled by computation; one party posing as
+several Bonfires is judged, and stake is lost).
+
+**Deliberately open.** The shape of the breadth curve; whether node pledges are lost for a Bonfire's fault; the
+design of the judged vote; the lineage share and a test of derivation; comparing meanings for the copy rule; bulk
+registration; determinism of the engine; whether payment from downstream use backs issuance.
