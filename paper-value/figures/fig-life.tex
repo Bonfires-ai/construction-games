@@ -7,7 +7,7 @@
   note/.style={font=\scriptsize, text=black!70, align=center}
 ]
   \node[stage] (pub) {1. Publish};
-  \node[stage, right=0.45cm of pub] (ado) {2. Adopt};
+  \node[stage, right=0.45cm of pub] (ado) {2. Serve};
   \node[stage, right=0.45cm of ado] (enc) {3. Encounter};
   \node[stage, right=0.45cm of enc] (chk) {4. Check};
   \node[stage, right=0.45cm of chk] (rep) {5. Repair};
@@ -24,5 +24,5 @@
   \node[note, below=0.12cm of rep] {on a failed\\round};
   \node[note, below=0.12cm of set] {epoch budget\\divided};
   \draw[arr, modelred] (rep.north) -- ++(0,0.55) -| node[pos=0.25, above, font=\scriptsize, text=modelred]
-    {a new construction with two parents} (pub.north);
+    {a new construction with its parents} (pub.north);
 \end{tikzpicture}

@@ -514,3 +514,27 @@ The paper was changed; these are the changes, all **[call]** until Carlos accept
 - **Length.** 15 pages, not 9 to 12: about 12 of text, the rest references and appendix.
 - **Science table.** The rows on the priority rule, on standing from others' use, on preregistration and on citation
   cartels were dropped: no opened source confirmed the first two, and the last two had no citation.
+
+## 16. Restructure after further discussion (2026-11-13)
+
+Decided by Carlos in conversation after the first draft; the paper now follows these.
+
+- **Framing.** Structured knowledge is a public good. A company captures the benefit of its own grammar and needs no
+  issuance; issuance pays for the part of the benefit that falls on others. The institutional model is the
+  renaissance guild: open use, membership governed by the institution.
+- **Three roles.** A Bonfire (the institution) whose members join by staking and govern its grammar. A node, which
+  subscribes to Bonfires, serves their latest grammars to users, reports construction usage, and verifies other
+  nodes. A user, who may be anyone and stakes nothing. Membership and backing are one thing.
+- **Encounters.** The ordinary encounter is a person and an agent (and the agent's sub-agents). Agent to agent is the
+  special case. A person's acceptance is recorded by the node under its bond.
+- **Payment.** Issuance goes to Bonfires, which share it with the nodes that serve them at a rate each Bonfire
+  publishes, so the split is set by the participants. Nodes publish chains of attestations and a contract settles
+  issuance from them. What is paid is use served by a node independent of the originator.
+- **Calls made while restructuring [call].** Nodes are bonded and capped by the same ceiling rate as Bonfires.
+  Evidence is counted per node and per combination, so a node gains little by inventing users. Payment between a
+  Bonfire and a node beyond the published share is a judged fault. The ring bound is restated over the total bond
+  an owner has locked in a Bonfire and its nodes.
+- **Writing.** The paper no longer says what it does not do; limits are stated once, under "Limits". The paragraph on
+  what changed from version 1 is removed. The effect is defined as an affordance and a grammar as a symbolic harness.
+  Receipts are described as off-chain attestations, with the Ethereum Attestation Service named as one realisation.
+- **Length.** 16 pages.

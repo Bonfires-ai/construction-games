@@ -40,3 +40,8 @@ C38,9 Scientific process,Trading zones in which groups coordinate,galison1997ima
 C39,1 and 4,Version 1's unit and reward signals,cortes2025value,the 17-page PDF read in full,yes,no
 C40,Appendix B,What memory-kernel 2.0.1 does today,vera2026constructions; memorykernel2026,the companion paper's kernel section in this repository; the code was not inspected,yes as a report of the companion's text,no
 C41,8 Security,"The ring bound r < c < r + (1 - phi) p",none,the paper's own derivation,not a published result; rests on the assumptions listed beside it,no
+C42,9 The guild,Guilds provided transferable skills through apprenticeship and spread technique through migrant labour,epstein1998craft,RePEc record and abstract,yes; the abstract says migrant labor and does not name journeymen,no
+C43,9 The guild,"Guilds excluded competitors, manipulated markets, blocked innovations and denied apprenticeships to outsiders, benefiting members and political elites",ogilvie2019guilds,publisher description,yes as a report of the publisher's description; the book itself was not opened,no
+C44,9 Funding public goods,Funding of a good set to the square of the sum of the square roots of contributions,buterin2019flexible,arXiv abstract,yes,no
+C45,1 Introduction,Structured knowledge is a public good (non-rival; benefit falls on others; underpaid by markets),none,stated in the paper's own words; Samuelson 1954 could not be opened and is not cited,uncited general claim: a human should decide whether to cite it,no
+C46,9 The guild,A guild could pay for the keeping of knowledge only out of the returns of exclusion,none,the paper's own inference from C42 and C43,interpretation; not a claim made by either source,no

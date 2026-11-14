@@ -1,26 +1,26 @@
 \section{Glossary}\label{app:glossary}
 
 {\footnotesize\begin{multicols}{2}\begin{description}[leftmargin=1.9cm, style=nextline, itemsep=-1pt, topsep=0pt]
-  \item[Agent] Software that carries a Bonfire's inventory into encounters with people and other agents.
-  \item[Backer] Someone who locks tokens on a Bonfire and shares its rewards and its liability.
-  \item[Bond] The tokens locked on a Bonfire. It limits what the Bonfire can earn and is lost on a fault.
-  \item[Bonfire] A group, of people or agents or both, that holds a conversation log and an inventory of
-  constructions.
-  \item[Checker] Anyone who re-executes a receipt.
+  \item[Agent] Software run by a node that applies an inventory in encounters with people and other agents.
+  \item[Bond] Tokens locked on a Bonfire by its members, or by a node. It limits earnings and is lost on a fault.
+  \item[Bonfire] An institution whose members stake to join, govern its grammar and publish it for open use.
   \item[Construction] A pairing of a form, a meaning and an effect.
-  \item[Encounter] One round of a naming game between a speaker and a reader, at least one of them an agent. A sequence of them is
-  an exchange.
+  \item[Encounter] One round of a naming game between a speaker and a reader, at least one of them an agent. A
+  sequence of them is an exchange.
   \item[Epoch] The period over which paid uses are counted. The \emph{epoch budget} is the amount divided at its end.
   \item[Gap] A recorded failure to read a form.
   \item[Grammar] A versioned set of a Bonfire's own constructions that it publishes.
-  \item[Host chain] An existing ledger that orders registrations and settles disputes.
+  \item[Host chain] An existing ledger that orders registrations and commitments and settles each epoch.
+  \item[Inventory] The constructions a node holds, drawn from the grammars it subscribes to.
   \item[Lineage] The record of descent between constructions.
-  \item[Originator] A Bonfire that registered a construction. A construction born of a repair has two.
-  \item[Paid use] A use that re-executes, by a reader that is not an originator, in an encounter that succeeded, and
-  that adds evidence.
-  \item[Reader] With respect to a construction, a Bonfire whose agent reads with it.
-  \item[Receipt] The record of an encounter, signed by both parties.
+  \item[Member] Someone whose stake a Bonfire has accepted.
+  \item[Node] A bonded operator that serves grammars to users, issues receipts and re-executes those of others.
+  \item[Originator] A Bonfire that registered a construction.
+  \item[Paid use] A use that re-executes, served by a node independent of every originator, in an encounter that
+  succeeded, and that adds evidence.
+  \item[Receipt] The record of an encounter, signed by the node that served it.
   \item[Standing] A construction's score inside one inventory.
+  \item[User] Anyone who speaks to an agent that a node runs.
 \end{description}\end{multicols}}
 
 \section{What is built today}\label{app:built}
@@ -32,4 +32,4 @@ to serve a whole memory once their teacher confirms them; a tally for each const
 failed or were refused by the world, and of its confirmations, which decides between competitors of equal
 specificity; and a record of which construction replaced which. The score rule of
 Section~\ref{sec:constructions} and everything between Bonfires (receipts, lineage, credit by replay, the reward
-rules, reader weight and the bond) are proposed by this paper.
+rules, nodes, node weight and stake) are proposed by this paper.

@@ -3,39 +3,44 @@
 Most of what a group knows is worked out in conversation and stays there. Some of it is given a reusable form: a
 name for a recurring problem, a phrase that stands for a settled argument, a procedure that can be invoked in a
 sentence. Whoever gives knowledge such a form has done work that others can use, and the others are increasingly
-software agents, which can take up a reusable form at once. There is still no accepted way to pay for that work,
-because there has been no way to measure it that does not rest on someone's judgement. Networks that have tried pay
-on votes, on the price of a token attached to a person, on scores that validators assign, or on counts of
-retrievals. Each is an opinion about knowledge or a proxy for its use. An opinion costs less to produce than the
-knowledge it concerns, so payment flows to whoever produces opinions most cheaply (Section~\ref{sec:prior}).
+software agents, which can take up a reusable form at once.
+
+A group with a private motive needs no outside payment for this work. A company that structures its own knowledge
+keeps the benefit. But structured knowledge is a public good: one party's use of it does not diminish another's, and most of its benefit falls on people other than those who
+made it. Markets underpay for work of this kind. The institutions that sustained it historically, the craft guilds,
+paid for it by excluding outsiders (Section~\ref{sec:prior}). Networks that have tried to pay for it directly pay on
+votes, on the price of a token attached to a person, on scores that validators assign, or on counts of retrievals.
+Each is an opinion about knowledge or a proxy for its use, and an opinion costs less to produce than the knowledge
+it concerns.
 
 What is needed is a unit of knowledge whose use is a fact. Such a unit can be told apart from others and traced to
 an origin, and any third party can repeat and check its application without trusting either side.
 
-\paragraph{Objective.} This paper specifies a protocol that pays for the structuring of discourse into such units.
-It has two aims. Payment should follow use that independent parties can verify, in settings the unit was not made
-for. And use should yield the material from which further units are made, so that what the network knows compounds.
-We state the conditions under which serving the network pays better than gaming it, and what remains open to an
-adversary when they hold.
+\paragraph{Objective.} This paper specifies a protocol that funds the structuring of discourse as a public good. It
+has two aims. Payment should follow use by others that independent parties can verify, since that is the part of the
+benefit the structurer cannot capture. And use should yield the material from which further structure is made, so
+that what the network knows compounds. We state the conditions under which serving the network pays better than
+gaming it, and what remains open to an adversary when they hold.
 
 \paragraph{Proposal.} The unit is the \emph{construction} of Fluid Construction Grammar: a pairing of a form with a
 meaning and an effect. Applying a construction to a text is deterministic, so a use is a computation that anyone
 holding the construction and the text can repeat. A set of constructions is a grammar, and a grammar is a symbolic
-harness for agents: it reads what is said and makes steps available, and the agent acts within them. A group, here
-called a Bonfire, publishes its grammar. Agents of other Bonfires adopt it. Each use, whether in an exchange between agents or between an agent and a
-person, yields a signed receipt that a checker can re-execute. A Bonfire is paid when constructions it
-originated are used successfully by independent Bonfires in ways that add evidence; repetition, self-use, copying
-and misuse earn nothing. When an exchange fails and is repaired, the construction that results belongs to both
-sides, and credit passes along its lineage. Each Bonfire is backed by a bond, which limits what it can earn and is
-lost if it is caught faking independence. Honest participation pays better than faking so long as that limit lies
-between the cost of capital and that cost plus the expected loss from being caught (Section~\ref{sec:security}).
+harness for agents: it reads what is said and makes steps available, and the agent acts within them. Three roles
+take part. A \emph{Bonfire} is an institution in the manner of a guild: its members join by staking, govern what
+enters its grammar, and publish it for anyone to use. A \emph{node} subscribes to Bonfires, serves their grammars
+to users, and reports which constructions were used, as chains of signed attestations that other nodes re-execute.
+A \emph{user} is anyone who speaks to an agent that a node runs. Issuance is paid to Bonfires in proportion to use
+by independent nodes that adds evidence, and each Bonfire shares it with the nodes that serve it; repetition,
+self-use, copying and misuse earn nothing. Credit passes along the lineage of constructions, so that work others
+build on is paid through what is built. Stake makes Bonfires and nodes answerable and limits what each can earn.
+Honest participation pays better than faking so long as that limit lies between the cost of capital and that cost
+plus the expected loss from being caught (Section~\ref{sec:security}).
 
-\paragraph{Scope.} This paper is a specification with an argument. It supersedes the first
-version of this paper \citep{cortes2025value}. Constructions, their teaching
-and a tally of their uses inside a single group are built and described in a companion paper
-\citep{vera2026constructions}; everything between groups is proposed here (Appendix~\ref{app:built}), with the tests that would settle its
-parameters in Section~\ref{sec:open}.
-The protocol is indifferent to whether discourse is produced by people or by agents: the distinction cannot be
-checked, and the protocol asks only whether a construction does checkable work for others. Supply and issuance are
+\paragraph{Scope.} This paper is a specification with an argument. It supersedes the first version
+\citep{cortes2025value}. Constructions, their teaching and a tally of their uses inside a single group are built and
+described in a companion paper \citep{vera2026constructions}; everything between groups is proposed here
+(Appendix~\ref{app:built}), with the tests that would settle its parameters in Section~\ref{sec:open}. The protocol
+is indifferent to whether discourse is produced by people or by agents: the distinction cannot be checked, and the
+protocol asks only whether a construction does checkable work for others. Supply and issuance schedules are
 specified in a separate token model document; here we refer only to \emph{the epoch budget}, the amount divided in
 one period.
