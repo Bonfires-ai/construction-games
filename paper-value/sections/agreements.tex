@@ -20,9 +20,9 @@ Re-execution of the receipt against the committed text; paid spot checks; a chal
 An honest node is among those that examine the receipt \citep{canetti2011delegation}; checking is paid for
 \citep{luu2015verifier}; a disputed finding needs honest voting stake \\
 \addlinespace
-Whether the use was independent &
-Cannot be re-executed. Anchored in stake that can be lost &
-Economic: faking costs more than it earns \\
+Whether the Bonfires that hold a construction are independent &
+Cannot be re-executed. Anchored in stake that can be lost, and in a reward that a small group does not reach &
+Economic: posing as many costs more than it earns \\
 \bottomrule
 \end{tabularx}
 \caption{The three agreements of the protocol, each with the assumption it rests on.}\label{tab:agreements}
@@ -36,12 +36,14 @@ disputes is settled by a vote, which needs honest voting stake.
 It carries a known difficulty: where checking is costly, rational parties have an incentive to accept results
 unchecked \citep{luu2015verifier}, so the protocol pays for spot checks whether or not they find a fault.
 
-The third is where the difficulty lies. That a use happened does not show that it was anyone's but the claimant's.
-A node can produce any number of correct and pointless conversations, and no computation tells them from useful
-ones. This agreement is reached by making independence costly to fake: a construction earns once per node per
-epoch (Section~\ref{sec:reward}), stake caps what can be earned, and stake is lost when independence was faked
-(Section~\ref{sec:bond}). The first two agreements are borrowed; the protocol adds only that structuring discourse
-into constructions is what makes the second available.
+The third is where the difficulty lies. That a use happened does not show that it was anyone's but the
+claimant's. Any party can produce correct and pointless conversations in any number, and no computation tells them
+from useful ones. So the protocol does not count uses. It counts the independent Bonfires that have taken a
+construction up and still hold it (Section~\ref{sec:reward}), and it pays little until they are many. One party
+can pose as many Bonfires, and whether it has done so cannot be computed. That question is answered by stake: each
+Bonfire that counts is bonded, what can be earned is capped by the stake committed, and stake is lost when several
+Bonfires are found to be one party (Section~\ref{sec:bond}). The first two agreements are borrowed; the protocol
+adds only that structuring discourse into constructions is what makes the second available.
 
 \begin{figure}[!htb]
 \centering
