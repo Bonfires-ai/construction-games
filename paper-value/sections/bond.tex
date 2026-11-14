@@ -53,8 +53,9 @@ A receipt that does not re-execute, a receipt withheld on challenge, or a commit
 The node's pledge to the Bonfire concerned &
 Re-execution by any node; a disagreement is settled by a bonded vote of nodes \\
 \addlinespace
-Faked independence: a Bonfire's own node presented as independent, or a node that is its own user &
-The node's pledge, and the Bonfire's bond where the Bonfire took part &
+Faked independence: an own node presented as independent; a node that is its own user; an originator, or
+anyone it pays, acting as a user &
+The stake of each party that took part: the node's pledge, the Bonfire's bond, or both &
 A judged challenge, settled by a bonded vote \\
 \bottomrule
 \end{tabularx}
@@ -64,9 +65,9 @@ A judged challenge, settled by a bonded vote \\
 The first kind of fault is a matter of computation. One honest node suffices to find it, since re-execution has one
 right answer. A ledger does not run the grammar engine, however, so when the accused node disputes the finding the
 dispute goes to a vote of nodes weighted by stake, and the vote is sound while most of the voting stake is honest.
-The second kind cannot be settled by computation at all. A Bonfire may pay a node only through its published share,
-or declare it as its own; an undeclared payment, common control, and a node that produces the conversations it
-reports are all the same fault. Because the protocol is indifferent to who or what produced a piece of discourse,
+The second kind cannot be settled by computation at all. A Bonfire may pay a node only through its published share, or declare it as its own. An undeclared payment, common
+control, a node that produces the conversations it reports, and a Bonfire that sends users to exercise its own
+grammar are all the same fault: a use presented as independent that was not. Because the protocol is indifferent to who or what produced a piece of discourse,
 generated conversation is not a fault when its source is independent of the node. The design of the judged vote is
 among the open problems of Section~\ref{sec:open}.
 

@@ -1,9 +1,9 @@
 \section{Security}\label{sec:security}
 
 \begin{proposition}\label{prop:service}
-To earn under the protocol, a Bonfire must publish constructions that do necessary, replayable work at nodes it does
-not control, and a node must serve such work to users it does not control. The one way to earn without doing so is
-to fake that independence. It is a fault, and the gain from it is bounded by the stake of the parties involved.
+To earn under the protocol, a Bonfire must publish constructions that do necessary, replayable work for users and
+at nodes it does not control, and a node must serve such work to users it does not control. The one way to earn
+without doing so is to fake that independence. It is a fault, and the gain from it is bounded by the stake of the parties involved.
 \end{proposition}
 
 The argument rests on four assumptions: (1)~the host chain orders registrations and commitments honestly; (2)~every
@@ -23,14 +23,16 @@ the rule that answers each.
 \midrule
 Repeating a use, or serving many invented users & A construction earns once per node per epoch
 (Section~\ref{sec:reward}) \\
-A Bonfire using its own grammar & Use at its own nodes, run or rented, is unpaid (Section~\ref{sec:encounters}) \\
+A Bonfire using its own grammar & Use at its own nodes, run or rented, is unpaid (Section~\ref{sec:reward}) \\
 Copying a construction, or renaming its form & Credit belongs to the earliest registration that gives the same
 reading (Section~\ref{sec:lineage}) \\
-Padding a grammar & Credit is per construction; one that is never necessary to a reading earns nothing \\
+Padding or splitting a grammar & A construction never necessary to a reading earns nothing, and a reading's unit is
+divided among those necessary to it (Section~\ref{sec:reward}) \\
 Forcing a construction where it does not fit & The reading fails and is unpaid; standing falls until the
 construction leaves that inventory \\
 Failing on purpose to harm a Bonfire & Failures are never subtracted from earnings \\
-Signing a false receipt & Re-execution by an honest node; the pledge is lost (Section~\ref{sec:bond}) \\
+Signing a false receipt & Re-execution by an honest node, a vote if disputed; the pledge is lost
+(Section~\ref{sec:bond}) \\
 Challenging oneself to recover stake & Only a fraction $\varphi$ of a slash reaches any challenger \\
 Borrowing stake for a day & The lock \\
 Faked independence & Bounded by the ceilings and by the chance of challenge (below) \\
@@ -44,9 +46,10 @@ A committed minority capturing a convention & Accepted. The network agrees on a 
 Every row but the last two is answered by a rule under which the attack earns nothing or is caught by computation.
 Faked independence is bounded instead, and the rest of this section is about it.
 
-\paragraph{Faking independence.} Three arrangements earn without the service. A node can be its own user, producing
-the conversations it reports. A Bonfire can control a node that presents itself as independent, or pay one outside
-its published share. Or one owner can hold all three places: a ring. In each, the receipts re-execute and the
+\paragraph{Faking independence.} Four arrangements earn without the service. A node can be its own user, producing the conversations it reports. A
+Bonfire can control a node that presents itself as independent, or pay one outside its published share. A Bonfire
+can act as a user, sending contrived conversations to honest nodes that have pledged to it. Or one owner can hold
+all three places: a ring. In each, the receipts re-execute and the
 constructions are necessary to their readings, because the computations are real. Nothing in a receipt shows who
 controls a node or who its users are.
 
@@ -59,7 +62,8 @@ Let $r$ be the cost of capital per epoch, the return given up by locking a token
 assumption~4; and $\varphi$ the challenger's fraction. Take first a node that is its own user. On a pledge $q$ it
 receives at most $s\,c\,q$, at a holding cost of $r\,q$ and an expected loss of $(1-\varphi)\,p\,q$. It does not
 profit when $s\,c \le r + (1-\varphi)\,p$. An honest node whose pledge is filled earns $s\,c\,q$ at a cost of
-$r\,q$ and profits when $s\,c > r$. The same holds for a Bonfire's members with $(1-s)$ in place of $s$. The
+$r\,q$ and profits when $s\,c > r$. The same holds for a Bonfire's members with $(1-s)$ in place of $s$, and it covers a Bonfire that acts as a
+user: it keeps $(1-s)$ of what its contrived use earns, on a bond exposed to the same loss. The
 protocol and the published shares must therefore satisfy, for each side,
 \begin{equation}\label{eq:ring}
   r \;<\; \sigma\,c \;<\; r + (1-\varphi)\,p, \qquad \sigma \in \{\,s,\; 1-s\,\},
@@ -83,14 +87,15 @@ whole of the stake listed in Table~\ref{tab:faults}. (c)~Of slashed stake at mos
 and the rest is destroyed. (d)~The cost of capital is $r$ for all parties, and they are neutral to risk. (e)~An
 honest party is not slashed by mistake. (f)~$p$ is a floor that holds from the first epoch and for the smallest
 pledge the protocol admits. The bound is on capital, not on the number of identities: the ceilings are linear in
-stake, so dividing capital among more nodes raises nothing, and the minimum pledge keeps the chance of challenge
-from falling as pledges are divided.
+stake, so dividing capital among more nodes raises nothing, and the minimum pledge is assumed to keep the chance of challenge from falling as pledges are divided.
 
 \paragraph{Limits.}
 \begin{itemize}
   \item Faked independence is bounded, and the bound depends on $p$, which is to be measured
-  (Section~\ref{sec:open}). Evidence that a node is its own user, or is controlled by a Bonfire, is statistical: a
-  node with real users serves many grammars and its conversations vary; a captive node serves little else.
+  (Section~\ref{sec:open}). Evidence that a node is its own user, or is controlled by a Bonfire, is statistical: a node with real users serves many grammars and its conversations vary; a captive node serves little else. A node
+  that is its own user can fill its ceiling by touching each construction once an epoch, and a Bonfire that gains
+  from this without taking part has no reason to object. Challenges must therefore come from other nodes, which is
+  what the challenger's fraction pays for.
   \item While stake is locked its holding cost is already paid. A party with no honest use and stake it cannot yet
   withdraw is deterred only if $\sigma c < (1-\varphi)\,p$, which is stricter than (\ref{eq:ring}). The lock should
   be no longer than challenges require.

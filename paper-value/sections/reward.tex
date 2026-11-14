@@ -7,13 +7,16 @@ they originated, and each Bonfire shares what it receives with the nodes that se
 \begin{enumerate}
   \item \emph{It replays.} The receipt re-executes, and the construction was necessary to the reading: with it
   removed from the inventory, the same text does not receive the same reading.
-  \item \emph{It is not the originator's own.} The node that served it has a pledge to the originating Bonfire and
-  is not that Bonfire's own node.
+  \item \emph{It is independent.} The node that served it has a pledge to the originating Bonfire and is not that
+  Bonfire's own node, and the user is neither the node nor the originator.
   \item \emph{It is the first in its epoch.} It is the first use of that construction at that node in the current
   epoch.
 \end{enumerate}
-Each paid use is worth one unit of \emph{credit} to the construction. A construction's credit in an epoch is thus
-the number of independent nodes at which it did necessary work, and a Bonfire's credit is the sum over its
+A reading is worth one unit of \emph{credit}, divided equally among the constructions necessary to it. A
+construction's credit at a node in an epoch is the largest part it obtained in any reading there, so a construction
+that does a reading's work alone earns a whole unit, and one of five that are always needed together earns a
+fifth. Dividing one construction into several therefore multiplies nothing. A construction's credit in an epoch is
+the sum over the independent nodes at which it did necessary work, and a Bonfire's credit is the sum over its
 constructions, after the transfers of Section~\ref{sec:lineage}.
 
 That a node subscribes to a grammar is not paid. Uptake of a convention does not show that it carries knowledge:
@@ -25,7 +28,7 @@ losing its content \citep{luo2019bleaching}. The protocol asks that the construc
 the hundredth use of a construction at a node counts as the first did, so neither retrieving the same thing over and
 over nor inventing users turns volume into credit. Counting breadth and not volume also has empirical support: over
 short periods, a word's spread across users and threads predicts its fate better than its frequency does
-\citep{altmann2011niche}. Evidence is counted afresh each epoch, so a grammar that stays in use keeps being funded.
+\citep{altmann2011niche}. Credit is counted afresh each epoch, so a grammar that stays in use keeps being funded.
 Use that earns no credit is not penalised. A group that says the same things in the same way every day gains
 nothing by it and loses nothing.
 
@@ -38,8 +41,9 @@ the encounters it serves and could fail on purpose; if failures reduced earnings
 misusing its grammar.
 
 \paragraph{Division.} A fixed fraction of the epoch budget is set aside to pay for spot checks
-(Section~\ref{sec:bond}). The rest is divided among Bonfires in proportion to credit, subject to the ceilings of
-Section~\ref{sec:bond}. Each Bonfire then passes to each node a share $s$ of what that node's receipts earned it.
+(Section~\ref{sec:bond}). The rest is divided among Bonfires in proportion to credit, subject to the ceilings of Section~\ref{sec:bond}. The ceilings apply to credit as it is earned, before the transfers
+of Section~\ref{sec:lineage}: the serving node's pledge to a construction's originator covers the whole unit, and
+a parent's Bonfire needs no pledge from that node to receive its part. Each Bonfire then passes to each node a share $s$ of what that node's receipts earned it.
 The Bonfire publishes $s$, and it is the only payment between a Bonfire and a node that is not its own. Bonfires
 compete for nodes through this rate and nodes choose the grammars their users need, so the split between those who
 structure and those who serve is set by the participants and not by the protocol.

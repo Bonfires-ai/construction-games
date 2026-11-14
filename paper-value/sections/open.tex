@@ -12,10 +12,14 @@
   \item \emph{Parameters.} The ceiling rate $c$, the challenger's fraction $\varphi$, the lineage share $\lambda$,
   the minimum pledge, the length of the lock, the rate of spot checks and what they are paid, and whether the
   protocol bounds the share $s$.
-  \item \emph{Necessity with several constructions.} A reading may survive the removal of either of two
-  constructions and fail without both. The paid-use test then credits neither, and a fairer rule is wanted.
-  Attribution rules of the Shapley kind are vulnerable when a participant can appear under more than one name
-  \citep{ohta2008anonymity}.
+  \item \emph{Necessity and granularity.} A reading may survive the removal of either of two constructions and fail
+  without both; the test then credits neither. Attribution rules of the Shapley kind would handle this but are
+  vulnerable when a participant can appear under more than one name \citep{ohta2008anonymity}. Dividing a reading's
+  unit among its necessary constructions removes the gain from splitting one construction into several that are
+  used together; it does not address constructions designed to be needed by different texts.
+  \item \emph{Declaring parents.} A construction that declares a parent gives up a share of its credit. The copy rule
+  punishes an undeclared parent only where the parent would have given the same reading. A test of derivation that
+  anyone can run is wanted.
   \item \emph{Breadth and size.} Counting once per node per epoch treats a node with a million users like a node
   with ten, except through the pledge each can afford. Whether that is the right measure of reliance is open.
   \item \emph{Privacy.} A node sees the conversations it serves. A Bonfire with confidential work must run its own

@@ -590,3 +590,18 @@ it is **[call]** until Carlos accepts it, except where marked.
 - **Citations dropped as no longer supported by the text:** SybilRank, the pairwise funding bound, strategyproof
   selection, Stannat et al., and several others now uncited.
 - **Length.** 14 pages.
+
+Added after a second, verifying review of the rewrite (same day):
+
+- **Independence has three parties.** A use is independent when originator, node and user are three parties: none
+  controls another and none pays another except through the published share. A Bonfire acting as a user of its own
+  grammar at honest nodes is the same fault as a ring, covered by the same condition.
+- **Credit is per reading.** A reading is one unit, divided equally among the constructions necessary to it; a
+  construction's credit at a node in an epoch is the largest part it obtained there. Splitting one construction into
+  several that are used together multiplies nothing.
+- **Ceilings apply before lineage transfers.** The serving node's pledge to the child's originator covers the whole
+  unit; a parent's Bonfire needs no pledge from that node.
+- **Own nodes are declared on the host chain;** a node run by a member is the Bonfire's own.
+- **New open problems:** constructions designed to be needed by different texts; a test of derivation that would make
+  declaring parents enforceable.
+- **Length.** 15 pages.
