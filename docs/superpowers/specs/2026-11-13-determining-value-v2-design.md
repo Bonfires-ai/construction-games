@@ -694,3 +694,5 @@ several Bonfires is judged, and stake is lost).
 **Deliberately open.** The shape of the breadth curve; whether node pledges are lost for a Bonfire's fault; the
 design of the judged vote; the lineage share and a test of derivation; comparing meanings for the copy rule; bulk
 registration; determinism of the engine; whether payment from downstream use backs issuance.
+
+Written into the paper on 2026-11-14, 15 pages, from commit 319ea71 onward (tasks 1 to 7 of the uptake rewrite plan).
