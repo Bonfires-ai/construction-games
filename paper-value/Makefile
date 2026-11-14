@@ -17,6 +17,12 @@ MINPAGES := 9
 MAXPAGES := 15
 BANNED   := sybil-?proof|\bguarantee|\bprevents\b|\bsolves\b|\\begin\{theorem\}|revolutionary|seamless|cutting-edge|game-chang|\bunlock|TODO|TBD|\[call\]|\[decided\]|\[found\]|Crypto Mondays|Genesis|\bNFT\b|mint\.bonfires
 REPLACED := adopter|adopters|staker|stakers
+# Wording of the mechanism the uptake rewrite superseded: none of it may remain.
+STALE    := own nodes?|its own user|per node per epoch|three parties|independent nodes?|joins? by (staking|locking)|price of a grammar|\bpaid uses?
+# The retired symbol b, matched with case (Bonfire B is a name in the figures).
+STALESYM := \$$b\$$
+# Terms of the current mechanism: each must appear somewhere. Separated by ";".
+REQUIRED := signals its grammar;lookup;adoption;breadth;governing stake;stakeholder;n_0
 
 .PHONY: all pdf check lint clean
 .DEFAULT_GOAL := all
@@ -51,9 +57,14 @@ lint:
 	unv=$$(awk '/^@/ { if (key != "" && !v) print key; key=$$0; v=0 } /verified[ \t]*=/ { v=1 } END { if (key != "" && !v) print key }' refs.bib); \
 	if [ -n "$$unv" ]; then echo "lint: entry without verified field:" >&2; echo "$$unv" >&2; fail=1; fi; \
 	hits=$$(grep -rniE '$(BANNED)' main.tex sections figures | grep -vE ':[0-9]+:[[:space:]]*%' | grep -v '% lint: allow'); \
-	if [ -n "$$hits" ]; then echo "lint: banned wording:" >&2; echo "$$hits" >&2; fail=1; fi; \
+	if [ -n "$$hits" ]; then echo "lint: banned wording:" >&2; printf '%s\n' "$$hits" >&2; fail=1; fi; \
 	words=$$(grep -rnwiE '$(REPLACED)' sections | grep -vE ':[0-9]+:[[:space:]]*%'); \
-	if [ -n "$$words" ]; then echo "lint: use reader or backer:" >&2; echo "$$words" >&2; fail=1; fi; \
+	if [ -n "$$words" ]; then echo "lint: use reader or backer:" >&2; printf '%s\n' "$$words" >&2; fail=1; fi; \
+	stale=$$( { grep -rniE '$(STALE)' main.tex sections figures; grep -rnE '$(STALESYM)' main.tex sections figures; } | grep -vE ':[0-9]+:[[:space:]]*%'); \
+	if [ -n "$$stale" ]; then echo "lint: wording of the superseded mechanism:" >&2; printf '%s\n' "$$stale" >&2; fail=1; fi; \
+	missing=$$(printf '%s\n' '$(REQUIRED)' | tr ';' '\n' | while IFS= read -r term; do \
+	  grep -rhvE '^[[:space:]]*%' main.tex sections | grep -qiF -- "$$term" || echo "lint: missing term: $$term"; done); \
+	if [ -n "$$missing" ]; then printf '%s\n' "$$missing" >&2; fail=1; fi; \
 	if [ $$fail -eq 0 ]; then echo "lint: clean"; else exit 1; fi
 
 clean:

@@ -11,11 +11,14 @@
 %   * Not claimed: resistance to every fake-identity attack; that paying on reuse has been shown to fix earlier
 %     systems; that the security statement is more than a proposition with its assumptions listed.
 %   * A source is cited only after its primary text has been opened (see refs.bib).
-%   * Fixed vocabulary: Bonfire, member, node, user, agent, host chain, construction, grammar, inventory, encounter,
-%     exchange, receipt, lineage, gap, standing, bond, originator, epoch, epoch budget, paid use.
-%   * Fixed symbols: b stake in question (a bond or a pledge); q a pledge; c ceiling rate; s published share of a
-%     Bonfire's earnings passed to a node; lambda share of credit passed to parents; r cost of capital per epoch;
-%     p probability per epoch that faked independence is challenged and slashed; phi challenger's fraction.
+%   * Fixed vocabulary: Bonfire, member, stakeholder, node, agent, host chain, construction, grammar, signal,
+%     inventory, encounter, receipt, gap, lookup, trial, adoption, uptake, breadth, lineage, standing, bond, pledge,
+%     originator, epoch, epoch budget.
+%   * Fixed symbols: n breadth of a construction in an epoch; n_0 the breadth below which nothing is earned; g(n)
+%     credit as a function of breadth; m minimum bond for a Bonfire to count toward breadth; q the fixed pledge of
+%     one node to one Bonfire; k the number of nodes pledged to a Bonfire; c ceiling rate; s published share passed
+%     to nodes; lambda lineage share; r cost of capital per epoch; p probability per epoch that one party posing as
+%     several Bonfires is challenged and slashed; phi challenger's fraction.
 %
 % Build: make -C paper-value   (latexmk when it is on PATH, else .tools/tectonic)
 
