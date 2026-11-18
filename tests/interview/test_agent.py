@@ -18,7 +18,12 @@ import pytest
 
 from construction_games.interview import chat
 from construction_games.interview.agent import QUESTIONS, ModelAgent, TemplateAgent
-from construction_games.interview.policy import CLOSING_LINE, reflection
+from construction_games.interview.policy import (
+    CLOSING_LINE,
+    FAILED_LINE,
+    UNAVAILABLE_LINE,
+    reflection,
+)
 from tests.interview.test_harness import (
     FakeReader,
     BECAUSE,
@@ -289,6 +294,24 @@ def test_model_agent_falls_back_when_the_wording_fails(s: Session, failure: Any)
     )
     assert len(model.requests) == 2
     assert [e.kind for e in s.events()] == ["asked", "said", "asked"]
+
+
+def test_both_agents_say_the_unavailable_close(tmp_path: Path):
+    expected = [FAILED_LINE, FAILED_LINE, UNAVAILABLE_LINE, UNAVAILABLE_LINE]
+    template = Session(tmp_path / "template")
+    _ = template.opened()
+    template.reader.fail = True
+    agent = TemplateAgent()
+    assert [agent.reply(template.harness, t) for t in ("a", "b", "c", "d")] == expected
+    model_session = Session(tmp_path / "model")
+    _ = model_session.opened()
+    model_session.reader.fail = True
+    model = ScriptedModel()  # no reply scripted: a request would fail the test
+    agent_m = model.agent()
+    assert [
+        agent_m.reply(model_session.harness, t) for t in ("a", "b", "c", "d")
+    ] == expected
+    assert model.requests == []
 
 
 def test_model_agent_keeps_fills_made_before_a_failure(s: Session):

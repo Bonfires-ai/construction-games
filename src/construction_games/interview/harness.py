@@ -17,6 +17,9 @@ The agent understands talk the grammar cannot read yet, but it never writes the 
 
 The agent is not trusted, so the bounds live here: questions and reflections are both budgeted, so every session
 reaches the closing line whatever fills the agent proposes, and one turn admits at most ``MAX_TURN_FILLS`` fills.
+Failed turns are bounded too: the harness counts failed turns in a row during its own lifetime (the count is not
+logged), and from the ``MAX_FAILED_TURNS``-th on ``next()`` gives the close with ``policy.UNAVAILABLE_LINE`` instead
+of the failure line, until a turn is read again, which resets the count.
 
 The interviewer's event for a turn is appended after the agent's fills, because the fold reads an agent fill against
 the ``said`` event just before it. Reading and caching: the harness folds the whole session every time, and reads each
@@ -34,10 +37,12 @@ reply (a later task does this in the batch).
 
 Resuming. When the log a harness starts from ends in an ``asked`` or ``reflected`` event (the person never answered),
 the first ``next()`` after ``start()`` gives that same move again, rebuilt from the logged event, and appends nothing:
-the person's answer is then paired with the original event. A ``start()``, or a ``turn()`` after its ``said`` event is
-logged, that raises anything other than ``EngineUnavailable`` (which gives a failed context) leaves the harness
-consistent: the turn is marked failed, so ``next()`` gives the failure line and computes no stale move, and the
-exception is raised again.
+the person's answer is then paired with the original event.
+
+Errors. ``start()``, ``turn()`` and ``propose_fill()`` mark the turn failed before raising anything other than
+``EngineUnavailable`` (which gives a failed context), a log that cannot be read (``OSError``, or ``ValueError`` for a
+malformed line) included, so a following ``next()`` gives the failure line, computes no stale move and appends
+nothing. ``next()`` itself gives the failure line, without raising, when it cannot read the log.
 
 Choices the rulings left open, made to keep the agent bounded and the log replayable: ``start()`` is called at most
 once and only before any turn; every ``start()`` or ``turn()`` is answered by exactly one ``next()`` before the next
@@ -50,6 +55,7 @@ Nothing here logs or raises with the person's words, a quote or the person id.
 
 from __future__ import annotations
 
+import logging
 import unicodedata
 import uuid
 from collections import Counter
@@ -62,6 +68,7 @@ from construction_games.interview.log import Event, EventKind, InputLog
 from construction_games.interview.policy import (
     CLOSING_LINE,
     FAILED_LINE,
+    UNAVAILABLE_LINE,
     next_probe,
     reflection,
 )
@@ -81,8 +88,12 @@ from construction_games.interview.state import (
 
 Key = tuple[str, str]
 
+log = logging.getLogger(__name__)
+
 #: at most this many admitted agent fills per turn
 MAX_TURN_FILLS = 3
+#: after this many failed turns in a row, the move is the unavailable close until a turn is read
+MAX_FAILED_TURNS = 3
 #: a quote that is only one of these (lowercased, punctuation and whitespace removed) is a reply, not a fill
 REPLY_WORDS = frozenset({"yes", "no"})
 
@@ -202,6 +213,7 @@ class Harness:
         self._failed: bool = False  # the waiting start or turn could not be read
         # the unanswered move the log ended in, given again by the first next() after start()
         self._reissue: Move | None = None
+        self._failures: int = 0  # failed turns in a row, in this harness's lifetime
 
     # -- the agent's calls --------------------------------------------------------------------------------------------
 
@@ -211,16 +223,16 @@ class Harness:
         if self._began:
             raise HarnessError("start: the session has already begun in this harness")
         self._began, self._pending, self._fillable = True, True, False
-        events = self._events()
         try:
+            events = self._events()
             self._state = self._fold(events)
         except EngineUnavailable:
-            self._failed = True
+            self._fail()
             return _failed_context()
         except BaseException:
-            self._failed = True
+            self._fail()
             raise
-        self._failed = False
+        self._failed, self._failures = False, 0
         self._reissue = _reissued(events[-1]) if events else None
         return TurnContext(
             fills=self._new_fills(),
@@ -237,24 +249,25 @@ class Harness:
             raise HarnessError(
                 "turn: the previous turn has no move yet; call next() first"
             )
-        before = self._events()
-        pending = _pending(before)
-        said = self._event("said", seq=_next_seq(before), text=text)
-        self._log.append(said)  # before anything is read
         self._began, self._pending, self._fillable = True, True, False
-        asked = self._asked_key(pending) if pending is not None else None
         try:
+            before = self._events()
+            pending = _pending(before)
+            said = self._event("said", seq=_next_seq(before), text=text)
+            self._log.append(said)  # before anything is read
+            asked = self._asked_key(pending) if pending is not None else None
             state = self._fold([*before, said])
             reads = self._read(text, asked)
             if pending is not None and pending.kind == "reflected":
                 self._grade(before, pending, reads, asked)
         except EngineUnavailable:
-            self._failed = True
+            self._fail()
             return _failed_context()
         except BaseException:
-            self._failed = True  # no stale move: next() gives the failure line
+            self._fail()  # no stale move: next() gives the failure line
             raise
         self._failed, self._fillable, self._state = False, True, state
+        self._failures = 0
         return TurnContext(
             fills=self._new_fills(),
             cited=[],
@@ -276,6 +289,15 @@ class Harness:
             raise HarnessError(
                 "propose_fill: allowed only after a turn that was read and before next()"
             )
+        try:
+            return self._propose_fill(state, about, quote, model, to)
+        except BaseException:
+            self._fail()  # no stale move: next() gives the failure line
+            raise
+
+    def _propose_fill(
+        self, state: str, about: str, quote: str, model: str, to: str | None
+    ) -> Fill | Refused:
         events = self._events()
         if _fills_this_turn(events) >= MAX_TURN_FILLS:
             return Refused("turn_limit")
@@ -316,10 +338,18 @@ class Harness:
         self._pending = self._fillable = False
         reissue, self._reissue = self._reissue, None
         if self._failed:
-            return Move("failed", text=FAILED_LINE)
+            return self._failure_move()
         if reissue is not None:
             return reissue  # the log ended in it, unanswered: the same move, nothing appended
-        events = self._events()
+        try:
+            events = self._events()
+        except (OSError, ValueError) as exc:
+            log.warning(
+                "harness: the input log could not be read (%s); the move is the failure line",
+                type(exc).__name__,
+            )
+            self._fail()
+            return self._failure_move()
         reflected = sum(1 for event in events if event.kind == "reflected")
         entry = self._to_reflect(events) if reflected < self._reflections else None
         if entry is not None:
@@ -351,6 +381,19 @@ class Harness:
     def state(self) -> SessionState:
         """The latest fold of the session."""
         return self._state
+
+    # -- failure ------------------------------------------------------------------------------------------------------
+
+    def _fail(self) -> None:
+        """Mark the waiting turn failed (no fill may follow) and count it among the failed turns in a row."""
+        self._failed, self._fillable = True, False
+        self._failures += 1
+
+    def _failure_move(self) -> Move:
+        """The failure line, or the unavailable close once ``MAX_FAILED_TURNS`` turns in a row have failed."""
+        if self._failures >= MAX_FAILED_TURNS:
+            return Move("close", text=UNAVAILABLE_LINE)
+        return Move("failed", text=FAILED_LINE)
 
     # -- reading and folding ------------------------------------------------------------------------------------------
 

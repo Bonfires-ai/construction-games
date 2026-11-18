@@ -20,6 +20,8 @@ Key = tuple[str, str]
 FAILED_LINE = "Something went wrong on our side. Please send that again."
 #: what the interviewer says when there is nothing left to reflect or ask
 CLOSING_LINE = "Thank you. That is everything I wanted to ask about this."
+#: what the interviewer says after several turns in a row could not be read
+UNAVAILABLE_LINE = "We cannot continue right now. What you have said so far is saved."
 #: a key asked this many times is never asked again
 MAX_ASKS = 2
 

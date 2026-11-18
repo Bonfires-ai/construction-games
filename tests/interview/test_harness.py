@@ -21,7 +21,12 @@ from construction_games.interview.harness import (
     TurnContext,
 )
 from construction_games.interview.log import Event, InputLog
-from construction_games.interview.policy import CLOSING_LINE, FAILED_LINE, reflection
+from construction_games.interview.policy import (
+    CLOSING_LINE,
+    FAILED_LINE,
+    UNAVAILABLE_LINE,
+    reflection,
+)
 from construction_games.interview.reader import EngineUnavailable
 from construction_games.interview.state import (
     Effect,
@@ -323,6 +328,105 @@ def test_the_context_lists_new_entries_and_unread_sentences(s: Session):
     second = s.harness.turn("yes")
     # the entry is confirmed now, but it is not new
     assert second.fills == [] and second.unread == []
+
+
+# -- a log that cannot be read, and failures in a row ----------------------------------------------------------------
+
+
+class FlakyLog(InputLog):
+    """An input log whose next ``failures`` reads raise ``OSError``."""
+
+    def __init__(self, path: Path, failures: int = 0) -> None:
+        super().__init__(path)
+        self.failures: int = failures
+
+    def events(self, session: str | None = None) -> list[Event]:
+        if self.failures > 0:
+            self.failures -= 1
+            raise OSError("the log could not be read")
+        return super().events(session)
+
+
+def _on_flaky_log(s: Session, failures: int) -> tuple[Harness, FlakyLog]:
+    log = FlakyLog(s.log.path, failures)
+    harness = Harness(
+        PERSON,
+        TOPIC,
+        s.reader,  # pyright: ignore[reportArgumentType]
+        log,
+        Standing(s.standing_path),
+        session=SESSION,
+    )
+    return harness, log
+
+
+def test_a_log_read_error_in_start_leaves_the_harness_failed(s: Session):
+    assert s.opened() == Move(
+        "ask", "meaning", TOPIC
+    )  # the log ends in an unanswered question
+    logged = s.log.path.read_bytes()
+    resumed, _ = _on_flaky_log(s, failures=1)
+    with pytest.raises(OSError):
+        _ = resumed.start()
+    assert resumed.next() == Move("failed", text=FAILED_LINE)
+    assert s.log.path.read_bytes() == logged
+
+
+def test_a_log_read_that_keeps_failing_gives_the_failed_move(s: Session):
+    _ = s.opened()
+    logged = s.log.path.read_bytes()
+    resumed, log = _on_flaky_log(s, failures=1000)
+    with pytest.raises(OSError):
+        _ = resumed.start()
+    assert resumed.next() == Move("failed", text=FAILED_LINE)  # does not raise
+    with pytest.raises(OSError):
+        _ = resumed.turn(MEANING)
+    assert resumed.next() == Move("failed", text=FAILED_LINE)
+    assert s.log.path.read_bytes() == logged
+    assert log.failures > 0
+
+
+def test_a_log_read_error_in_turn_propose_or_next_leaves_the_harness_failed(s: Session):
+    harness, log = _on_flaky_log(s, failures=0)
+    _ = harness.start()
+    _ = harness.next()
+    # turn: the log cannot be read before the turn is logged
+    log.failures = 1
+    logged = s.log.path.read_bytes()
+    with pytest.raises(OSError):
+        _ = harness.turn(MEANING)
+    assert harness.next() == Move("failed", text=FAILED_LINE)
+    assert s.log.path.read_bytes() == logged
+    # propose_fill: the turn was read, then the log could not be read again
+    _ = harness.turn(UNREAD)
+    log.failures = 1
+    with pytest.raises(OSError):
+        _ = harness.propose_fill("meaning", TOPIC, "mostly about trust", "model-a")
+    with pytest.raises(HarnessError):
+        _ = harness.propose_fill("meaning", TOPIC, "mostly about trust", "model-a")
+    logged = s.log.path.read_bytes()
+    assert harness.next() == Move("failed", text=FAILED_LINE)
+    assert s.log.path.read_bytes() == logged
+    # next: its own read fails; it gives the failed move, appends nothing and does not raise
+    _ = harness.turn(HOLD)
+    log.failures = 1
+    logged = s.log.path.read_bytes()
+    assert harness.next() == Move("failed", text=FAILED_LINE)
+    assert s.log.path.read_bytes() == logged
+
+
+def test_failed_turns_are_bounded(s: Session):
+    _ = s.opened()
+    s.reader.fail = True
+    moves = s.exchange("one", "two", "three", "four")
+    unavailable = Move("close", text=UNAVAILABLE_LINE)
+    assert moves == [Move("failed", text=FAILED_LINE)] * 2 + [unavailable] * 2
+    assert [e.kind for e in s.events()] == ["asked"] + ["said"] * 4
+    # a turn read again resets the count
+    s.reader.fail = False
+    assert s.exchange(UNREAD)[0].kind == "ask"
+    s.reader.fail = True
+    assert s.exchange("five") == [Move("failed", text=FAILED_LINE)]
 
 
 # -- a turn the engine could not read --------------------------------------------------------------------------------
