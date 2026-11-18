@@ -23,7 +23,12 @@ from typing import Any, Protocol, cast
 
 import httpx
 
-from construction_games.interview.harness import Harness, Move, TurnContext
+from construction_games.interview.harness import (
+    MAX_TURN_FILLS,
+    Harness,
+    Move,
+    TurnContext,
+)
 from construction_games.interview.schema import STATES
 from construction_games.interview.state import Fill
 
@@ -301,6 +306,7 @@ def system_block(topic: str, context: TurnContext) -> str:
         "A grammar reads the person's turns; you read what it could not.",
         "You may record what the person said only by calling propose_fill, with a quote copied word for word from "
         + "their last turn, under one of the open states below. A refused call changes nothing.",
+        f"At most {MAX_TURN_FILLS} fills are admitted per turn, and a bare yes or no is never a fill.",
         "Do not write to the person: the interviewer's next line is decided elsewhere. When you have nothing to "
         + "record, reply with nothing.",
         "",

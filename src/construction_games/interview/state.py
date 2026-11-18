@@ -107,7 +107,9 @@ class Fill:
 
 @dataclass(frozen=True)
 class Refused:
-    reason: Literal["state_not_open", "span_not_in_turn", "no_turn"]
+    reason: Literal[
+        "state_not_open", "span_not_in_turn", "no_turn", "turn_limit", "is_reply"
+    ]
 
 
 def squash(text: str) -> str:

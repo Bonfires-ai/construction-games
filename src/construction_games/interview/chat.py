@@ -13,8 +13,8 @@ The person gets a fresh id (``p-`` and 8 hex characters) that is never printed; 
 The person's lines come from stdin, or from ``--script`` (one line per turn, blank lines skipped, each echoed); the
 interviewer's lines are printed. The chat ends at the closing line or when the lines run out. Without ``--model`` the
 interviewer is the ``TemplateAgent``; with it, the ``ModelAgent`` on OpenRouter, which needs ``OPENROUTER_API_KEY`` in
-the environment (checked before the engine starts; the key is never printed). The engine is stopped and the reader
-closed in a ``finally``.
+the environment (checked before the engine starts; the key is never printed). The reader is closed and then the engine
+stopped in nested ``finally`` blocks, so the engine is stopped even when closing the reader fails.
 """
 
 from __future__ import annotations
@@ -207,9 +207,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             agent = ModelAgent(model, client)
         else:
             agent = TemplateAgent()
-        print(
-            f"session {session}; log {log_path.relative_to(REPO_ROOT)}", file=sys.stderr
-        )
+        print(f"session {session}; log {log_path}", file=sys.stderr)
         line = agent.reply(harness, None)
         print(f"interviewer> {line}")
         for text in _lines(script):
@@ -218,11 +216,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             if line == CLOSING_LINE:
                 break
     finally:
-        if reader is not None:
-            reader.close()
-        _ = engine.stop()  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
-        if client is not None:
-            client.close()
+        try:
+            if reader is not None:
+                reader.close()
+        finally:
+            try:
+                _ = engine.stop()  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+            finally:
+                if client is not None:
+                    client.close()
     return 0
 
 

@@ -47,6 +47,8 @@ CORRECTION = "No, decentralization is too costly."
 NO_SLOW = "No, decentralization is too slow."
 MIXED = "Decentralization is too slow. I am not sure why."
 REASON_FIRST = "Because of the fees, rollups help, and decentralization is too slow."
+FOUR_THINGS = "Well, trust matters, speed matters, cost matters, and reach matters."
+REPLY_WORDS = "No, no way. Yes!"
 
 
 def receipt(tool: str, sentence: str, asked: str | None = None) -> Receipt:
@@ -131,11 +133,13 @@ TABLE: dict[str, list[Read] | Callable[[tuple[str, str] | None], list[Read]]] = 
 
 class FakeReader:
     """A reader from ``TABLE``: a text it knows gives its reads, any other one unread sentence. Records each call;
-    raises ``EngineUnavailable`` while ``fail`` is set; runs ``before`` (if set) on every call first."""
+    raises ``EngineUnavailable`` while ``fail`` is set, and ``error`` while it is set; runs ``before`` (if set) on
+    every call first."""
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, tuple[str, str] | None]] = []
         self.fail: bool = False
+        self.error: Exception | None = None
         self.before: Callable[[str], None] | None = None
 
     def read(self, text: str, asked: tuple[str, str] | None = None) -> list[Read]:
@@ -146,6 +150,8 @@ class FakeReader:
             raise EngineUnavailable(
                 "the runtime engine failed (FakeError); the turn was not read"
             )
+        if self.error is not None:
+            raise self.error
         found = TABLE.get(text)
         if found is None:
             return [unread(text)]
@@ -159,17 +165,27 @@ class FakeReader:
         return list(found(asked) if callable(found) else found)
 
 
+#: an agent's proposals for one turn: given the harness and the person's text, it calls ``propose_fill``
+Proposer = Callable[[Harness, str], None]
+
+
 class Session:
     """A harness on a fresh log and standing ledger under ``tmp_path``, with its fake reader."""
 
-    def __init__(self, tmp_path: Path, session: str = SESSION, budget: int = 4) -> None:
+    def __init__(
+        self,
+        tmp_path: Path,
+        session: str = SESSION,
+        budget: int = 4,
+        reflections: int = 12,
+    ) -> None:
         self.reader: FakeReader = FakeReader()
         self.log: InputLog = InputLog(tmp_path / "logs" / f"{session}.jsonl")
         self.standing_path: Path = tmp_path / "standing.json"
         self.session: str = session
-        self.harness: Harness = self.new_harness(budget)
+        self.harness: Harness = self.new_harness(budget, reflections)
 
-    def new_harness(self, budget: int = 4) -> Harness:
+    def new_harness(self, budget: int = 4, reflections: int = 12) -> Harness:
         return Harness(
             PERSON,
             TOPIC,
@@ -178,6 +194,7 @@ class Session:
             Standing(self.standing_path),
             session=self.session,
             budget=budget,
+            reflections=reflections,
         )
 
     def events(self) -> list[Event]:
@@ -186,11 +203,14 @@ class Session:
     def standing(self) -> Standing:
         return Standing(self.standing_path)
 
-    def exchange(self, *turns: str) -> list[Move]:
-        """The moves for ``turns``, one ``turn`` + ``next`` each (the agent proposes nothing)."""
+    def exchange(self, *turns: str, propose: Proposer | None = None) -> list[Move]:
+        """The moves for ``turns``, one ``turn`` + ``next`` each; between them ``propose`` (if given) may propose
+        fills, as an agent would."""
         moves: list[Move] = []
         for text in turns:
             _ = self.harness.turn(text)
+            if propose is not None:
+                propose(self.harness, text)
             moves.append(self.harness.next())
         return moves
 
@@ -343,6 +363,26 @@ def test_replay_after_failure_fills_the_state(s: Session):
     )
 
 
+def test_an_unexpected_error_in_a_turn_marks_it_failed(s: Session):
+    _ = s.opened()
+    before = s.harness.state()
+    s.reader.error = ValueError("a reader defect")
+    with pytest.raises(ValueError):
+        _ = s.harness.turn(MEANING)
+    assert [e.kind for e in s.events()] == ["asked", "said"]
+    with pytest.raises(HarnessError):
+        _ = s.harness.propose_fill("meaning", TOPIC, "nobody owns it", "model-a")
+    # no stale move: the failed line, and no event
+    assert s.harness.next() == Move("failed", text=FAILED_LINE)
+    assert [e.kind for e in s.events()] == ["asked", "said"]
+    assert s.harness.state() == before
+    s.reader.error = None
+    _ = s.harness.turn(UNREAD)
+    assert s.harness.next() == Move(
+        "reflect", "meaning", TOPIC, reflection("nobody owns it")
+    )
+
+
 def test_a_reply_in_a_failed_turn_confirms_on_replay_without_standing(s: Session):
     _ = s.opened()
     _ = s.exchange(MEANING)
@@ -359,16 +399,75 @@ def test_a_reply_in_a_failed_turn_confirms_on_replay_without_standing(s: Session
     assert moves == [Move("ask", "position", TOPIC)]
 
 
-def test_repeated_bare_no_does_not_loop(s: Session):
-    moves = [s.opened(), *s.exchange(MEANING, "no", MEANING, "no", MEANING, "no")]
+def _fills_the_whole_turn(refusals: list[str]) -> Proposer:
+    """An agent that proposes every turn, word for word, as a position on "view"; it records each refusal."""
+
+    def propose(harness: Harness, text: str) -> None:
+        result = harness.propose_fill("position", "view", text, "model-a")
+        if isinstance(result, Refused):
+            refusals.append(result.reason)
+
+    return propose
+
+
+@pytest.mark.parametrize("filling", [False, True], ids=["no-fills", "agent-fills"])
+def test_repeated_bare_no_does_not_loop(s: Session, filling: bool):
+    refusals: list[str] = []
+    propose = _fills_the_whole_turn(refusals) if filling else None
+    turns = (MEANING, "no", MEANING, "no", MEANING, "no")
+    moves = [s.opened(), *s.exchange(*turns, propose=propose)]
     reflections = [m.text for m in moves if m.kind == "reflect"]
-    assert reflections == [reflection("nobody owns it")]
     assert len(set(reflections)) == len(reflections)
     assert "close" in [m.kind for m in moves]
     asked = [e for e in s.events() if e.kind == "asked"]
     assert len(asked) <= 4
-    assert Counter((e.state, e.about) for e in asked)[("meaning", TOPIC)] == 2
     assert moves[-1] == Move("close", text=CLOSING_LINE)
+    if not filling:
+        assert reflections == [reflection("nobody owns it")]
+        assert Counter((e.state, e.about) for e in asked)[("meaning", TOPIC)] == 2
+    else:
+        # the agent's fill of the first turn is reflected once; its fills of "no" are refused, its repeats dropped
+        assert reflections == [reflection("nobody owns it"), reflection(MEANING)]
+        assert refusals == ["is_reply"] * 3
+
+
+def test_a_model_that_fills_every_no_still_reaches_close(tmp_path: Path):
+    s = Session(tmp_path, reflections=12)
+    answer = "No, not at all."
+    count = 0
+
+    def fresh_position(harness: Harness, text: str) -> None:
+        nonlocal count
+        count += 1
+        _ = harness.propose_fill(
+            "position", f"subject {count}", "not at all", "model-a"
+        )
+
+    moves = [s.opened(), *s.exchange(MEANING, propose=fresh_position)]
+    for _ in range(100):
+        moves += s.exchange(answer, propose=fresh_position)
+        if moves[-1].kind == "close":
+            break
+    assert moves[-1] == Move("close", text=CLOSING_LINE)
+    reflected = [e for e in s.events() if e.kind == "reflected"]
+    # without the bound every fresh position would be reflected, and the "no" answers would never end
+    assert len(reflected) == 12
+    assert len([e for e in s.events() if e.kind == "asked"]) <= 4
+    assert len([e for e in s.events() if e.kind == "agent_fill"]) > 12
+
+
+def test_reflections_are_budgeted(tmp_path: Path):
+    s = Session(tmp_path, reflections=1)
+    _ = s.opened()
+    moves = s.exchange(TWO_STEPS, "yes")
+    assert moves[0] == Move(
+        "reflect", "position", "decentralization", reflection("too slow")
+    )
+    # the reason is still proposed and not reflected, but the one reflection is spent: the harness asks instead
+    assert moves[1].kind == "ask"
+    reason = next(f for f in s.harness.state().unattached if f.state == "reason")
+    assert reason.status == "proposed"
+    assert [e.kind for e in s.events()].count("reflected") == 1
 
 
 # -- the agent's fills -----------------------------------------------------------------------------------------------
@@ -474,6 +573,44 @@ def test_propose_fill_of_words_already_held_returns_the_held_entry(s: Session):
     assert s.events()[-1].kind == "agent_fill"
     assert fill == held
     assert s.harness.next() == Move("ask", "position", TOPIC)
+
+
+def test_a_fourth_fill_in_a_turn_is_refused(s: Session):
+    _ = s.opened()
+    _ = s.harness.turn(FOUR_THINGS)
+    # a refused proposal does not count against the limit
+    assert s.harness.propose_fill(
+        "meaning", TOPIC, "trust is all", "model-a"
+    ) == Refused("span_not_in_turn")
+    for quote in ("trust matters", "speed matters", "cost matters"):
+        assert isinstance(
+            s.harness.propose_fill("meaning", TOPIC, quote, "model-a"), Fill
+        )
+    events, state = s.events(), s.harness.state()
+    refused = s.harness.propose_fill("meaning", TOPIC, "reach matters", "model-a")
+    _refused_without_trace(s, refused, "turn_limit", events, state)
+    assert [e.kind for e in events].count("agent_fill") == 3
+    # the limit is per turn
+    _ = s.harness.next()
+    _ = s.harness.turn(UNREAD)
+    assert isinstance(
+        s.harness.propose_fill("meaning", TOPIC, "mostly about trust", "model-a"), Fill
+    )
+
+
+def test_a_reply_word_is_not_a_fill(s: Session):
+    _ = s.opened()
+    _ = s.exchange(MEANING, "yes")
+    _ = s.harness.turn(REPLY_WORDS)
+    events, state = s.events(), s.harness.state()
+    for quote in ("No", "No,", "Yes!", " Yes!", "no"):
+        refused = s.harness.propose_fill("position", "view", quote, "model-a")
+        _refused_without_trace(s, refused, "is_reply", events, state)
+    # words that only begin with a reply word are a fill, and the refusals did not count against the limit
+    for quote in ("no way", "no way.", "No, no way"):
+        assert isinstance(
+            s.harness.propose_fill("position", "view", quote, "model-a"), Fill
+        )
 
 
 def test_propose_fill_after_next_raises(s: Session):
@@ -597,13 +734,17 @@ def test_earlier_turns_are_not_read_again(s: Session):
 
 def test_resuming_a_session_from_its_log(s: Session):
     _ = s.opened()
-    _ = s.exchange(MEANING)  # reflected; the person never answered
+    _ = s.exchange(MEANING)  # reflected
+    _ = s.harness.turn(
+        UNREAD
+    )  # answered with no reply, and the harness stopped before its move
     first_events = s.events()
+    assert first_events[-1].kind == "said"
     resumed = s.new_harness()
     context = resumed.start()
     assert [(f.state, f.text) for f in context.fills] == [("meaning", "nobody owns it")]
+    # the log ends in a turn: the session goes on, and an entry already reflected is not reflected again
     move = resumed.next()
-    assert move.kind != "reflect"
     assert move == Move("ask", "position", TOPIC)
     _ = resumed.turn(HOLD)
     assert resumed.next() == Move("reflect", "position", TOPIC, reflection("too slow"))
@@ -613,6 +754,40 @@ def test_resuming_a_session_from_its_log(s: Session):
     assert seqs == sorted(set(seqs))
     reflected = [(e.text, e.turn) for e in events if e.kind == "reflected"]
     assert len(reflected) == len(set(reflected)) == 2
+
+
+def test_resuming_after_an_unanswered_move_reissues_it(s: Session):
+    _ = s.opened()
+    _ = s.exchange(MEANING)  # reflected; the person never answered
+    logged = s.events()
+    resumed = s.new_harness()
+    _ = resumed.start()
+    assert resumed.next() == Move(
+        "reflect", "meaning", TOPIC, reflection("nobody owns it")
+    )
+    assert s.events() == logged  # nothing appended
+    with pytest.raises(HarnessError):
+        _ = resumed.next()
+    # the person's answer is paired with the original reflection
+    _ = resumed.turn("yes")
+    entry = resumed.state().current("meaning", TOPIC)
+    assert entry is not None and entry.status == "confirmed"
+    assert s.standing().tally("cxn.test.mean")["bare_yes"] == 1
+    assert resumed.next() == Move("ask", "position", TOPIC)
+
+
+def test_resuming_after_an_unanswered_question_reissues_it(tmp_path: Path):
+    s = Session(tmp_path)
+    assert s.opened() == Move("ask", "meaning", TOPIC)
+    logged = s.events()
+    resumed = s.new_harness()
+    _ = resumed.start()
+    assert resumed.next() == Move("ask", "meaning", TOPIC)
+    assert s.events() == logged
+    _ = resumed.turn(MEANING)
+    assert s.reader.calls[-1] == (MEANING, ("meaning", TOPIC))
+    assert resumed.next().kind == "reflect"
+    assert [e.kind for e in s.events()].count("asked") == 1
 
 
 # -- on the engine ---------------------------------------------------------------------------------------------------

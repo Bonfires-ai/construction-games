@@ -20,6 +20,7 @@ from construction_games.interview import chat
 from construction_games.interview.agent import QUESTIONS, ModelAgent, TemplateAgent
 from construction_games.interview.policy import CLOSING_LINE, reflection
 from tests.interview.test_harness import (
+    FakeReader,
     BECAUSE,
     HOLD,
     MEANING,
@@ -345,3 +346,38 @@ def test_chat_says_plainly_when_the_key_is_missing(
     assert chat.main(["--topic", TOPIC, "--model", MODEL]) != 0
     err = capsys.readouterr().err
     assert "OPENROUTER_API_KEY" in err and "not set" in err
+
+
+class StoppedEngine:
+    """An engine that only records that it was stopped."""
+
+    stopped: int = 0
+
+    def __init__(self, *_: object, **__: object) -> None:
+        pass
+
+    def stop(self) -> None:
+        StoppedEngine.stopped += 1
+
+
+class ReaderThatFailsToClose(FakeReader):
+    def close(self) -> None:
+        raise OSError("the reader did not close")
+
+
+def test_chat_stops_the_engine_when_closing_the_reader_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    StoppedEngine.stopped = 0
+    monkeypatch.setattr(chat, "RuntimeEngine", StoppedEngine)
+    monkeypatch.setattr(
+        chat, "demonstration_reader", lambda _engine: ReaderThatFailsToClose()
+    )
+    monkeypatch.setattr(chat, "INTERVIEW_DIR", tmp_path / "interview")
+    script = tmp_path / "script.txt"
+    _ = script.write_text("yes\n", encoding="utf-8")
+    with pytest.raises(OSError):
+        _ = chat.main(["--topic", TOPIC, "--script", str(script)])
+    assert StoppedEngine.stopped == 1
+    # the session was logged where the chat was told to log it
+    assert list((tmp_path / "interview" / "logs").glob("*.jsonl"))

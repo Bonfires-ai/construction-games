@@ -6,12 +6,17 @@ The agent understands talk the grammar cannot read yet, but it never writes the 
    (``state.fold``) and, when the turn answers a reflection, grades it (``grade.grade``) and records the grade in the
    standing ledger against the constructions that read the reflected entry. ``start()`` instead begins a session (new or
    resumed from its log), appending nothing.
-2. The agent may call ``propose_fill`` any number of times. A fill is admitted only for a reachable key
-   (``state.admit_agent_fill``) and a quote found word for word in the person's last turn; an admitted fill is appended
-   as an ``agent_fill`` event and the session folded again. A refused one leaves no trace.
+2. The agent may call ``propose_fill``. A fill is admitted only for a reachable key (``state.admit_agent_fill``), a
+   quote found word for word in the person's last turn that is not a bare reply word (``yes`` or ``no``), and while
+   the turn has fewer than ``MAX_TURN_FILLS`` admitted fills; an admitted fill is appended as an ``agent_fill`` event
+   and the session folded again. A refused one leaves no trace.
 3. The agent calls ``next()`` once. The harness decides what the interviewer may say and logs it: the exact reflection
-   of a proposed entry not yet reflected (``reflected``), else a question about the one open key ``policy.next_probe``
-   picks (``asked``), else the closing line. After a turn the engine could not read, it is the fixed failure line.
+   of a proposed entry not yet reflected (``reflected``), while the session has fewer than ``reflections`` reflections;
+   else a question about the one open key ``policy.next_probe`` picks (``asked``), while fewer than ``budget``
+   questions were asked; else the closing line. After a turn that could not be read, it is the fixed failure line.
+
+The agent is not trusted, so the bounds live here: questions and reflections are both budgeted, so every session
+reaches the closing line whatever fills the agent proposes, and one turn admits at most ``MAX_TURN_FILLS`` fills.
 
 The interviewer's event for a turn is appended after the agent's fills, because the fold reads an agent fill against
 the ``said`` event just before it. Reading and caching: the harness folds the whole session every time, and reads each
@@ -19,11 +24,20 @@ the ``said`` event just before it. Reading and caching: the harness folds the wh
 ``asked`` it reads a turn with is the one the fold gives that turn: the key of the last ``asked`` or ``reflected``
 event after the previous ``said``, the meaning keyed by the topic.
 
-Grading and standing follow the fold. A turn is graded only when the event just before it, with no other ``said``
-between, is a ``reflected`` one, and only the turn being appended is graded: a reply in a turn the engine could not
-read is applied by the fold when that turn is read again, but never graded. The grade is recorded only when the
-reflected entry, in the fold as it stood when it was reflected, has a receipt (a construction read it); an agent-read
-entry records nothing.
+Grading and standing follow the fold's pairing of a turn with the interviewer's event before it. A turn is graded
+only when the event just before it, with no other ``said`` between, is a ``reflected`` one, and only the turn being
+appended is graded: a reply that arrives in a turn the engine could not read is applied by the fold when that turn is
+read again, but it is not graded live. The grade is recorded only when the reflected entry, in the fold as it stood
+when it was reflected, has a receipt (a construction read it); an agent-read entry records nothing. Standing is
+therefore a live tally that can undercount; it can be recomputed from the input logs, which hold every reflection and
+reply (a later task does this in the batch).
+
+Resuming. When the log a harness starts from ends in an ``asked`` or ``reflected`` event (the person never answered),
+the first ``next()`` after ``start()`` gives that same move again, rebuilt from the logged event, and appends nothing:
+the person's answer is then paired with the original event. A ``start()``, or a ``turn()`` after its ``said`` event is
+logged, that raises anything other than ``EngineUnavailable`` (which gives a failed context) leaves the harness
+consistent: the turn is marked failed, so ``next()`` gives the failure line and computes no stale move, and the
+exception is raised again.
 
 Choices the rulings left open, made to keep the agent bounded and the log replayable: ``start()`` is called at most
 once and only before any turn; every ``start()`` or ``turn()`` is answered by exactly one ``next()`` before the next
@@ -36,6 +50,7 @@ Nothing here logs or raises with the person's words, a quote or the person id.
 
 from __future__ import annotations
 
+import unicodedata
 import uuid
 from collections import Counter
 from collections.abc import Iterable
@@ -65,6 +80,11 @@ from construction_games.interview.state import (
 )
 
 Key = tuple[str, str]
+
+#: at most this many admitted agent fills per turn
+MAX_TURN_FILLS = 3
+#: a quote that is only one of these (lowercased, punctuation and whitespace removed) is a reply, not a fill
+REPLY_WORDS = frozenset({"yes", "no"})
 
 
 @dataclass(frozen=True)
@@ -116,9 +136,40 @@ def _next_seq(events: list[Event]) -> int:
     return max((event.seq for event in events), default=0) + 1
 
 
+def _is_reply(quote: str) -> bool:
+    """Whether ``quote``, lowercased with punctuation and whitespace removed, is a bare reply word."""
+    kept = "".join(
+        char
+        for char in quote.lower()
+        if not (char.isspace() or unicodedata.category(char).startswith("P"))
+    )
+    return kept in REPLY_WORDS
+
+
+def _fills_this_turn(events: list[Event]) -> int:
+    """The admitted agent fills logged since the last ``said``."""
+    count = 0
+    for event in events:
+        if event.kind == "said":
+            count = 0
+        elif event.kind == "agent_fill":
+            count += 1
+    return count
+
+
+def _reissued(event: Event) -> Move | None:
+    """The move an unanswered interviewer event made, rebuilt from it; None for any other event."""
+    if event.kind == "asked":
+        return Move("ask", event.state, event.about)
+    if event.kind == "reflected":
+        return Move("reflect", event.state, event.about, reflection(event.text or ""))
+    return None
+
+
 class Harness:
     """One person's session on one topic (see the module docstring). ``session`` names the session in ``log`` (a new
-    id when None); ``budget`` is the number of questions asked on the topic before the interviewer closes."""
+    id when None); ``budget`` is the number of questions asked on the topic, and ``reflections`` the number of
+    reflections in the session, before the interviewer stops asking or reflecting."""
 
     def __init__(
         self,
@@ -129,6 +180,7 @@ class Harness:
         standing: Standing,
         session: str | None = None,
         budget: int = 4,
+        reflections: int = 12,
     ) -> None:
         self._person: str = person
         self._topic: str = topic
@@ -140,6 +192,7 @@ class Harness:
             session if session is not None else f"s-{uuid.uuid4().hex[:12]}"
         )
         self._budget: int = budget
+        self._reflections: int = reflections
         self._cache: dict[tuple[str, Key | None], list[Read]] = {}
         self._state: SessionState = fold([], self._read, topic)
         self._known: set[Identity] = set()
@@ -147,6 +200,8 @@ class Harness:
         self._pending: bool = False  # a start or turn waits for its move
         self._fillable: bool = False  # a turn was read and next() has not run
         self._failed: bool = False  # the waiting start or turn could not be read
+        # the unanswered move the log ended in, given again by the first next() after start()
+        self._reissue: Move | None = None
 
     # -- the agent's calls --------------------------------------------------------------------------------------------
 
@@ -156,12 +211,17 @@ class Harness:
         if self._began:
             raise HarnessError("start: the session has already begun in this harness")
         self._began, self._pending, self._fillable = True, True, False
+        events = self._events()
         try:
-            self._state = self._fold(self._events())
+            self._state = self._fold(events)
         except EngineUnavailable:
             self._failed = True
             return _failed_context()
+        except BaseException:
+            self._failed = True
+            raise
         self._failed = False
+        self._reissue = _reissued(events[-1]) if events else None
         return TurnContext(
             fills=self._new_fills(),
             cited=[],
@@ -191,6 +251,9 @@ class Harness:
         except EngineUnavailable:
             self._failed = True
             return _failed_context()
+        except BaseException:
+            self._failed = True  # no stale move: next() gives the failure line
+            raise
         self._failed, self._fillable, self._state = False, True, state
         return TurnContext(
             fills=self._new_fills(),
@@ -204,8 +267,9 @@ class Harness:
         self, state: str, about: str, quote: str, model: str, to: str | None = None
     ) -> Fill | Refused:
         """Fill ``(state, about)`` with ``quote``, found word for word (first occurrence) in the person's last turn.
-        Refused, with nothing logged and the state unchanged, when the quote is not in that turn
-        (``span_not_in_turn``) or the key is not reachable or has a blank ``about`` (``state_not_open``). Admitted, it
+        Refused, with nothing logged and the state unchanged, when the turn already has ``MAX_TURN_FILLS`` admitted
+        fills (``turn_limit``), the quote is not in that turn (``span_not_in_turn``), the quote is a bare ``yes`` or
+        ``no`` (``is_reply``), or the key is not reachable or has a blank ``about`` (``state_not_open``). Admitted, it
         is logged as an ``agent_fill`` event of ``model`` and the entry is returned from a fresh fold. Only after a
         turn that was read, before ``next()``."""
         if not self._fillable:
@@ -213,11 +277,15 @@ class Harness:
                 "propose_fill: allowed only after a turn that was read and before next()"
             )
         events = self._events()
+        if _fills_this_turn(events) >= MAX_TURN_FILLS:
+            return Refused("turn_limit")
         last_said = next((e for e in reversed(events) if e.kind == "said"), None)
         text = (last_said.text or "") if last_said is not None else ""
         start = text.find(quote) if quote else -1
         if start < 0:
             return Refused("span_not_in_turn")
+        if _is_reply(quote):
+            return Refused("is_reply")
         span = (start, start + len(quote))
         refused = admit_agent_fill(self._state, last_said, state, about, span)
         if refused is not None:
@@ -246,10 +314,14 @@ class Harness:
         if not self._pending:
             raise HarnessError("next: no turn is waiting for a move")
         self._pending = self._fillable = False
+        reissue, self._reissue = self._reissue, None
         if self._failed:
             return Move("failed", text=FAILED_LINE)
+        if reissue is not None:
+            return reissue  # the log ended in it, unanswered: the same move, nothing appended
         events = self._events()
-        entry = self._to_reflect(events)
+        reflected = sum(1 for event in events if event.kind == "reflected")
+        entry = self._to_reflect(events) if reflected < self._reflections else None
         if entry is not None:
             self._log.append(
                 self._event(
