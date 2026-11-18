@@ -1,0 +1,668 @@
+"""The harness an interviewing agent talks to: it logs each turn before reading it, folds the session, grades replies to
+reflections, admits or refuses the agent's fills, and decides the interviewer's next move.
+
+Every test but the last runs without the engine, on a fake reader built from a dict of invented sentences; the last
+(``needs_fcg``) reads through the chat's demonstration grammar on the engine."""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from construction_games.interview.grade import Standing
+from construction_games.interview.harness import (
+    Harness,
+    HarnessError,
+    Move,
+    TurnContext,
+)
+from construction_games.interview.log import Event, InputLog
+from construction_games.interview.policy import CLOSING_LINE, FAILED_LINE, reflection
+from construction_games.interview.reader import EngineUnavailable
+from construction_games.interview.state import (
+    Effect,
+    Fill,
+    Read,
+    Receipt,
+    Refused,
+    fold,
+)
+
+TOPIC = "decentralization"
+PERSON = "p-00000000"
+SESSION = "s-test"
+
+MEANING = "Decentralization means nobody owns it."
+MEANING_AGAIN = "Again, nobody owns it."
+HOLD = "Decentralization is too slow."
+TWO_STEPS = "Decentralization is too slow because of the handoffs."
+YES_ROLLUPS = "Yes. Rollups are the way forward."
+BECAUSE = "Because of the handoffs."
+UNREAD = "Honestly it is mostly about trust."
+CORRECTION = "No, decentralization is too costly."
+NO_SLOW = "No, decentralization is too slow."
+MIXED = "Decentralization is too slow. I am not sure why."
+REASON_FIRST = "Because of the fees, rollups help, and decentralization is too slow."
+
+
+def receipt(tool: str, sentence: str, asked: str | None = None) -> Receipt:
+    return Receipt((f"cxn.test.{tool}",), "g-test", (0, len(sentence)), asked)
+
+
+def effect(tool: str, about: str, text: str, sentence: str) -> Effect:
+    return Effect(tool, about, text, None, receipt(tool, sentence))
+
+
+def read_of(sentence: str, *effects: Effect, reply: Any = None) -> Read:
+    return Read(sentence, effects, reply, False)
+
+
+def reply(word: str) -> Read:
+    return Read(word, (), "yes" if word == "yes" else "no", False)
+
+
+def unread(sentence: str) -> Read:
+    return Read(sentence, (), None, True)
+
+
+def because(asked: tuple[str, str] | None) -> list[Read]:
+    """An answer form: read as a reason only when a reason was asked, about what was asked."""
+    if asked is None or asked[0] != "reason":
+        return [unread(BECAUSE)]
+    found = Effect(
+        "ground", asked[1], "handoffs", None, receipt("ground", BECAUSE, "reason")
+    )
+    return [read_of(BECAUSE, found)]
+
+
+TABLE: dict[str, list[Read] | Callable[[tuple[str, str] | None], list[Read]]] = {
+    MEANING: [read_of(MEANING, effect("mean", "it", "nobody owns it", MEANING))],
+    HOLD: [read_of(HOLD, effect("hold", "decentralization", "too slow", HOLD))],
+    TWO_STEPS: [
+        read_of(
+            TWO_STEPS,
+            effect("hold", "decentralization", "too slow", TWO_STEPS),
+            effect("ground", "decentralization", "handoffs", TWO_STEPS),
+        )
+    ],
+    YES_ROLLUPS: [
+        reply("yes"),
+        read_of(
+            "Rollups are the way forward.",
+            effect("hold", "rollups", "the way forward", YES_ROLLUPS),
+        ),
+    ],
+    BECAUSE: because,
+    CORRECTION: [
+        read_of(
+            CORRECTION,
+            effect("hold", "decentralization", "too costly", CORRECTION),
+            reply="no",
+        )
+    ],
+    NO_SLOW: [
+        read_of(
+            NO_SLOW, effect("hold", "decentralization", "too slow", NO_SLOW), reply="no"
+        )
+    ],
+    MIXED: [
+        read_of(
+            "Decentralization is too slow.",
+            effect("hold", "decentralization", "too slow", MIXED),
+        ),
+        unread("I am not sure why."),
+    ],
+    # a reason on rollups (no rollups position: it waits unattached) arrives before a placed position
+    REASON_FIRST: [
+        read_of(
+            REASON_FIRST,
+            effect("ground", "rollups", "the fees", REASON_FIRST),
+            effect("hold", "decentralization", "too slow", REASON_FIRST),
+        )
+    ],
+    "yes": [reply("yes")],
+    "no": [reply("no")],
+}
+
+
+class FakeReader:
+    """A reader from ``TABLE``: a text it knows gives its reads, any other one unread sentence. Records each call;
+    raises ``EngineUnavailable`` while ``fail`` is set; runs ``before`` (if set) on every call first."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, tuple[str, str] | None]] = []
+        self.fail: bool = False
+        self.before: Callable[[str], None] | None = None
+
+    def read(self, text: str, asked: tuple[str, str] | None = None) -> list[Read]:
+        self.calls.append((text, asked))
+        if self.before is not None:
+            self.before(text)
+        if self.fail:
+            raise EngineUnavailable(
+                "the runtime engine failed (FakeError); the turn was not read"
+            )
+        found = TABLE.get(text)
+        if found is None:
+            return [unread(text)]
+        return list(found(asked) if callable(found) else found)
+
+    def read_fn(self, text: str, asked: tuple[str, str] | None) -> list[Read]:
+        """The same reads as a plain function, for ``fold`` (not recorded, never failing)."""
+        found = TABLE.get(text)
+        if found is None:
+            return [unread(text)]
+        return list(found(asked) if callable(found) else found)
+
+
+class Session:
+    """A harness on a fresh log and standing ledger under ``tmp_path``, with its fake reader."""
+
+    def __init__(self, tmp_path: Path, session: str = SESSION, budget: int = 4) -> None:
+        self.reader: FakeReader = FakeReader()
+        self.log: InputLog = InputLog(tmp_path / "logs" / f"{session}.jsonl")
+        self.standing_path: Path = tmp_path / "standing.json"
+        self.session: str = session
+        self.harness: Harness = self.new_harness(budget)
+
+    def new_harness(self, budget: int = 4) -> Harness:
+        return Harness(
+            PERSON,
+            TOPIC,
+            self.reader,  # pyright: ignore[reportArgumentType]
+            self.log,
+            Standing(self.standing_path),
+            session=self.session,
+            budget=budget,
+        )
+
+    def events(self) -> list[Event]:
+        return self.log.events(self.session)
+
+    def standing(self) -> Standing:
+        return Standing(self.standing_path)
+
+    def exchange(self, *turns: str) -> list[Move]:
+        """The moves for ``turns``, one ``turn`` + ``next`` each (the agent proposes nothing)."""
+        moves: list[Move] = []
+        for text in turns:
+            _ = self.harness.turn(text)
+            moves.append(self.harness.next())
+        return moves
+
+    def opened(self) -> Move:
+        _ = self.harness.start()
+        return self.harness.next()
+
+
+@pytest.fixture
+def s(tmp_path: Path) -> Session:
+    return Session(tmp_path)
+
+
+def said_seq(s: Session, text: str) -> int:
+    return next(e.seq for e in s.events() if e.kind == "said" and e.text == text)
+
+
+# -- the first move and reflections ----------------------------------------------------------------------------------
+
+
+def test_first_move_asks_for_the_meaning(s: Session):
+    context = s.harness.start()
+    assert context == TurnContext(
+        fills=[], cited=[], open=[("meaning", TOPIC)], unread=[], failed=False
+    )
+    assert s.harness.next() == Move("ask", "meaning", TOPIC)
+    [asked] = s.events()
+    assert (asked.kind, asked.state, asked.about, asked.seq) == (
+        "asked",
+        "meaning",
+        TOPIC,
+        1,
+    )
+    assert (asked.session, asked.person, asked.topic) == (SESSION, PERSON, TOPIC)
+
+
+def test_move_reflects_own_words(s: Session):
+    _ = s.opened()
+    context = s.harness.turn(MEANING)
+    [entry] = context.fills
+    assert (entry.state, entry.text, entry.status) == (
+        "meaning",
+        "nobody owns it",
+        "proposed",
+    )
+    assert s.harness.next() == Move(
+        "reflect", "meaning", TOPIC, reflection("nobody owns it")
+    )
+    reflected = s.events()[-1]
+    assert (
+        reflected.kind,
+        reflected.state,
+        reflected.about,
+        reflected.text,
+        reflected.turn,
+    ) == (
+        "reflected",
+        "meaning",
+        TOPIC,
+        "nobody owns it",
+        said_seq(s, MEANING),
+    )
+
+
+def test_reflection_order_follows_arrival(s: Session):
+    _ = s.opened()
+    moves = s.exchange(TWO_STEPS, YES_ROLLUPS, "yes", "yes")
+    # one sentence, two readings: the first to arrive is reflected first
+    assert moves[0] == Move(
+        "reflect", "position", "decentralization", reflection("too slow")
+    )
+    # the most recent turn wins over an older entry not yet reflected
+    assert moves[1] == Move(
+        "reflect", "position", "rollups", reflection("the way forward")
+    )
+    # then the older one
+    assert moves[2] == Move(
+        "reflect", "reason", "decentralization", reflection("handoffs")
+    )
+    assert moves[3].kind == "ask"
+
+
+def test_reflection_order_is_arrival_not_placement(s: Session):
+    _ = s.opened()
+    _ = s.exchange(MEANING, "yes")
+    _ = s.harness.turn(REASON_FIRST)
+    state = s.harness.state()
+    assert [f.text for f in state.unattached] == ["the fees"]
+    assert state.current("position", "decentralization") is not None
+    # the agent's fill of the same turn arrives after both readings
+    assert isinstance(
+        s.harness.propose_fill("meaning", TOPIC, "rollups help", "model-a"), Fill
+    )
+    moves = [s.harness.next(), *s.exchange("yes", "yes")]
+    assert [m.text for m in moves] == [
+        reflection("the fees"),
+        reflection("too slow"),
+        reflection("rollups help"),
+    ]
+
+
+def test_the_context_lists_new_entries_and_unread_sentences(s: Session):
+    _ = s.opened()
+    first = s.harness.turn(MIXED)
+    assert [(f.state, f.text) for f in first.fills] == [("position", "too slow")]
+    assert first.unread == ["I am not sure why."]
+    assert first.cited == [] and first.failed is False
+    assert first.open == s.harness.state().open()
+    _ = s.harness.next()
+    second = s.harness.turn("yes")
+    # the entry is confirmed now, but it is not new
+    assert second.fills == [] and second.unread == []
+
+
+# -- a turn the engine could not read --------------------------------------------------------------------------------
+
+
+def test_turn_is_logged_before_it_is_read(s: Session):
+    _ = s.opened()
+    before = s.harness.state()
+    logged: list[bool] = []
+    s.reader.before = lambda text: logged.append(
+        any(e.kind == "said" and e.text == text for e in s.events())
+    )
+    s.reader.fail = True
+    context = s.harness.turn(MEANING)
+    assert logged == [True]
+    assert context == TurnContext(fills=[], cited=[], open=[], unread=[], failed=True)
+    assert s.harness.next() == Move("failed", text=FAILED_LINE)
+    assert [e.kind for e in s.events()] == ["asked", "said"]
+    assert s.harness.state() == before
+    with pytest.raises(HarnessError):
+        _ = s.harness.propose_fill("meaning", TOPIC, "nobody owns it", "m")
+
+
+def test_replay_after_failure_fills_the_state(s: Session):
+    _ = s.opened()
+    s.reader.fail = True
+    _ = s.harness.turn(MEANING)
+    _ = s.harness.next()
+    replayed = fold(s.events(), s.reader.read_fn, TOPIC)
+    assert replayed.current("meaning", TOPIC) is not None
+    assert replayed.current("meaning", TOPIC).text == "nobody owns it"  # pyright: ignore[reportOptionalMemberAccess]
+    # the harness reads the failed turn again with the next one
+    s.reader.fail = False
+    context = s.harness.turn(UNREAD)
+    assert [(f.state, f.text) for f in context.fills] == [("meaning", "nobody owns it")]
+    assert s.harness.next() == Move(
+        "reflect", "meaning", TOPIC, reflection("nobody owns it")
+    )
+
+
+def test_a_reply_in_a_failed_turn_confirms_on_replay_without_standing(s: Session):
+    _ = s.opened()
+    _ = s.exchange(MEANING)
+    s.reader.fail = True
+    assert s.exchange("yes") == [Move("failed", text=FAILED_LINE)]
+    s.reader.fail = False
+    # the person sends it again: the fold reads the first "yes" as the reply (it followed the reflection)
+    moves = s.exchange("yes")
+    entry = s.harness.state().current("meaning", TOPIC)
+    assert entry is not None and entry.status == "confirmed"
+    assert entry.replied == said_seq(s, "yes")
+    # only the turn being appended is graded, and the resend answered nothing: no standing
+    assert not s.standing_path.exists()
+    assert moves == [Move("ask", "position", TOPIC)]
+
+
+def test_repeated_bare_no_does_not_loop(s: Session):
+    moves = [s.opened(), *s.exchange(MEANING, "no", MEANING, "no", MEANING, "no")]
+    reflections = [m.text for m in moves if m.kind == "reflect"]
+    assert reflections == [reflection("nobody owns it")]
+    assert len(set(reflections)) == len(reflections)
+    assert "close" in [m.kind for m in moves]
+    asked = [e for e in s.events() if e.kind == "asked"]
+    assert len(asked) <= 4
+    assert Counter((e.state, e.about) for e in asked)[("meaning", TOPIC)] == 2
+    assert moves[-1] == Move("close", text=CLOSING_LINE)
+
+
+# -- the agent's fills -----------------------------------------------------------------------------------------------
+
+
+def test_propose_fill_accepts_a_verbatim_quote_on_an_open_state(s: Session):
+    _ = s.opened()
+    context = s.harness.turn(UNREAD)
+    assert context.unread == [UNREAD]
+    fill = s.harness.propose_fill("meaning", TOPIC, "mostly about trust", "model-a")
+    assert isinstance(fill, Fill)
+    assert (fill.source, fill.state, fill.text, fill.status, fill.model) == (
+        "agent",
+        "meaning",
+        "mostly about trust",
+        "proposed",
+        "model-a",
+    )
+    assert fill.turn == said_seq(s, UNREAD)
+    added = s.events()[-1]
+    start = UNREAD.index("mostly about trust")
+    assert (added.kind, added.state, added.about, added.span, added.model) == (
+        "agent_fill",
+        "meaning",
+        TOPIC,
+        (start, start + len("mostly about trust")),
+        "model-a",
+    )
+    assert s.harness.state().current("meaning", TOPIC) == fill
+    assert s.harness.next() == Move(
+        "reflect", "meaning", TOPIC, reflection("mostly about trust")
+    )
+
+
+def _refused_without_trace(
+    s: Session, refused: Fill | Refused, reason: str, events: list[Event], state: Any
+) -> None:
+    assert refused == Refused(reason)  # pyright: ignore[reportArgumentType]
+    assert s.events() == events
+    assert s.harness.state() == state
+
+
+def test_propose_fill_refuses_a_paraphrase(s: Session):
+    _ = s.opened()
+    _ = s.harness.turn(UNREAD)
+    events, state = s.events(), s.harness.state()
+    refused = s.harness.propose_fill("meaning", TOPIC, "it is about trust", "model-a")
+    _refused_without_trace(s, refused, "span_not_in_turn", events, state)
+    for quote in (
+        "",
+        "   ",
+        "honestly it is mostly about trust",
+    ):  # nothing, blank, another case
+        again = s.harness.propose_fill("meaning", TOPIC, quote, "model-a")
+        _refused_without_trace(s, again, "span_not_in_turn", events, state)
+
+
+def test_propose_fill_refuses_a_quote_from_an_earlier_turn(s: Session):
+    _ = s.opened()
+    _ = s.exchange(MEANING)
+    _ = s.harness.turn(UNREAD)
+    events, state = s.events(), s.harness.state()
+    refused = s.harness.propose_fill("meaning", TOPIC, "nobody owns it", "model-a")
+    _refused_without_trace(s, refused, "span_not_in_turn", events, state)
+
+
+def test_propose_fill_refuses_a_closed_state(s: Session):
+    _ = s.opened()
+    _ = s.harness.turn(UNREAD)
+    events, state = s.events(), s.harness.state()
+    # no position yet: a reason is not reachable
+    refused = s.harness.propose_fill("reason", TOPIC, "mostly about trust", "model-a")
+    _refused_without_trace(s, refused, "state_not_open", events, state)
+    # no meaning yet: a position is not reachable either, and a state outside the schema never is
+    for name in ("position", "mood"):
+        again = s.harness.propose_fill(name, TOPIC, "mostly about trust", "model-a")
+        _refused_without_trace(s, again, "state_not_open", events, state)
+
+
+def test_propose_fill_refuses_a_blank_about(s: Session):
+    _ = s.opened()
+    _ = s.exchange(MEANING, "yes")
+    _ = s.harness.turn(UNREAD)
+    events, state = s.events(), s.harness.state()
+    for about in ("", "  "):
+        refused = s.harness.propose_fill(
+            "position", about, "mostly about trust", "model-a"
+        )
+        _refused_without_trace(s, refused, "state_not_open", events, state)
+    # the meaning's about is the topic whatever is given
+    fill = s.harness.propose_fill("meaning", "", "mostly about trust", "model-a")
+    assert isinstance(fill, Fill) and fill.about == TOPIC
+
+
+def test_propose_fill_of_words_already_held_returns_the_held_entry(s: Session):
+    _ = s.opened()
+    _ = s.exchange(MEANING, "yes")
+    held = s.harness.state().current("meaning", TOPIC)
+    assert held is not None and held.status == "confirmed"
+    _ = s.harness.turn(MEANING_AGAIN)
+    fill = s.harness.propose_fill("meaning", TOPIC, "nobody owns it", "model-a")
+    # logged as an input, but the fold drops a repeat of held words: the held entry is what the words resolve to
+    assert s.events()[-1].kind == "agent_fill"
+    assert fill == held
+    assert s.harness.next() == Move("ask", "position", TOPIC)
+
+
+def test_propose_fill_after_next_raises(s: Session):
+    _ = s.harness.start()
+    with pytest.raises(HarnessError):  # after the start, before any turn
+        _ = s.harness.propose_fill("meaning", TOPIC, "x", "model-a")
+    _ = s.harness.next()
+    _ = s.harness.turn(UNREAD)
+    _ = s.harness.next()
+    events = s.events()
+    with pytest.raises(HarnessError) as raised:
+        _ = s.harness.propose_fill("meaning", TOPIC, "mostly about trust", "model-a")
+    assert "trust" not in str(raised.value)
+    assert s.events() == events
+
+
+def test_next_twice_raises(s: Session):
+    with pytest.raises(HarnessError):  # nothing to move on yet
+        _ = s.harness.next()
+    _ = s.opened()
+    with pytest.raises(HarnessError):
+        _ = s.harness.next()
+    _ = s.harness.turn(UNREAD)
+    _ = s.harness.next()
+    events = s.events()
+    with pytest.raises(HarnessError):
+        _ = s.harness.next()
+    assert s.events() == events
+
+
+def test_the_harness_keeps_one_move_per_turn(s: Session):
+    _ = s.harness.start()
+    with pytest.raises(HarnessError):  # the start is answered by a move first
+        _ = s.harness.turn(UNREAD)
+    with pytest.raises(HarnessError):  # one start per harness
+        _ = s.harness.start()
+    _ = s.harness.next()
+    _ = s.harness.turn(UNREAD)
+    with pytest.raises(
+        HarnessError
+    ):  # a turn is answered by a move before the next turn
+        _ = s.harness.turn(MEANING)
+    assert [e.kind for e in s.events()] == ["asked", "said"]
+
+
+def test_agent_fill_counts_only_after_yes(s: Session):
+    _ = s.opened()
+    _ = s.harness.turn(UNREAD)
+    _ = s.harness.propose_fill("meaning", TOPIC, "mostly about trust", "model-a")
+    assert s.harness.state().status("meaning", TOPIC) == "proposed"
+    _ = s.harness.next()
+    assert s.harness.state().status("meaning", TOPIC) == "proposed"
+    _ = s.harness.turn("yes")
+    entry = s.harness.state().current("meaning", TOPIC)
+    assert entry is not None
+    assert (entry.status, entry.source) == ("confirmed", "agent")
+
+
+# -- standing --------------------------------------------------------------------------------------------------------
+
+
+def test_a_yes_records_standing_for_a_construction_read_entry(s: Session):
+    _ = s.opened()
+    _ = s.exchange(MEANING)
+    assert not s.standing_path.exists()
+    _ = s.exchange("yes")
+    standing = s.standing()
+    assert standing.tally("cxn.test.mean")["bare_yes"] == 1
+    assert standing.people("cxn.test.mean") == {PERSON}
+    # a later turn that answers no reflection records nothing more
+    _ = s.exchange(UNREAD)
+    assert s.standing().tally("cxn.test.mean")["bare_yes"] == 1
+
+
+def test_an_agent_read_entry_records_no_standing(s: Session):
+    _ = s.opened()
+    _ = s.harness.turn(UNREAD)
+    _ = s.harness.propose_fill("meaning", TOPIC, "mostly about trust", "model-a")
+    assert s.harness.next().kind == "reflect"
+    _ = s.harness.turn("yes")
+    assert s.harness.state().status("meaning", TOPIC) == "confirmed"
+    assert not s.standing_path.exists()
+
+
+def _reflect_too_slow(s: Session) -> None:
+    _ = s.opened()
+    _ = s.exchange(MEANING, "yes", HOLD)
+    assert s.events()[-1].kind == "reflected" and s.events()[-1].text == "too slow"
+
+
+def test_a_correction_records_a_correction(tmp_path: Path):
+    corrected = Session(tmp_path / "corrected")
+    _reflect_too_slow(corrected)
+    _ = corrected.exchange(CORRECTION)
+    tally = corrected.standing().tally("cxn.test.hold")
+    assert (tally["correction"], tally["rejection"]) == (1, 0)
+    # grade is given the reflected words: a "no" that repeats them is a rejection, not a correction
+    refused = Session(tmp_path / "refused")
+    _reflect_too_slow(refused)
+    _ = refused.exchange(NO_SLOW)
+    tally = refused.standing().tally("cxn.test.hold")
+    assert (tally["correction"], tally["rejection"]) == (0, 1)
+
+
+# -- reading once, resuming ------------------------------------------------------------------------------------------
+
+
+def test_earlier_turns_are_not_read_again(s: Session):
+    _ = s.opened()
+    _ = s.exchange(TWO_STEPS, YES_ROLLUPS, "yes", "no", BECAUSE)
+    _ = s.harness.turn(UNREAD)
+    assert isinstance(
+        s.harness.propose_fill("meaning", TOPIC, "mostly about trust", "model-a"), Fill
+    )
+    assert s.harness.next().kind == "reflect"
+    said = [e for e in s.events() if e.kind == "said"]
+    # one read per turn, every later fold, grade and move included
+    assert len(s.reader.calls) == len(said)
+    assert [text for text, _ in s.reader.calls] == [e.text for e in said]
+
+
+def test_resuming_a_session_from_its_log(s: Session):
+    _ = s.opened()
+    _ = s.exchange(MEANING)  # reflected; the person never answered
+    first_events = s.events()
+    resumed = s.new_harness()
+    context = resumed.start()
+    assert [(f.state, f.text) for f in context.fills] == [("meaning", "nobody owns it")]
+    move = resumed.next()
+    assert move.kind != "reflect"
+    assert move == Move("ask", "position", TOPIC)
+    _ = resumed.turn(HOLD)
+    assert resumed.next() == Move("reflect", "position", TOPIC, reflection("too slow"))
+    events = s.events()
+    assert events[: len(first_events)] == first_events
+    seqs = [e.seq for e in events]
+    assert seqs == sorted(set(seqs))
+    reflected = [(e.text, e.turn) for e in events if e.kind == "reflected"]
+    assert len(reflected) == len(set(reflected)) == 2
+
+
+# -- on the engine ---------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.needs_fcg
+def test_the_demonstration_grammar_reads_a_meaning_and_an_asked_reason(
+    interview_engine: Any, tmp_path: Path
+):
+    from construction_games.interview.chat import demonstration_reader
+
+    reader = demonstration_reader(interview_engine)
+    try:
+        log = InputLog(tmp_path / "log.jsonl")
+        harness = Harness(
+            PERSON, TOPIC, reader, log, Standing(tmp_path / "standing.json")
+        )
+        _ = harness.start()
+        assert harness.next() == Move("ask", "meaning", TOPIC)
+        _ = harness.turn("decentralization means nobody can switch it off")
+        meaning = harness.state().current("meaning", TOPIC)
+        assert meaning is not None and meaning.receipt is not None
+        assert (meaning.text, meaning.source) == (
+            "nobody can switch it off",
+            "construction",
+        )
+        assert harness.next() == Move(
+            "reflect", "meaning", TOPIC, reflection("nobody can switch it off")
+        )
+        _ = harness.turn("yes")
+        assert harness.next() == Move("ask", "position", TOPIC)
+        _ = harness.turn("decentralization is too slow")
+        assert harness.next() == Move(
+            "reflect", "position", TOPIC, reflection("too slow")
+        )
+        _ = harness.turn("yes")
+        assert harness.next() == Move("ask", "reason", TOPIC)
+        context = harness.turn("because of the handoffs")
+        assert context.unread == []
+        reason = harness.state().current("reason", TOPIC)
+        assert reason is not None and reason.receipt is not None
+        assert (reason.text, reason.source, reason.receipt.asked) == (
+            "handoffs",
+            "construction",
+            "reason",
+        )
+        # the "yes" to the meaning graded the form that read it
+        [form] = [
+            name for name in meaning.receipt.constructions if name.startswith("means")
+        ]
+        assert Standing(tmp_path / "standing.json").tally(form)["bare_yes"] == 1
+    finally:
+        reader.close()

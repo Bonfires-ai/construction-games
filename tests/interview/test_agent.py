@@ -1,0 +1,347 @@
+"""The interviewing agents: the template agent, which needs no model, and the model agent, scripted here through
+``httpx.MockTransport`` (no test makes a network call). Both reach the session only through the harness; the turns and
+the fake reader are the harness tests' invented ones.
+
+The package's chat guard (``guards.no_chat_calls``) is active here. It patches ``httpx.HTTPTransport``, which
+``httpx.MockTransport`` is not, so a scripted ``/chat/completions`` call goes through the mock and is never sent or
+recorded by the guard (``test_the_guard_lets_the_scripted_model_through`` checks)."""
+
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+
+from construction_games.interview import chat
+from construction_games.interview.agent import QUESTIONS, ModelAgent, TemplateAgent
+from construction_games.interview.policy import CLOSING_LINE, reflection
+from tests.interview.test_harness import (
+    BECAUSE,
+    HOLD,
+    MEANING,
+    TOPIC,
+    UNREAD,
+    Session,
+)
+
+MODEL = "vendor/model-for-tests"
+SECRET = "Honestly the Zanzibar marmalade ledger is mostly about trust."
+
+
+class ScriptedModel:
+    """A scripted OpenRouter: each request gets the next reply (a JSON body, an ``httpx.Response``, or an exception
+    to raise); every request body is recorded."""
+
+    def __init__(self, *replies: Any) -> None:
+        self.replies: list[Any] = list(replies)
+        self.requests: list[dict[str, Any]] = []
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        assert request.url.path.endswith("/chat/completions")
+        self.requests.append(json.loads(request.content))
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        if isinstance(reply, httpx.Response):
+            return reply
+        return httpx.Response(200, json=reply)
+
+    def agent(self) -> ModelAgent:
+        client = httpx.Client(
+            transport=httpx.MockTransport(self.handle),
+            base_url="https://openrouter.test/api/v1",
+        )
+        return ModelAgent(MODEL, client)
+
+
+def says(text: str | None) -> dict[str, Any]:
+    return {
+        "choices": [
+            {"message": {"role": "assistant", "content": text}, "finish_reason": "stop"}
+        ]
+    }
+
+
+def calls(*arguments: Any) -> dict[str, Any]:
+    tool_calls = [
+        {
+            "id": f"call-{n}",
+            "type": "function",
+            "function": {
+                "name": "propose_fill",
+                "arguments": args if isinstance(args, str) else json.dumps(args),
+            },
+        }
+        for n, args in enumerate(arguments)
+    ]
+    message = {"role": "assistant", "content": None, "tool_calls": tool_calls}
+    return {"choices": [{"message": message, "finish_reason": "tool_calls"}]}
+
+
+def fill(quote: Any, state: str = "meaning", about: str = TOPIC) -> dict[str, Any]:
+    return {"state": state, "about": about, "quote": quote}
+
+
+def tool_results(request: dict[str, Any]) -> list[tuple[str, str]]:
+    return [
+        (m["tool_call_id"], m["content"])
+        for m in request["messages"]
+        if m["role"] == "tool"
+    ]
+
+
+@pytest.fixture
+def s(tmp_path: Path) -> Session:
+    return Session(tmp_path)
+
+
+# -- the template agent ----------------------------------------------------------------------------------------------
+
+
+def test_template_agent_runs_a_whole_session(s: Session):
+    agent = TemplateAgent()
+    script = [None, MEANING, "yes", HOLD, "yes", BECAUSE, "yes", UNREAD, "yes"]
+    said = [agent.reply(s.harness, text) for text in script]
+    assert said == [
+        QUESTIONS["meaning"].format(about=TOPIC),
+        reflection("nobody owns it"),
+        QUESTIONS["position"].format(about=TOPIC),
+        reflection("too slow"),
+        QUESTIONS["reason"].format(about=TOPIC),
+        reflection("handoffs"),
+        QUESTIONS["example"].format(about=TOPIC),
+        CLOSING_LINE,
+        CLOSING_LINE,
+    ]
+    assert not any(e.kind == "agent_fill" for e in s.events())
+    state = s.harness.state()
+    assert [
+        state.status(name, TOPIC) for name in ("meaning", "position", "reason")
+    ] == ["confirmed"] * 3
+
+
+def test_every_state_has_one_question_naming_its_about():
+    assert set(QUESTIONS) == {
+        "meaning",
+        "position",
+        "reason",
+        "objection",
+        "example",
+        "condition",
+        "link",
+    }
+    for question in QUESTIONS.values():
+        worded = question.format(about="the commons")
+        assert (
+            "the commons" in worded and worded.endswith("?") and worded.count("?") == 1
+        )
+
+
+# -- the model agent -------------------------------------------------------------------------------------------------
+
+
+def test_the_guard_lets_the_scripted_model_through(s: Session, offline: list[str]):
+    model = ScriptedModel(
+        says("What does decentralization mean to you, in your words?")
+    )
+    assert model.agent().reply(s.harness, None) == (
+        "What does decentralization mean to you, in your words?"
+    )
+    assert len(model.requests) == 1
+    assert not any(url.endswith("/chat/completions") for url in offline)
+
+
+def test_model_agent_words_the_question_it_is_given(s: Session):
+    model = ScriptedModel(says("  What does decentralization mean to you?  "))
+    assert (
+        model.agent().reply(s.harness, None)
+        == "What does decentralization mean to you?"
+    )
+    [request] = model.requests
+    assert request["model"] == MODEL
+    assert "tools" not in request  # wording is not a time to fill anything
+    asked = request["messages"][-1]["content"]
+    assert "meaning" in asked and TOPIC in asked
+
+
+def test_model_agent_says_the_reflection_whatever_the_model_writes(s: Session):
+    _ = s.opened()
+    model = ScriptedModel(says("Wonderful! So you feel nobody owns it. Tell me more."))
+    assert model.agent().reply(s.harness, MEANING) == reflection("nobody owns it")
+    [request] = model.requests
+    assert [tool["function"]["name"] for tool in request["tools"]] == ["propose_fill"]
+    system = request["messages"][0]["content"]
+    assert "nobody owns it" in system  # the new reading is in the system block
+    assert request["messages"][1] == {"role": "user", "content": MEANING}
+
+
+def test_model_agent_relays_a_refusal_to_the_model(s: Session):
+    _ = s.opened()
+    model = ScriptedModel(
+        calls(fill("it is about trust")),
+        calls(fill("mostly about trust")),
+        says(None),
+    )
+    assert model.agent().reply(s.harness, UNREAD) == reflection("mostly about trust")
+    first, second, third = model.requests
+    assert tool_results(first) == []
+    assert tool_results(second) == [("call-0", "refused: span_not_in_turn")]
+    assert tool_results(third)[-1] == ("call-0", "accepted")
+    assert (
+        UNREAD in first["messages"][0]["content"]
+    )  # the unread sentence is in the system block
+    [added] = [e for e in s.events() if e.kind == "agent_fill"]
+    assert (added.state, added.model) == ("meaning", MODEL)
+
+
+def test_model_agent_stops_after_four_tool_rounds(s: Session):
+    _ = s.opened()
+    model = ScriptedModel(
+        *[calls(fill("not in the turn"))] * 4,
+        says("Could you say what decentralization means to you?"),
+    )
+    assert model.agent().reply(s.harness, UNREAD) == (
+        "Could you say what decentralization means to you?"
+    )
+    assert ["tools" in request for request in model.requests] == [True] * 4 + [False]
+    assert [e.kind for e in s.events()] == ["asked", "said", "asked"]
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        httpx.Response(500, json={"error": {"message": "upstream"}}),
+        httpx.ConnectError("no route"),
+        httpx.ReadTimeout("slow"),
+        httpx.Response(200, content=b"not json"),
+        {"error": {"message": "no choices"}},
+        {
+            "choices": [
+                {
+                    "message": {"content": None, "refusal": "I cannot."},
+                    "finish_reason": "stop",
+                }
+            ]
+        },
+        {"choices": [{"message": {"content": "x"}, "finish_reason": "content_filter"}]},
+        calls("{not json"),
+        calls(fill(["a", "list"])),
+        calls(fill("mostly about trust"), {"state": "meaning"}),
+        {
+            "choices": [
+                {
+                    "message": {
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "id": "c",
+                                "type": "function",
+                                "function": {"name": "ask", "arguments": "{}"},
+                            }
+                        ],
+                    },
+                    "finish_reason": "tool_calls",
+                }
+            ]
+        },
+    ],
+    ids=[
+        "http-500",
+        "connect",
+        "timeout",
+        "not-json",
+        "no-choices",
+        "refusal",
+        "content-filter",
+        "bad-arguments",
+        "non-string-quote",
+        "missing-field",
+        "unknown-tool",
+    ],
+)
+def test_model_agent_falls_back_when_the_api_fails(s: Session, failure: Any):
+    _ = s.opened()
+    model = ScriptedModel(failure)
+    # the template agent's question, and no wording request after the failure
+    assert model.agent().reply(s.harness, UNREAD) == QUESTIONS["meaning"].format(
+        about=TOPIC
+    )
+    assert len(model.requests) == 1
+    # next() ran exactly once, and a call in a malformed message was never made
+    assert [e.kind for e in s.events()] == ["asked", "said", "asked"]
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [httpx.Response(503), says("   "), says(None), calls(fill("mostly about trust"))],
+    ids=["http-503", "blank", "no-content", "tool-call-only"],
+)
+def test_model_agent_falls_back_when_the_wording_fails(s: Session, failure: Any):
+    _ = s.opened()
+    model = ScriptedModel(says(None), failure)
+    assert model.agent().reply(s.harness, UNREAD) == QUESTIONS["meaning"].format(
+        about=TOPIC
+    )
+    assert len(model.requests) == 2
+    assert [e.kind for e in s.events()] == ["asked", "said", "asked"]
+
+
+def test_model_agent_keeps_fills_made_before_a_failure(s: Session):
+    _ = s.opened()
+    model = ScriptedModel(calls(fill("mostly about trust")), httpx.ConnectError("gone"))
+    assert model.agent().reply(s.harness, UNREAD) == reflection("mostly about trust")
+    assert [e.kind for e in s.events()] == ["asked", "said", "agent_fill", "reflected"]
+
+
+def test_model_agent_never_logs_or_raises_with_turn_text(
+    s: Session, caplog: pytest.LogCaptureFixture
+):
+    caplog.set_level(logging.DEBUG)
+    echo = {"error": {"message": f"bad request: {SECRET}"}}
+    failures = [
+        httpx.Response(400, json=echo),
+        httpx.ReadTimeout(SECRET),
+        httpx.Response(200, content=SECRET.encode()),
+        {
+            "choices": [
+                {
+                    "message": {"content": None, "refusal": SECRET},
+                    "finish_reason": "stop",
+                }
+            ]
+        },
+        calls(fill(SECRET[:20]), "{" + SECRET),
+    ]
+    _ = s.opened()
+    for failure in failures:
+        model = ScriptedModel(failure)
+        said = model.agent().reply(s.harness, SECRET)
+        assert "Zanzibar" not in said
+    model = ScriptedModel(
+        calls(fill("Zanzibar marmalade")), says(None), says(f"About {SECRET}?")
+    )
+    _ = model.agent().reply(s.harness, SECRET)
+    assert caplog.records, "a failure is logged"
+    assert all("Zanzibar" not in record.getMessage() for record in caplog.records)
+    assert "Zanzibar" not in caplog.text
+
+
+# -- the chat --------------------------------------------------------------------------------------------------------
+
+
+def test_chat_says_plainly_when_the_key_is_missing(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
+    def no_engine(*_: object, **__: object) -> None:
+        raise AssertionError("the chat started an engine without a key")
+
+    monkeypatch.setattr(chat, "RuntimeEngine", no_engine)
+    assert chat.main(["--topic", TOPIC, "--model", MODEL]) != 0
+    err = capsys.readouterr().err
+    assert "OPENROUTER_API_KEY" in err and "not set" in err

@@ -1,0 +1,340 @@
+"""The interviewing agents. Each answers a person's turn through the harness only: it hands the turn to the harness,
+may propose fills, asks the harness for the move and words it. For a reflection, the failure line and the closing
+line it says the move's text exactly; for a question it words one about the move's state and target only.
+
+* ``TemplateAgent`` needs no model: it proposes nothing and asks the fixed question of the state (``QUESTIONS``).
+* ``ModelAgent`` drives a model through the OpenRouter chat-completions API on the ``httpx.Client`` it is given (the
+  caller sets the base URL and the bearer key; this module never reads the key). One tool is offered, ``propose_fill``;
+  each call goes to ``Harness.propose_fill`` and its result (``accepted`` or ``refused: <reason>``) goes back to the
+  model, for at most ``MAX_TOOL_ROUNDS`` requests. Then it calls ``Harness.next()`` once, outside any error handling,
+  and for a question makes one more request, without tools, for the model's wording. On an HTTP error, a timeout, a
+  malformed response (a tool call is checked, every call of a message, before any is made) or a refusal, it goes on as
+  the template agent for the rest of that turn; fills already admitted stay, as the log is append-only. It logs a
+  failure by its exception type only, never a request or response body.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any, Protocol, cast
+
+import httpx
+
+from construction_games.interview.harness import Harness, Move, TurnContext
+from construction_games.interview.schema import STATES
+from construction_games.interview.state import Fill
+
+log = logging.getLogger(__name__)
+
+#: the template agent's question for each state, naming the ``about``
+QUESTIONS: dict[str, str] = {
+    "meaning": "What does {about} mean to you?",
+    "position": "What is your view on {about}?",
+    "reason": "Why do you see {about} that way?",
+    "objection": "What would someone who disagrees with you about {about} say?",
+    "example": "What is an example of why you see {about} that way?",
+    "condition": "When would your view on {about} not hold?",
+    "link": "What do you connect {about} with?",
+}
+#: at most this many requests that offer the tool, per turn
+MAX_TOOL_ROUNDS = 4
+#: the chat-completions path under the client's base URL
+COMPLETIONS = "/chat/completions"
+#: what each state holds, for the model
+STATE_NOTES: dict[str, str] = {
+    "meaning": "what the topic means to the person (about: the topic)",
+    "position": "a view the person holds (about: what the view is on)",
+    "reason": "why the person holds a position (about: the position's subject)",
+    "objection": "what speaks against a position (about: the position's subject)",
+    "example": "an example of a reason (about: the reason's subject)",
+    "condition": "when a position holds or does not (about: the position's subject)",
+    "link": "what a position connects to (about: the position's subject; to: what it connects to)",
+}
+PROPOSE_FILL: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "propose_fill",
+        "description": (
+            "Record one thing the person said in their last turn under one open state. The quote must be copied "
+            "word for word from that turn."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "state": {"type": "string", "enum": list(STATES)},
+                "about": {"type": "string"},
+                "quote": {
+                    "type": "string",
+                    "description": "words copied exactly from the person's last turn",
+                },
+                "to": {
+                    "type": "string",
+                    "description": "for a link only: what it connects to",
+                },
+            },
+            "required": ["state", "about", "quote"],
+        },
+    },
+}
+
+
+class Agent(Protocol):
+    """Answers the person's turn (``None`` at the start of a session) with the interviewer's line."""
+
+    def reply(self, harness: Harness, person_text: str | None) -> str: ...
+
+
+def question(state: str, about: str) -> str:
+    """The template question about ``state`` on ``about``."""
+    return QUESTIONS[state].format(about=about)
+
+
+def template_line(move: Move) -> str:
+    """What the template agent says for ``move``: its fixed question for a question, else the move's text."""
+    if move.kind == "ask":
+        return question(move.state or "", move.about or "")
+    return move.text or ""
+
+
+def _begin(harness: Harness, person_text: str | None) -> TurnContext:
+    return harness.start() if person_text is None else harness.turn(person_text)
+
+
+class TemplateAgent:
+    """The agent with no model (see the module docstring)."""
+
+    def reply(self, harness: Harness, person_text: str | None) -> str:
+        _ = _begin(harness, person_text)
+        return template_line(harness.next())
+
+
+class ModelError(RuntimeError):
+    """The model's response could not be used (malformed, a refusal, or no text). The message holds no body."""
+
+
+@dataclass(frozen=True)
+class _Call:
+    """One checked ``propose_fill`` call of the model."""
+
+    id: str
+    state: str
+    about: str
+    quote: str
+    to: str | None
+
+
+_FAILURES = (httpx.HTTPError, ValueError, ModelError)
+
+
+class ModelAgent:
+    """The agent that drives ``model`` through ``client`` (see the module docstring)."""
+
+    def __init__(self, model: str, client: httpx.Client) -> None:
+        self._model: str = model
+        self._client: httpx.Client = client
+
+    def reply(self, harness: Harness, person_text: str | None) -> str:
+        context = _begin(harness, person_text)
+        usable = True
+        if person_text is not None and not context.failed:
+            usable = self._propose(harness, context, person_text)
+        move = harness.next()
+        if move.kind != "ask":
+            return move.text or ""
+        if usable and not context.failed:
+            worded = self._word(harness, context, person_text, move)
+            if worded is not None:
+                return worded
+        return template_line(move)
+
+    # -- the two kinds of request -------------------------------------------------------------------------------------
+
+    def _propose(
+        self, harness: Harness, context: TurnContext, person_text: str
+    ) -> bool:
+        """The tool loop; False when the model failed (the turn then goes on without it)."""
+        messages: list[dict[str, Any]] = [
+            {"role": "system", "content": system_block(harness.state().topic, context)},
+            {"role": "user", "content": person_text},
+        ]
+        for _ in range(MAX_TOOL_ROUNDS):
+            try:
+                message = self._complete(messages, tools=True)
+                found = _calls(message)
+            except _FAILURES as exc:
+                _failed(exc)
+                return False
+            if not found:
+                return True
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": message.get("content"),
+                    "tool_calls": message["tool_calls"],
+                }
+            )
+            for call in found:  # outside the try: a harness error is not the model's
+                result = harness.propose_fill(
+                    call.state, call.about, call.quote, self._model, call.to
+                )
+                outcome = (
+                    "accepted"
+                    if isinstance(result, Fill)
+                    else f"refused: {result.reason}"
+                )
+                messages.append(
+                    {"role": "tool", "tool_call_id": call.id, "content": outcome}
+                )
+        return True
+
+    def _word(
+        self,
+        harness: Harness,
+        context: TurnContext,
+        person_text: str | None,
+        move: Move,
+    ) -> str | None:
+        """The model's wording of the question ``move`` allows, or None when the model failed."""
+        state, about = move.state or "", move.about or ""
+        messages: list[dict[str, Any]] = [
+            {"role": "system", "content": wording_block(harness.state().topic, context)}
+        ]
+        if person_text is not None:
+            messages.append({"role": "user", "content": person_text})
+        messages.append(
+            {
+                "role": "user",
+                "content": (
+                    f"Word one short, open question asking the person about the state {state} "
+                    f"({STATE_NOTES.get(state, state)}) on “{about}”. Ask about nothing else. "
+                    "Reply with the question only."
+                ),
+            }
+        )
+        try:
+            message = self._complete(messages, tools=False)
+            content = message.get("content")
+            if not isinstance(content, str) or not content.strip():
+                raise ModelError("the wording came back with no text")
+        except _FAILURES as exc:
+            _failed(exc)
+            return None
+        return content.strip()
+
+    def _complete(
+        self, messages: list[dict[str, Any]], *, tools: bool
+    ) -> Mapping[str, Any]:
+        body: dict[str, Any] = {"model": self._model, "messages": messages}
+        if tools:
+            body["tools"] = [PROPOSE_FILL]
+        response = self._client.post(COMPLETIONS, json=body)
+        _ = response.raise_for_status()
+        return _message(cast(object, response.json()))
+
+
+def _failed(exc: BaseException) -> None:
+    log.warning(
+        "model agent: the model failed (%s); this turn goes on as the template agent",
+        type(exc).__name__,
+    )
+
+
+def _object(value: object) -> Mapping[str, Any] | None:
+    return cast(Mapping[str, Any], value) if isinstance(value, dict) else None
+
+
+def _message(data: object) -> Mapping[str, Any]:
+    """The first choice's message of a chat-completions response; ``ModelError`` when it is malformed or a refusal."""
+    top = _object(data)
+    choices = top.get("choices") if top is not None else None
+    if not isinstance(choices, list) or not choices:
+        raise ModelError("the response has no choices")
+    choice = _object(cast(list[object], choices)[0])
+    message = _object(choice.get("message")) if choice is not None else None
+    if choice is None or message is None:
+        raise ModelError("the response's choice has no message")
+    if choice.get("finish_reason") == "content_filter" or message.get("refusal"):
+        raise ModelError("the model refused")
+    return message
+
+
+def _calls(message: Mapping[str, Any]) -> list[_Call]:
+    """Every tool call of ``message``, each checked before any is made; ``ModelError`` when one is malformed."""
+    raw = message.get("tool_calls")
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise ModelError("tool_calls is not a list")
+    found: list[_Call] = []
+    for item in cast(list[object], raw):
+        call = _object(item)
+        function = _object(call.get("function")) if call is not None else None
+        if call is None or function is None or function.get("name") != "propose_fill":
+            raise ModelError("a tool call is not a call of propose_fill")
+        call_id, arguments = call.get("id"), function.get("arguments")
+        if not isinstance(call_id, str) or not isinstance(arguments, str):
+            raise ModelError("a tool call has no id or no arguments")
+        args = _object(cast(object, json.loads(arguments)))
+        if args is None:
+            raise ModelError("a tool call's arguments are not an object")
+        state, about, quote, to = (
+            args.get(k) for k in ("state", "about", "quote", "to")
+        )
+        if not (
+            isinstance(state, str) and isinstance(about, str) and isinstance(quote, str)
+        ):
+            raise ModelError("a tool call lacks a string state, about or quote")
+        if to is not None and not isinstance(to, str):
+            raise ModelError("a tool call's to is not a string")
+        found.append(_Call(call_id, state, about, quote, to))
+    return found
+
+
+def system_block(topic: str, context: TurnContext) -> str:
+    """The model's instructions for one turn, rendered from the harness's context: the open states, the entries new
+    this turn and the sentences the grammar did not read."""
+    lines = [
+        f"You help an interviewer in a qualitative interview about {topic}.",
+        "A grammar reads the person's turns; you read what it could not.",
+        "You may record what the person said only by calling propose_fill, with a quote copied word for word from "
+        + "their last turn, under one of the open states below. A refused call changes nothing.",
+        "Do not write to the person: the interviewer's next line is decided elsewhere. When you have nothing to "
+        + "record, reply with nothing.",
+        "",
+        "The states:",
+        *(f"- {name}: {STATE_NOTES[name]}" for name in STATES),
+        "",
+        "Open now (state: about):",
+        *(f"- {state}: {about}" for state, about in context.open),
+        *([] if context.open else ["- none"]),
+        "",
+        "New in the person's state this turn:",
+        *(
+            f"- {fill.state} on {fill.about}: “{fill.text}” ({fill.status}, from {fill.source})"
+            for fill in context.fills
+        ),
+        *([] if context.fills else ["- nothing"]),
+        "",
+        "Sentences of this turn the grammar did not read:",
+        *(f"- {sentence}" for sentence in context.unread),
+        *([] if context.unread else ["- none"]),
+    ]
+    return "\n".join(lines)
+
+
+def wording_block(topic: str, context: TurnContext) -> str:
+    """The model's instructions for wording the one question the harness allows: its role, and what the person's
+    state holds that is new this turn."""
+    lines = [
+        f"You are the interviewer in a qualitative interview about {topic}.",
+        "You word the next question only; what it is about has been decided. Ask one open question, in plain words, "
+        + "about exactly what you are told, and nothing else.",
+        "",
+        "New in the person's state this turn:",
+        *(f"- {fill.state} on {fill.about}: “{fill.text}”" for fill in context.fills),
+        *([] if context.fills else ["- nothing"]),
+    ]
+    return "\n".join(lines)
