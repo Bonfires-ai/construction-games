@@ -6,15 +6,17 @@ Keys are ``(state, about)``. ``meaning`` is keyed by the session's topic whateve
 reason with the same ``about``. ``about`` is compared lowercased with whitespace collapsed.
 
 At the start only the topic's meaning is open. A state opens when its parent has a current fill; a fill whose parent
-has none waits in ``unattached`` and becomes a normal proposed fill as soon as the parent is filled. Fills are
-append-only: each key holds its versions oldest first, a new one always starts ``proposed``, and ``current`` is the
-latest. After a reflection a "yes" confirms the reflected version only, a bare "no" reopens it, and a "no" with a new
+has none (a read effect or an agent fill) waits in ``unattached`` and becomes a normal proposed fill as soon as the
+parent is filled. Fills are append-only: each key holds its versions oldest first, a new one always starts
+``proposed``, and ``current`` is the latest. After a reflection a "yes" confirms the reflected version only, a bare "no" reopens it, and a "no" with a new
 fill for that key is a new version. After an open question a turn that fills nothing for the asked key leaves it
 ``asked_empty``. The fold sets ``not_asked``, ``open``, ``asked_empty``, ``proposed``, ``confirmed`` and
 ``reopened``; ``declined`` and ``withdrawn`` are never set here.
 
-An agent fill is an input, not a reading: replay never recomputes it, and the fold applies it only when
-``admit_agent_fill`` admits it against the state at that point of the log.
+An agent fill is an input, not a reading: replay never recomputes it and never re-judges it. Whether its state is
+open is checked once, before it is logged, by the harness through ``admit_agent_fill``. The fold applies every agent
+fill that is structurally sound (a preceding turn in the session, a non-empty span inside that turn's text, a known
+state) whatever the state's status; one that is not can only come from a corrupt log and is skipped.
 """
 
 from __future__ import annotations
@@ -104,13 +106,14 @@ def _parent(topic: str, key: Key) -> Key | None:
 
 @dataclass
 class SessionState:
-    """The state graph of one session. ``asked_empty`` holds the keys an open question was asked about whose next
-    turn filled nothing (until they are filled)."""
+    """The state graph of one session. ``unattached`` holds, in arrival order, read ``Effect``s and agent ``Fill``s
+    whose parent has no current fill; an agent fill waiting there has ``version`` 0 until it attaches. ``asked_empty``
+    holds the keys an open question was asked about whose next turn filled nothing (until they are filled)."""
 
     topic: str = ""
     person: str = ""
     fills: dict[Key, list[Fill]] = field(default_factory=dict)
-    unattached: list[Effect] = field(default_factory=list)
+    unattached: list[Effect | Fill] = field(default_factory=list)
     gaps: list[tuple[int, str | None]] = field(default_factory=list)
     focus: Key | None = None
     asked_empty: set[Key] = field(default_factory=set)
@@ -162,12 +165,16 @@ def admit_agent_fill(
     not. A state may be filled while it is ``open``, ``asked_empty`` or ``reopened``."""
     if last_said is None:
         return Refused("no_turn")
-    start, end = span
-    if not 0 <= start < end <= len(last_said.text or ""):
+    if not _in_turn(last_said, span):
         return Refused("span_not_in_turn")
     if state.status(fill_state, about) not in OPEN_STATUSES:
         return Refused("state_not_open")
     return None
+
+
+def _in_turn(said: Event, span: tuple[int, int]) -> bool:
+    start, end = span
+    return 0 <= start < end <= len(said.text or "")
 
 
 @dataclass(frozen=True)
@@ -233,14 +240,20 @@ def _said(
 
 
 def _agent_fill(state: SessionState, event: Event, last_said: Event | None) -> None:
-    if event.state is None or event.span is None or last_said is None:
+    """Apply a logged agent fill without re-judging its state's status; skip it only if it is structurally unsound."""
+    if event.state is None or event.state not in PARENT or event.span is None:
         return
-    about = event.about or ""
-    if admit_agent_fill(state, last_said, event.state, about, event.span) is not None:
+    if last_said is None or not _in_turn(last_said, event.span):
         return
+    key = _key(state.topic, event.state, event.about or "")
     start, end = event.span
     text = (last_said.text or "")[start:end]
-    _add(state, _key(state.topic, event.state, about), text, None, "agent", event.model)
+    if not _parent_filled(state, key):
+        state.unattached.append(
+            Fill(key[0], key[1], text, 0, "proposed", None, None, "agent", event.model)
+        )
+        return
+    _add(state, key, text, None, "agent", event.model)
     _attach(state)
 
 
@@ -254,15 +267,21 @@ def _place(state: SessionState, effect: Effect) -> None:
 
 
 def _attach(state: SessionState) -> None:
-    """Attach every unattached effect whose parent is now filled, until none attaches."""
+    """Attach every unattached effect or agent fill whose parent is now filled, until none attaches."""
     attached = True
     while attached:
         attached = False
-        for index, effect in enumerate(state.unattached):
-            key = _key(state.topic, TOOL_STATE[effect.tool], effect.about)
+        for index, item in enumerate(state.unattached):
+            if isinstance(item, Fill):
+                key = (item.state, item.about)
+            else:
+                key = _key(state.topic, TOOL_STATE[item.tool], item.about)
             if _parent_filled(state, key):
                 del state.unattached[index]
-                _add(state, key, effect.text, effect.receipt, "construction", None)
+                if isinstance(item, Fill):
+                    _add(state, key, item.text, None, "agent", item.model)
+                else:
+                    _add(state, key, item.text, item.receipt, "construction", None)
                 attached = True
                 break
 

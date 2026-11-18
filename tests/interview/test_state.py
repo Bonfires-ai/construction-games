@@ -9,6 +9,7 @@ from pathlib import Path
 from construction_games.interview.log import Event, InputLog
 from construction_games.interview.state import (
     Effect,
+    Fill,
     Read,
     Receipt,
     Refused,
@@ -171,7 +172,7 @@ def test_fill_before_parent_is_unattached_then_attached() -> None:
     script.said(MEANING)
     script.said(GROUND)
     early = run(script)
-    assert [e.tool for e in early.unattached] == ["ground"]
+    assert early.unattached == list(TABLE[GROUND][0].effects)
     assert early.current("reason", TOPIC) is None
     assert early.status("reason", TOPIC) == "not_asked"
 
@@ -333,26 +334,56 @@ def test_agent_fill_is_proposed_and_marked() -> None:
     assert state.focus == ("reason", TOPIC)
 
 
-def test_agent_fill_on_a_closed_state_is_ignored_by_the_fold() -> None:
+def test_agent_fill_on_a_closed_state_is_refused_by_admit_but_kept_by_the_fold() -> (
+    None
+):
     script = Script()
     script.said(MEANING)
     script.said(AGENT_TURN)
     turn = script.last
     before = run(script)
-    assert admit_agent_fill(before, turn, "reason", TOPIC, (4, 13)) == Refused(
-        "state_not_open"
-    )
-    assert admit_agent_fill(before, turn, "meaning", TOPIC, (4, 13)) == Refused(
-        "state_not_open"
-    )
-    assert admit_agent_fill(before, turn, "no-such-state", TOPIC, (4, 13)) == Refused(
-        "state_not_open"
-    )
+    for name in ("reason", "meaning", "no-such-state"):
+        refused = admit_agent_fill(before, turn, name, TOPIC, (4, 13))
+        assert refused == Refused("state_not_open"), name
 
+    # in the log anyway: an input, applied without re-judging the status
     script.agent_fill("reason", TOPIC, (4, 13))
+    script.agent_fill("meaning", TOPIC, (4, 13))
+    script.agent_fill("no-such-state", TOPIC, (4, 13))
     state = run(script)
-    assert state == before
     assert state.current("reason", TOPIC) is None
+    assert len(state.unattached) == 1
+    waiting = state.unattached[0]
+    assert isinstance(waiting, Fill)
+    assert (waiting.state, waiting.text, waiting.source) == (
+        "reason",
+        "gas costs",
+        "agent",
+    )
+    meaning = state.fills[("meaning", TOPIC)]
+    assert [(f.version, f.source) for f in meaning] == [
+        (1, "construction"),
+        (2, "agent"),
+    ]
+
+    script.said(HOLD)
+    attached = run(script)
+    assert attached.unattached == []
+    reason = attached.current("reason", TOPIC)
+    assert reason is not None
+    assert (
+        reason.text,
+        reason.version,
+        reason.status,
+        reason.source,
+        reason.model,
+    ) == (
+        "gas costs",
+        1,
+        "proposed",
+        "agent",
+        "m-test",
+    )
 
 
 def test_agent_fill_span_outside_the_turn_is_refused() -> None:
@@ -402,3 +433,41 @@ def test_agent_fill_survives_replay_under_another_reader() -> None:
         )
     assert len(fold(script.events, FakeRead(TABLE)).fills[("meaning", TOPIC)]) == 2
     assert len(fold(script.events, reads_nothing).fills[("meaning", TOPIC)]) == 1
+
+
+def test_agent_fill_on_a_child_state_survives_replay_under_a_reader_that_reads_nothing() -> (
+    None
+):
+    script = Script()
+    script.said(MEANING)
+    script.said(HOLD)
+    script.said(AGENT_TURN)
+    script.agent_fill("reason", TOPIC, (4, 13))
+
+    read = run(script)
+    filled = read.current("reason", TOPIC)
+    assert filled is not None and filled.source == "agent"
+
+    def reads_nothing(text: str, _asked: tuple[str, str] | None) -> list[Read]:
+        return [Read(text, (), None, True)]
+
+    replayed = fold(script.events, reads_nothing)
+    assert replayed.fills == {}
+    assert len(replayed.unattached) == 1
+    kept = replayed.unattached[0]
+    assert isinstance(kept, Fill)
+    assert (
+        kept.state,
+        kept.about,
+        kept.text,
+        kept.source,
+        kept.receipt,
+        kept.model,
+    ) == (
+        "reason",
+        TOPIC,
+        filled.text,
+        "agent",
+        None,
+        "m-test",
+    )
