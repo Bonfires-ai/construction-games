@@ -10,8 +10,11 @@ Four kinds of event are logged:
 * ``agent_fill``: a fill the interviewing agent read itself: ``state``, ``about``, the ``span`` (start, end) of the text
   of the session's most recent preceding ``said`` event, the agent's ``model`` and, for a link, its target ``to``.
 
-Everything derived (fills, statuses) is recomputed from these by ``state.fold``. A crash in the middle of ``append``
-can leave a torn last line: ``events`` skips it, and the next ``append`` cuts it off before writing.
+Everything derived (fills, statuses) is recomputed from these by ``state.fold``. Torn means one thing to the reader
+and the writer: the bytes after the file's last newline, which only a crash in the middle of ``append`` leaves (it
+writes a line and its newline, then fsyncs). ``events`` skips them and the next ``append`` cuts them off, so what
+``events`` returns never changes behind it. Every line that ends in a newline is decoded as strict UTF-8 and parsed;
+a malformed one raises ``ValueError``.
 """
 
 from __future__ import annotations
@@ -114,24 +117,17 @@ class InputLog:
             os.fsync(handle.fileno())
 
     def events(self, session: str | None = None) -> list[Event]:
-        """All events in file order, or only ``session``'s. A log that does not exist yet holds none. A last line that
-        is not valid JSON is a torn append and is skipped; any other malformed line raises ``ValueError``."""
+        """All events in file order, or only ``session``'s. A log that does not exist yet holds none. The bytes after
+        the last newline are a torn append and are skipped; a malformed line that ends in a newline raises
+        ``ValueError`` (a ``UnicodeDecodeError`` or ``json.JSONDecodeError`` among them)."""
         if not self.path.exists():
             return []
-        lines = [
-            line
-            for line in self.path.read_text(encoding="utf-8").split("\n")
-            if line.strip()
-        ]
+        *lines, _torn = self.path.read_bytes().split(b"\n")
         found: list[Event] = []
-        for number, line in enumerate(lines, start=1):
-            try:
-                row = _parse(line)
-            except json.JSONDecodeError:
-                if number == len(lines):
-                    break
-                raise
-            event = _event(row)
+        for raw in lines:
+            if not raw.strip():
+                continue
+            event = _event(_parse(raw.decode("utf-8")))
             if session is None or event.session == session:
                 found.append(event)
         return found

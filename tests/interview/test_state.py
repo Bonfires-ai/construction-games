@@ -3,8 +3,9 @@ dict of text to reads, and every sentence here is invented."""
 
 from __future__ import annotations
 
+import json
 import random
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import pytest
@@ -42,6 +43,7 @@ AGENT_TURN = "The gas costs hurt small users."
 AGENT_LINK_TURN = "It reminds me of the early web."
 AGENT_MEANING_TURN = "I think of it as a world computer."
 SLOW_AGAIN = "Ethereum is just too slow."
+TWO_REASONS = "The fees are high and nobody runs a node."
 
 
 def receipt(tool: str, sentence: str) -> Receipt:
@@ -189,7 +191,12 @@ class Script:
         )
 
     def reflected(
-        self, state: str, about: str, words: str, turn: int | None = None
+        self,
+        state: str,
+        about: str,
+        words: str,
+        turn: int | None = None,
+        to: str | None = None,
     ) -> None:
         self.events.append(
             Event(
@@ -202,6 +209,7 @@ class Script:
                 state=state,
                 about=about,
                 turn=turn,
+                to=to,
             )
         )
 
@@ -573,6 +581,158 @@ def test_yes_is_kept_when_this_fold_has_no_fill_for_that_turn() -> None:
     ]
 
 
+def test_a_no_survives_replay_under_a_reader_that_reads_the_turn_differently() -> None:
+    script = held()
+    script.reflected("position", TOPIC, "too slow", turn=HOLD_TURN)
+    script.said("yes")
+    script.reflected("position", TOPIC, "too slow", turn=HOLD_TURN)
+    script.said("no")
+    newer = dict(TABLE)
+    newer[HOLD] = [read_of(HOLD, effect("hold", "ethereum", "slow", HOLD))]
+    for reader in (FakeRead(TABLE), FakeRead(newer)):
+        state = fold(script.events, reader)
+        assert state.status("position", TOPIC) == "reopened"
+        assert ("position", TOPIC) in state.open()
+
+
+def test_a_no_to_an_agent_fill_survives_a_later_construction_reading() -> None:
+    script = held()
+    script.said(AGENT_TURN)
+    turn = script.last.seq
+    script.agent_fill("reason", TOPIC, (4, 13))
+    script.reflected("reason", TOPIC, "gas costs", turn=turn)
+    script.said("no")
+    newer = dict(TABLE)
+    newer[AGENT_TURN] = [
+        read_of(AGENT_TURN, effect("ground", "ethereum", "the gas costs", AGENT_TURN))
+    ]
+    for reader in (FakeRead(TABLE), FakeRead(newer)):
+        state = fold(script.events, reader)
+        assert state.status("reason", TOPIC) == "reopened"
+        assert ("reason", TOPIC) in state.open()
+    replayed = fold(script.events, FakeRead(newer))
+    assert [(f.source, f.status) for f in replayed.fills[("reason", TOPIC)]] == [
+        ("construction", "proposed"),
+        ("agent", "reopened"),
+    ]
+
+
+def test_between_two_replies_in_a_slot_the_later_wins() -> None:
+    script = held()
+    script.said(AGENT_TURN)
+    turn = script.last.seq
+    script.agent_fill("reason", TOPIC, (4, 13))
+    script.reflected("reason", TOPIC, "the gas costs", turn=turn)
+    script.said("yes")
+    script.reflected("reason", TOPIC, "gas costs", turn=turn)
+    script.said("no")
+    both = dict(TABLE)
+    both[AGENT_TURN] = [
+        read_of(AGENT_TURN, effect("ground", "ethereum", "the gas costs", AGENT_TURN))
+    ]
+    state = fold(script.events, FakeRead(both))
+    assert [(f.source, f.status) for f in state.fills[("reason", TOPIC)]] == [
+        ("construction", "confirmed"),
+        ("agent", "reopened"),
+    ]
+    assert state.status("reason", TOPIC) == "reopened"
+
+
+def test_agreement_lands_in_the_same_slot_whenever_the_parent_is_filled() -> None:
+    # the same log read two ways: the position read at turn 3 (the reason is placed before the reply) or only at
+    # turn 6 (the reason is still waiting when the reply comes)
+    def reader(position_turn: str) -> FakeRead:
+        return FakeRead(
+            {
+                MEANING: TABLE[MEANING],
+                GROUND: [
+                    read_of(GROUND, effect("ground", "ethereum", "high fees", GROUND))
+                ],
+                position_turn: [
+                    read_of(
+                        position_turn,
+                        effect("hold", "ethereum", "too slow", position_turn),
+                    )
+                ],
+                "yes": TABLE["yes"],
+            }
+        )
+
+    for words in ("the fees are high", "high fees"):
+        script = Script()
+        script.said(MEANING)
+        script.said(GROUND)
+        reading = script.last.seq
+        script.said(HOLD)
+        script.reflected("reason", TOPIC, words, turn=reading)
+        script.said("yes")
+        script.said(SLOW_AGAIN)
+        early = fold(script.events, reader(HOLD))
+        late = fold(script.events, reader(SLOW_AGAIN))
+        shape = [
+            [
+                (f.slot, f.version, f.text, f.source, f.status, f.turn)
+                for f in s.fills[("reason", TOPIC)]
+            ]
+            for s in (early, late)
+        ]
+        assert shape[0] == shape[1], words
+        assert [f.slot for f in early.fills[("reason", TOPIC)]] == [1] * len(shape[0])
+        assert early.status("reason", TOPIC) == "confirmed"
+
+
+def test_a_link_reflection_keeps_the_target_the_person_saw() -> None:
+    script = held()
+    script.said(LINK)
+    turn = script.last.seq
+    script.reflected(
+        "link", TOPIC, "like the early web", turn=turn, to="The early  web"
+    )
+    script.said("yes")
+    same = run(script)
+    assert [(f.to, f.status, f.source) for f in same.fills[("link", TOPIC)]] == [
+        ("the early web", "confirmed", "construction")
+    ]
+
+    newer = dict(TABLE)
+    newer[LINK] = [
+        read_of(
+            LINK,
+            effect("link", "ethereum", "like the early web", LINK, to="the old web"),
+        )
+    ]
+    state = fold(script.events, FakeRead(newer))
+    assert [
+        (f.text, f.to, f.status, f.source) for f in state.fills[("link", TOPIC)]
+    ] == [
+        ("like the early web", "the old web", "proposed", "construction"),
+        ("like the early web", "The early  web", "confirmed", "confirmed"),
+    ]
+    current = state.current("link", TOPIC)
+    assert current is not None and current.to == "The early  web"
+
+
+def test_several_fills_from_the_reflected_turn_name_the_lowest_slot() -> None:
+    script = held()
+    script.said(TWO_REASONS)
+    turn = script.last.seq
+    script.reflected("reason", TOPIC, "fees are too high", turn=turn)
+    script.said("yes")
+    table = dict(TABLE)
+    table[TWO_REASONS] = [
+        read_of(
+            TWO_REASONS,
+            effect("ground", "ethereum", "the fees are high", TWO_REASONS),
+            effect("ground", "ethereum", "nobody runs a node", TWO_REASONS),
+        )
+    ]
+    state = fold(script.events, FakeRead(table))
+    assert [(f.slot, f.text, f.status) for f in state.currents("reason", TOPIC)] == [
+        (1, "fees are too high", "confirmed"),
+        (2, "nobody runs a node", "proposed"),
+    ]
+
+
 def test_yes_with_a_new_fill_confirms_and_adds() -> None:
     script = held()
     script.reflected("position", TOPIC, "too slow", turn=HOLD_TURN)
@@ -677,7 +837,48 @@ def test_input_log_skips_a_torn_last_line(tmp_path: Path) -> None:
     assert log.events() == script.events
 
 
-def test_input_log_raises_on_a_malformed_line_before_the_last(tmp_path: Path) -> None:
+def test_input_log_skips_a_tear_inside_a_multibyte_character(tmp_path: Path) -> None:
+    path = tmp_path / "input.jsonl"
+    log = InputLog(path)
+    script = held()
+    for event in script.events:
+        log.append(event)
+    line = json.dumps(
+        asdict(Event("said", SESSION, PERSON, TOPIC, 3, text="it\u2019s too slow")),
+        ensure_ascii=False,
+    ).encode("utf-8")
+    tear = line.index("\u2019".encode("utf-8")) + 1
+    with path.open("ab") as handle:
+        _ = handle.write(line[:tear])
+    assert log.events() == script.events
+
+    script.said(GROUND)
+    log.append(script.last)
+    assert log.events() == script.events
+
+
+def test_input_log_events_agree_before_and_after_an_append(tmp_path: Path) -> None:
+    path = tmp_path / "input.jsonl"
+    log = InputLog(path)
+    script = held()
+    for event in script.events:
+        log.append(event)
+    unterminated = json.dumps(
+        asdict(Event("said", SESSION, PERSON, TOPIC, 3, text=GROUND))
+    )
+    with path.open("a", encoding="utf-8") as handle:
+        _ = handle.write(unterminated)
+    before = log.events()
+    assert before == script.events
+
+    added = Event("said", SESSION, PERSON, TOPIC, 4, text=GROUND_OTHER)
+    log.append(added)
+    assert log.events() == [*before, added]
+
+
+def test_input_log_raises_on_a_malformed_line_that_ends_in_a_newline(
+    tmp_path: Path,
+) -> None:
     path = tmp_path / "input.jsonl"
     log = InputLog(path)
     script = held()
@@ -687,6 +888,15 @@ def test_input_log_raises_on_a_malformed_line_before_the_last(tmp_path: Path) ->
     log.append(script.events[1])
     with pytest.raises(ValueError):
         _ = log.events()
+
+    # valid JSON whose bytes are not UTF-8: decoded strictly, it raises
+    last = InputLog(tmp_path / "last.jsonl")
+    last.append(script.events[0])
+    good = json.dumps(asdict(Event("said", SESSION, PERSON, TOPIC, 2, text="abc")))
+    with last.path.open("ab") as handle:
+        _ = handle.write(good.encode("utf-8").replace(b"abc", b"a\xffc") + b"\n")
+    with pytest.raises(UnicodeDecodeError):
+        _ = last.events()
 
 
 # --- agent fills ---

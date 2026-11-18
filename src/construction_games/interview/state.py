@@ -11,23 +11,26 @@ key with "no"; it goes in the reflected fill's slot. Any other fill opens a new 
 current text of an existing slot (the person repeated themselves: nothing is added), or it comes from the same
 ``turn`` as a fill already there and the texts are equal or one contains the other (one turn read two ways, by a
 construction and by the agent): then it joins that fill's slot with the same version. A slot is represented by one
-fill of its highest version: a confirmed one first, then a construction reading, then an agent reading; the others
-stay in ``fills`` as history. ``currents`` gives one per slot, ``current`` the highest slot's.
+fill of its highest version: one that carries the person's reply (``confirmed`` or ``reopened``; between two, the
+later reply), then a construction reading, then an agent reading; the others stay in ``fills`` as history.
+``currents`` gives one per slot, ``current`` the highest slot's.
 
 Opening. At the start only the topic's meaning is open. A state opens when its parent has a current fill. A fill whose
 parent has none (read or agent) waits in ``unattached`` and is placed by the rules above as soon as the parent is
 filled. A key with no fill whose parent is unfilled is ``not_asked``, whatever was asked.
 
-Replies. After a ``reflected`` event the next turn is read against that key. The reflected fill is, when the event
-names a ``turn``: a fill of the key from that turn whose text equals the reflected words, else any fill of the key from
-that turn (a slot's representative first). Only an event without a ``turn`` (an older log) falls back to the slot whose
-current text equals the words, else the key's current fill. On "yes": if the reflected fill's text equals the words it
-is ``confirmed``; otherwise this fold read that turn differently, and a ``confirmed`` fill with the reflected words
-(``source="confirmed"``, no receipt) joins the same slot and turn, the differing fill staying ``proposed``. If the event
-names a turn from which this fold has no fill of that key at all, the ``confirmed`` fill is a new slot with that turn,
-placed or waiting in ``unattached`` by the parent rule. The person's agreement is an input: it is never moved onto
-other words and never lost. On "no" with no correction, a reflected fill whose text equals the reflected words is
-``reopened``. After an open question (``asked``), a turn that fills nothing for that key leaves it
+Replies. After a ``reflected`` event the next turn is read against that key, and the fill the event names is found
+when that reply is read. A fill matches when its text equals the reflected words and, if the event has a ``to``, its
+``to`` equals that too. When the event names a ``turn``, the named fill is a matching fill of the key from that turn,
+else the fill of that turn in the lowest-numbered slot (that turn's best fill of its highest version there); a
+reading of that turn still waiting in ``unattached`` is named the same way. Only an event without a ``turn`` (an older
+log) falls back to the slot whose representative matches, else the highest slot's representative. On "yes": a
+matching named fill is ``confirmed``. Otherwise this fold read that turn differently, and a ``confirmed`` fill with the
+reflected words and ``to`` (``source="confirmed"``, no receipt) joins the named fill's slot and turn, the differing
+fill staying ``proposed``; a ``source="confirmed"`` fill joins the slot of any fill of its key from its turn, placed
+or waiting, whatever the texts. Only when this fold has no fill of that key from that turn at all is it a slot of its
+own, placed or waiting by the parent rule. The person's agreement is an input: it is never moved onto other words and
+never lost. On "no" with no correction, a matching named fill is ``reopened``. After an open question (``asked``), a turn that fills nothing for that key leaves it
 ``asked_empty`` if its parent is filled. The fold sets ``not_asked``, ``open``, ``asked_empty``, ``proposed``,
 ``confirmed`` and ``reopened``; ``declined`` and ``withdrawn`` are never set here.
 
@@ -51,6 +54,7 @@ from construction_games.interview.schema import PARENT, STATES, TOOL_STATE, Stat
 Key = tuple[str, str]
 Source = Literal["construction", "agent", "confirmed"]
 OPEN_STATUSES: frozenset[Status] = frozenset({"open", "asked_empty", "reopened"})
+REPLY_STATUSES: frozenset[Status] = frozenset({"confirmed", "reopened"})
 
 
 @dataclass(frozen=True)
@@ -95,7 +99,8 @@ class Fill:
     of the ``said`` event its words came from; ``slot`` numbers the key's distinct fills from 1 and ``version`` the
     slot's corrections from 1. A fill waiting in ``unattached`` has ``slot`` and ``version`` 0 until it is placed.
     ``same_as`` names an earlier reason with the same text under another position, as ``"reason|<about>"``; ``to`` is
-    a link's target."""
+    a link's target; ``replied`` is the ``seq`` of the turn whose reply gave the fill its ``confirmed`` or
+    ``reopened`` status."""
 
     state: str
     about: str
@@ -109,6 +114,7 @@ class Fill:
     turn: int
     slot: int
     to: str | None = None
+    replied: int | None = None
 
 
 @dataclass(frozen=True)
@@ -130,10 +136,11 @@ def _parent(topic: str, key: Key) -> Key | None:
     return None if parent is None else _key(topic, parent, key[1])
 
 
-def _rank(fill: Fill) -> int:
-    if fill.status == "confirmed":
-        return 0
-    return 1 if fill.source == "construction" else 2
+def _rank(fill: Fill) -> tuple[int, int]:
+    """A fill carrying the person's reply first (the later reply first), then a construction reading, then an agent's."""
+    if fill.status in REPLY_STATUSES:
+        return (0, -(fill.replied or 0))
+    return (1, 0) if fill.source == "construction" else (2, 0)
 
 
 def _representatives(versions: list[Fill]) -> list[int]:
@@ -231,16 +238,22 @@ def _in_turn(said: Event, span: tuple[int, int]) -> bool:
 
 @dataclass(frozen=True)
 class _Pending:
-    """What the next turn answers: an open question, or a reflection of ``words`` from ``turn`` (with ``index`` the
-    reflected fill in ``fills[key]`` and ``matched`` whether its text equals the words)."""
+    """What the next turn answers: an open question, or a reflection of ``words`` (and ``to``) from ``turn``."""
 
     key: Key
     reflected: bool
     words: str = ""
     to: str | None = None
     turn: int | None = None
-    index: int | None = None
-    matched: bool = False
+
+
+@dataclass(frozen=True)
+class _Named:
+    """The fill a reflection names: ``fills[key][index]`` when ``placed``, else ``unattached[index]``."""
+
+    placed: bool
+    index: int
+    matched: bool
 
 
 def fold(
@@ -279,25 +292,45 @@ def _pending(state: SessionState, event: Event) -> _Pending | None:
     key = _key(state.topic, event.state, event.about or "")
     if event.kind == "asked":
         return _Pending(key, reflected=False)
-    words = event.text or ""
-    versions = state.fills.get(key, [])
-    if not squash(words):
-        return _Pending(key, True, words, event.to, event.turn)
-    if event.turn is not None:
-        representatives = set(_representatives(versions))
-        candidates = sorted(
-            (i for i, fill in enumerate(versions) if fill.turn == event.turn),
-            key=lambda i: (i not in representatives, i),
+    return _Pending(key, True, event.text or "", event.to, event.turn)
+
+
+def _matches(fill: Fill, pending: _Pending) -> bool:
+    if squash(fill.text) != squash(pending.words):
+        return False
+    return pending.to is None or squash(fill.to or "") == squash(pending.to)
+
+
+def _turn_order(fills: list[Fill], index: int) -> tuple[int, int, tuple[int, int], int]:
+    """Lowest slot first, then its highest version, then the representative's order."""
+    fill = fills[index]
+    return (fill.slot, -fill.version, _rank(fill), index)
+
+
+def _named(state: SessionState, pending: _Pending) -> _Named | None:
+    """The fill a reflection names in this fold (see the module docstring), or ``None``."""
+    if not squash(pending.words):
+        return None
+    versions = state.fills.get(pending.key, [])
+    if pending.turn is None:
+        slots = _representatives(versions)
+        index = next((i for i in slots if _matches(versions[i], pending)), None)
+        if index is not None:
+            return _Named(True, index, True)
+        return _Named(True, slots[-1], False) if slots else None
+    for placed, pool in ((True, versions), (False, state.unattached)):
+        of_turn = sorted(
+            (
+                i
+                for i, fill in enumerate(pool)
+                if (fill.state, fill.about) == pending.key and fill.turn == pending.turn
+            ),
+            key=lambda i: _turn_order(pool, i),
         )
-    else:
-        candidates = _representatives(versions)
-    index = next(
-        (i for i in candidates if squash(versions[i].text) == squash(words)), None
-    )
-    matched = index is not None
-    if index is None and candidates:
-        index = candidates[0] if event.turn is not None else candidates[-1]
-    return _Pending(key, True, words, event.to, event.turn, index, matched)
+        if of_turn:
+            index = next((i for i in of_turn if _matches(pool[i], pending)), of_turn[0])
+            return _Named(placed, index, _matches(pool[index], pending))
+    return None
 
 
 def _said(
@@ -316,65 +349,67 @@ def _said(
     answer = next(
         (sentence.reply for sentence in reads if sentence.reply is not None), None
     )
+    reflected = pending if pending is not None and pending.reflected else None
+    named = _named(state, reflected) if reflected is not None else None
+    if reflected is not None and answer == "yes":
+        _agreement(state, reflected, named, event.seq)
 
-    index = pending.index if pending is not None and pending.reflected else None
-    target = (
-        state.fills[pending.key][index]
-        if pending is not None and index is not None
-        else None
-    )
-    if (
-        pending is not None
-        and index is not None
-        and target is not None
-        and answer == "yes"
-    ):
-        if pending.matched:
-            _set_status(state, pending.key, index, "confirmed")
-        else:
-            agreed = replace(
-                target,
-                text=pending.words,
-                status="confirmed",
-                receipt=None,
-                source="confirmed",
-                model=None,
-                to=pending.to,
-            )
-            _append(state, pending.key, agreed)
-    elif (
-        pending is not None
-        and pending.reflected
-        and index is None
-        and pending.turn is not None
-        and squash(pending.words)
-        and answer == "yes"
-    ):
-        _agree(state, pending, pending.turn)
-
-    correcting = target.slot if target is not None and answer == "no" else None
+    correcting: int | None = None
+    if reflected is not None and named is not None and named.placed and answer == "no":
+        correcting = state.fills[reflected.key][named.index].slot
     corrected = False
     for effect in effects:
         fill = _from_effect(state, effect, event.seq)
         if (
-            pending is not None
+            reflected is not None
             and correcting is not None
-            and (fill.state, fill.about) == pending.key
+            and (fill.state, fill.about) == reflected.key
         ):
             _correct(state, fill, correcting)
             correcting, corrected = None, True
-            state.focus = pending.key
+            state.focus = reflected.key
             _attach(state)
         else:
             _place(state, fill)
 
     if pending is None:
         return
-    if pending.reflected:
-        if answer == "no" and not corrected and pending.matched and index is not None:
-            _set_status(state, pending.key, index, "reopened")
+    if reflected is not None:
+        if answer == "no" and not corrected and named is not None and named.matched:
+            _mark(state, reflected.key, named, "reopened", event.seq)
     elif not state.fills.get(pending.key) and _parent_filled(state, pending.key):
         state.asked_empty.add(pending.key)
+
+
+def _agreement(
+    state: SessionState, pending: _Pending, named: _Named | None, seq: int
+) -> None:
+    """Record a "yes" to a reflection: on the named fill when its words match, else as a ``source="confirmed"`` fill
+    beside it, else (a turn this fold has no fill of) in a slot of its own."""
+    if not squash(pending.words):
+        return
+    if named is None:
+        if pending.turn is not None:
+            _agree(state, pending, pending.turn, seq)
+        return
+    if named.matched:
+        _mark(state, pending.key, named, "confirmed", seq)
+        return
+    if not named.placed:
+        _agree(state, pending, state.unattached[named.index].turn, seq)
+        return
+    target = state.fills[pending.key][named.index]
+    agreed = replace(
+        target,
+        text=pending.words,
+        status="confirmed",
+        receipt=None,
+        source="confirmed",
+        model=None,
+        to=pending.to,
+        replied=seq,
+    )
+    _append(state, pending.key, agreed)
 
 
 def _from_effect(state: SessionState, effect: Effect, turn: int) -> Fill:
@@ -450,8 +485,8 @@ def _related(one: str, other: str) -> bool:
     return a == b or (bool(a) and bool(b) and (a in b or b in a))
 
 
-def _agree(state: SessionState, pending: _Pending, turn: int) -> None:
-    """Record a "yes" to words from a turn this fold has no fill of: a confirmed fill in a new slot, or waiting for its
+def _agree(state: SessionState, pending: _Pending, turn: int, seq: int) -> None:
+    """A ``source="confirmed"`` fill of the reflected words from ``turn``, placed by ``_put`` or waiting for its
     parent. The focus does not move."""
     fill = Fill(
         state=pending.key[0],
@@ -466,6 +501,7 @@ def _agree(state: SessionState, pending: _Pending, turn: int) -> None:
         turn=turn,
         slot=0,
         to=pending.to,
+        replied=seq,
     )
     if not _parent_filled(state, pending.key):
         state.unattached.append(fill)
@@ -475,15 +511,28 @@ def _agree(state: SessionState, pending: _Pending, turn: int) -> None:
 
 
 def _put(state: SessionState, fill: Fill) -> bool:
-    """Put a fill that is not a correction in its slot; ``False`` when it repeats a slot and adds nothing. A person's
-    agreement (``source="confirmed"``) is never dropped as a repetition."""
+    """Put a fill that is not a correction in its slot; ``False`` when it repeats a slot and adds nothing. A
+    ``source="confirmed"`` fill joins the slot of any fill of its key from its turn (the lowest such slot); a fill
+    carrying a reply is never dropped as a repetition."""
     key = (fill.state, fill.about)
     versions = state.fills.get(key, [])
-    for other in versions:
-        if other.turn == fill.turn and _related(other.text, fill.text):
+    if fill.source == "confirmed":
+        of_turn = sorted(
+            (i for i, other in enumerate(versions) if other.turn == fill.turn),
+            key=lambda i: _turn_order(versions, i),
+        )
+        if of_turn:
+            other = versions[of_turn[0]]
             _append(state, key, replace(fill, version=other.version, slot=other.slot))
             return True
-    if fill.source != "confirmed" and any(
+    else:
+        for other in versions:
+            if other.turn == fill.turn and _related(other.text, fill.text):
+                _append(
+                    state, key, replace(fill, version=other.version, slot=other.slot)
+                )
+                return True
+    if fill.status not in REPLY_STATUSES and any(
         squash(versions[i].text) == squash(fill.text)
         for i in _representatives(versions)
     ):
@@ -519,6 +568,9 @@ def _same_as(state: SessionState, key: Key, text: str) -> str | None:
     return None
 
 
-def _set_status(state: SessionState, key: Key, index: int, status: Status) -> None:
-    versions = state.fills[key]
-    versions[index] = replace(versions[index], status=status)
+def _mark(
+    state: SessionState, key: Key, named: _Named, status: Status, seq: int
+) -> None:
+    """Give the named fill the person's reply."""
+    pool = state.fills[key] if named.placed else state.unattached
+    pool[named.index] = replace(pool[named.index], status=status, replied=seq)
