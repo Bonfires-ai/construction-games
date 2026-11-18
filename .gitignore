@@ -27,3 +27,4 @@ paper-value/*.toc
 paper-value/*.fls
 paper-value/*.fdb_latexmk
 paper-value/*.synctex.gz
+data/interview/
