@@ -20,7 +20,7 @@ The fold has three phases, each a function:
    agent fills), the replies to reflections, the asked-empty marks and the gaps. Nothing is judged here.
 2. ``_resolve`` turns candidates into entries (one per identity; words repeated from an earlier turn add nothing),
    then applies each reply to the entry with exactly its identity, adding a ``source="reply"`` entry when this
-   fold's reader gave none. "yes" confirms; "no" with a new fill for the same key in the answering turn withdraws;
+   fold's reader gave none. "yes" confirms; "no" with other words for the same key in the answering turn withdraws;
    any other "no" reopens.
 3. ``_place`` places, in order of arrival, every entry whose key is reachable, until nothing changes; the rest wait
    in ``unattached``. Placing after everything is collected makes the result independent of when a parent was
@@ -272,7 +272,8 @@ class _Arrived:
 @dataclass(frozen=True)
 class _Reply:
     """A person's answer, at ``seq``, to the reflection of ``words`` (and ``to``) from ``turn`` under ``key``.
-    ``corrected``: the answer is "no" and the answering turn has an effect with the reflected key."""
+    ``corrected``: the answer is "no" and the answering turn has an effect with the reflected key whose words (or,
+    for a link, target) differ from the reflected ones; a "no" that only repeats the refused words is a bare "no"."""
 
     key: Key
     about: str
@@ -353,7 +354,7 @@ def _collect_said(
     if any(sentence.unread for sentence in reads):
         out.gaps.append((event.seq, asked[0] if asked else None))
 
-    filled: set[Key] = set()
+    readings: list[Fill] = []
     effects = [effect for sentence in reads for effect in sentence.effects]
     for order, effect in enumerate(effects):
         if effect.tool not in TOOL_STATE:
@@ -361,7 +362,6 @@ def _collect_said(
                 f"an effect of a tool outside the catalogue: {effect.tool!r}"
             )
         state = TOOL_STATE[effect.tool]
-        filled.add(_key(topic, state, effect.about))
         fill = Fill(
             state=state,
             about=_display(topic, state, effect.about),
@@ -372,12 +372,13 @@ def _collect_said(
             receipt=effect.receipt,
             to=_target(state, effect.to),
         )
+        readings.append(fill)
         out.candidates.append(_Arrived((event.seq, order), fill))
 
     if pending is None or asked is None:
         return
     if pending.kind == "asked":
-        if asked not in filled:
+        if all(_fill_key(fill) != asked for fill in readings):
             out.asked_empty.add(asked)
         return
     answer: Literal["yes", "no"] | None = next(
@@ -385,16 +386,22 @@ def _collect_said(
     )
     if answer is None or pending.turn is None:
         return
+    words, to = pending.text or "", _target(asked[0], pending.to)
+    reflected = (squash(words), squash(to or "") or None)
+    other_words = any(
+        _fill_key(fill) == asked and identity(fill)[3:] != reflected
+        for fill in readings
+    )
     out.replies.append(
         _Reply(
             key=asked,
             about=_display(topic, asked[0], pending.about or ""),
-            words=pending.text or "",
-            to=_target(asked[0], pending.to),
+            words=words,
+            to=to,
             turn=pending.turn,
             answer=answer,
             seq=event.seq,
-            corrected=answer == "no" and asked in filled,
+            corrected=answer == "no" and other_words,
         )
     )
 

@@ -913,22 +913,52 @@ def test_no_with_new_words_withdraws_the_reflected_words() -> None:
     ]
 
 
-def test_a_no_whose_new_words_repeat_the_refused_ones_leaves_the_key_open() -> None:
-    # the spec's order: repeats are dropped before replies are applied, so the repeat does not survive the withdrawal
+def test_a_no_that_repeats_the_refused_words_reopens_them() -> None:
     script = held()
     _ = script.said(GROUND)
     script.reflected("position", TOPIC, "too slow", HOLD_TURN)
-    _ = script.said(NO_SLOW)
+    answer = script.said(NO_SLOW)
     state = run(script)
+    # a bare no: the refused words are reopened, the repeat adds nothing, the key stays live
     assert rows(state.fills[("position", TOPIC)]) == [
-        ("too slow", "withdrawn", "construction")
+        ("too slow", "reopened", "construction")
     ]
-    assert state.entries("position", TOPIC) == []
-    assert state.current("position", TOPIC) is None
-    assert state.status("position", TOPIC) == "open"
-    assert state.open() == [("position", TOPIC)]
-    assert state.status("reason", TOPIC) == "not_asked"
-    assert [(f.state, f.text) for f in state.unattached] == [("reason", A)]
+    assert state.unattached == []
+    assert state.status("reason", TOPIC) == "proposed"
+    for read in (reader(), reader(SLOW), reader(drop=(HOLD,))):
+        other = fold(script.events, read)
+        refused = the_one(other, "position", TOPIC, HOLD_TURN, "too slow")
+        assert (refused.status, refused.replied) == ("reopened", answer)
+        assert other.status("position", TOPIC) == "reopened"
+        assert ("position", TOPIC) in other.open()
+        assert other.unattached == []
+
+
+def test_a_no_to_a_link_with_the_same_words_and_another_target_withdraws_it() -> None:
+    no_old_web = "No, like the old web."
+    changes = {
+        no_old_web: [
+            no_with(
+                no_old_web,
+                effect(
+                    "link", "ethereum", "like the early web", no_old_web, "the old web"
+                ),
+            )
+        ]
+    }
+    script = held()
+    turn = script.said(LINK)
+    script.reflected("link", TOPIC, "like the early web", turn, to="the early web")
+    new = script.said(no_old_web)
+    for read in (reader(changes), reader(changes, drop=(LINK,))):
+        state = fold(script.events, read)
+        seen = the_one(
+            state, "link", TOPIC, turn, "like the early web", "the early web"
+        )
+        assert seen.status == "withdrawn"
+        assert [(f.to, f.turn, f.status) for f in state.entries("link", TOPIC)] == [
+            ("the old web", new, "proposed")
+        ]
 
 
 def test_a_later_reply_about_the_same_words_replaces_an_earlier_one() -> None:
