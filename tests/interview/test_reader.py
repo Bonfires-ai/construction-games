@@ -224,6 +224,7 @@ def test_a_joiner_makes_the_token_part_of_a_word(stub_reader: Reader):
         "Yes-men are too slow",
         "No’s are rare",
         "no'thing",
+        "No\u2011one reads the docs",
     )
     for text in joined:
         assert [r.reply for r in stub_reader.read(text)] == [None], text
@@ -249,15 +250,13 @@ def test_a_reply_peels_off_and_the_rest_is_planned_without_its_mark(
     assert window == 0
 
 
-def test_the_planned_turn_is_fixed_and_keeps_a_question_mark(
+def test_the_planned_turn_is_fixed_and_has_no_final_marks(
     stub: StubRuntime, stub_reader: Reader
 ):
-    _ = stub_reader.read("Onboarding is too slow!.  \nthe docs.\nis it slow?!\nslow?")
+    _ = stub_reader.read("Onboarding is too slow!.  \nthe docs.")
     assert [(turn.text, window) for turn, window in stub.calls] == [
         ("Onboarding is too slow", 0),
         ("the docs", 0),
-        ("is it slow?", 0),
-        ("slow?", 0),
     ]
     for turn, _ in stub.calls:
         assert (turn.speaker, turn.chat_id, turn.participants) == (
@@ -265,6 +264,23 @@ def test_the_planned_turn_is_fixed_and_keeps_a_question_mark(
             "interview",
             ("person",),
         )
+
+
+def test_a_question_is_never_planned(stub: StubRuntime, stub_reader: Reader):
+    for text in (
+        "onboarding is too slow?",
+        "onboarding is too slow?!",
+        "onboarding is too slow?.",
+        "onboarding is too slow? ",
+        "?",
+    ):
+        assert stub_reader.read(text) == [Read(text.strip(), (), None, True)], text
+    assert stub_reader.read("No, is it too slow?") == [
+        Read("No", (), "no", False),
+        Read("is it too slow?", (), None, True),
+    ]
+    assert stub.calls == []
+    assert stub.engine.loads == 0
 
 
 def test_a_sentence_of_marks_alone_is_unread_without_planning(
@@ -321,10 +337,39 @@ def test_a_read_waits_for_the_engine_lock(stub: StubRuntime, stub_reader: Reader
     assert done.wait(10)
     holder.join()
     reader.join()
+
+
+def test_reentering_for_the_same_runtime_does_not_reload(
+    stub: StubRuntime, stub_reader: Reader
+):
     with reading_with(stub):  # pyright: ignore[reportArgumentType]
-        assert stub_reader.read("onboarding is too slow")[
+        assert stub.engine.loads == 1
+        with reading_with(stub):  # pyright: ignore[reportArgumentType]
+            pass
+        assert stub_reader.read("onboarding is too slow")[0].unread
+        assert stub.engine.loads == 1
+    _ = stub_reader.read("onboarding is too slow")
+    assert stub.engine.loads == 2  # out of the block, a read loads again
+
+
+def test_nesting_for_another_runtime_on_the_engine_is_an_error(stub: StubRuntime):
+    other = StubRuntime()
+    other.engine = stub.engine  # two runtimes, one engine
+    reader = Reader(other, GRAMMAR)  # pyright: ignore[reportArgumentType]
+    try:
+        with reading_with(stub):  # pyright: ignore[reportArgumentType]
+            with pytest.raises(RuntimeError, match="another runtime"):
+                with reading_with(other):  # pyright: ignore[reportArgumentType]
+                    pass
+            with pytest.raises(RuntimeError, match="another runtime"):
+                _ = reader.read("onboarding is too slow")
+        assert other.calls == []
+        assert reader.read("onboarding is too slow")[
             0
-        ].unread  # re-entrant in one thread
+        ].unread  # once the block ends, it reads
+    finally:
+        reader.close()
+    assert stub.engine.loads == 2
 
 
 def test_a_plan_that_raises_is_unread_and_logged_without_text(
@@ -353,6 +398,7 @@ def test_an_engine_failure_raises_engine_unavailable(caplog: pytest.LogCaptureFi
     [record] = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert "RuntimeEngineError" in record.getMessage()
     assert "secret" not in record.getMessage()
+    assert (raised.value.__cause__, raised.value.__context__) == (None, None)
 
 
 def test_an_engine_error_out_of_plan_raises_engine_unavailable():
@@ -360,7 +406,7 @@ def test_an_engine_error_out_of_plan_raises_engine_unavailable():
     with pytest.raises(EngineUnavailable, match="RuntimeEngineError") as raised:
         _ = read_with(runtime, "the secret words are too slow")
     assert "secret" not in str(raised.value)
-    assert raised.value.__cause__ is None
+    assert (raised.value.__cause__, raised.value.__context__) == (None, None)
 
 
 def test_an_engine_failure_while_loading_raises_engine_unavailable():
@@ -368,9 +414,10 @@ def test_an_engine_failure_while_loading_raises_engine_unavailable():
     runtime.engine.error = RuntimeEngineError(
         "runtime engine is not running: start() it first"
     )
-    with pytest.raises(EngineUnavailable, match="RuntimeEngineError"):
+    with pytest.raises(EngineUnavailable, match="RuntimeEngineError") as raised:
         _ = read_with(runtime, "the secret words are too slow")
     assert runtime.calls == []
+    assert (raised.value.__cause__, raised.value.__context__) == (None, None)
 
 
 def test_a_failure_of_the_readers_own_loop_raises(
@@ -604,6 +651,8 @@ def test_a_question_is_not_read_as_a_statement(reader: Reader):
         "onboarding is too slow?",
         "onboarding is too slow?!",
         "onboarding is too slow?.",
+        TWO_STEPS + "?",
+        TWO_STEPS + "?!",
     ):
         assert reader.read(text) == [Read(text, (), None, True)], text
 

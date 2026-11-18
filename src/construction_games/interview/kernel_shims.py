@@ -35,6 +35,8 @@ _ENGINE_LOCKS: weakref.WeakKeyDictionary[object, threading.RLock] = (
     weakref.WeakKeyDictionary()
 )
 _ENGINE_LOCKS_GUARD = threading.Lock()
+#: per thread, the engines ``reading_with`` holds and the runtime it holds each for (``_held``)
+_HELD = threading.local()
 
 
 def unmark_term_filler(cxn: pyfcg.Construction, term: str) -> pyfcg.Construction:
@@ -65,16 +67,41 @@ def _engine_lock(engine: object) -> threading.RLock:
         return lock
 
 
+def _held() -> dict[int, object]:
+    """This thread's held engines: ``id(engine)`` -> the runtime ``reading_with`` holds it for."""
+    held: dict[int, object] | None = getattr(_HELD, "engines", None)
+    if held is None:
+        held = _HELD.engines = {}
+    return held
+
+
 @contextmanager
 def reading_with(runtime: Runtime) -> Iterator[None]:
     """K5: one engine holds one grammar, and a started runtime never loads its grammar again, so a runtime whose engine
     another runtime loaded since reads with that other grammar. Inside this block the engine holds ``runtime``'s
-    grammar: it takes the process-wide lock of ``runtime``'s engine for the whole block (re-entrant, so no other use of
-    this helper loads that engine meanwhile), starts ``runtime`` when it has not started (``Runtime.start``, a no-op
-    otherwise), and then loads ``runtime``'s store into the engine with the kernel's ``load_store``, every time. A load
-    replaces the whole grammar: anything added to the engine after a load (a K1 term filler) is gone and must be added
-    again inside the block. An engine failure raises the kernel's ``RuntimeEngineError``."""
-    with _engine_lock(runtime.engine):
+    grammar: it takes the process-wide lock of ``runtime``'s engine for the whole block (so no other use of this helper,
+    in any thread, loads that engine meanwhile), starts ``runtime`` when it has not started (``Runtime.start``, a no-op
+    otherwise), and then loads ``runtime``'s store into the engine with the kernel's ``load_store``, on every entry.
+
+    Re-entering the block in the same thread for the same runtime is allowed and does not load again. Entering it for
+    another runtime while this thread holds the same engine for a different one raises ``RuntimeError``: the inner load
+    would replace the outer block's grammar. A load replaces the whole grammar: anything added to the engine after a load
+    (a K1 term filler) is gone and must be added again inside the block. An engine failure raises the kernel's
+    ``RuntimeEngineError``."""
+    engine, held = runtime.engine, _held()
+    holder = held.get(id(engine))
+    if holder is runtime:
+        yield  # already inside a block for this runtime: its grammar is loaded
+        return
+    if holder is not None:
+        raise RuntimeError(
+            "reading_with: this thread holds the engine for another runtime; nesting would replace its grammar"
+        )
+    with _engine_lock(engine):
         runtime.start()
         _ = load_store(runtime.store, runtime.engine)
-        yield
+        held[id(engine)] = runtime
+        try:
+            yield
+        finally:
+            del held[id(engine)]

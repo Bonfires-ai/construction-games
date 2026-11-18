@@ -2,18 +2,21 @@
 
 A turn is split into sentences by a fixed rule (``split_sentences``). A sentence that begins with the token ``yes`` or
 ``no`` is a reply, peeled off by the reader whatever the grammar holds; the token ends at the end of the sentence, at
-whitespace, or at punctuation other than a joiner (``-``, ``‐``, ``'``, ``’``) followed by a letter or digit, so
-"No-one" is no reply. What follows a reply token, when it holds more than punctuation and whitespace, goes through the
-same path again (a second reply token is a second reply).
+whitespace, or at punctuation other than a joiner (``-``, ``‐``, ``‑``, ``'``, ``’``) followed by a letter or digit,
+so "No-one" is no reply. What follows a reply token, when it holds more than punctuation and whitespace, goes through
+the same path again (a second reply token is a second reply).
+
+This project has statement forms only. A sentence that, once its trailing run of ``.``, ``!`` and whitespace is
+stripped, ends in ``?`` is a question: it is unread and never handed to the kernel (the same for what follows a reply
+token). A sentence holding one of the kernel's sentinel or verb-mark characters (``⟦ ⟧ ⟪ ⟫``) is unread and never
+planned, as is one of marks alone.
 
 Every other sentence is planned once by the runtime grammar (``Runtime.plan``), on a fixed turn (speaker ``person``,
 chat ``interview``, an empty turn window), so a reading never depends on who spoke or on earlier reads. All the kernel
 work of one turn runs inside ``kernel_shims.reading_with`` (K5): the engine holds this reader's grammar for the whole
 turn, whichever runtime loaded it last. The text handed to ``plan`` is the sentence without its trailing run of ``.``,
 ``!`` and whitespace (K3: a taught root does not read a sentence that ends in a mark, and a trailing slot takes the mark
-into its text); a sentence that then ends in ``?`` is planned with its ``?``, so a question is never read as a
-statement. ``Read.sentence`` and ``Receipt.span`` keep the sentence as written. A sentence holding one of the kernel's
-sentinel or verb-mark characters (``⟦ ⟧ ⟪ ⟫``) is unread and never planned, as is one of marks alone.
+into its text). ``Read.sentence`` and ``Receipt.span`` keep the sentence as written.
 
 A sentence is read when the plan needs tools, its reading is complete, every tool op of its program is a step of a
 procedure (the only shape the reader's step order is checked against: a tool op outside any procedure makes the
@@ -25,9 +28,9 @@ resumes a plan and turns the runtime's standing writes off: a read never writes 
 Failures. An exception from splitting, normalising or planning one sentence makes that sentence unread, logged at
 WARNING with the exception type and no text from the turn. An engine failure is not a reading: a plan whose diagnostics
 carry the kernel's engine-failure marker, a ``RuntimeEngineError`` out of ``plan``, or an engine failure while loading
-the grammar raises ``EngineUnavailable``
-(one WARNING, no turn text); the caller keeps the turn and reads it again later. The reader's own plumbing (the private
-event loop it runs the kernel on) raises when it fails.
+the grammar raises ``EngineUnavailable`` (one WARNING, no turn text, and no trace of the kernel's error: neither
+``__cause__`` nor ``__context__``, whose message can quote the turn); the caller keeps the turn and reads it again
+later. The reader's own plumbing (the private event loop it runs the kernel on) raises when it fails.
 """
 
 from __future__ import annotations
@@ -67,7 +70,7 @@ CHAT = "interview"
 #: the reply tokens the reader peels off a sentence's start
 REPLIES: tuple[Literal["yes", "no"], ...] = ("yes", "no")
 #: punctuation that, followed by a letter or digit, joins a reply token into a word ("No-one", "no'")
-JOINERS = frozenset("-‐'’")
+JOINERS = frozenset("-‐‑'’")
 #: the prefix of the diagnostic ``Runtime.plan`` gives a turn the engine failed (``api.Runtime._plan``)
 ENGINE_FAILURE = "runtime engine:"
 #: characters the kernel's normaliser reserves for the text's edges and verbs: a sentence holding one is never planned
@@ -202,10 +205,14 @@ class Reader:
         if not any(isinstance(item, _Job) for item in items):
             return [item for item in items if isinstance(item, Read)]
         with ExitStack() as stack:
+            failure: str | None = None
             try:
                 stack.enter_context(reading_with(self._runtime))
             except RuntimeEngineError as exc:
-                raise self._engine_failed(type(exc).__name__) from exc
+                failure = type(exc).__name__
+            # raised outside the except, so the kernel's error is neither cause nor context
+            if failure is not None:
+                raise self._engine_failed(failure)
             return [
                 self._plan(item, asked) if isinstance(item, _Job) else item
                 for item in items
@@ -253,8 +260,8 @@ class Reader:
         if any(char in KERNEL_MARKS for char in sentence):
             return _unread(sentence)
         planned = _strip_final_mark(sentence)
-        if not planned:
-            return _unread(sentence)  # marks alone: no words to read
+        if not planned or planned.endswith("?"):
+            return _unread(sentence)  # marks alone, or a question: never planned
         return _Job(sentence, span, planned)
 
     def _plan(self, job: _Job, asked: tuple[str, str] | None) -> Read:
@@ -267,16 +274,19 @@ class Reader:
             message_id=None,
         )
         future = self._submit(self._runtime.plan(turn, window=0))
+        result: TurnPlan | str  # the plan, or the type name of the engine's error
         try:
-            plan = future.result()
+            result = future.result()
         except concurrent.futures.CancelledError:
             raise  # the reader's own loop stopped under a read: plumbing, not a sentence
-        except (
-            RuntimeEngineError
-        ) as exc:  # not chained: an engine answer can quote the turn
-            raise self._engine_failed(type(exc).__name__) from None
+        except RuntimeEngineError as exc:
+            result = type(exc).__name__
         except Exception as exc:  # noqa: BLE001 - see the module docstring
             return self._failed(job.sentence, job.span, exc)
+        # raised outside the except, so the kernel's error is neither cause nor context
+        if isinstance(result, str):
+            raise self._engine_failed(result)
+        plan = result
         if any(str(d).startswith(ENGINE_FAILURE) for d in plan.diagnostics):
             raise self._engine_failed(RuntimeEngineError.__name__)
         receipt = Receipt(
