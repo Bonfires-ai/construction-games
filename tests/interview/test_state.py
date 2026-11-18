@@ -44,6 +44,7 @@ AGENT_LINK_TURN = "It reminds me of the early web."
 AGENT_MEANING_TURN = "I think of it as a world computer."
 SLOW_AGAIN = "Ethereum is just too slow."
 TWO_REASONS = "The fees are high and nobody runs a node."
+NO_SLOW = "No, ethereum is too slow."
 
 
 def receipt(tool: str, sentence: str) -> Receipt:
@@ -474,7 +475,7 @@ def test_yes_confirms_only_the_words_that_were_reflected() -> None:
         (f.text, f.status, f.source, f.slot, f.version, f.turn) for f in positions
     ] == [
         ("slow", "proposed", "construction", 1, 1, turn),
-        ("too slow", "confirmed", "confirmed", 1, 1, turn),
+        ("too slow", "confirmed", "reply", 1, 1, turn),
     ]
     assert positions[1].receipt is None
     current = second.current("position", TOPIC)
@@ -487,8 +488,11 @@ def test_yes_confirms_only_the_words_that_were_reflected() -> None:
     refused.reflected("position", TOPIC, "too slow", turn=HOLD_TURN)
     refused.said("no")
     differing = fold(refused.events, FakeRead(newer))
-    assert [(f.text, f.status) for f in differing.fills[("position", TOPIC)]] == [
-        ("slow", "proposed")
+    assert [
+        (f.text, f.status, f.source) for f in differing.fills[("position", TOPIC)]
+    ] == [
+        ("slow", "proposed", "construction"),
+        ("too slow", "reopened", "reply"),
     ]
 
 
@@ -522,7 +526,7 @@ def test_reflected_names_its_fill_by_turn() -> None:
         for f in replayed.currents("reason", TOPIC)
     ] == [
         (1, "the fees are high", "construction", "proposed", middle - 1),
-        (2, "nobody runs a node", "confirmed", "confirmed", middle),
+        (2, "nobody runs a node", "reply", "confirmed", middle),
         (3, "the wallets are confusing", "construction", "proposed", middle + 1),
     ]
     assert [f.text for f in replayed.fills[("reason", TOPIC)] if f.slot == 2] == [
@@ -549,7 +553,7 @@ def test_yes_is_kept_when_this_fold_has_no_fill_for_that_turn() -> None:
     assert nothing.fills == {}
     assert [
         (f.state, f.text, f.source, f.status, f.turn) for f in nothing.unattached
-    ] == [("position", "too slow", "confirmed", "confirmed", HOLD_TURN)]
+    ] == [("position", "too slow", "reply", "confirmed", HOLD_TURN)]
 
     meaning_only = FakeRead({MEANING: TABLE[MEANING], "yes": TABLE["yes"]})
     placed = fold(script.events, meaning_only)
@@ -557,7 +561,7 @@ def test_yes_is_kept_when_this_fold_has_no_fill_for_that_turn() -> None:
     assert [
         (f.slot, f.version, f.text, f.source, f.status, f.turn)
         for f in placed.fills[("position", TOPIC)]
-    ] == [(1, 1, "too slow", "confirmed", "confirmed", HOLD_TURN)]
+    ] == [(1, 1, "too slow", "reply", "confirmed", HOLD_TURN)]
     assert placed.status("position", TOPIC) == "confirmed"
 
     # the agreed words are kept even when another turn already gave the same words
@@ -577,7 +581,7 @@ def test_yes_is_kept_when_this_fold_has_no_fill_for_that_turn() -> None:
     kept = fold(again.events, other_turn)
     assert [(f.slot, f.source, f.turn) for f in kept.fills[("position", TOPIC)]] == [
         (1, "construction", HOLD_TURN + 1),
-        (2, "confirmed", HOLD_TURN),
+        (2, "reply", HOLD_TURN),
     ]
 
 
@@ -706,7 +710,7 @@ def test_a_link_reflection_keeps_the_target_the_person_saw() -> None:
         (f.text, f.to, f.status, f.source) for f in state.fills[("link", TOPIC)]
     ] == [
         ("like the early web", "the old web", "proposed", "construction"),
-        ("like the early web", "The early  web", "confirmed", "confirmed"),
+        ("like the early web", "The early  web", "confirmed", "reply"),
     ]
     current = state.current("link", TOPIC)
     assert current is not None and current.to == "The early  web"
@@ -731,6 +735,112 @@ def test_several_fills_from_the_reflected_turn_name_the_lowest_slot() -> None:
         (1, "fees are too high", "confirmed"),
         (2, "nobody runs a node", "proposed"),
     ]
+
+
+def test_a_bare_no_to_words_read_differently_is_kept() -> None:
+    script = held()
+    script.reflected("position", TOPIC, "too slow", turn=HOLD_TURN)
+    script.said("no")
+    newer = dict(TABLE)
+    newer[HOLD] = [read_of(HOLD, effect("hold", "ethereum", "slow", HOLD))]
+    state = fold(script.events, FakeRead(newer))
+    assert state.status("position", TOPIC) == "reopened"
+    assert ("position", TOPIC) in state.open()
+
+
+def test_a_no_to_a_link_keeps_the_target_the_person_saw() -> None:
+    script = held()
+    script.said(LINK)
+    turn = script.last.seq
+    script.reflected("link", TOPIC, "like the early web", turn=turn, to="the early web")
+    script.said("no")
+    newer = dict(TABLE)
+    newer[LINK] = [
+        read_of(
+            LINK,
+            effect("link", "ethereum", "like the early web", LINK, to="the old web"),
+        )
+    ]
+    state = fold(script.events, FakeRead(newer))
+    assert state.status("link", TOPIC) == "reopened"
+    assert ("link", TOPIC) in state.open()
+    assert [(f.to, f.status, f.source) for f in state.fills[("link", TOPIC)]] == [
+        ("the old web", "proposed", "construction"),
+        ("the early web", "reopened", "reply"),
+    ]
+
+
+def test_a_no_to_a_waiting_reading_survives_the_turn_that_places_it() -> None:
+    # meaning, a reason (turn 2), maybe a second waiting reason on another target, a position, a reflection of the
+    # turn-2 reason, then "no" carrying a position effect
+    def reader(reads_position: bool) -> FakeRead:
+        table: dict[str, list[Read]] = {
+            MEANING: TABLE[MEANING],
+            GROUND: TABLE[GROUND],
+            GROUND_ROLLUPS: TABLE[GROUND_ROLLUPS],
+            NO_SLOW: [
+                Read(
+                    NO_SLOW,
+                    (effect("hold", "ethereum", "too slow", NO_SLOW),),
+                    "no",
+                    False,
+                )
+            ],
+        }
+        if reads_position:
+            table[HOLD] = TABLE[HOLD]
+        return FakeRead(table)
+
+    for reads_position, second in ((True, False), (False, False), (False, True)):
+        script = Script()
+        script.said(MEANING)
+        script.said(GROUND)
+        reading = script.last.seq
+        if second:
+            script.said(GROUND_ROLLUPS)
+        script.said(HOLD)
+        script.reflected("reason", TOPIC, "the fees are high", turn=reading)
+        script.said(NO_SLOW)
+        state = fold(script.events, reader(reads_position))
+        case = (reads_position, second)
+        reasons = state.fills[("reason", TOPIC)]
+        assert [(f.text, f.status, f.turn) for f in reasons] == [
+            ("the fees are high", "reopened", reading)
+        ], case
+        assert state.status("reason", TOPIC) == "reopened", case
+        if second:
+            assert [(f.about, f.status, f.text) for f in state.unattached] == [
+                ("rollups", "proposed", "the  Fees are high")
+            ], case
+
+
+def test_a_no_on_a_lower_slot_shows_in_status() -> None:
+    script = held()
+    script.said(TWO_REASONS)
+    turn = script.last.seq
+    script.reflected("reason", TOPIC, "the fees are high", turn=turn)
+    script.said("no")
+    one = dict(TABLE)
+    one[TWO_REASONS] = [
+        read_of(
+            TWO_REASONS, effect("ground", "ethereum", "the fees are high", TWO_REASONS)
+        )
+    ]
+    two = dict(TABLE)
+    two[TWO_REASONS] = [
+        read_of(
+            TWO_REASONS,
+            effect("ground", "ethereum", "the fees are high", TWO_REASONS),
+            effect("ground", "ethereum", "nobody runs a node", TWO_REASONS),
+        )
+    ]
+    for table in (one, two):
+        state = fold(script.events, FakeRead(table))
+        assert state.status("reason", TOPIC) == "reopened"
+        assert ("reason", TOPIC) in state.open()
+    both = fold(script.events, FakeRead(two))
+    current = both.current("reason", TOPIC)
+    assert current is not None and (current.slot, current.status) == (2, "proposed")
 
 
 def test_yes_with_a_new_fill_confirms_and_adds() -> None:
