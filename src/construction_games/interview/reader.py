@@ -1,22 +1,33 @@
 """The reader: one turn of text into the ``Read``s the state fold consumes, with no model involved.
 
 A turn is split into sentences by a fixed rule (``split_sentences``). A sentence that begins with the token ``yes`` or
-``no`` is a reply, peeled off by the reader whatever the grammar holds; what follows the token, when it holds more than
-punctuation and whitespace, is read as a sentence of its own. Every other sentence is planned once by the runtime
-grammar (``Runtime.plan``), on a fixed turn (speaker ``person``, chat ``interview``, an empty turn window) so that a
-reading never depends on who spoke or on earlier reads. The text handed to ``plan`` is the sentence without its trailing
-run of ``.``, ``!``, ``?`` and whitespace: a taught root does not read a sentence that ends in a mark, and a trailing
-slot would take the mark into its text. ``Read.sentence`` and ``Receipt.span`` keep the sentence as written.
+``no`` is a reply, peeled off by the reader whatever the grammar holds; the token ends at the end of the sentence, at
+whitespace, or at punctuation other than a joiner (``-``, ``‐``, ``'``, ``’``) followed by a letter or digit, so
+"No-one" is no reply. What follows a reply token, when it holds more than punctuation and whitespace, goes through the
+same path again (a second reply token is a second reply).
 
-A sentence is read when the plan's reading is complete and its program holds at least one tool op whose arguments all
-resolve to non-empty strings, and every effect has an ``about`` and a ``text``; anything else is unread. The kernel
-plans one pending tool step at a time, so each tool op's arguments are resolved from the plan's program and the values
-its execution bound (``memory_results``), and the pending step is checked against them. The reader never resumes a
-plan and turns the runtime's standing writes off: a read never writes to the store.
+Every other sentence is planned once by the runtime grammar (``Runtime.plan``), on a fixed turn (speaker ``person``,
+chat ``interview``, an empty turn window), so a reading never depends on who spoke or on earlier reads. All the kernel
+work of one turn runs inside ``kernel_shims.reading_with`` (K5): the engine holds this reader's grammar for the whole
+turn, whichever runtime loaded it last. The text handed to ``plan`` is the sentence without its trailing run of ``.``,
+``!`` and whitespace (K3: a taught root does not read a sentence that ends in a mark, and a trailing slot takes the mark
+into its text); a sentence that then ends in ``?`` is planned with its ``?``, so a question is never read as a
+statement. ``Read.sentence`` and ``Receipt.span`` keep the sentence as written. A sentence holding one of the kernel's
+sentinel or verb-mark characters (``⟦ ⟧ ⟪ ⟫``) is unread and never planned, as is one of marks alone.
 
-Nothing raises out of ``Reader.read`` for a sentence it cannot read: an exception from splitting, normalising or
-planning makes that sentence unread, logged at WARNING with the exception type and no text from the turn. The reader's
-own plumbing (the private event loop it runs the kernel on) is not covered by that: a failure there raises.
+A sentence is read when the plan needs tools, its reading is complete, every tool op of its program is a step of a
+procedure (the only shape the reader's step order is checked against: a tool op outside any procedure makes the
+sentence unread), every argument resolves to a non-empty string, every effect has an ``about`` and a ``text``, and the
+plan's pending step is the first effect. The kernel plans one pending step at a time, so the arguments of every step
+are resolved from the plan's program and the values its execution bound (``memory_results``; K4). The reader never
+resumes a plan and turns the runtime's standing writes off: a read never writes to the store.
+
+Failures. An exception from splitting, normalising or planning one sentence makes that sentence unread, logged at
+WARNING with the exception type and no text from the turn. An engine failure is not a reading: a plan whose diagnostics
+carry the kernel's engine-failure marker, a ``RuntimeEngineError`` out of ``plan``, or an engine failure while loading
+the grammar raises ``EngineUnavailable``
+(one WARNING, no turn text); the caller keeps the turn and reads it again later. The reader's own plumbing (the private
+event loop it runs the kernel on) raises when it fails.
 """
 
 from __future__ import annotations
@@ -28,11 +39,21 @@ import re
 import threading
 import unicodedata
 from collections.abc import Coroutine, Mapping
+from contextlib import ExitStack
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
+from memory_kernel.runtime.engine import RuntimeEngineError
 from memory_kernel.runtime.executor import VALUE_SPECS, Turn
+from memory_kernel.runtime.normalise import (
+    SENTINEL_END,
+    SENTINEL_START,
+    VERB_CLOSE,
+    VERB_OPEN,
+)
 from memory_kernel.runtime.program import Const, OpSpec, Program, Var
 
+from construction_games.interview.kernel_shims import reading_with
 from construction_games.interview.state import Effect, Read, Receipt
 
 if TYPE_CHECKING:
@@ -45,10 +66,21 @@ SPEAKER = "person"
 CHAT = "interview"
 #: the reply tokens the reader peels off a sentence's start
 REPLIES: tuple[Literal["yes", "no"], ...] = ("yes", "no")
+#: punctuation that, followed by a letter or digit, joins a reply token into a word ("No-one", "no'")
+JOINERS = frozenset("-‐'’")
+#: the prefix of the diagnostic ``Runtime.plan`` gives a turn the engine failed (``api.Runtime._plan``)
+ENGINE_FAILURE = "runtime engine:"
+#: characters the kernel's normaliser reserves for the text's edges and verbs: a sentence holding one is never planned
+KERNEL_MARKS = frozenset({SENTINEL_START, SENTINEL_END, VERB_OPEN, VERB_CLOSE})
 #: a sentence ends at a mark followed by whitespace, or at a newline
 _BOUNDARY = re.compile(r"(?<=[.!?])\s+|\n")
-#: the trailing run stripped from a sentence before it is planned
-_FINAL_MARKS = re.compile(r"[.!?\s]+$")
+#: K3: the trailing run stripped from a sentence before it is planned (a ``?`` stays)
+_FINAL_MARKS = re.compile(r"[.!\s]+$")
+
+
+class EngineUnavailable(RuntimeError):
+    """The runtime engine failed while a turn was read, so no reading was made. Its message names the failure type and
+    holds no text from the turn."""
 
 
 def split_sentences(text: str) -> list[tuple[str, tuple[int, int]]]:
@@ -79,13 +111,21 @@ def _is_punctuation(char: str) -> bool:
 
 
 def _reply(sentence: str) -> Literal["yes", "no"] | None:
-    """The reply token ``sentence`` begins with: ``yes`` or ``no`` in any case, ending at the end of the sentence, at
-    whitespace or at punctuation."""
+    """The reply token ``sentence`` begins with (see the module docstring), or None."""
     for word in REPLIES:
         n = len(word)
-        if sentence[:n].lower() == word and (
-            len(sentence) == n or sentence[n].isspace() or _is_punctuation(sentence[n])
-        ):
+        if sentence[:n].lower() != word:
+            continue
+        if len(sentence) == n or sentence[n].isspace():
+            return word
+        if not _is_punctuation(sentence[n]):
+            continue
+        joined = (
+            sentence[n] in JOINERS
+            and n + 1 < len(sentence)
+            and sentence[n + 1].isalnum()
+        )
+        if not joined:
             return word
     return None
 
@@ -99,8 +139,38 @@ def _rest(sentence: str, after: int) -> int | None:
     return None
 
 
+def _strip_final_mark(sentence: str) -> str:
+    """K3 (``SHIMS["strip_final_mark"]``): the text a sentence is planned as, without its trailing run of ``.``, ``!``
+    and whitespace."""
+    return _FINAL_MARKS.sub("", sentence)
+
+
+def _program(meaning: list[list[object]]) -> Program:
+    """A plan's program (``TurnPlan.program``) as the kernel's ``Program``. The kernel annotates ``from_json``'s
+    argument as a bare ``list[list]``, which the checker reads as partly unknown; the result is typed here."""
+    program: Program = Program.from_json(meaning)  # pyright: ignore[reportUnknownMemberType]
+    return program
+
+
+def _op_index(step: Mapping[str, object]) -> int:
+    """The op index of a plan's tool step, from its id ``<plan id>:<op index>:<occurrence>``."""
+    step_id = step.get("step_id")
+    if not isinstance(step_id, str):
+        raise ValueError("a tool step without a string step_id")
+    return int(step_id.split(":")[-2])
+
+
 def _unread(sentence: str) -> Read:
     return Read(sentence=sentence, effects=(), reply=None, unread=True)
+
+
+@dataclass(frozen=True)
+class _Job:
+    """A sentence to plan: as written, its span in the turn, and the text handed to ``plan``."""
+
+    sentence: str
+    span: tuple[int, int]
+    planned: str
 
 
 class Reader:
@@ -121,16 +191,25 @@ class Reader:
 
     def read(self, text: str, asked: tuple[str, str] | None = None) -> list[Read]:
         """The ``Read``s of the turn ``text``, sentence by sentence, in order. ``asked`` is the ``(state, about_key)``
-        the interviewer asked before the turn, or None; its state goes on every receipt."""
+        the interviewer asked before the turn, or None; its state goes on every receipt. Raises ``EngineUnavailable``
+        when the engine fails."""
         try:
             sentences = split_sentences(text)
         except Exception as exc:  # noqa: BLE001 - a turn that cannot be split is one unread sentence
             log.warning("reader: the turn was not split: %s", type(exc).__name__)
             return [_unread(text)]
-        out: list[Read] = []
-        for sentence, span in sentences:
-            out += self._sentence(sentence, span, asked)
-        return out
+        items = [item for s, span in sentences for item in self._items(s, span)]
+        if not any(isinstance(item, _Job) for item in items):
+            return [item for item in items if isinstance(item, Read)]
+        with ExitStack() as stack:
+            try:
+                stack.enter_context(reading_with(self._runtime))
+            except RuntimeEngineError as exc:
+                raise self._engine_failed(type(exc).__name__) from exc
+            return [
+                self._plan(item, asked) if isinstance(item, _Job) else item
+                for item in items
+            ]
 
     def close(self) -> None:
         """Stop the worker thread and close its event loop; a later ``read`` starts them again. Call it after the last
@@ -145,59 +224,74 @@ class Reader:
 
     # -- one sentence -------------------------------------------------------------------------------------------------
 
-    def _sentence(
-        self, sentence: str, span: tuple[int, int], asked: tuple[str, str] | None
-    ) -> list[Read]:
-        try:
-            reply = _reply(sentence)
-            rest = _rest(sentence, len(reply)) if reply is not None else None
-        except Exception as exc:  # noqa: BLE001 - see the module docstring
-            return [self._failed(sentence, span, exc)]
-        if reply is None:
-            return [self._planned(sentence, span, asked)]
-        reads = [
-            Read(sentence=sentence[: len(reply)], effects=(), reply=reply, unread=False)
-        ]
-        if rest is not None:
-            reads.append(
-                self._planned(sentence[rest:], (span[0] + rest, span[1]), asked)
+    def _items(self, sentence: str, span: tuple[int, int]) -> list[Read | _Job]:
+        """The sentence's replies, then what is left to plan; no kernel work."""
+        items: list[Read | _Job] = []
+        while True:
+            try:
+                reply = _reply(sentence)
+                if reply is None:
+                    items.append(self._job(sentence, span))
+                    return items
+                rest = _rest(sentence, len(reply))
+            except Exception as exc:  # noqa: BLE001 - see the module docstring
+                items.append(self._failed(sentence, span, exc))
+                return items
+            items.append(
+                Read(
+                    sentence=sentence[: len(reply)],
+                    effects=(),
+                    reply=reply,
+                    unread=False,
+                )
             )
-        return reads
+            if rest is None:
+                return items
+            sentence, span = sentence[rest:], (span[0] + rest, span[1])
 
-    def _planned(
-        self, sentence: str, span: tuple[int, int], asked: tuple[str, str] | None
-    ) -> Read:
-        try:
-            planned = _FINAL_MARKS.sub("", sentence)
-            turn = Turn(
-                text=planned,
-                speaker=SPEAKER,
-                addressee=None,
-                participants=(SPEAKER,),
-                chat_id=CHAT,
-                message_id=None,
-            )
-        except Exception as exc:  # noqa: BLE001 - see the module docstring
-            return self._failed(sentence, span, exc)
+    def _job(self, sentence: str, span: tuple[int, int]) -> Read | _Job:
+        if any(char in KERNEL_MARKS for char in sentence):
+            return _unread(sentence)
+        planned = _strip_final_mark(sentence)
         if not planned:
             return _unread(sentence)  # marks alone: no words to read
+        return _Job(sentence, span, planned)
+
+    def _plan(self, job: _Job, asked: tuple[str, str] | None) -> Read:
+        turn = Turn(
+            text=job.planned,
+            speaker=SPEAKER,
+            addressee=None,
+            participants=(SPEAKER,),
+            chat_id=CHAT,
+            message_id=None,
+        )
         future = self._submit(self._runtime.plan(turn, window=0))
         try:
             plan = future.result()
-            receipt = Receipt(
-                constructions=tuple(plan.reading.get("applied") or ()),
-                grammar=self._grammar,
-                span=span,
-                asked=asked[0] if asked is not None else None,
-            )
-            effects = self._effects(plan, receipt)
         except concurrent.futures.CancelledError:
             raise  # the reader's own loop stopped under a read: plumbing, not a sentence
+        except (
+            RuntimeEngineError
+        ) as exc:  # not chained: an engine answer can quote the turn
+            raise self._engine_failed(type(exc).__name__) from None
         except Exception as exc:  # noqa: BLE001 - see the module docstring
-            return self._failed(sentence, span, exc)
+            return self._failed(job.sentence, job.span, exc)
+        if any(str(d).startswith(ENGINE_FAILURE) for d in plan.diagnostics):
+            raise self._engine_failed(RuntimeEngineError.__name__)
+        receipt = Receipt(
+            constructions=tuple(plan.reading.get("applied") or ()),
+            grammar=self._grammar,
+            span=job.span,
+            asked=asked[0] if asked is not None else None,
+        )
+        try:
+            effects = self._effects(plan, receipt)
+        except Exception as exc:  # noqa: BLE001 - see the module docstring
+            return self._failed(job.sentence, job.span, exc)
         if not effects:
-            return _unread(sentence)
-        return Read(sentence=sentence, effects=effects, reply=None, unread=False)
+            return _unread(job.sentence)
+        return Read(sentence=job.sentence, effects=effects, reply=None, unread=False)
 
     def _failed(self, sentence: str, span: tuple[int, int], exc: Exception) -> Read:
         log.warning(
@@ -208,6 +302,14 @@ class Reader:
         )
         return _unread(sentence)
 
+    def _engine_failed(self, kind: str) -> EngineUnavailable:
+        log.warning(
+            "reader: the runtime engine failed (%s); the turn was not read", kind
+        )
+        return EngineUnavailable(
+            f"the runtime engine failed ({kind}); the turn was not read"
+        )
+
     # -- effects ------------------------------------------------------------------------------------------------------
 
     def _effects(self, plan: TurnPlan, receipt: Receipt) -> tuple[Effect, ...]:
@@ -215,15 +317,14 @@ class Reader:
         docstring)."""
         if plan.status != "needs_tools" or plan.reading.get("complete") is not True:
             return ()
-        calls = self._calls(Program.from_json(plan.program), plan.memory_results)
+        calls = self._calls(_program(plan.program), plan.memory_results)
         if not calls or not plan.tool_steps:
             return ()
-        pending: Mapping[str, object] = plan.tool_steps[0]
-        step_id = pending["step_id"]  # "<plan id>:<op index>:<occurrence>"
-        op_index = int(step_id.split(":")[-2]) if isinstance(step_id, str) else -1
-        if (op_index, pending["tool"], pending["args"]) not in calls:
+        pending = plan.tool_steps[0]
+        op_index = _op_index(pending)
+        if calls[0] != (op_index, pending.get("tool"), pending.get("args")):
             log.warning(
-                "reader: the plan's pending step (op %d) is not its program's", op_index
+                "reader: the plan's pending step (op %d) is not its first", op_index
             )
             return ()
         effects: list[Effect] = []
@@ -237,14 +338,18 @@ class Reader:
     def _calls(
         self, program: Program, values: Mapping[str, object]
     ) -> list[tuple[int, str, dict[str, str]]] | None:
-        """Every tool op's ``(op index, tool, arguments)``, in the executor's step order, its arguments resolved as the
-        executor's ``inputs`` does outside a distributed procedure: a variable from the values the plan's execution
-        bound, a constant as written. None when the program distributes, or an argument is unbound, not a string, or
-        empty. A small re-implementation: the kernel has no public function for the later steps' arguments."""
+        """K4 (``SHIMS["later_step_arguments"]``): every tool op's ``(op index, tool, arguments)``, in step order, its
+        arguments resolved as the executor's ``inputs`` does outside a distributed procedure: a variable from the
+        values the plan's execution bound, a constant as written. None when the program distributes, holds a tool op
+        outside any procedure, or an argument is unbound, not a string, or empty. A small re-implementation: the
+        kernel has no public function for the later steps' arguments."""
         if any(op.name == "distribute" for op in program.ops):
             return None
+        order = self._tool_order(program)
+        if order is None:
+            return None
         calls: list[tuple[int, str, dict[str, str]]] = []
-        for index in self._tool_order(program):
+        for index in order:
             op, spec = program.ops[index], self._specs[program.ops[index].name]
             given = op.args[len(spec.outputs) :]
             if len(given) != len(spec.inputs):
@@ -258,9 +363,9 @@ class Reader:
             calls.append((index, op.name, args))
         return calls
 
-    def _tool_order(self, program: Program) -> list[int]:
-        """The tool ops' indices in the executor's step order: each root procedure (in program order) by its ``seq``
-        steps, nested procedures in place, then the tool ops outside any procedure in program order."""
+    def _tool_order(self, program: Program) -> list[int] | None:
+        """K4: the tool ops' indices in the executor's step order: each root procedure (in program order) by its
+        ``seq`` steps, nested procedures in place. None when a tool op is outside every procedure."""
         ops, specs = program.ops, self._specs
         writer: dict[str, int] = {}
         for index, op in enumerate(ops):
@@ -306,13 +411,8 @@ class Reader:
 
         for root in roots:
             visit(root, frozenset())
-        in_tree = set(order)
-        order += [
-            index
-            for index, op in enumerate(ops)
-            if specs[op.name].kind == "tool" and index not in in_tree
-        ]
-        return order
+        tools = {index for index, op in enumerate(ops) if specs[op.name].kind == "tool"}
+        return order if tools <= set(order) else None
 
     # -- the private event loop ---------------------------------------------------------------------------------------
 

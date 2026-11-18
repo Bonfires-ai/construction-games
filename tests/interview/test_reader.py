@@ -1,26 +1,42 @@
 """The reader: a turn split into sentences, each read by the runtime grammar into effects with receipts.
 
 Engine tests (``needs_fcg``) run on a runtime taught ``{X} is too slow`` (the conftest's ``make_runtime``) and
-``{X} is too slow because of {Y}`` (here). Every runtime loads its grammar into the one shared engine when it starts, so
-a test reads with the runtime it made last. The split rule, the reply rule and the reader's own handling of a failed
-plan are tested on a stub runtime, without the engine."""
+``{X} is too slow because of {Y}`` (here). All runtimes share one engine; the reader loads its own runtime's grammar
+for every turn (``kernel_shims.reading_with``), so a test may read with any runtime it made, in any order; a test that
+calls the kernel directly does so inside ``reading_with``. The split rule, the reply rule, the plans the reader refuses
+and its failures are tested on a stub runtime (a real store, an engine that only counts loads), without the engine."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Iterator
+import threading
+from collections.abc import Callable, Iterator
+from dataclasses import replace
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
-from memory_kernel.runtime.api import default_registry, unread_plan
+from memory_kernel.runtime.api import Runtime, TurnPlan, unread_plan
+from memory_kernel.runtime.api import default_registry
 from memory_kernel.runtime.constructions import spec_id
+from memory_kernel.runtime.engine import RuntimeEngineError
 from memory_kernel.runtime.executor import Turn
+from memory_kernel.runtime.lexicon import Lexicon, QuestionMap
+from memory_kernel.runtime.program import ToolSpec
+from memory_kernel.runtime.store import ConstructionStore
 from memory_kernel.runtime.teach import TeachRequest, confirm, teach
 
-from construction_games.interview.reader import Reader, split_sentences
+from construction_games import guards
+from construction_games.interview.kernel_shims import reading_with
+from construction_games.interview.reader import (
+    EngineUnavailable,
+    Reader,
+    split_sentences,
+)
 from construction_games.interview.state import Read
 from tests.interview.conftest import CATALOGUE, CHAT, TEACHER
+from tests.probe.conftest import MemoryWriter, NoGraph
 
 GRAMMAR = "grammar-hash-for-tests"
 BECAUSE_FORM = "{X} is too slow because of {Y}"
@@ -28,24 +44,59 @@ BECAUSE_BODY: list[str | dict[str, Any]] = [
     {"call": "hold", "args": {"about": "{X}", "text": "too slow"}},
     {"call": "ground", "args": {"about": "{X}", "text": "{Y}"}},
 ]
+TWO_STEPS = "onboarding is too slow because of the docs"
 
 
 # -- without the engine -------------------------------------------------------------------------------------------
 
+#: the stub's tools: the test catalogue's two, one without ``about``, one without ``text``, and a link
+STUB_TOOLS = [
+    *(ToolSpec.simple(name, ("about", "text"), True) for name in ("hold", "ground")),
+    ToolSpec.simple("note", ("text",), True),
+    ToolSpec.simple("tag", ("about",), True),
+    ToolSpec.simple("link", ("about", "text", "to"), True),
+]
+
+
+class FakeEngine:
+    """An engine that only counts the grammars loaded into it (or refuses them with ``error``)."""
+
+    def __init__(self) -> None:
+        self.loads: int = 0
+        self.error: Exception | None = None
+
+    def load(self, cxns: object, *, tiers: object = None) -> None:
+        if self.error is not None:
+            raise self.error
+        self.loads += 1
+
 
 class StubRuntime:
-    """A runtime whose ``plan`` records each call and answers unread (or raises ``error``)."""
+    """A runtime whose ``plan`` records each call and answers with ``answer(turn)``, unread by default, or raises
+    ``error``. Its store is real and empty; its engine is a ``FakeEngine``."""
 
-    def __init__(self, error: Exception | None = None) -> None:
-        self.registry = default_registry()
-        self.record_standing = True
-        self.error = error
+    def __init__(
+        self,
+        answer: Callable[[Turn], TurnPlan] | None = None,
+        error: Exception | None = None,
+    ) -> None:
+        self.registry: Any = default_registry(STUB_TOOLS)
+        self.store: ConstructionStore = ConstructionStore(MemoryWriter())
+        self.engine: FakeEngine = FakeEngine()
+        self.record_standing: bool = True
+        self.answer: Callable[[Turn], TurnPlan] | None = answer
+        self.error: Exception | None = error
         self.calls: list[tuple[Turn, int]] = []
 
-    async def plan(self, turn: Turn, *, window: int = 5, **_: Any) -> Any:
+    def start(self) -> None:
+        pass
+
+    async def plan(self, turn: Turn, *, window: int = 5, **_: object) -> TurnPlan:
         self.calls.append((turn, window))
         if self.error is not None:
             raise self.error
+        if self.answer is not None:
+            return self.answer(turn)
         return unread_plan("stub", turn, ["no construction read the turn"])
 
 
@@ -59,6 +110,74 @@ def stub_reader(stub: StubRuntime) -> Iterator[Reader]:
     reader = Reader(stub, GRAMMAR)  # pyright: ignore[reportArgumentType]
     yield reader
     reader.close()
+
+
+def read_with(runtime: StubRuntime, text: str) -> list[Read]:
+    reader = Reader(runtime, GRAMMAR)  # pyright: ignore[reportArgumentType]
+    try:
+        return reader.read(text)
+    finally:
+        reader.close()
+
+
+HOLD: list[object] = ["hold", "?s1", "?x", "?c"]
+GROUND: list[object] = ["ground", "?s2", "?x", "?y"]
+HOLD_ARGS = {"about": "onboarding", "text": "too slow"}
+VALUES: dict[str, object] = {"?x": "onboarding", "?c": "too slow", "?y": "docs"}
+
+
+def taught(*calls: list[object], positions: tuple[int, ...] = ()) -> list[list[object]]:
+    """A program in the shape teach compiles a body to: a root procedure whose ``seq`` steps (at ``positions``, by
+    default 1, 2, …) are one procedure per call, each holding its tool op."""
+    program: list[list[object]] = [["procedure", "?t", "taught"]]
+    for n, call in enumerate(calls):
+        proc = f"?p{n}"
+        steps: list[list[object]] = [
+            ["seq", "?t", positions[n] if positions else n + 1, proc],
+            ["procedure", proc, call[0]],
+            ["seq", proc, 1, call[1]],
+            list(call),
+        ]
+        program += steps
+    return program
+
+
+def needs_tools(
+    program: list[list[object]],
+    *,
+    values: dict[str, object] = VALUES,
+    pending: list[object] = HOLD,
+    args: dict[str, str] = HOLD_ARGS,
+    complete: bool = True,
+) -> Callable[[Turn], TurnPlan]:
+    """An answer for the stub: a complete reading of ``program`` whose execution bound ``values`` and waits on
+    ``pending`` (an op of ``program``) with ``args``."""
+
+    def answer(turn: Turn) -> TurnPlan:
+        base = unread_plan("stub", turn, [])
+        step = {
+            "step_id": f"{base.plan_id}:{program.index(pending)}:0",
+            "tool": pending[0],
+            "args": dict(args),
+            "side_effect": True,
+            "needs_confirmation": False,
+            "actor": "person",
+            "checks": [],
+        }
+        return replace(
+            base,
+            status="needs_tools",
+            program=program,
+            memory_results=dict(values),
+            tool_steps=[step],
+            reading={
+                **base.reading,
+                "applied": ["taught.t0", "np-bare"],
+                "complete": complete,
+            },
+        )
+
+    return answer
 
 
 def test_split_on_marks_before_whitespace_and_on_newlines():
@@ -85,6 +204,7 @@ def test_yes_and_no_are_replies(stub: StubRuntime, stub_reader: Reader):
     assert stub_reader.read("No.") == [Read("No", (), "no", False)]
     assert stub_reader.read("YES !") == [Read("YES", (), "yes", False)]
     assert stub.calls == []  # the rule is the reader's: the grammar never saw them
+    assert stub.engine.loads == 0  # and a turn with nothing to plan loads nothing
 
 
 def test_a_reply_is_a_whole_token(stub: StubRuntime, stub_reader: Reader):
@@ -95,6 +215,25 @@ def test_a_reply_is_a_whole_token(stub: StubRuntime, stub_reader: Reader):
         "yesterday it was slow",
         "nope",
     ]
+
+
+def test_a_joiner_makes_the_token_part_of_a_word(stub_reader: Reader):
+    joined = (
+        "No-one reads the docs",
+        "no-code tools are too slow",
+        "Yes-men are too slow",
+        "No’s are rare",
+        "no'thing",
+    )
+    for text in joined:
+        assert [r.reply for r in stub_reader.read(text)] == [None], text
+    for text in (
+        "No — it is too slow",
+        "No, it is too slow",
+        "No- it is too slow",
+        "No—it is",
+    ):
+        assert [r.reply for r in stub_reader.read(text)][0] == "no", text
 
 
 def test_a_reply_peels_off_and_the_rest_is_planned_without_its_mark(
@@ -110,13 +249,15 @@ def test_a_reply_peels_off_and_the_rest_is_planned_without_its_mark(
     assert window == 0
 
 
-def test_the_planned_turn_is_fixed_and_has_no_final_marks(
+def test_the_planned_turn_is_fixed_and_keeps_a_question_mark(
     stub: StubRuntime, stub_reader: Reader
 ):
-    _ = stub_reader.read("Onboarding is too slow?!  \nthe docs.")
+    _ = stub_reader.read("Onboarding is too slow!.  \nthe docs.\nis it slow?!\nslow?")
     assert [(turn.text, window) for turn, window in stub.calls] == [
         ("Onboarding is too slow", 0),
         ("the docs", 0),
+        ("is it slow?", 0),
+        ("slow?", 0),
     ]
     for turn, _ in stub.calls:
         assert (turn.speaker, turn.chat_id, turn.participants) == (
@@ -133,22 +274,65 @@ def test_a_sentence_of_marks_alone_is_unread_without_planning(
     assert stub.calls == []
 
 
+def test_a_sentence_with_a_kernel_mark_is_unread_without_planning(
+    stub: StubRuntime, stub_reader: Reader
+):
+    for text in ("the ⟦ thing is too slow", "a ⟫ b", "⟧"):
+        assert stub_reader.read(text) == [Read(text, (), None, True)]
+    assert stub.calls == []
+
+
 def test_the_reader_turns_off_standing(stub: StubRuntime):
     assert stub.record_standing is True
     _ = Reader(stub, GRAMMAR)  # pyright: ignore[reportArgumentType]
     assert stub.record_standing is False
 
 
+def test_every_turn_that_plans_loads_the_grammar_once(
+    stub: StubRuntime, stub_reader: Reader
+):
+    _ = stub_reader.read("onboarding is too slow. the docs are too slow")
+    assert stub.engine.loads == 1
+    _ = stub_reader.read("yes")
+    assert stub.engine.loads == 1
+    _ = stub_reader.read("no, onboarding is too slow")
+    assert stub.engine.loads == 2
+
+
+def test_a_read_waits_for_the_engine_lock(stub: StubRuntime, stub_reader: Reader):
+    held, release, done = threading.Event(), threading.Event(), threading.Event()
+
+    def hold() -> None:
+        with reading_with(stub):  # pyright: ignore[reportArgumentType]
+            held.set()
+            _ = release.wait(10)
+
+    def read() -> None:
+        _ = stub_reader.read("onboarding is too slow")
+        done.set()
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    assert held.wait(10)
+    reader = threading.Thread(target=read)
+    reader.start()
+    assert not done.wait(0.3)  # another holder of the lock keeps the engine
+    release.set()
+    assert done.wait(10)
+    holder.join()
+    reader.join()
+    with reading_with(stub):  # pyright: ignore[reportArgumentType]
+        assert stub_reader.read("onboarding is too slow")[
+            0
+        ].unread  # re-entrant in one thread
+
+
 def test_a_plan_that_raises_is_unread_and_logged_without_text(
     caplog: pytest.LogCaptureFixture,
 ):
     runtime = StubRuntime(error=ValueError("the secret words leaked"))
-    reader = Reader(runtime, GRAMMAR)  # pyright: ignore[reportArgumentType]
-    try:
-        with caplog.at_level(logging.WARNING):
-            reads = reader.read("the secret words. yes")
-    finally:
-        reader.close()
+    with caplog.at_level(logging.WARNING):
+        reads = read_with(runtime, "the secret words. yes")
     assert reads == [
         Read("the secret words.", (), None, True),
         Read("yes", (), "yes", False),
@@ -156,6 +340,37 @@ def test_a_plan_that_raises_is_unread_and_logged_without_text(
     [record] = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert "ValueError" in record.getMessage()
     assert "secret" not in record.getMessage()
+
+
+def test_an_engine_failure_raises_engine_unavailable(caplog: pytest.LogCaptureFixture):
+    def failed(turn: Turn) -> TurnPlan:
+        return unread_plan("stub", turn, [f"runtime engine: answered {turn.text!r}"])
+
+    with caplog.at_level(logging.WARNING), pytest.raises(EngineUnavailable) as raised:
+        _ = read_with(StubRuntime(answer=failed), "the secret words are too slow")
+    assert "RuntimeEngineError" in str(raised.value)
+    assert "secret" not in str(raised.value)
+    [record] = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert "RuntimeEngineError" in record.getMessage()
+    assert "secret" not in record.getMessage()
+
+
+def test_an_engine_error_out_of_plan_raises_engine_unavailable():
+    runtime = StubRuntime(error=RuntimeEngineError("answered 'the secret words'"))
+    with pytest.raises(EngineUnavailable, match="RuntimeEngineError") as raised:
+        _ = read_with(runtime, "the secret words are too slow")
+    assert "secret" not in str(raised.value)
+    assert raised.value.__cause__ is None
+
+
+def test_an_engine_failure_while_loading_raises_engine_unavailable():
+    runtime = StubRuntime()
+    runtime.engine.error = RuntimeEngineError(
+        "runtime engine is not running: start() it first"
+    )
+    with pytest.raises(EngineUnavailable, match="RuntimeEngineError"):
+        _ = read_with(runtime, "the secret words are too slow")
+    assert runtime.calls == []
 
 
 def test_a_failure_of_the_readers_own_loop_raises(
@@ -177,19 +392,102 @@ def test_close_is_idempotent_and_a_later_read_starts_again(stub_reader: Reader):
     assert stub_reader.read("two") == [Read("two", (), None, True)]
 
 
+def test_a_taught_program_reads_in_seq_order():
+    [read] = read_with(StubRuntime(answer=needs_tools(taught(HOLD, GROUND))), TWO_STEPS)
+    assert [(e.tool, e.about, e.text, e.to) for e in read.effects] == [
+        ("hold", "onboarding", "too slow", None),
+        ("ground", "onboarding", "docs", None),
+    ]
+    assert read.effects[0].receipt.constructions == ("taught.t0", "np-bare")
+
+
+def test_steps_follow_seq_positions_not_program_order():
+    program = taught(GROUND, HOLD, positions=(2, 1))
+    [read] = read_with(StubRuntime(answer=needs_tools(program)), TWO_STEPS)
+    assert [e.tool for e in read.effects] == ["hold", "ground"]
+
+
+def test_a_deeper_nested_procedure_reads_in_place():
+    program: list[list[object]] = [
+        ["procedure", "?r", "outer"],
+        ["seq", "?r", 1, "?t"],
+        *taught(HOLD, GROUND),
+    ]
+    [read] = read_with(StubRuntime(answer=needs_tools(program)), TWO_STEPS)
+    assert [e.tool for e in read.effects] == ["hold", "ground"]
+
+
+def test_a_link_carries_its_target():
+    link: list[object] = ["link", "?s1", "?x", "?c", "?z"]
+    answer = needs_tools(
+        taught(link),
+        values={**VALUES, "?z": "pricing"},
+        pending=link,
+        args={**HOLD_ARGS, "to": "pricing"},
+    )
+    [read] = read_with(
+        StubRuntime(answer=answer), "onboarding is too slow like pricing"
+    )
+    assert [(e.tool, e.to) for e in read.effects] == [("link", "pricing")]
+
+
+UNREAD_PLANS: dict[str, Callable[[Turn], TurnPlan]] = {
+    "a distribute op": needs_tools(
+        [*taught(HOLD, GROUND), ["distribute", "?p0", "?x"]]
+    ),
+    "an arity mismatch": needs_tools(taught(HOLD, ["ground", "?s2", "?x"])),
+    "an unbound argument": needs_tools(
+        taught(HOLD, GROUND), values={"?x": "onboarding", "?c": "too slow"}
+    ),
+    "a non-string argument": needs_tools(
+        taught(HOLD, GROUND), values={**VALUES, "?y": ["docs"]}
+    ),
+    "an empty argument": needs_tools(
+        taught(HOLD, GROUND), values={**VALUES, "?y": "  "}
+    ),
+    "an empty about": needs_tools(taught(HOLD, ["note", "?s2", "?y"])),
+    "an empty text": needs_tools(taught(HOLD, ["tag", "?s2", "?x"])),
+    "a pending step that is not the first": needs_tools(
+        taught(HOLD, GROUND),
+        pending=GROUND,
+        args={"about": "onboarding", "text": "docs"},
+    ),
+    "a pending step with other arguments": needs_tools(
+        taught(HOLD, GROUND), args={"about": "onboarding", "text": "slow"}
+    ),
+    "a tool op outside any procedure": needs_tools([*taught(HOLD), list(GROUND)]),
+    "an incomplete reading": needs_tools(taught(HOLD, GROUND), complete=False),
+}
+
+
+@pytest.mark.parametrize("branch", list(UNREAD_PLANS))
+def test_a_plan_the_reader_cannot_vouch_for_is_unread(branch: str):
+    runtime = StubRuntime(answer=UNREAD_PLANS[branch])
+    assert read_with(runtime, TWO_STEPS) == [Read(TWO_STEPS, (), None, True)]
+
+
 # -- on the engine ------------------------------------------------------------------------------------------------
+
+
+def with_because(make_runtime: Any) -> Any:
+    """A runtime taught both forms (``make_runtime`` teaches the first)."""
+    runtime = make_runtime(CATALOGUE)
+    request = TeachRequest([BECAUSE_FORM], BECAUSE_BODY, {}, TEACHER, CHAT)
+    draft = teach(runtime.store, runtime.engine, request, registry=runtime.registry)
+    assert not draft.problems, draft.problems
+    _ = confirm(runtime.store, runtime.engine, draft.draft_id, by=TEACHER)
+    return runtime
 
 
 @pytest.fixture
 def two_forms(make_runtime: Any) -> tuple[Any, str, str]:
     """A runtime taught both forms, the spec id of ``{X} is too slow`` and of the ``because of`` form."""
     runtime = make_runtime(CATALOGUE)
-    first = {s.id for s in runtime.store.live() if s.kind == "taught"}
+    [too_slow] = {s.id for s in runtime.store.live() if s.kind == "taught"}
     request = TeachRequest([BECAUSE_FORM], BECAUSE_BODY, {}, TEACHER, CHAT)
     draft = teach(runtime.store, runtime.engine, request, registry=runtime.registry)
     assert not draft.problems, draft.problems
     _ = confirm(runtime.store, runtime.engine, draft.draft_id, by=TEACHER)
-    [too_slow] = first
     [because] = {s.id for s in draft.specs}
     return runtime, too_slow, because
 
@@ -199,6 +497,10 @@ def reader(two_forms: tuple[Any, str, str]) -> Iterator[Reader]:
     reader = Reader(two_forms[0], GRAMMAR)
     yield reader
     reader.close()
+
+
+def _turn(text: str) -> Turn:
+    return Turn(text, "person", None, ("person",), "interview", None)
 
 
 def _shape(reads: list[Read]) -> list[tuple[Any, ...]]:
@@ -239,21 +541,33 @@ def test_reads_a_position(two_forms: tuple[Any, str, str], reader: Reader):
 @pytest.mark.needs_fcg
 def test_two_steps_give_two_effects(two_forms: tuple[Any, str, str], reader: Reader):
     runtime, _, because = two_forms
-    text = "onboarding is too slow because of the docs"
-    [read] = reader.read(text)
+    [read] = reader.read(TWO_STEPS)
+    first, second = read.effects
     assert [(e.tool, e.about, e.text) for e in read.effects] == [
         ("hold", "onboarding", "too slow"),
         ("ground", "onboarding", "docs"),
     ]
-    assert because in {spec_id(n) for n in read.effects[0].receipt.constructions}
-    turn = Turn(text, "person", None, ("person",), "interview", None)
-    plan = asyncio.run(runtime.plan(turn, window=0))
-    [pending] = (
-        plan.tool_steps
-    )  # the kernel plans one step at a time: the first effect is that step
-    first = read.effects[0]
-    assert pending["tool"] == first.tool
-    assert pending["args"] == {"about": first.about, "text": first.text}
+    assert because in {spec_id(n) for n in first.receipt.constructions}
+    # the kernel plans one step at a time: its pending step is the first effect, and resumed with that step's
+    # result it pends the second
+    with reading_with(runtime):
+        plan = asyncio.run(runtime.plan(_turn(TWO_STEPS), window=0))
+    [step] = plan.tool_steps
+    assert (step["tool"], step["args"]) == (
+        first.tool,
+        {"about": first.about, "text": first.text},
+    )
+    result = {"step_id": step["step_id"], "tool": step["tool"], "args": step["args"]}
+    resumed = asyncio.run(
+        runtime.resume(
+            plan.plan_id, [{**result, "verdict": "committed", "value": None}]
+        )
+    )
+    [next_step] = resumed.tool_steps
+    assert (next_step["tool"], next_step["args"]) == (
+        second.tool,
+        {"about": second.about, "text": second.text},
+    )
 
 
 @pytest.mark.needs_fcg
@@ -276,20 +590,32 @@ def test_two_sentences_two_reads(reader: Reader):
 @pytest.mark.needs_fcg
 def test_a_final_mark_does_not_change_the_reading(reader: Reader):
     bare = _shape(reader.read("onboarding is too slow"))
-    for mark in (".", "!", "?", "?!", " ."):
-        assert _shape(reader.read("onboarding is too slow" + mark)) == bare
+    assert bare[0][1] is False
+    for mark in (".", "!", " .", "!.", "...", "!!"):
+        assert _shape(reader.read("onboarding is too slow" + mark)) == bare, mark
     [read] = reader.read("onboarding is too slow!")
     assert read.sentence == "onboarding is too slow!"
     assert read.effects[0].receipt.span == (0, len("onboarding is too slow!"))
 
 
 @pytest.mark.needs_fcg
+def test_a_question_is_not_read_as_a_statement(reader: Reader):
+    for text in (
+        "onboarding is too slow?",
+        "onboarding is too slow?!",
+        "onboarding is too slow?.",
+    ):
+        assert reader.read(text) == [Read(text, (), None, True)], text
+
+
+@pytest.mark.needs_fcg
 def test_a_trailing_slot_has_no_mark(reader: Reader):
-    [read] = reader.read("onboarding is too slow because of the docs.")
-    assert [(e.tool, e.text) for e in read.effects] == [
-        ("hold", "too slow"),
-        ("ground", "docs"),
-    ]
+    for text in (TWO_STEPS + ".", TWO_STEPS + "!"):
+        [read] = reader.read(text)
+        assert [(e.tool, e.text) for e in read.effects] == [
+            ("hold", "too slow"),
+            ("ground", "docs"),
+        ]
 
 
 @pytest.mark.needs_fcg
@@ -312,6 +638,19 @@ def test_a_reply_with_more_words_gives_two_reads(reader: Reader):
 
 
 @pytest.mark.needs_fcg
+def test_a_repeated_reply_token_is_peeled_again(reader: Reader):
+    text = "No, no, onboarding is too slow"
+    first, second, rest = reader.read(text)
+    assert (first, second) == (Read("No", (), "no", False), Read("no", (), "no", False))
+    [effect] = rest.effects
+    assert (effect.about, effect.text, effect.receipt.span) == (
+        "onboarding",
+        "too slow",
+        (8, len(text)),
+    )
+
+
+@pytest.mark.needs_fcg
 def test_unread_turn(reader: Reader):
     text = "honestly the docs are a mess"
     assert reader.read(text) == [Read(text, (), None, True)]
@@ -319,34 +658,74 @@ def test_unread_turn(reader: Reader):
 
 @pytest.mark.needs_fcg
 def test_replay_without_the_construction_is_unread(make_runtime: Any):
-    text = "onboarding is too slow because of the docs"
-    runtime = make_runtime(CATALOGUE)
-    request = TeachRequest([BECAUSE_FORM], BECAUSE_BODY, {}, TEACHER, CHAT)
-    draft = teach(runtime.store, runtime.engine, request, registry=runtime.registry)
-    _ = confirm(runtime.store, runtime.engine, draft.draft_id, by=TEACHER)
-    taught = Reader(runtime, GRAMMAR)
+    taught_both = with_because(make_runtime)
+    taught_one = make_runtime(
+        CATALOGUE
+    )  # started last: the engine holds its grammar until a read loads another
+    with_form, without = (
+        Reader(taught_both, GRAMMAR),
+        Reader(taught_one, "another-grammar-hash"),
+    )
     try:
-        [read] = taught.read(text)
+        [read] = with_form.read(TWO_STEPS)
+        assert [e.tool for e in read.effects] == ["hold", "ground"]
+        assert without.read(TWO_STEPS) == [Read(TWO_STEPS, (), None, True)]
     finally:
-        taught.close()
-    assert [e.tool for e in read.effects] == ["hold", "ground"]
-    without = Reader(
-        make_runtime(CATALOGUE), "another-grammar-hash"
-    )  # loads its grammar last
-    try:
-        assert without.read(text) == [Read(text, (), None, True)]
-    finally:
+        with_form.close()
         without.close()
 
 
 @pytest.mark.needs_fcg
-def test_same_turn_same_receipt(reader: Reader):
+def test_a_reader_reads_with_its_own_grammar(make_runtime: Any):
+    a = Reader(with_because(make_runtime), GRAMMAR)
+    b = Reader(make_runtime(CATALOGUE), "another-grammar-hash")  # B started last
+    try:
+        assert [len(r.effects) for r in a.read(TWO_STEPS)] == [2]
+        assert b.read(TWO_STEPS) == [Read(TWO_STEPS, (), None, True)]
+        assert [len(r.effects) for r in a.read(TWO_STEPS)] == [2]
+    finally:
+        a.close()
+        b.close()
+
+
+@pytest.mark.needs_fcg
+def test_a_second_runtime_over_the_same_store_reads_the_same(
+    two_forms: tuple[Any, str, str], reader: Reader, interview_engine: Any
+):
+    runtime = two_forms[0]
+    text = (
+        "No. Onboarding is too slow because of the docs! honestly the docs are a mess"
+    )
+    again = Runtime(
+        "construction-games-interview",
+        interview_engine,
+        NoGraph(),
+        runtime.registry,
+        store=runtime.store,
+        lexicon=Lexicon([], QuestionMap.load()),
+        cards=runtime.cards,
+    )
+    replay = Reader(again, GRAMMAR)
+    try:
+        assert replay.read(text) == reader.read(text)
+    finally:
+        replay.close()
+
+
+@pytest.mark.needs_fcg
+def test_same_turn_same_receipt(reader: Reader, offline: list[str]):
     text = (
         "No. Onboarding is too slow because of the docs. honestly the docs are a mess"
     )
     first = reader.read(text, ("reason", "onboarding"))
     assert first == reader.read(text, ("reason", "onboarding"))
     assert [r.unread for r in first] == [False, False, True]
+    generation = [
+        url
+        for url in offline
+        if urlsplit(url).path.rstrip("/").endswith(guards.CHAT_PATHS)
+    ]
+    assert generation == []
 
 
 @pytest.mark.needs_fcg
@@ -365,7 +744,9 @@ def test_refused_characters_do_not_raise(reader: Reader):
     assert reader.read(refused) == [Read(refused, (), None, True)]
     for text in ("the ⟦ thing is too slow", "⟦", "onboarding ⟧ is ⟪ too slow"):
         reads = reader.read(text)
-        assert all(isinstance(r, Read) for r in reads)
+        assert reads == [Read(text, (), None, True)], text
+        texts = [e.about + e.text for r in reads for e in r.effects]
+        assert not any(mark in t for t in texts for mark in "⟦⟧⟪⟫")
 
 
 @pytest.mark.needs_fcg
@@ -379,19 +760,19 @@ def test_reads_leave_standing_unchanged(
 
     before = standing()
     repairs = ("it is too slow", "y" * 210 + " is too slow")
-    for text in (*repairs, "onboarding is too slow because of the docs", "honestly no"):
+    for text in (*repairs, TWO_STEPS, "honestly no"):
         _ = reader.read(text)
     assert standing() == before
     # the control: the same repair planned with standing on does count a failed use
     runtime.record_standing = True
-    turn = Turn(repairs[0], "person", None, ("person",), "interview", None)
-    assert asyncio.run(runtime.plan(turn, window=0)).status == "repair"
+    with reading_with(runtime):
+        assert asyncio.run(runtime.plan(_turn(repairs[0]), window=0)).status == "repair"
     assert standing() != before
 
 
 @pytest.mark.needs_fcg
 def test_read_inside_a_running_event_loop(reader: Reader):
-    text = "onboarding is too slow because of the docs. yes"
+    text = TWO_STEPS + ". yes"
 
     async def inside() -> list[Read]:
         return reader.read(text)

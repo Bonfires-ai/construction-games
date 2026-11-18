@@ -2,12 +2,16 @@
 
 The interview runs on the memory-kernel runtime pinned at 2.0.1. This note records the kernel behaviour that blocked
 the interview, how each case was reproduced, and what the demo does about it. Demo-side workarounds live in
-`src/construction_games/interview/kernel_shims.py`; `kernel_shims.SHIMS` maps each shim to its row here.
+`src/construction_games/interview/kernel_shims.py`, except K3 and K4, which live in `reader.py`, the one module that
+needs them; `kernel_shims.SHIMS` maps each shim to its row here.
 
 | id | symptom | repro (test name) | verdict | shim | kernel commit | status |
 |----|---------|-------------------|---------|------|---------------|--------|
 | K1 | A one-word filler never applies when the word alone is tagged a verb: the kernel compiles it as the verb-marked form, which never matches the word in a sentence. | `tests/interview/test_kernel_shims.py::test_filler_shim_still_needed` | Fixable inside one file of `src/memory_kernel/runtime/`, no public signature changes; not yet fixed in the worktree. | `unmark_term_filler` | none yet | shimmed |
 | K2 | A clause slot binds both roles, so the reading is incomplete. | to be written in the kernel worktree (`mk-oss-2-0-2`) | not yet judged | none yet | none yet | open |
+| K3 | A taught root does not read a sentence that ends in `.` or `!`: a root spans sentinel to sentinel, and the mark sits between the last word and the right sentinel ("onboarding is too slow." is unread). A final mark after a trailing slot is swallowed into the slot's text ("because of the docs." binds `docs.`). | `tests/interview/test_kernel_shims.py::test_final_mark_strip_still_needed` | not yet judged | `strip_final_mark`: `reader._strip_final_mark` (the reader plans a sentence without its trailing run of `.`, `!` and whitespace; a `?` stays) | none yet | shimmed |
+| K4 | No public function gives the arguments of a plan's later tool steps: `TurnPlan.tool_steps` lists only the pending step, though `program` holds every tool op. | `tests/interview/test_kernel_shims.py::test_later_step_arguments_still_needed` | not yet judged | `later_step_arguments`: `reader.Reader._calls` and `Reader._tool_order` (the executor's argument resolution and step order outside `distribute`, rebuilt from `program` and `memory_results`) | none yet | shimmed |
+| K5 | One engine holds one grammar, and a started runtime does not load its grammar again: a runtime whose engine another runtime loaded since reads with that other grammar. | `tests/interview/test_kernel_shims.py::test_reading_with_still_needed` | not yet judged | `reading_with`: `kernel_shims.reading_with` (a process-wide lock per engine and a `load_store` on every turn the reader plans) | none yet | shimmed |
 
 ## The kernel worktree
 
