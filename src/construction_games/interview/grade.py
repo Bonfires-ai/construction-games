@@ -1,8 +1,9 @@
 """How a person's reply to a reflection grades the constructions behind it, and the ledger that keeps the count.
 
-``grade`` is pure: the reads of the answering turn, the key the reflection asked about and the words it reflected give
-one of four grades, or None when the turn holds no reply. It mirrors the state fold's rule for a correction: a "no"
-with other words for the reflected key corrects; a "no" that only repeats the refused words is a plain refusal.
+``grade`` is pure: the reads of the answering turn, the key the reflection asked about and the words (and a link's
+target) it reflected give one of four grades, or None when the turn holds no reply. It judges a correction exactly as
+the state fold does: a "no" with other words (or, for a link, another target) for the reflected key corrects, a meaning
+being keyed by the topic; a "no" that only repeats the refused words is a plain refusal.
 
 ``Standing`` is a small persistent ledger, per construction name: how often each grade was recorded and which persons
 said yes. A later step reads it to decide when a trial form goes live (``ready``) or is withdrawn (``failing``). The
@@ -31,12 +32,18 @@ def grade(
     reads: list[Read],
     asked: tuple[str, str] | None = None,
     words: str | None = None,
+    to: str | None = None,
 ) -> Grade | None:
-    """The grade of the answering turn ``reads``. The first read that carries a reply decides the answer; with none,
-    None. "yes" with any effect anywhere in the turn is ``elaborated_yes``, without one ``bare_yes``. "no" with an
-    effect whose state (through ``TOOL_STATE``) and squashed ``about`` are the reflection's ``asked`` key, and whose
-    squashed text differs from the reflected ``words`` when they are given, is a ``correction``; any other "no" is a
-    ``rejection``."""
+    """The grade of the answering turn ``reads`` to the reflection of ``words`` (and, for a link, its target ``to``)
+    under the key ``asked``. The first read that carries a reply decides the answer; with none, None. "yes" with any
+    effect anywhere in the turn is ``elaborated_yes``, without one ``bare_yes``. "no" with at least one effect on the
+    asked key that differs from what was reflected is a ``correction``; any other "no" is a ``rejection``.
+
+    As in the state fold (``state._collect_said``, its ``corrected``), compared through ``state.squash``: an effect
+    with no words is no reading; an effect is on the asked key when its state (through ``TOOL_STATE``) is ``asked[0]``
+    and the state is ``meaning`` (keyed by the topic, whatever the effect's ``about``) or its ``about`` is
+    ``asked[1]``; it differs when its text differs from ``words``, or, for a link, its ``to`` from ``to`` (a missing
+    one as empty). Without ``words`` every effect on the asked key differs."""
     answer = next((read.reply for read in reads if read.reply is not None), None)
     if answer is None:
         return None
@@ -45,11 +52,15 @@ def grade(
         return "elaborated_yes" if effects else "bare_yes"
     if asked is None:
         return "rejection"
-    key = (asked[0], squash(asked[1]))
-    refused = squash(words) if words is not None else None
+    state, about = asked[0], squash(asked[1])
     for effect in effects:
-        same_key = (TOOL_STATE.get(effect.tool), squash(effect.about)) == key
-        if same_key and squash(effect.text) != refused:
+        if not squash(effect.text) or TOOL_STATE.get(effect.tool) != state:
+            continue
+        if state != "meaning" and squash(effect.about) != about:
+            continue
+        if words is None or squash(effect.text) != squash(words):
+            return "correction"
+        if state == "link" and squash(effect.to or "") != squash(to or ""):
             return "correction"
     return "rejection"
 

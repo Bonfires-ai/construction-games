@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 
 from construction_games.interview.grade import Grade, Standing, grade
-from construction_games.interview.state import Effect, Read, Receipt
+from construction_games.interview.log import Event
+from construction_games.interview.state import Effect, Read, Receipt, fold
 
 RECEIPT = Receipt(("taught.t0",), "grammar-hash-for-tests", (0, 1), "reason")
 ASKED = ("reason", "onboarding")
@@ -78,6 +79,174 @@ def test_a_no_with_an_effect_for_another_key_is_a_rejection():
     assert grade([reply("no"), said(("ground", "onboarding", "handoffs"))]) == (
         "rejection"
     )
+
+
+def heard(*effects: tuple[str, str, str, str | None]) -> Read:
+    """A read with effects given as ``(tool, about, text, to)``."""
+    return Read(
+        "a sentence",
+        tuple(
+            Effect(tool, about, text, to, RECEIPT) for tool, about, text, to in effects
+        ),
+        None,
+        False,
+    )
+
+
+TOPIC = "decentralization"
+LINKED = ("link", "onboarding")
+
+
+def test_a_no_with_a_new_meaning_is_a_correction():
+    # a meaning is keyed by the topic, whatever the effect's about says
+    reads = [reply("no"), said(("mean", "something else", "shared control"))]
+    assert grade(reads, ("meaning", TOPIC), "no single owner") == "correction"
+    repeated = [reply("no"), said(("mean", "something else", "No single  owner"))]
+    assert grade(repeated, ("meaning", TOPIC), "no single owner") == "rejection"
+
+
+def test_a_no_to_a_link_with_another_target_is_a_correction():
+    reads = [reply("no"), heard(("link", "onboarding", "like", "support"))]
+    assert grade(reads, LINKED, "like", "pricing") == "correction"
+    missing = [reply("no"), heard(("link", "onboarding", "like", None))]
+    assert grade(missing, LINKED, "like", "pricing") == "correction"
+    assert grade(reads, LINKED, "like") == "correction"  # no reflected target: empty
+
+
+def test_a_no_to_a_link_with_the_same_target_is_a_rejection():
+    reads = [reply("no"), heard(("link", "Onboarding", "Like ", " PRICING"))]
+    assert grade(reads, LINKED, "like", "pricing") == "rejection"
+    assert grade(
+        [reply("no"), heard(("link", "onboarding", "like", None))], LINKED, "like"
+    ) == ("rejection")
+
+
+def test_a_target_counts_only_for_a_link():
+    reads = [reply("no"), heard(("ground", "onboarding", "the docs", "pricing"))]
+    assert grade(reads, ASKED, WORDS, "support") == "rejection"
+
+
+def test_an_effect_with_no_words_never_corrects():
+    reads = [reply("no"), heard(("ground", "onboarding", "  ", None))]
+    assert grade(reads, ASKED, WORDS) == "rejection"
+    assert grade(reads, ASKED) == "rejection"
+
+
+#: (reflected state, about, words, to; the answer's effects as (tool, about, text, to))
+PARITY: list[
+    tuple[str, str, str, str | None, list[tuple[str, str, str, str | None]]]
+] = [
+    (
+        "reason",
+        "onboarding",
+        "the docs",
+        None,
+        [("ground", "Onboarding", "handoffs", None)],
+    ),
+    (
+        "reason",
+        "onboarding",
+        "the docs",
+        None,
+        [("ground", "onboarding", "THE docs", None)],
+    ),
+    (
+        "reason",
+        "onboarding",
+        "the docs",
+        None,
+        [("ground", "pricing", "handoffs", None)],
+    ),
+    (
+        "reason",
+        "onboarding",
+        "the docs",
+        None,
+        [("hold", "onboarding", "handoffs", None)],
+    ),
+    ("reason", "onboarding", "the docs", None, [("ground", "onboarding", " ", None)]),
+    ("reason", "onboarding", "the docs", None, []),
+    (
+        "meaning",
+        TOPIC,
+        "no single owner",
+        None,
+        [("mean", "anything", "shared control", None)],
+    ),
+    (
+        "meaning",
+        TOPIC,
+        "no single owner",
+        None,
+        [("mean", "anything", "no single owner", None)],
+    ),
+    (
+        "link",
+        "onboarding",
+        "like",
+        "pricing",
+        [("link", "onboarding", "like", "support")],
+    ),
+    (
+        "link",
+        "onboarding",
+        "like",
+        "pricing",
+        [("link", "onboarding", "like", "Pricing")],
+    ),
+    ("link", "onboarding", "like", "pricing", [("link", "onboarding", "like", None)]),
+    ("link", "onboarding", "like", None, [("link", "onboarding", "like", None)]),
+    (
+        "link",
+        "onboarding",
+        "like",
+        "pricing",
+        [("link", "onboarding", "unlike", "pricing")],
+    ),
+    (
+        "reason",
+        "onboarding",
+        "the docs",
+        None,
+        [
+            ("hold", "onboarding", "slow", None),
+            ("ground", "onboarding", "handoffs", None),
+        ],
+    ),
+]
+
+
+@pytest.mark.parametrize("case", PARITY)
+def test_grade_and_the_fold_agree_on_a_correction(
+    case: tuple[str, str, str, str | None, list[tuple[str, str, str, str | None]]],
+):
+    state, about, words, to, effects = case
+    answer = [reply("no"), heard(*effects)]
+    events = [
+        Event("said", "s-1", "p-1", TOPIC, 1, text="the first turn"),
+        Event(
+            "reflected",
+            "s-1",
+            "p-1",
+            TOPIC,
+            2,
+            text=words,
+            state=state,
+            about=about,
+            turn=1,
+            to=to,
+        ),
+        Event("said", "s-1", "p-1", TOPIC, 3, text="the answer"),
+    ]
+    reads = {"the first turn": [], "the answer": answer}
+    folded = fold(events, lambda text, _: reads[text])
+    entries = [
+        *(f for fills in folded.fills.values() for f in fills),
+        *folded.unattached,
+    ]
+    [replied] = [f for f in entries if f.source == "reply"]
+    by_fold = {"withdrawn": "correction", "reopened": "rejection"}[replied.status]
+    assert grade(answer, (state, about), words, to) == by_fold
 
 
 def test_no_reply_is_no_grade():
