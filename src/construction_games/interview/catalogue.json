@@ -1,0 +1,230 @@
+{
+  "schema_version": "kernel-catalogue/v1",
+  "tools": [
+    {
+      "name": "mean",
+      "description": "Fill the meaning state: what the person says a topic means to them.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "about": {
+            "type": "string",
+            "description": "the topic"
+          },
+          "text": {
+            "type": "string",
+            "description": "what the person said"
+          }
+        },
+        "required": [
+          "about",
+          "text"
+        ]
+      },
+      "x-args": {
+        "about": {
+          "role": "theme"
+        },
+        "text": {
+          "role": "attribute"
+        }
+      },
+      "x-side-effect": true,
+      "x-consent": "speaker_turn"
+    },
+    {
+      "name": "hold",
+      "description": "Fill the position state: the view the person holds on a topic.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "about": {
+            "type": "string",
+            "description": "the topic"
+          },
+          "text": {
+            "type": "string",
+            "description": "what the person said"
+          }
+        },
+        "required": [
+          "about",
+          "text"
+        ]
+      },
+      "x-args": {
+        "about": {
+          "role": "theme"
+        },
+        "text": {
+          "role": "attribute"
+        }
+      },
+      "x-side-effect": true,
+      "x-consent": "speaker_turn"
+    },
+    {
+      "name": "ground",
+      "description": "Fill the reason state: why the person holds their position on a topic.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "about": {
+            "type": "string",
+            "description": "the topic"
+          },
+          "text": {
+            "type": "string",
+            "description": "what the person said"
+          }
+        },
+        "required": [
+          "about",
+          "text"
+        ]
+      },
+      "x-args": {
+        "about": {
+          "role": "theme"
+        },
+        "text": {
+          "role": "attribute"
+        }
+      },
+      "x-side-effect": true,
+      "x-consent": "speaker_turn"
+    },
+    {
+      "name": "object",
+      "description": "Fill the objection state: a doubt or objection the person raises against their position on a topic.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "about": {
+            "type": "string",
+            "description": "the topic"
+          },
+          "text": {
+            "type": "string",
+            "description": "what the person said"
+          }
+        },
+        "required": [
+          "about",
+          "text"
+        ]
+      },
+      "x-args": {
+        "about": {
+          "role": "theme"
+        },
+        "text": {
+          "role": "attribute"
+        }
+      },
+      "x-side-effect": true,
+      "x-consent": "speaker_turn"
+    },
+    {
+      "name": "exemplify",
+      "description": "Fill the example state: a concrete example the person gives for a reason on a topic.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "about": {
+            "type": "string",
+            "description": "the topic"
+          },
+          "text": {
+            "type": "string",
+            "description": "what the person said"
+          }
+        },
+        "required": [
+          "about",
+          "text"
+        ]
+      },
+      "x-args": {
+        "about": {
+          "role": "theme"
+        },
+        "text": {
+          "role": "attribute"
+        }
+      },
+      "x-side-effect": true,
+      "x-consent": "speaker_turn"
+    },
+    {
+      "name": "qualify",
+      "description": "Fill the condition state: a condition under which the person's position holds on a topic.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "about": {
+            "type": "string",
+            "description": "the topic"
+          },
+          "text": {
+            "type": "string",
+            "description": "what the person said"
+          }
+        },
+        "required": [
+          "about",
+          "text"
+        ]
+      },
+      "x-args": {
+        "about": {
+          "role": "theme"
+        },
+        "text": {
+          "role": "attribute"
+        }
+      },
+      "x-side-effect": true,
+      "x-consent": "speaker_turn"
+    },
+    {
+      "name": "link",
+      "description": "Fill the link state: how the person's position on a topic connects to another topic.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "about": {
+            "type": "string",
+            "description": "the topic"
+          },
+          "text": {
+            "type": "string",
+            "description": "what the person said"
+          },
+          "to": {
+            "type": "string",
+            "description": "the other topic it connects to"
+          }
+        },
+        "required": [
+          "about",
+          "text",
+          "to"
+        ]
+      },
+      "x-args": {
+        "about": {
+          "role": "theme"
+        },
+        "text": {
+          "role": "attribute"
+        },
+        "to": {
+          "role": "goal"
+        }
+      },
+      "x-side-effect": true,
+      "x-consent": "speaker_turn"
+    }
+  ]
+}
