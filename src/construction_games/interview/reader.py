@@ -12,18 +12,30 @@ token). A sentence holding one of the kernel's sentinel or verb-mark characters 
 planned, as is one of marks alone.
 
 Every other sentence is planned once by the runtime grammar (``Runtime.plan``), on a fixed turn (speaker ``person``,
-chat ``interview``, an empty turn window), so a reading never depends on who spoke or on earlier reads. All the kernel
-work of one turn runs inside ``kernel_shims.reading_with`` (K5): the engine holds this reader's grammar for the whole
-turn, whichever runtime loaded it last. The text handed to ``plan`` is the sentence without its trailing run of ``.``,
-``!`` and whitespace (K3: a taught root does not read a sentence that ends in a mark, and a trailing slot takes the mark
-into its text). ``Read.sentence`` and ``Receipt.span`` keep the sentence as written.
+chat ``interview``, an empty turn window), so a reading never depends on who spoke or on earlier reads. The main
+grammar's work for one turn runs inside one ``kernel_shims.reading_with`` block (K5): the engine holds this reader's
+grammar for every sentence of the turn, whichever runtime loaded it last. The text handed to ``plan`` is the sentence
+without its trailing run of ``.``, ``!`` and whitespace (K3: a taught root does not read a sentence that ends in a mark,
+and a trailing slot takes the mark into its text). ``Read.sentence`` and ``Receipt.span`` keep the sentence as written.
+
+Answer forms. A short answer to a follow-up names no topic ("because of the handoffs"), so the main grammar leaves it
+unread. Answer forms (``AnswerForm``, taught with ``teach_answer_forms``) live in a second small runtime store, the
+reader's ``answers`` runtime, each a one-step body calling its tool with ``about`` set to the literal ``ASKED_ABOUT``.
+The answers are loaded only for a read that has ``asked``, and only for a sentence the main grammar left unread: once
+the main block has ended (never nested inside it), the turn's unread sentences are planned again, as the same stripped
+text on the same fixed turn, inside one ``reading_with`` block of the answers runtime. Such a reading counts only when
+every effect's tool answers ``asked[0]`` (``schema.TOOL_STATE``); then each effect's ``about`` is ``asked[1]``, its
+receipt names the answers' constructions, this reader's grammar hash and the asked state. Any other reading leaves the
+sentence unread. Replies, questions and sentences with kernel marks never reach the answers; an engine failure in
+their block raises as in the main block. With ``asked`` None, or an ``asked[1]`` with no words, the answers are never
+consulted. The next turn's main block loads the main grammar again.
 
 A sentence is read when the plan needs tools, its reading is complete, every tool op of its program is a step of a
 procedure (the only shape the reader's step order is checked against: a tool op outside any procedure makes the
 sentence unread), every argument resolves to a non-empty string, every effect has an ``about`` and a ``text``, and the
 plan's pending step is the first effect. The kernel plans one pending step at a time, so the arguments of every step
 are resolved from the plan's program and the values its execution bound (``memory_results``; K4). The reader never
-resumes a plan and turns the runtime's standing writes off: a read never writes to the store.
+resumes a plan and turns the standing writes of both runtimes off: a read never writes to a store.
 
 Failures. An exception from splitting, normalising or planning one sentence makes that sentence unread, logged at
 WARNING with the exception type and no text from the turn. An engine failure is not a reading: a plan whose diagnostics
@@ -41,9 +53,9 @@ import logging
 import re
 import threading
 import unicodedata
-from collections.abc import Coroutine, Mapping
+from collections.abc import Coroutine, Mapping, Sequence
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal
 
 from memory_kernel.runtime.engine import RuntimeEngineError
@@ -55,8 +67,10 @@ from memory_kernel.runtime.normalise import (
     VERB_OPEN,
 )
 from memory_kernel.runtime.program import Const, OpSpec, Program, Var
+from memory_kernel.runtime.teach import TeachRequest, confirm, teach
 
 from construction_games.interview.kernel_shims import reading_with
+from construction_games.interview.schema import TOOL_STATE
 from construction_games.interview.state import Effect, Read, Receipt
 
 if TYPE_CHECKING:
@@ -79,6 +93,12 @@ KERNEL_MARKS = frozenset({SENTINEL_START, SENTINEL_END, VERB_OPEN, VERB_CLOSE})
 _BOUNDARY = re.compile(r"(?<=[.!?])\s+|\n")
 #: K3: the trailing run stripped from a sentence before it is planned (a ``?`` stays)
 _FINAL_MARKS = re.compile(r"[.!\s]+$")
+#: the literal an answer form's step gives as ``about``; a counted answer carries the asked about key instead
+ASKED_ABOUT = "asked"
+#: who teaches and confirms the answer forms (the kernel's teach names a teacher and a chat)
+ANSWER_TEACHER = "interviewer"
+#: a ``{Name}`` slot in a form, as the kernel's teach finds them
+_SLOT = re.compile(r"\{([^{}]*)\}")
 
 
 class EngineUnavailable(RuntimeError):
@@ -167,6 +187,61 @@ def _unread(sentence: str) -> Read:
     return Read(sentence=sentence, effects=(), reply=None, unread=True)
 
 
+def _specs_of(runtime: Runtime) -> Mapping[str, OpSpec]:
+    return {**runtime.registry.specs, **VALUE_SPECS}
+
+
+@dataclass(frozen=True)
+class AnswerForm:
+    """A short answer that names no topic, such as ``AnswerForm("because of {Y}", "ground", "reason")``: read only
+    when ``state`` was asked, as a call of ``tool`` (which must answer ``state``) whose ``text`` is the form's one
+    slot."""
+
+    text: str
+    tool: str
+    state: str
+
+
+def teach_answer_forms(runtime: Runtime, forms: Sequence[AnswerForm]) -> None:
+    """Teach and confirm each form on ``runtime`` (a reader's ``answers`` runtime) with the kernel's ``teach`` and
+    ``confirm``, inside ``reading_with(runtime)``: one form, a one-step body calling the form's tool with ``about`` the
+    literal ``ASKED_ABOUT`` and ``text`` the form's slot. Every form is checked before any is taught: ``ValueError``
+    when a form's tool does not answer its state (``schema.TOOL_STATE``) or the form has other than one slot. A form
+    ``teach`` refuses raises ``ValueError`` with the kernel's problems (about the form, never about a person); the forms
+    before it stay taught."""
+    slots: list[str] = []
+    for form in forms:
+        if TOOL_STATE.get(form.tool) != form.state:
+            raise ValueError(
+                f"answer form {form.text!r}: the tool {form.tool!r} does not answer {form.state!r}"
+            )
+        found = [match.group(1) for match in _SLOT.finditer(form.text)]
+        if len(found) != 1:
+            raise ValueError(
+                f"answer form {form.text!r}: an answer form has one slot, not {len(found)}"
+            )
+        slots.append(found[0].strip())
+    with reading_with(runtime):
+        for form, slot in zip(forms, slots, strict=True):
+            body: list[str | dict[str, object]] = [
+                {
+                    "call": form.tool,
+                    "args": {"about": ASKED_ABOUT, "text": f"{{{slot}}}"},
+                }
+            ]
+            request = TeachRequest([form.text], body, {}, ANSWER_TEACHER, CHAT)
+            draft = teach(
+                runtime.store, runtime.engine, request, registry=runtime.registry
+            )
+            if draft.problems:
+                raise ValueError(
+                    f"answer form {form.text!r} was not taught: {'; '.join(draft.problems)}"
+                )
+            _ = confirm(
+                runtime.store, runtime.engine, draft.draft_id, by=ANSWER_TEACHER
+            )
+
+
 @dataclass(frozen=True)
 class _Job:
     """A sentence to plan: as written, its span in the turn, and the text handed to ``plan``."""
@@ -177,25 +252,33 @@ class _Job:
 
 
 class Reader:
-    """Reads a turn with ``runtime``'s grammar; ``grammar`` is the grammar version's hash every receipt carries.
+    """Reads a turn with ``runtime``'s grammar, and a short answer with ``answers``' answer forms (see the module
+    docstring); ``grammar`` is the grammar version's hash every receipt carries.
 
-    The reader turns ``runtime``'s standing writes off (``record_standing = False``). It runs the kernel's coroutines
-    on a private event loop in a worker thread of its own, started on the first read and stopped by ``close``, so
-    ``read`` is synchronous and works whether or not the caller is inside a running event loop."""
+    The reader turns the standing writes of ``runtime`` and ``answers`` off (``record_standing = False``). It runs the
+    kernel's coroutines on a private event loop in a worker thread of its own, started on the first read and stopped by
+    ``close``, so ``read`` is synchronous and works whether or not the caller is inside a running event loop."""
 
-    def __init__(self, runtime: Runtime, grammar: str) -> None:
+    def __init__(
+        self, runtime: Runtime, grammar: str, answers: Runtime | None = None
+    ) -> None:
         self._runtime: Runtime = runtime
+        self._answers: Runtime | None = answers
         self._grammar: str = grammar
         runtime.record_standing = False
-        self._specs: Mapping[str, OpSpec] = {**runtime.registry.specs, **VALUE_SPECS}
+        self._specs: Mapping[str, OpSpec] = _specs_of(runtime)
+        self._answer_specs: Mapping[str, OpSpec] = {}
+        if answers is not None:
+            answers.record_standing = False
+            self._answer_specs = _specs_of(answers)
         self._lock: threading.Lock = threading.Lock()
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
 
     def read(self, text: str, asked: tuple[str, str] | None = None) -> list[Read]:
         """The ``Read``s of the turn ``text``, sentence by sentence, in order. ``asked`` is the ``(state, about_key)``
-        the interviewer asked before the turn, or None; its state goes on every receipt. Raises ``EngineUnavailable``
-        when the engine fails."""
+        the interviewer asked before the turn, or None; its state goes on every receipt, and only with it are the
+        answer forms consulted. Raises ``EngineUnavailable`` when the engine fails."""
         try:
             sentences = split_sentences(text)
         except Exception as exc:  # noqa: BLE001 - a turn that cannot be split is one unread sentence
@@ -204,19 +287,31 @@ class Reader:
         items = [item for s, span in sentences for item in self._items(s, span)]
         if not any(isinstance(item, _Job) for item in items):
             return [item for item in items if isinstance(item, Read)]
+        runtime, specs = self._runtime, self._specs
         with ExitStack() as stack:
-            failure: str | None = None
-            try:
-                stack.enter_context(reading_with(self._runtime))
-            except RuntimeEngineError as exc:
-                failure = type(exc).__name__
-            # raised outside the except, so the kernel's error is neither cause nor context
-            if failure is not None:
-                raise self._engine_failed(failure)
-            return [
-                self._plan(item, asked) if isinstance(item, _Job) else item
+            self._hold(stack, runtime)
+            reads = [
+                self._plan(item, asked, runtime, specs)
+                if isinstance(item, _Job)
+                else item
                 for item in items
             ]
+        answers = self._answers
+        if asked is None or answers is None or not asked[1].strip():
+            return reads
+        unread = [
+            (index, item)
+            for index, item in enumerate(items)
+            if isinstance(item, _Job) and reads[index].unread
+        ]
+        if not unread:
+            return reads
+        # entered after the main block ended: never nested in it
+        with ExitStack() as stack:
+            self._hold(stack, answers)
+            for index, job in unread:
+                reads[index] = self._answer(job, asked, answers)
+        return reads
 
     def close(self) -> None:
         """Stop the worker thread and close its event loop; a later ``read`` starts them again. Call it after the last
@@ -264,7 +359,35 @@ class Reader:
             return _unread(sentence)  # marks alone, or a question: never planned
         return _Job(sentence, span, planned)
 
-    def _plan(self, job: _Job, asked: tuple[str, str] | None) -> Read:
+    def _hold(self, stack: ExitStack, runtime: Runtime) -> None:
+        """Enter ``reading_with(runtime)`` on ``stack``; an engine failure while loading raises ``EngineUnavailable``."""
+        failure: str | None = None
+        try:
+            stack.enter_context(reading_with(runtime))
+        except RuntimeEngineError as exc:
+            failure = type(exc).__name__
+        # raised outside the except, so the kernel's error is neither cause nor context
+        if failure is not None:
+            raise self._engine_failed(failure)
+
+    def _answer(self, job: _Job, asked: tuple[str, str], answers: Runtime) -> Read:
+        """``job`` read by the answer forms: counted only when every effect answers ``asked[0]``, each then about
+        ``asked[1]``."""
+        read = self._plan(job, asked, answers, self._answer_specs)
+        if read.unread or any(
+            TOOL_STATE.get(effect.tool) != asked[0] for effect in read.effects
+        ):
+            return _unread(job.sentence)
+        effects = tuple(replace(effect, about=asked[1]) for effect in read.effects)
+        return replace(read, effects=effects)
+
+    def _plan(
+        self,
+        job: _Job,
+        asked: tuple[str, str] | None,
+        runtime: Runtime,
+        specs: Mapping[str, OpSpec],
+    ) -> Read:
         turn = Turn(
             text=job.planned,
             speaker=SPEAKER,
@@ -273,7 +396,7 @@ class Reader:
             chat_id=CHAT,
             message_id=None,
         )
-        future = self._submit(self._runtime.plan(turn, window=0))
+        future = self._submit(runtime.plan(turn, window=0))
         result: TurnPlan | str  # the plan, or the type name of the engine's error
         try:
             result = future.result()
@@ -296,7 +419,7 @@ class Reader:
             asked=asked[0] if asked is not None else None,
         )
         try:
-            effects = self._effects(plan, receipt)
+            effects = self._effects(plan, receipt, specs)
         except Exception as exc:  # noqa: BLE001 - see the module docstring
             return self._failed(job.sentence, job.span, exc)
         if not effects:
@@ -322,12 +445,14 @@ class Reader:
 
     # -- effects ------------------------------------------------------------------------------------------------------
 
-    def _effects(self, plan: TurnPlan, receipt: Receipt) -> tuple[Effect, ...]:
+    def _effects(
+        self, plan: TurnPlan, receipt: Receipt, specs: Mapping[str, OpSpec]
+    ) -> tuple[Effect, ...]:
         """The plan's tool calls as effects, in step order; () when the sentence is not read (see the module
-        docstring)."""
+        docstring). ``specs`` are the op specs of the runtime that planned it."""
         if plan.status != "needs_tools" or plan.reading.get("complete") is not True:
             return ()
-        calls = self._calls(_program(plan.program), plan.memory_results)
+        calls = self._calls(_program(plan.program), plan.memory_results, specs)
         if not calls or not plan.tool_steps:
             return ()
         pending = plan.tool_steps[0]
@@ -346,7 +471,10 @@ class Reader:
         return tuple(effects)
 
     def _calls(
-        self, program: Program, values: Mapping[str, object]
+        self,
+        program: Program,
+        values: Mapping[str, object],
+        specs: Mapping[str, OpSpec],
     ) -> list[tuple[int, str, dict[str, str]]] | None:
         """K4 (``SHIMS["later_step_arguments"]``): every tool op's ``(op index, tool, arguments)``, in step order, its
         arguments resolved as the executor's ``inputs`` does outside a distributed procedure: a variable from the
@@ -355,12 +483,12 @@ class Reader:
         kernel has no public function for the later steps' arguments."""
         if any(op.name == "distribute" for op in program.ops):
             return None
-        order = self._tool_order(program)
+        order = self._tool_order(program, specs)
         if order is None:
             return None
         calls: list[tuple[int, str, dict[str, str]]] = []
         for index in order:
-            op, spec = program.ops[index], self._specs[program.ops[index].name]
+            op, spec = program.ops[index], specs[program.ops[index].name]
             given = op.args[len(spec.outputs) :]
             if len(given) != len(spec.inputs):
                 return None
@@ -373,10 +501,12 @@ class Reader:
             calls.append((index, op.name, args))
         return calls
 
-    def _tool_order(self, program: Program) -> list[int] | None:
+    def _tool_order(
+        self, program: Program, specs: Mapping[str, OpSpec]
+    ) -> list[int] | None:
         """K4: the tool ops' indices in the executor's step order: each root procedure (in program order) by its
         ``seq`` steps, nested procedures in place. None when a tool op is outside every procedure."""
-        ops, specs = program.ops, self._specs
+        ops = program.ops
         writer: dict[str, int] = {}
         for index, op in enumerate(ops):
             for arg in op.args[: len(specs[op.name].outputs)]:

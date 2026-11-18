@@ -1,0 +1,173 @@
+"""How a person's reply to a reflection grades the constructions behind it, and the ledger that keeps the count.
+
+``grade`` is pure: the reads of the answering turn, the key the reflection asked about and the words it reflected give
+one of four grades, or None when the turn holds no reply. It mirrors the state fold's rule for a correction: a "no"
+with other words for the reflected key corrects; a "no" that only repeats the refused words is a plain refusal.
+
+``Standing`` is a small persistent ledger, per construction name: how often each grade was recorded and which persons
+said yes. A later step reads it to decide when a trial form goes live (``ready``) or is withdrawn (``failing``). The
+file is JSON, rewritten atomically on every ``record``; it lives under the git-ignored ``data/interview/``.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Literal, cast, get_args
+
+from construction_games.interview.schema import TOOL_STATE
+from construction_games.interview.state import Read, squash
+
+Grade = Literal["elaborated_yes", "bare_yes", "correction", "rejection"]
+GRADES: tuple[Grade, ...] = get_args(Grade)
+#: the grades that confirm: a person who gave one is one of a construction's ``people``
+YESES: frozenset[Grade] = frozenset({"elaborated_yes", "bare_yes"})
+
+
+def grade(
+    reads: list[Read],
+    asked: tuple[str, str] | None = None,
+    words: str | None = None,
+) -> Grade | None:
+    """The grade of the answering turn ``reads``. The first read that carries a reply decides the answer; with none,
+    None. "yes" with any effect anywhere in the turn is ``elaborated_yes``, without one ``bare_yes``. "no" with an
+    effect whose state (through ``TOOL_STATE``) and squashed ``about`` are the reflection's ``asked`` key, and whose
+    squashed text differs from the reflected ``words`` when they are given, is a ``correction``; any other "no" is a
+    ``rejection``."""
+    answer = next((read.reply for read in reads if read.reply is not None), None)
+    if answer is None:
+        return None
+    effects = [effect for read in reads for effect in read.effects]
+    if answer == "yes":
+        return "elaborated_yes" if effects else "bare_yes"
+    if asked is None:
+        return "rejection"
+    key = (asked[0], squash(asked[1]))
+    refused = squash(words) if words is not None else None
+    for effect in effects:
+        same_key = (TOOL_STATE.get(effect.tool), squash(effect.about)) == key
+        if same_key and squash(effect.text) != refused:
+            return "correction"
+    return "rejection"
+
+
+class Standing:
+    """The standing ledger at ``path`` (JSON). A missing file is an empty ledger; a file that is not a ledger raises
+    ``ValueError`` (the ledger never silently starts over). Every ``record`` rewrites the file atomically: a temporary
+    file in the same directory, flushed and fsynced, then renamed over it."""
+
+    def __init__(self, path: Path) -> None:
+        self._path: Path = path
+        self._tally: dict[str, dict[Grade, int]] = {}
+        self._people: dict[str, set[str]] = {}
+        self._load()
+
+    def record(self, constructions: Iterable[str], grade: Grade, person: str) -> None:
+        """Count ``grade`` once for each construction name in ``constructions`` (a name given twice counts once),
+        attributed to ``person`` (an opaque id), and write the ledger."""
+        if grade not in GRADES:
+            raise ValueError(f"unknown grade {grade!r}")
+        tally = {cxn: dict(counts) for cxn, counts in self._tally.items()}
+        people = {cxn: set(who) for cxn, who in self._people.items()}
+        for cxn in dict.fromkeys(constructions):
+            counts = tally.setdefault(cxn, _zeros())
+            counts[grade] += 1
+            who = people.setdefault(cxn, set())
+            if grade in YESES:
+                who.add(person)
+        self._write(tally, people)
+        self._tally, self._people = tally, people
+
+    def tally(self, cxn: str) -> dict[Grade, int]:
+        """The four grade counts of ``cxn`` (zeros for a construction never graded)."""
+        return dict(self._tally.get(cxn) or _zeros())
+
+    def people(self, cxn: str) -> set[str]:
+        """The persons who said yes (elaborated or bare) to ``cxn``."""
+        return set(self._people.get(cxn, ()))
+
+    def ready(self, cxn: str) -> bool:
+        """At least two persons said yes, at least one yes was elaborated, and nobody corrected or rejected it."""
+        counts = self.tally(cxn)
+        return (
+            len(self.people(cxn)) >= 2
+            and counts["elaborated_yes"] >= 1
+            and counts["correction"] == 0
+            and counts["rejection"] == 0
+        )
+
+    def failing(self, cxn: str) -> bool:
+        """Corrections plus rejections exceed elaborated plus bare yeses."""
+        counts = self.tally(cxn)
+        failures = counts["correction"] + counts["rejection"]
+        return failures > counts["elaborated_yes"] + counts["bare_yes"]
+
+    # -- the file -----------------------------------------------------------------------------------------------------
+
+    def _load(self) -> None:
+        try:
+            raw = self._path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return
+        try:
+            data = cast(object, json.loads(raw))
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"standing file {self._path} is not JSON: {exc}") from None
+        top = _object(data)
+        constructions = _object(top.get("constructions")) if top is not None else None
+        if constructions is None:
+            raise self._corrupt("no constructions object")
+        for cxn, entry in constructions.items():
+            fields = _object(entry)
+            if fields is None:
+                raise self._corrupt(f"the entry of {cxn!r} is not an object")
+            tally, who = _object(fields.get("tally")), fields.get("people")
+            if tally is None or set(tally) != set(GRADES):
+                raise self._corrupt(f"the tally of {cxn!r} is not the four grades")
+            numbers = [tally[g] for g in GRADES]
+            if not all(type(n) is int and n >= 0 for n in numbers):  # no bool
+                raise self._corrupt(f"the tally of {cxn!r} holds a non-count")
+            ids = cast(list[object], who) if isinstance(who, list) else None
+            if ids is None or not all(isinstance(p, str) for p in ids):
+                raise self._corrupt(f"the people of {cxn!r} are not a list of ids")
+            self._tally[cxn] = {g: cast(int, tally[g]) for g in GRADES}
+            self._people[cxn] = {str(p) for p in ids}
+
+    def _corrupt(self, why: str) -> ValueError:
+        return ValueError(f"standing file {self._path} is not a standing ledger: {why}")
+
+    def _write(
+        self, tally: dict[str, dict[Grade, int]], people: dict[str, set[str]]
+    ) -> None:
+        data = {
+            "constructions": {
+                cxn: {"tally": tally[cxn], "people": sorted(people.get(cxn, ()))}
+                for cxn in sorted(tally)
+            }
+        }
+        directory = self._path.parent
+        directory.mkdir(parents=True, exist_ok=True)
+        fd, temporary = tempfile.mkstemp(
+            dir=directory, prefix=f".{self._path.name}.", suffix=".tmp"
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as out:
+                json.dump(data, out, indent=1, sort_keys=True)
+                out.flush()
+                os.fsync(out.fileno())
+            os.replace(temporary, self._path)
+        except BaseException:
+            Path(temporary).unlink(missing_ok=True)
+            raise
+
+
+def _zeros() -> dict[Grade, int]:
+    return dict.fromkeys(GRADES, 0)
+
+
+def _object(value: object) -> dict[str, object] | None:
+    """``value`` as a parsed JSON object (its keys are strings), or None when it is no object."""
+    return cast(dict[str, object], value) if isinstance(value, dict) else None

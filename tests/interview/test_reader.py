@@ -1,7 +1,8 @@
 """The reader: a turn split into sentences, each read by the runtime grammar into effects with receipts.
 
 Engine tests (``needs_fcg``) run on a runtime taught ``{X} is too slow`` (the conftest's ``make_runtime``) and
-``{X} is too slow because of {Y}`` (here). All runtimes share one engine; the reader loads its own runtime's grammar
+``{X} is too slow because of {Y}`` (here); the answer-form tests add a second runtime (the answers) taught
+``because of {Y}`` as an answer for ``reason``. All runtimes share one engine; the reader loads its own runtime's grammar
 for every turn (``kernel_shims.reading_with``), so a test may read with any runtime it made, in any order; a test that
 calls the kernel directly does so inside ``reading_with``. The split rule, the reply rule, the plans the reader refuses
 and its failures are tested on a stub runtime (a real store, an engine that only counts loads), without the engine."""
@@ -30,11 +31,14 @@ from memory_kernel.runtime.teach import TeachRequest, confirm, teach
 from construction_games import guards
 from construction_games.interview.kernel_shims import reading_with
 from construction_games.interview.reader import (
+    ASKED_ABOUT,
+    AnswerForm,
     EngineUnavailable,
     Reader,
     split_sentences,
+    teach_answer_forms,
 )
-from construction_games.interview.state import Read
+from construction_games.interview.state import Effect, Read, Receipt
 from tests.interview.conftest import CATALOGUE, CHAT, TEACHER
 from tests.probe.conftest import MemoryWriter, NoGraph
 
@@ -513,6 +517,189 @@ def test_a_plan_the_reader_cannot_vouch_for_is_unread(branch: str):
     assert read_with(runtime, TWO_STEPS) == [Read(TWO_STEPS, (), None, True)]
 
 
+# -- answer forms, without the engine -------------------------------------------------------------------------------
+
+SHORT = "because of the handoffs"
+#: an answer form's step: its ``about`` is the literal ``ASKED_ABOUT``
+GROUND_ASKED: list[object] = ["ground", "?s1", "?a", "?y"]
+HOLD_ASKED: list[object] = ["hold", "?s2", "?a", "?c"]
+ANSWER_VALUES: dict[str, object] = {"?a": ASKED_ABOUT, "?y": "handoffs", "?c": "slow"}
+ANSWER_ARGS = {"about": ASKED_ABOUT, "text": "handoffs"}
+
+
+def answering(*calls: list[object]) -> StubRuntime:
+    """An answers stub reading every sentence through ``calls`` (by default one ``ground`` about ``ASKED_ABOUT``)."""
+    steps = calls or (GROUND_ASKED,)
+    return StubRuntime(
+        answer=needs_tools(
+            taught(*steps), values=ANSWER_VALUES, pending=steps[0], args=ANSWER_ARGS
+        )
+    )
+
+
+def read_answering(
+    main: StubRuntime,
+    answers: StubRuntime,
+    text: str,
+    asked: tuple[str, str] | None,
+) -> list[Read]:
+    reader = Reader(main, GRAMMAR, answers)  # pyright: ignore[reportArgumentType]
+    try:
+        return reader.read(text, asked)
+    finally:
+        reader.close()
+
+
+def test_without_asked_the_answers_are_never_consulted(stub: StubRuntime):
+    answers = answering()
+    assert read_answering(stub, answers, SHORT, None) == [Read(SHORT, (), None, True)]
+    assert answers.calls == []
+    assert answers.engine.loads == 0
+    assert [turn.text for turn, _ in stub.calls] == [SHORT]
+
+
+def test_an_asked_about_with_no_words_never_reaches_the_answers(stub: StubRuntime):
+    answers = (
+        answering()
+    )  # an answer would be about nothing: every effect needs an about
+    for blank in ("", "  "):
+        assert read_answering(stub, answers, SHORT, ("reason", blank)) == [
+            Read(SHORT, (), None, True)
+        ]
+    assert answers.calls == []
+
+
+def test_an_unread_sentence_is_read_by_the_answers_when_asked(stub: StubRuntime):
+    answers = answering()
+    text = "No, because of the handoffs."
+    reply, rest = read_answering(stub, answers, text, ("reason", "onboarding flow"))
+    assert reply == Read("No", (), "no", False)
+    receipt = Receipt(("taught.t0", "np-bare"), GRAMMAR, (4, len(text)), "reason")
+    assert rest == Read(
+        "because of the handoffs.",
+        (Effect("ground", "onboarding flow", "handoffs", None, receipt),),
+        None,
+        False,
+    )
+    # the same stripped sentence, on the same fixed turn, after the main grammar left it unread
+    assert [(turn.text, window) for turn, window in stub.calls] == [(SHORT, 0)]
+    assert [(turn.text, window) for turn, window in answers.calls] == [(SHORT, 0)]
+    assert answers.calls[0][0].speaker == "person"
+
+
+def test_an_answer_for_another_state_stays_unread(stub: StubRuntime):
+    answers = answering()
+    for asked in (("objection", "onboarding"), ("position", "onboarding")):
+        assert read_answering(stub, answers, SHORT, asked) == [
+            Read(SHORT, (), None, True)
+        ]
+    assert len(answers.calls) == 2
+
+
+def test_an_answer_counts_only_when_every_effect_answers_the_asked_state(
+    stub: StubRuntime,
+):
+    mixed = answering(GROUND_ASKED, HOLD_ASKED)
+    assert read_answering(stub, mixed, SHORT, ("reason", "onboarding")) == [
+        Read(SHORT, (), None, True)
+    ]
+    both = answering(GROUND_ASKED, ["ground", "?s2", "?a", "?c"])
+    [read] = read_answering(stub, both, SHORT, ("reason", "onboarding"))
+    assert [(e.tool, e.about, e.text) for e in read.effects] == [
+        ("ground", "onboarding", "handoffs"),
+        ("ground", "onboarding", "slow"),
+    ]
+
+
+def test_a_sentence_the_main_grammar_reads_never_reaches_the_answers():
+    main = StubRuntime(answer=needs_tools(taught(HOLD)))
+    answers = answering(HOLD_ASKED)
+    [read] = read_answering(main, answers, TWO_STEPS, ("position", "pricing"))
+    assert [(e.tool, e.about) for e in read.effects] == [("hold", "onboarding")]
+    assert answers.calls == []
+    assert answers.engine.loads == 0
+
+
+def test_replies_and_questions_never_reach_the_answers(stub: StubRuntime):
+    answers = answering()
+    text = "Yes. Is it because of the handoffs? ⟦ because of the handoffs"
+    reads = read_answering(stub, answers, text, ("reason", "onboarding"))
+    assert [(r.reply, r.unread) for r in reads] == [
+        ("yes", False),
+        (None, True),
+        (None, True),
+    ]
+    assert answers.calls == []
+    assert stub.calls == []
+
+
+def test_the_answers_block_follows_the_main_block_on_a_shared_engine(
+    stub: StubRuntime,
+):
+    answers = answering()
+    answers.engine = stub.engine  # one engine: a nested block would raise
+    reader = Reader(stub, GRAMMAR, answers)  # pyright: ignore[reportArgumentType]
+    try:
+        [read] = reader.read(SHORT, ("reason", "onboarding"))
+        assert not read.unread
+        assert stub.engine.loads == 2  # the main grammar, then the answers
+        _ = reader.read("onboarding is too slow", ("reason", "onboarding"))
+        assert (
+            stub.engine.loads == 4
+        )  # the next turn loads the main grammar again first
+    finally:
+        reader.close()
+
+
+def test_the_reader_turns_off_the_answers_standing(stub: StubRuntime):
+    answers = answering()
+    _ = Reader(stub, GRAMMAR, answers)  # pyright: ignore[reportArgumentType]
+    assert answers.record_standing is False
+
+
+def test_an_engine_failure_in_the_answers_raises_engine_unavailable(
+    stub: StubRuntime,
+):
+    answers = StubRuntime(error=RuntimeEngineError("answered 'the secret words'"))
+    with pytest.raises(EngineUnavailable, match="RuntimeEngineError") as raised:
+        _ = read_answering(stub, answers, "the secret words", ("reason", "x"))
+    assert "secret" not in str(raised.value)
+    assert (raised.value.__cause__, raised.value.__context__) == (None, None)
+    loading = answering()
+    loading.engine.error = RuntimeEngineError("runtime engine is not running")
+    with pytest.raises(EngineUnavailable, match="RuntimeEngineError") as raised:
+        _ = read_answering(stub, loading, "the secret words", ("reason", "x"))
+    assert loading.calls == []
+    assert (raised.value.__cause__, raised.value.__context__) == (None, None)
+
+
+def test_teaching_an_answer_form_for_a_tool_of_another_state_is_refused(
+    stub: StubRuntime,
+):
+    for form in (
+        AnswerForm("because of {Y}", "hold", "reason"),
+        AnswerForm("because of {Y}", "no-such-tool", "reason"),
+    ):
+        forms = [AnswerForm("mostly {Y}", "hold", "position"), form]
+        with pytest.raises(ValueError, match="reason"):
+            teach_answer_forms(stub, forms)  # pyright: ignore[reportArgumentType]
+    assert stub.engine.loads == 0  # refused before anything was taught
+    assert stub.store.all() == []
+
+
+def test_an_answer_form_has_one_slot(stub: StubRuntime):
+    for text in ("because of the handoffs", "because of {Y} and {Z}"):
+        with pytest.raises(ValueError, match="one slot"):
+            teach_answer_forms(stub, [AnswerForm(text, "ground", "reason")])  # pyright: ignore[reportArgumentType]
+    assert stub.store.all() == []
+
+
+def test_a_form_the_kernel_refuses_raises_with_its_problem(stub: StubRuntime):
+    with pytest.raises(ValueError, match="no literal with a letter or digit"):
+        teach_answer_forms(stub, [AnswerForm("{Y}", "ground", "reason")])  # pyright: ignore[reportArgumentType]
+    assert stub.store.all() == []
+
+
 # -- on the engine ------------------------------------------------------------------------------------------------
 
 
@@ -829,3 +1016,119 @@ def test_read_inside_a_running_event_loop(reader: Reader):
     outside = reader.read(text)
     assert asyncio.run(inside()) == outside
     assert [len(r.effects) for r in outside] == [2, 0]
+
+
+# -- answer forms, on the engine ------------------------------------------------------------------------------------
+
+BECAUSE_ANSWER = AnswerForm("because of {Y}", "ground", "reason")
+
+
+def answers_runtime(make_runtime: Any) -> Any:
+    """A runtime (its own store, on the shared engine) taught ``because of {Y}`` as an answer for ``reason``."""
+    answers = make_runtime(CATALOGUE)
+    teach_answer_forms(answers, [BECAUSE_ANSWER])
+    return answers
+
+
+@pytest.mark.needs_fcg
+def test_because_reads_only_when_reason_was_asked(make_runtime: Any):
+    main, answers = make_runtime(CATALOGUE), answers_runtime(make_runtime)
+    [because] = {
+        s.id
+        for s in answers.store.live()
+        if s.provenance.get("form") == BECAUSE_ANSWER.text
+    }
+    reader = Reader(main, GRAMMAR, answers)
+    try:
+        assert reader.read(SHORT) == [Read(SHORT, (), None, True)]
+        [read] = reader.read(SHORT, ("reason", "onboarding"))
+        [effect] = read.effects
+        assert (read.sentence, read.reply, read.unread) == (SHORT, None, False)
+        assert (effect.tool, effect.about, effect.text, effect.to) == (
+            "ground",
+            "onboarding",
+            "handoffs",
+            None,
+        )
+        receipt = effect.receipt
+        assert because in {spec_id(name) for name in receipt.constructions}
+        assert (receipt.grammar, receipt.span, receipt.asked) == (
+            GRAMMAR,
+            (0, len(SHORT)),
+            "reason",
+        )
+        # the reply rule and the final-mark strip hold for an answer as for any read
+        reply, rest = reader.read("No, because of the handoffs.", ("reason", "pricing"))
+        assert reply == Read("No", (), "no", False)
+        assert [(e.tool, e.about, e.text) for e in rest.effects] == [
+            ("ground", "pricing", "handoffs")
+        ]
+        assert reader.read(SHORT + "?", ("reason", "onboarding")) == [
+            Read(SHORT + "?", (), None, True)
+        ]
+    finally:
+        reader.close()
+    # the main grammar alone does not read it, asked or not
+    alone = Reader(main, GRAMMAR)
+    try:
+        assert alone.read(SHORT, ("reason", "onboarding")) == [
+            Read(SHORT, (), None, True)
+        ]
+    finally:
+        alone.close()
+
+
+@pytest.mark.needs_fcg
+def test_an_answer_form_for_another_state_stays_unread(make_runtime: Any):
+    reader = Reader(make_runtime(CATALOGUE), GRAMMAR, answers_runtime(make_runtime))
+    try:
+        for asked in (("objection", "onboarding"), ("position", "onboarding")):
+            assert reader.read(SHORT, asked) == [Read(SHORT, (), None, True)], asked
+    finally:
+        reader.close()
+
+
+@pytest.mark.needs_fcg
+def test_a_sentence_the_main_grammar_reads_is_not_read_again_as_an_answer(
+    make_runtime: Any,
+):
+    # both runtimes read "{X} is too slow" as a position; read as an answer its about would be the asked one
+    reader = Reader(make_runtime(CATALOGUE), GRAMMAR, answers_runtime(make_runtime))
+    try:
+        [read] = reader.read("onboarding is too slow", ("position", "pricing"))
+        assert [(e.tool, e.about, e.text) for e in read.effects] == [
+            ("hold", "onboarding", "too slow")
+        ]
+        assert read.effects[0].receipt.asked == "position"
+    finally:
+        reader.close()
+
+
+@pytest.mark.needs_fcg
+def test_after_an_answer_the_main_grammar_reads_the_next_turn(make_runtime: Any):
+    main, answers = with_because(make_runtime), answers_runtime(make_runtime)
+    control = Reader(
+        answers, GRAMMAR
+    )  # the control: the answers' grammar does not read the main sentence
+    try:
+        assert control.read(TWO_STEPS) == [Read(TWO_STEPS, (), None, True)]
+    finally:
+        control.close()
+    reader = Reader(main, GRAMMAR, answers)
+    try:
+        [answer] = reader.read(SHORT, ("reason", "onboarding"))
+        assert [(e.tool, e.about) for e in answer.effects] == [("ground", "onboarding")]
+        # the engine last held the answers' grammar, which has no "{X} is too slow because of {Y}"
+        [read] = reader.read(TWO_STEPS, ("reason", "onboarding"))
+        assert [(e.tool, e.about, e.text) for e in read.effects] == [
+            ("hold", "onboarding", "too slow"),
+            ("ground", "onboarding", "docs"),
+        ]
+        # and in one turn: the main grammar reads its sentence, the answers the one it left unread
+        both = reader.read(TWO_STEPS + ". " + SHORT, ("reason", "pricing"))
+        assert [[(e.tool, e.about) for e in r.effects] for r in both] == [
+            [("hold", "onboarding"), ("ground", "onboarding")],
+            [("ground", "pricing")],
+        ]
+    finally:
+        reader.close()

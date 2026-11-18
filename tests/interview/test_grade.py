@@ -1,0 +1,254 @@
+"""Grading a reply to a reflection, and the standing ledger of how each construction has fared. No engine."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+from construction_games.interview.grade import Grade, Standing, grade
+from construction_games.interview.state import Effect, Read, Receipt
+
+RECEIPT = Receipt(("taught.t0",), "grammar-hash-for-tests", (0, 1), "reason")
+ASKED = ("reason", "onboarding")
+WORDS = "the docs"
+
+
+def said(*effects: tuple[str, str, str]) -> Read:
+    return Read(
+        "a sentence",
+        tuple(
+            Effect(tool, about, text, None, RECEIPT) for tool, about, text in effects
+        ),
+        None,
+        False,
+    )
+
+
+def reply(answer: str) -> Read:
+    return Read(answer, (), answer, False)  # pyright: ignore[reportArgumentType]
+
+
+UNREAD = Read("honestly", (), None, True)
+
+
+# -- grade ----------------------------------------------------------------------------------------------------------
+
+
+def test_yes_with_an_effect_is_elaborated():
+    assert grade([reply("yes"), said(("ground", "onboarding", "handoffs"))]) == (
+        "elaborated_yes"
+    )
+    # any effect anywhere in the turn, for any state
+    assert grade([said(("hold", "pricing", "too slow")), reply("yes")], ASKED) == (
+        "elaborated_yes"
+    )
+
+
+def test_yes_alone_is_bare():
+    assert grade([reply("yes")]) == "bare_yes"
+    assert grade([reply("yes"), UNREAD], ASKED, WORDS) == "bare_yes"
+
+
+def test_no_with_other_words_for_the_asked_state_is_a_correction():
+    reads = [reply("no"), said(("ground", "Onboarding ", "the  HANDOFFS"))]
+    assert grade(reads, ASKED, WORDS) == "correction"
+    assert grade(reads, ASKED) == "correction"  # no words given: any text corrects
+    assert grade(reads, ("reason", "  ONBOARDING")) == "correction"
+
+
+def test_no_alone_is_a_rejection():
+    assert grade([reply("no")], ASKED, WORDS) == "rejection"
+    assert grade([reply("no"), UNREAD]) == "rejection"
+
+
+def test_a_no_that_repeats_the_refused_words_is_a_rejection():
+    reads = [reply("no"), said(("ground", "onboarding", "The Docs"))]
+    assert grade(reads, ASKED, WORDS) == "rejection"
+
+
+def test_a_no_with_an_effect_for_another_key_is_a_rejection():
+    other_state = [reply("no"), said(("hold", "onboarding", "too slow"))]
+    other_about = [reply("no"), said(("ground", "pricing", "handoffs"))]
+    for reads in (other_state, other_about):
+        assert grade(reads, ASKED, WORDS) == "rejection"
+    # without an asked key no effect can correct
+    assert grade([reply("no"), said(("ground", "onboarding", "handoffs"))]) == (
+        "rejection"
+    )
+
+
+def test_no_reply_is_no_grade():
+    assert grade([]) is None
+    assert grade([UNREAD]) is None
+    assert grade([said(("ground", "onboarding", "handoffs"))], ASKED, WORDS) is None
+
+
+def test_the_first_reply_decides():
+    assert grade([reply("no"), reply("yes")], ASKED) == "rejection"
+    assert grade([UNREAD, reply("yes"), reply("no")]) == "bare_yes"
+
+
+# -- standing -------------------------------------------------------------------------------------------------------
+
+CXN = "taught.because.t0"
+
+
+def ledger(tmp_path: Path) -> Standing:
+    return Standing(tmp_path / "interview" / "standing.json")
+
+
+def test_an_unseen_construction_has_zero_counts(tmp_path: Path):
+    standing = ledger(tmp_path)
+    assert standing.tally(CXN) == {
+        "elaborated_yes": 0,
+        "bare_yes": 0,
+        "correction": 0,
+        "rejection": 0,
+    }
+    assert standing.people(CXN) == set()
+    assert not standing.ready(CXN)
+    assert not standing.failing(CXN)
+
+
+def test_record_counts_once_per_construction(tmp_path: Path):
+    standing = ledger(tmp_path)
+    standing.record([CXN, "np-bare", CXN], "bare_yes", "p1")
+    assert standing.tally(CXN)["bare_yes"] == 1
+    assert standing.tally("np-bare")["bare_yes"] == 1
+    assert standing.people("np-bare") == {"p1"}
+
+
+def test_ready_needs_two_people_one_elaborated(tmp_path: Path):
+    standing = ledger(tmp_path)
+    standing.record([CXN], "bare_yes", "p1")
+    standing.record([CXN], "bare_yes", "p1")
+    assert standing.people(CXN) == {"p1"}
+    assert not standing.ready(CXN)  # one person, however often
+    standing.record([CXN], "bare_yes", "p2")
+    assert standing.people(CXN) == {"p1", "p2"}
+    assert not standing.ready(CXN)  # two people, no elaborated yes
+    standing.record([CXN], "elaborated_yes", "p2")
+    assert standing.ready(CXN)
+
+
+def test_one_rejection_blocks_ready(tmp_path: Path):
+    standing = ledger(tmp_path)
+    for person in ("p1", "p2", "p3"):
+        standing.record([CXN], "elaborated_yes", person)
+    assert standing.ready(CXN)
+    standing.record([CXN], "rejection", "p4")
+    assert not standing.ready(CXN)
+    assert standing.people(CXN) == {"p1", "p2", "p3"}  # a "no" never confirms
+
+
+def test_one_correction_blocks_ready(tmp_path: Path):
+    standing = ledger(tmp_path)
+    for person in ("p1", "p2"):
+        standing.record([CXN], "elaborated_yes", person)
+    standing.record([CXN], "correction", "p1")
+    assert not standing.ready(CXN)
+
+
+def test_failing_when_failures_exceed_successes(tmp_path: Path):
+    standing = ledger(tmp_path)
+    grades: list[Grade] = ["correction", "rejection", "elaborated_yes", "bare_yes"]
+    for g in grades:
+        standing.record([CXN], g, "p1")
+    assert not standing.failing(CXN)  # two against two
+    standing.record([CXN], "rejection", "p2")
+    assert standing.failing(CXN)
+
+
+def test_standing_survives_reload(tmp_path: Path):
+    path = tmp_path / "interview" / "standing.json"
+    standing = Standing(path)
+    standing.record([CXN, "np-bare"], "elaborated_yes", "p1")
+    standing.record([CXN], "bare_yes", "p2")
+    standing.record(["np-bare"], "rejection", "p3")
+    again = Standing(path)
+    for cxn in (CXN, "np-bare", "never-seen"):
+        assert again.tally(cxn) == standing.tally(cxn)
+        assert again.people(cxn) == standing.people(cxn)
+        assert again.ready(cxn) == standing.ready(cxn)
+        assert again.failing(cxn) == standing.failing(cxn)
+    assert again.ready(CXN)
+    assert again.failing("np-bare") is False  # one yes against one no
+
+
+def test_every_record_is_written_and_leaves_no_temporary_file(tmp_path: Path):
+    path = tmp_path / "interview" / "standing.json"
+    standing = Standing(path)
+    assert not path.exists()  # a missing file is an empty ledger, nothing written yet
+    standing.record([CXN], "bare_yes", "p1")
+    assert json.loads(path.read_text(encoding="utf-8"))
+    assert sorted(os.listdir(path.parent)) == ["standing.json"]
+    standing.record([CXN], "rejection", "p2")
+    assert Standing(path).tally(CXN)["rejection"] == 1
+    assert sorted(os.listdir(path.parent)) == ["standing.json"]
+
+
+def test_a_failed_write_leaves_the_ledger_and_the_file_as_they_were(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    path = tmp_path / "standing.json"
+    standing = Standing(path)
+    standing.record([CXN], "bare_yes", "p1")
+    before = path.read_text(encoding="utf-8")
+
+    def refuse(*_: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", refuse)
+    with pytest.raises(OSError, match="disk full"):
+        standing.record([CXN], "rejection", "p2")
+    assert path.read_text(encoding="utf-8") == before
+    assert sorted(os.listdir(tmp_path)) == ["standing.json"]
+    assert standing.tally(CXN)["rejection"] == 0
+
+
+def entry(people: object = (), **counts: object) -> str:
+    """A ledger file of one construction ``c``: zero counts but ``counts``, and ``people``."""
+    tally = {"elaborated_yes": 0, "bare_yes": 0, "correction": 0, "rejection": 0}
+    return json.dumps(
+        {"constructions": {"c": {"tally": {**tally, **counts}, "people": people}}}
+    )
+
+
+def test_the_entry_helper_writes_a_ledger(tmp_path: Path):
+    path = tmp_path / "standing.json"
+    _ = path.write_text(entry(["p1", "p2"], elaborated_yes=1), encoding="utf-8")
+    assert Standing(path).ready("c")
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "{not json",
+        "[]",
+        '{"constructions": []}',
+        '{"constructions": {"c": []}}',
+        '{"constructions": {"c": {"tally": {"elaborated_yes": 1}, "people": []}}}',
+        entry(maybe=1),
+        entry(elaborated_yes=-1),
+        entry(elaborated_yes=True),
+        entry(elaborated_yes=1.0),
+        entry([1]),
+        entry("p1"),
+    ],
+)
+def test_a_corrupt_file_raises(tmp_path: Path, content: str):
+    path = tmp_path / "standing.json"
+    _ = path.write_text(content, encoding="utf-8")
+    with pytest.raises(ValueError, match="standing"):
+        _ = Standing(path)
+    assert path.read_text(encoding="utf-8") == content  # never silently started over
+
+
+def test_an_unknown_grade_is_refused(tmp_path: Path):
+    standing = ledger(tmp_path)
+    with pytest.raises(ValueError, match="grade"):
+        standing.record([CXN], "maybe", "p1")  # pyright: ignore[reportArgumentType]
+    assert standing.tally(CXN)["bare_yes"] == 0
