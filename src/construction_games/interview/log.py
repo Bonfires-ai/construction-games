@@ -5,7 +5,8 @@ Four kinds of event are logged:
 * ``said``: a person's turn (``text``).
 * ``asked``: an open question the interviewer asked about ``state`` and ``about`` before the next turn.
 * ``reflected``: the interviewer reflected a fill of ``state`` and ``about`` back to the person; ``text`` is the exact
-  words it said back (the fill's text at that time) and, for a link, ``to`` is the fill's target.
+  words it said back (the fill's text at that time), ``turn`` is the ``seq`` of the ``said`` event those words came
+  from (``None`` in older logs) and, for a link, ``to`` is the fill's target.
 * ``agent_fill``: a fill the interviewing agent read itself: ``state``, ``about``, the ``span`` (start, end) of the text
   of the session's most recent preceding ``said`` event, the agent's ``model`` and, for a link, its target ``to``.
 
@@ -38,6 +39,7 @@ class Event:
     span: tuple[int, int] | None = None
     model: str | None = None
     to: str | None = None
+    turn: int | None = None
 
 
 def _str(row: dict[str, object], name: str) -> str:
@@ -83,6 +85,7 @@ def _event(row: dict[str, object]) -> Event:
         span=_span(row),
         model=_optional_str(row, "model"),
         to=_optional_str(row, "to"),
+        turn=None if row.get("turn") is None else _int(row.get("turn"), "turn"),
     )
 
 
