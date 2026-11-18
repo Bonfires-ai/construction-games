@@ -6,7 +6,7 @@ Four kinds of event are logged:
 * ``asked``: an open question the interviewer asked about ``state`` and ``about`` before the next turn.
 * ``reflected``: the interviewer reflected a fill of ``state`` and ``about`` back to the person; ``text`` is the exact
   words it said back (the fill's text at that time), ``turn`` is the ``seq`` of the ``said`` event those words came
-  from (``None`` in older logs) and, for a link, ``to`` is the fill's target.
+  from (required) and, for a link, ``to`` is the fill's target.
 * ``agent_fill``: a fill the interviewing agent read itself: ``state``, ``about``, the ``span`` (start, end) of the text
   of the session's most recent preceding ``said`` event, the agent's ``model`` and, for a link, its target ``to``.
 

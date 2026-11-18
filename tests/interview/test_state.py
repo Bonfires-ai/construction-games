@@ -50,6 +50,7 @@ SLOW_AGAIN = "Ethereum is just too slow."
 TWO_REASONS = "The fees are high and nobody runs a node."
 NO_SLOW = "No, ethereum is too slow."
 NO_WALLETS = "No, the wallets are confusing."
+NO_SLOW_AFTER_ALL = "No, too slow after all."
 YES_THEN_NO = "Yes. Well, no."
 NO_THEN_YES = "No. Well, yes."
 
@@ -143,6 +144,12 @@ TABLE: dict[str, list[Read]] = {
     NO_SLOW: [no_with(NO_SLOW, effect("hold", "ethereum", "too slow", NO_SLOW))],
     NO_WALLETS: [
         no_with(NO_WALLETS, effect("ground", "ethereum", WALLETS, NO_WALLETS))
+    ],
+    NO_SLOW_AFTER_ALL: [
+        no_with(
+            NO_SLOW_AFTER_ALL,
+            effect("hold", "ethereum", "too slow", NO_SLOW_AFTER_ALL),
+        )
     ],
     UNKNOWN_TOOL: [
         read_of(
@@ -583,8 +590,6 @@ def test_a_reflected_event_missing_a_field_raises() -> None:
         replace(whole, text=None),
         replace(whole, state=None),
         replace(whole, about=None),
-        replace(whole, text="  "),  # no words to reply to
-        replace(whole, state="no-such-state"),
     )
     for event in broken:
         with pytest.raises(ValueError, match="reflected"):
@@ -638,6 +643,42 @@ def test_an_agent_fill_with_a_bad_span_state_or_no_turn_is_skipped() -> None:
     alone.agent_fill("meaning", TOPIC, (0, 3))
     folded = run(alone)
     assert folded.fills == {} and folded.unattached == []
+
+
+def test_a_whitespace_span_is_refused_and_skipped() -> None:
+    script = held()
+    _ = script.said(AGENT_TURN)
+    turn = script.last
+    before = run(script)
+    blank = span_of(AGENT_TURN, " ")
+    assert admit_agent_fill(before, turn, "reason", TOPIC, blank) == Refused(
+        "span_not_in_turn"
+    )
+    script.agent_fill("reason", TOPIC, blank)
+    assert run(script) == before
+
+    # a construction effect with no words is skipped the same way
+    wordless = {
+        AGENT_TURN: [read_of(AGENT_TURN, effect("ground", "ethereum", " ", AGENT_TURN))]
+    }
+    state = fold(script.events, reader(wordless))
+    assert state.fills == before.fills and state.unattached == []
+    assert state.gaps == []
+
+
+def test_a_reflection_with_blank_words_does_not_raise() -> None:
+    script = held()
+    turn = script.said(AGENT_TURN)
+    script.agent_fill("reason", TOPIC, span_of(AGENT_TURN, " "))
+    script.reflected("reason", TOPIC, " ", turn)
+    _ = script.said("yes")
+    script.reflected("no-such-state", TOPIC, "too slow", HOLD_TURN)
+    _ = script.said("no")
+    for read in (reader(), reader(SLOW), only(), reads_nothing):
+        state = fold(script.events, read)
+        assert all(squash(fill.text) for fill in every(state))
+        assert all(fill.replied is None for fill in every(state))
+    assert run(script).fills == run(held()).fills
 
 
 def test_admit_agent_fill_gives_each_refusal_and_none() -> None:
@@ -849,12 +890,14 @@ def test_a_reply_never_lands_on_the_same_words_from_another_turn() -> None:
     assert [(f.turn, f.status, f.source) for f in same.fills[("position", TOPIC)]] == [
         (HOLD_TURN, "confirmed", "construction")
     ]
-    # a reader that reads only the later turn: the reply is not moved onto that turn's equal words
+    # a reader that reads only the later turn: the reply is not moved onto that turn's equal words; they repeat the
+    # agreed words of the earlier turn and add nothing, as under the session's reader
     other = fold(script.events, reader(again, drop=(HOLD,)))
     assert [(f.turn, f.status, f.source) for f in other.fills[("position", TOPIC)]] == [
-        (later, "proposed", "construction"),
-        (HOLD_TURN, "confirmed", "reply"),
+        (HOLD_TURN, "confirmed", "reply")
     ]
+    assert later > HOLD_TURN
+    assert other.status("position", TOPIC) == same.status("position", TOPIC)
 
 
 def test_a_bare_no_reopens_the_reflected_words_under_every_reader() -> None:
@@ -959,6 +1002,92 @@ def test_a_no_to_a_link_with_the_same_words_and_another_target_withdraws_it() ->
         assert [(f.to, f.turn, f.status) for f in state.entries("link", TOPIC)] == [
             ("the old web", new, "proposed")
         ]
+
+
+def corrected_back() -> Script:
+    """A position, withdrawn for other words, which are then refused in a turn that says the first words again."""
+    script = held()
+    _ = script.said(GROUND)
+    script.reflected("position", TOPIC, "too slow", HOLD_TURN)
+    expensive = script.said(CORRECTION)
+    script.reflected("position", TOPIC, "too expensive", expensive)
+    _ = script.said(NO_SLOW_AFTER_ALL)
+    return script
+
+
+def test_correcting_back_to_withdrawn_words_holds_them_again() -> None:
+    script = corrected_back()
+    back = script.last.seq
+    for read in (reader(), reader(SLOW), reader(drop=(HOLD,))):
+        state = fold(script.events, read)
+        assert the_one(state, "position", TOPIC, HOLD_TURN, "too slow").status == (
+            "withdrawn"
+        )
+        again = the_one(state, "position", TOPIC, back, "too slow")
+        assert (again.status, again.source) == ("proposed", "construction")
+        assert state.current("position", TOPIC) == again
+        assert state.unattached == []
+        assert state.status("reason", TOPIC) == "proposed"
+    state = run(script)
+    assert [(f.text, f.status, f.turn) for f in state.fills[("position", TOPIC)]] == [
+        ("too slow", "withdrawn", HOLD_TURN),
+        ("too expensive", "withdrawn", back - 2),
+        ("too slow", "proposed", back),
+    ]
+    assert state.status("position", TOPIC) == "proposed"
+
+
+def test_an_agent_fill_of_withdrawn_words_holds_them_again() -> None:
+    # the last turn is not read at all; the agent reads the first words from it
+    script = corrected_back()
+    back = script.last.seq
+    script.agent_fill("position", TOPIC, span_of(NO_SLOW_AFTER_ALL, "too slow"))
+    state = fold(script.events, reader(drop=(NO_SLOW_AFTER_ALL,)))
+    assert [
+        (f.text, f.status, f.turn, f.source) for f in state.fills[("position", TOPIC)]
+    ] == [
+        ("too slow", "withdrawn", HOLD_TURN, "construction"),
+        ("too expensive", "proposed", back - 2, "construction"),
+        ("too slow", "proposed", back, "agent"),
+    ]
+    assert state.status("position", TOPIC) == "proposed"
+    assert state.unattached == []
+    assert state.status("reason", TOPIC) == "proposed"
+
+
+def test_a_repeat_that_a_reply_names_is_kept() -> None:
+    script = held()
+    later = script.said(SLOW_AGAIN)
+    script.reflected("position", TOPIC, "too slow", later)
+    answer = script.said("no")
+    again = {
+        SLOW_AGAIN: [
+            read_of(SLOW_AGAIN, effect("hold", "ethereum", "too slow", SLOW_AGAIN))
+        ]
+    }
+
+    def positions(read: FakeRead) -> list[tuple[int, Status, str, int | None]]:
+        state = fold(script.events, read)
+        assert state.status("position", TOPIC) == "reopened"
+        return [
+            (f.turn, f.status, f.source, f.replied)
+            for f in state.fills[("position", TOPIC)]
+        ]
+
+    # the session's reader did not read the earlier turn, so the later words were an entry and were reflected
+    assert positions(reader(again, drop=(HOLD,))) == [
+        (later, "reopened", "construction", answer)
+    ]
+    # a reader that reads both turns: the later words repeat the earlier ones, but a reply names them
+    assert positions(reader(again)) == [
+        (HOLD_TURN, "proposed", "construction", None),
+        (later, "reopened", "construction", answer),
+    ]
+    # a reader that reads only the earlier turn
+    assert positions(reader()) == [
+        (HOLD_TURN, "proposed", "construction", None),
+        (later, "reopened", "reply", answer),
+    ]
 
 
 def test_a_later_reply_about_the_same_words_replaces_an_earlier_one() -> None:

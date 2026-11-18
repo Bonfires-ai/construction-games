@@ -18,10 +18,10 @@ The fold has three phases, each a function:
 
 1. ``_collect`` walks the events once, in ``seq`` order, and gathers candidate entries (construction readings and
    agent fills), the replies to reflections, the asked-empty marks and the gaps. Nothing is judged here.
-2. ``_resolve`` turns candidates into entries (one per identity; words repeated from an earlier turn add nothing),
-   then applies each reply to the entry with exactly its identity, adding a ``source="reply"`` entry when this
-   fold's reader gave none. "yes" confirms; "no" with other words for the same key in the answering turn withdraws;
-   any other "no" reopens.
+2. ``_resolve`` turns candidates into entries (one per identity), then applies each reply to the entry with
+   exactly its identity, adding a ``source="reply"`` entry when this fold's reader gave none. "yes" confirms; "no"
+   with other words for the same key in the answering turn withdraws; any other "no" reopens. Last, repeats are
+   dropped: an entry no reply names whose key, words and target are held, not withdrawn, from an earlier turn.
 3. ``_place`` places, in order of arrival, every entry whose key is reachable, until nothing changes; the rest wait
    in ``unattached``. Placing after everything is collected makes the result independent of when a parent was
    filled relative to a reply.
@@ -211,16 +211,18 @@ def admit_agent_fill(
     not. A reachable key that already has entries admits another: people give several reasons."""
     if last_said is None:
         return Refused("no_turn")
-    if not _in_turn(last_said, span):
+    if not _sound_span(last_said, span):
         return Refused("span_not_in_turn")
     if not _reachable(state, fill_state, about):
         return Refused("state_not_open")
     return None
 
 
-def _in_turn(said: Event, span: tuple[int, int]) -> bool:
+def _sound_span(said: Event, span: tuple[int, int]) -> bool:
+    """A span inside the turn's text whose words do not squash to nothing."""
     start, end = span
-    return 0 <= start < end <= len(said.text or "")
+    text = said.text or ""
+    return 0 <= start < end <= len(text) and bool(squash(text[start:end]))
 
 
 def fold(
@@ -327,12 +329,6 @@ def _check_reflected(event: Event) -> None:
     ]
     if missing:
         raise ValueError(f"reflected event {event.seq} carries no {missing[0]}")
-    if event.state not in PARENT:
-        raise ValueError(
-            f"reflected event {event.seq} names an unknown state {event.state!r}"
-        )
-    if not squash(event.text or ""):
-        raise ValueError(f"reflected event {event.seq} carries no words")
 
 
 def _display(topic: str, state: str, about: str) -> str:
@@ -362,6 +358,8 @@ def _collect_said(
                 f"an effect of a tool outside the catalogue: {effect.tool!r}"
             )
         state = TOOL_STATE[effect.tool]
+        if not squash(effect.text):
+            continue  # no words: it cannot be an entry
         fill = Fill(
             state=state,
             about=_display(topic, state, effect.about),
@@ -384,8 +382,8 @@ def _collect_said(
     answer: Literal["yes", "no"] | None = next(
         (sentence.reply for sentence in reads if sentence.reply is not None), None
     )
-    if answer is None or pending.turn is None:
-        return
+    if answer is None or pending.turn is None or not squash(pending.text or ""):
+        return  # no answer, or a reflection of no words: there is nothing a reply could attach to
     words, to = pending.text or "", _target(asked[0], pending.to)
     reflected = (squash(words), squash(to or "") or None)
     other_words = any(
@@ -410,10 +408,10 @@ def _collect_agent_fill(
     out: _Collected, topic: str, event: Event, last_said: Event | None
 ) -> None:
     """A structurally sound agent fill is a candidate, never judged against a status; an unsound one (no preceding
-    turn, a span not inside it, an unknown state) can only come from a corrupt log and is skipped."""
+    turn, a span not inside it or with no words, an unknown state) is skipped."""
     if last_said is None or event.span is None or event.state not in PARENT:
         return
-    if not _in_turn(last_said, event.span):
+    if not _sound_span(last_said, event.span):
         return
     start, end = event.span
     fill = Fill(
@@ -434,18 +432,19 @@ def _collect_agent_fill(
 
 
 def _resolve(candidates: list[_Arrived], replies: list[_Reply]) -> list[_Arrived]:
-    """The entries, by identity, in order of arrival. Candidates first: one entry per identity, and words already
-    held from an earlier turn add nothing. Then each reply, in ``seq`` order, sets the status of the entry with
-    exactly its identity, or adds that entry when there is none. Nothing else changes because of a reply."""
+    """The entries, by identity, in order of arrival. Candidates first: one entry per identity. Then each reply, in
+    ``seq`` order, sets the status of the entry with exactly its identity, or adds that entry when there is none.
+    Last, repeats are dropped; an entry a reply names is never one. Nothing else changes because of a reply."""
     entries: dict[Identity, _Arrived] = {}
     for candidate in candidates:
         same = identity(candidate.fill)
         held = entries.get(same)
-        if held is not None:
-            entries[same] = replace(held, fill=_merged(held.fill, candidate.fill))
-        elif not _repeats(entries, same):
+        if held is None:
             entries[same] = candidate
+        else:
+            entries[same] = replace(held, fill=_merged(held.fill, candidate.fill))
 
+    named: set[Identity] = set()
     for reply in sorted(replies, key=lambda reply: reply.seq):
         status = _reply_status(reply)
         same = (
@@ -454,6 +453,7 @@ def _resolve(candidates: list[_Arrived], replies: list[_Reply]) -> list[_Arrived
             squash(reply.words),
             squash(reply.to or "") or None,
         )
+        named.add(same)
         held = entries.get(same)
         if held is not None:
             fill = replace(held.fill, status=status, replied=reply.seq)
@@ -471,7 +471,12 @@ def _resolve(candidates: list[_Arrived], replies: list[_Reply]) -> list[_Arrived
             replied=reply.seq,
         )
         entries[same] = _Arrived((reply.seq, -1), fill)
-    return sorted(entries.values(), key=lambda entry: entry.at)
+    kept = [
+        entry
+        for same, entry in entries.items()
+        if same in named or not _repeats(entries, same)
+    ]
+    return sorted(kept, key=lambda entry: entry.at)
 
 
 def _merged(held: Fill, other: Fill) -> Fill:
@@ -484,11 +489,14 @@ def _merged(held: Fill, other: Fill) -> Fill:
 
 
 def _repeats(entries: dict[Identity, _Arrived], candidate: Identity) -> bool:
-    """Whether an entry from an earlier turn has the candidate's key, words and target."""
+    """Whether an entry from an earlier turn, not withdrawn, has the candidate's key, words and target. (Whether
+    that earlier entry is itself a repeat does not matter: then a still earlier one holds the words.)"""
     state, about, turn, words, to = candidate
     return any(
-        (state, about, words, to) == (s, a, w, t) and earlier < turn
-        for s, a, earlier, w, t in entries
+        (state, about, words, to) == (s, a, w, t)
+        and earlier < turn
+        and entry.fill.status != "withdrawn"
+        for (s, a, earlier, w, t), entry in entries.items()
     )
 
 
