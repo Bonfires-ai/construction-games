@@ -158,6 +158,18 @@ def test_a_plan_that_raises_is_unread_and_logged_without_text(
     assert "secret" not in record.getMessage()
 
 
+def test_a_failure_of_the_readers_own_loop_raises(
+    stub: StubRuntime, stub_reader: Reader, monkeypatch: pytest.MonkeyPatch
+):
+    def refuse(*_: object) -> None:
+        raise RuntimeError("the loop is gone")
+
+    monkeypatch.setattr(asyncio, "run_coroutine_threadsafe", refuse)
+    with pytest.raises(RuntimeError, match="the loop is gone"):
+        _ = stub_reader.read("onboarding is too slow")
+    assert stub.calls == []  # the plan never ran: plumbing, not a sentence
+
+
 def test_close_is_idempotent_and_a_later_read_starts_again(stub_reader: Reader):
     _ = stub_reader.read("one")
     stub_reader.close()
