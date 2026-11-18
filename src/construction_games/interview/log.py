@@ -1,11 +1,16 @@
 """The input log: what an interview session cannot recompute, one JSON object per line, append-only.
 
-Three kinds of event are logged. ``said`` is a person's turn (``text``). ``asked`` is what the interviewer asked
-before the next turn: ``state`` and ``about`` name the state, and ``text`` is ``"reflect"`` when the interviewer
-reflected that state's current fill back to the person, ``None`` when it asked an open question about it.
-``agent_fill`` is a fill the interviewing agent read itself: ``state``, ``about``, the ``span`` (start, end) of the
-text of the session's most recent preceding ``said`` event, and the agent's ``model``. Everything derived (fills,
-statuses) is recomputed from these by ``state.fold``.
+Four kinds of event are logged:
+
+* ``said``: a person's turn (``text``).
+* ``asked``: an open question the interviewer asked about ``state`` and ``about`` before the next turn.
+* ``reflected``: the interviewer reflected a fill of ``state`` and ``about`` back to the person; ``text`` is the exact
+  words it said back (the fill's text at that time) and, for a link, ``to`` is the fill's target.
+* ``agent_fill``: a fill the interviewing agent read itself: ``state``, ``about``, the ``span`` (start, end) of the text
+  of the session's most recent preceding ``said`` event, the agent's ``model`` and, for a link, its target ``to``.
+
+Everything derived (fills, statuses) is recomputed from these by ``state.fold``. A crash in the middle of ``append``
+can leave a torn last line: ``events`` skips it, and the next ``append`` cuts it off before writing.
 """
 
 from __future__ import annotations
@@ -14,10 +19,10 @@ import json
 import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Literal, cast
 
-EventKind = Literal["said", "asked", "agent_fill"]
-KINDS: tuple[EventKind, ...] = ("said", "asked", "agent_fill")
+EventKind = Literal["said", "asked", "reflected", "agent_fill"]
+KINDS: tuple[EventKind, ...] = ("said", "asked", "reflected", "agent_fill")
 
 
 @dataclass(frozen=True)
@@ -32,29 +37,60 @@ class Event:
     about: str | None = None
     span: tuple[int, int] | None = None
     model: str | None = None
+    to: str | None = None
 
 
-def _optional_str(value: Any) -> str | None:
-    return None if value is None else str(value)
+def _str(row: dict[str, object], name: str) -> str:
+    value = row.get(name)
+    if not isinstance(value, str):
+        raise ValueError(f"event field {name!r} is not a string")
+    return value
 
 
-def _event(row: dict[str, Any]) -> Event:
-    kind = str(row["kind"])
+def _optional_str(row: dict[str, object], name: str) -> str | None:
+    return None if row.get(name) is None else _str(row, name)
+
+
+def _int(value: object, name: str) -> int:
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise ValueError(f"event field {name!r} is not an integer")
+    return value
+
+
+def _span(row: dict[str, object]) -> tuple[int, int] | None:
+    value = row.get("span")
+    if value is None:
+        return None
+    if not isinstance(value, list) or len(cast(list[object], value)) != 2:
+        raise ValueError("event field 'span' is not a pair")
+    start, end = cast(list[object], value)
+    return (_int(start, "span"), _int(end, "span"))
+
+
+def _event(row: dict[str, object]) -> Event:
+    kind = _str(row, "kind")
     if kind not in KINDS:
         raise ValueError(f"unknown event kind {kind!r}")
-    span = row.get("span")
     return Event(
         kind=kind,
-        session=str(row["session"]),
-        person=str(row["person"]),
-        topic=str(row["topic"]),
-        seq=int(row["seq"]),
-        text=_optional_str(row.get("text")),
-        state=_optional_str(row.get("state")),
-        about=_optional_str(row.get("about")),
-        span=None if span is None else (int(span[0]), int(span[1])),
-        model=_optional_str(row.get("model")),
+        session=_str(row, "session"),
+        person=_str(row, "person"),
+        topic=_str(row, "topic"),
+        seq=_int(row.get("seq"), "seq"),
+        text=_optional_str(row, "text"),
+        state=_optional_str(row, "state"),
+        about=_optional_str(row, "about"),
+        span=_span(row),
+        model=_optional_str(row, "model"),
+        to=_optional_str(row, "to"),
     )
+
+
+def _parse(line: str) -> dict[str, object]:
+    row = cast(object, json.loads(line))
+    if not isinstance(row, dict):
+        raise ValueError("an event line is not a JSON object")
+    return cast(dict[str, object], row)
 
 
 class InputLog:
@@ -64,8 +100,10 @@ class InputLog:
         self.path: Path = Path(path)
 
     def append(self, event: Event) -> None:
-        """Write one event as a line, flush and fsync before returning. The log's directory is made if missing."""
+        """Write one event as a line, flush and fsync before returning. The log's directory is made if missing; a torn
+        last line left by a crash is cut off first, so the new line starts on a line of its own."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._cut_torn_tail()
         line = json.dumps(asdict(event), ensure_ascii=False)
         with self.path.open("a", encoding="utf-8") as handle:
             _ = handle.write(line + "\n")
@@ -73,15 +111,40 @@ class InputLog:
             os.fsync(handle.fileno())
 
     def events(self, session: str | None = None) -> list[Event]:
-        """All events in file order, or only ``session``'s. A log that does not exist yet holds none."""
+        """All events in file order, or only ``session``'s. A log that does not exist yet holds none. A last line that
+        is not valid JSON is a torn append and is skipped; any other malformed line raises ``ValueError``."""
         if not self.path.exists():
             return []
+        lines = [
+            line
+            for line in self.path.read_text(encoding="utf-8").split("\n")
+            if line.strip()
+        ]
         found: list[Event] = []
-        with self.path.open(encoding="utf-8") as handle:
-            for line in handle:
-                if not line.strip():
-                    continue
-                event = _event(cast(dict[str, Any], json.loads(line)))
-                if session is None or event.session == session:
-                    found.append(event)
+        for number, line in enumerate(lines, start=1):
+            try:
+                row = _parse(line)
+            except json.JSONDecodeError:
+                if number == len(lines):
+                    break
+                raise
+            event = _event(row)
+            if session is None or event.session == session:
+                found.append(event)
         return found
+
+    def _cut_torn_tail(self) -> None:
+        if not self.path.exists():
+            return
+        with self.path.open("rb+") as handle:
+            size = handle.seek(0, os.SEEK_END)
+            if size == 0:
+                return
+            _ = handle.seek(size - 1)
+            if handle.read(1) == b"\n":
+                return
+            _ = handle.seek(0)
+            keep = handle.read().rfind(b"\n") + 1
+            _ = handle.truncate(keep)
+            handle.flush()
+            os.fsync(handle.fileno())
