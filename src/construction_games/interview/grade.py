@@ -8,6 +8,9 @@ being keyed by the topic; a "no" that only repeats the refused words is a plain 
 ``Standing`` is a small persistent ledger, per construction name: how often each grade was recorded and which persons
 said yes. A later step reads it to decide when a trial form goes live (``ready``) or is withdrawn (``failing``). The
 file is JSON, rewritten atomically on every ``record``; it lives under the git-ignored ``data/interview/``.
+
+The two thresholds are written once, as ``ready_counts`` and ``failing_counts`` over grade counts and persons:
+``Standing.ready`` and ``failing`` apply them to one name, ``growth.versions.promote`` to all of a form's names together.
 """
 
 from __future__ import annotations
@@ -15,7 +18,8 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+from collections.abc import Set as AbstractSet
 from pathlib import Path
 from typing import Literal, cast, get_args
 
@@ -105,20 +109,12 @@ class Standing:
         return set(self._people.get(cxn, ()))
 
     def ready(self, cxn: str) -> bool:
-        """At least two persons said yes, at least one yes was elaborated, and nobody corrected or rejected it."""
-        counts = self.tally(cxn)
-        return (
-            len(self.people(cxn)) >= 2
-            and counts["elaborated_yes"] >= 1
-            and counts["correction"] == 0
-            and counts["rejection"] == 0
-        )
+        """``ready_counts`` of ``cxn``'s tally and people."""
+        return ready_counts(self.tally(cxn), self.people(cxn))
 
     def failing(self, cxn: str) -> bool:
-        """Corrections plus rejections exceed elaborated plus bare yeses."""
-        counts = self.tally(cxn)
-        failures = counts["correction"] + counts["rejection"]
-        return failures > counts["elaborated_yes"] + counts["bare_yes"]
+        """``failing_counts`` of ``cxn``'s tally."""
+        return failing_counts(self.tally(cxn))
 
     # -- the file -----------------------------------------------------------------------------------------------------
 
@@ -177,6 +173,23 @@ class Standing:
         except BaseException:
             Path(temporary).unlink(missing_ok=True)
             raise
+
+
+def ready_counts(counts: Mapping[Grade, int], people: AbstractSet[str]) -> bool:
+    """The rule for going live, written once: at least two persons said yes (``people``), at least one yes was
+    elaborated, and nobody corrected or rejected (``counts``, the four grade counts)."""
+    return (
+        len(people) >= 2
+        and counts["elaborated_yes"] >= 1
+        and counts["correction"] == 0
+        and counts["rejection"] == 0
+    )
+
+
+def failing_counts(counts: Mapping[Grade, int]) -> bool:
+    """The rule for being withdrawn, written once: corrections plus rejections exceed elaborated plus bare yeses."""
+    failures = counts["correction"] + counts["rejection"]
+    return failures > counts["elaborated_yes"] + counts["bare_yes"]
 
 
 def _zeros() -> dict[Grade, int]:

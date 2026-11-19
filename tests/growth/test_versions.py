@@ -16,9 +16,13 @@ from memory_kernel.runtime.constructions import spec_id
 from memory_kernel.runtime.teach import FORM
 
 from construction_games.growth.versions import (
+    ALREADY_KNOWN,
+    MALFORMED,
+    WITHDRAWN_EARLIER,
     GrammarVersion,
     Versions,
     build_version,
+    drop_refused,
     extend,
     promote,
     root,
@@ -30,7 +34,13 @@ from construction_games.interview.log import Event
 from construction_games.interview.reader import ASKED_ABOUT
 from construction_games.interview.state import Fill, SessionState, fold
 from construction_games.seed.build import Grammar, build_grammar, grammar_hash
-from construction_games.seed.model import Category, Form, Seed, Step
+from construction_games.seed.model import (
+    Category,
+    Form,
+    Seed,
+    Step,
+    structural_problems,
+)
 from construction_games.seed.texts import SeedError, squash
 
 TOPIC = "decentralization"
@@ -84,6 +94,22 @@ def form(word: str) -> Form:
 
 
 A, B, C, D = form("alpha"), form("beta"), form("gamma"), form("delta")
+
+
+def renamed(f: Form, slot: str) -> Form:
+    """``f`` with its slot ``{X}`` renamed: another text, the same form to the kernel."""
+    steps = tuple(
+        replace(s, args={k: a.replace("{X}", f"{{{slot}}}") for k, a in s.args.items()})
+        for s in f.steps
+    )
+    return Form(f.text.replace("{X}", f"{{{slot}}}"), steps, f.answers)
+
+
+def grown(v: GrammarVersion, forms: Iterable[Form]) -> GrammarVersion:
+    """``extend`` of SEED's version ``v`` with forms it must all accept."""
+    child, refused = extend(v, SEED, forms)
+    assert refused == ()
+    return child
 
 
 def version(
@@ -153,30 +179,127 @@ def test_hash_depends_on_order_and_on_status():
 
 def test_extend_appends_new_forms_to_trial():
     start = root(SEED)
-    child = extend(start, iter([A, B]))
-    assert child == version(start.hash, trial=(A, B))
-    grandchild = extend(child, [C])
-    assert grandchild == version(child.hash, trial=(A, B, C))
+    child, refused = extend(start, SEED, iter([A, B]))
+    assert (child, refused) == (version(start.hash, trial=(A, B)), ())
+    grandchild, refused = extend(child, SEED, [C, MEANS, BECAUSE, ANSWER])
+    assert refused == ()
+    assert grandchild == version(child.hash, trial=(A, B, C, MEANS, BECAUSE, ANSWER))
+    assert extend(grandchild, SEED, []) == (grandchild, ())
 
 
-def test_extend_ignores_known_withdrawn_and_repeated_forms():
-    v = version(root(SEED).hash, trial=(A,), live=(B,), withdrawn=(C,))
-    for known in (A, B, C):
-        assert extend(v, [known]) is v, known.text
-    # a form is known by its text, whatever its steps; a withdrawn form does not come back
-    assert (
-        extend(v, [replace(C, steps=(Step("ground", {"about": "{X}", "text": "x"}),))])
-        is v
+def test_the_reasons_are_fixed_sentences():
+    assert (ALREADY_KNOWN, WITHDRAWN_EARLIER, MALFORMED) == (
+        "already known",
+        "withdrawn earlier",
+        "malformed",
     )
-    assert extend(v, []) is v
-    child = extend(v, [D, A, D, replace(D, answers="reason")])
-    assert (child.parent, child.trial, child.live, child.withdrawn) == (
-        v.hash,
-        (A, D),
-        (B,),
-        (C,),
+
+
+#: a version of SEED with one form of each status
+HELD = version(root(SEED).hash, trial=(A,), live=(B,), withdrawn=(MEANS,))
+
+
+@pytest.mark.parametrize(
+    "candidate, reason",
+    [
+        (SLOW, ALREADY_KNOWN),  # the seed form's own text
+        (renamed(SLOW, "Y"), ALREADY_KNOWN),  # one form with the seed's, to the kernel
+        (A, ALREADY_KNOWN),
+        (renamed(A, "Z"), ALREADY_KNOWN),
+        (B, ALREADY_KNOWN),
+        (renamed(B, "Z"), ALREADY_KNOWN),
+        (MEANS, WITHDRAWN_EARLIER),
+        (  # a withdrawn form does not come back with its slots renamed
+            Form("{A} means {B}", (Step("mean", {"about": "{A}", "text": "{B}"}),)),
+            WITHDRAWN_EARLIER,
+        ),
+        (
+            Form("{X} is planted", (Step("plant", {"about": "{X}", "text": "x"}),)),
+            MALFORMED,
+        ),  # an unknown tool
+        (Form("{X} is bare", (Step("hold", {"about": "{X}"}),)), MALFORMED),
+        (Form("{X} is empty", ()), MALFORMED),
+        (
+            Form(
+                "{X} is cited",
+                (Step("hold", {"about": "{X}", "text": "x"}, "c-nowhere"),),
+            ),
+            MALFORMED,
+        ),
+        (replace(D, answers="reason"), MALFORMED),  # an answer form hold cannot be
+        (replace(ANSWER, text="because of {Z} and {W}"), MALFORMED),
+    ],
+    ids=[
+        "seed-text",
+        "seed-skeleton",
+        "trial-text",
+        "trial-skeleton",
+        "live-text",
+        "live-skeleton",
+        "withdrawn-text",
+        "withdrawn-renamed-slots",
+        "unknown-tool",
+        "args",
+        "no-steps",
+        "unknown-category",
+        "answer-tool",
+        "answer-slots",
+    ],
+)
+def test_extend_refuses_what_the_build_would_refuse(candidate: Form, reason: str):
+    assert extend(HELD, SEED, [candidate]) == (HELD, ((candidate, reason),))
+
+
+def test_extend_judges_candidates_in_order():
+    child, refused = extend(
+        HELD, SEED, [D, renamed(D, "Q"), C, D, renamed(SLOW, "W"), renamed(C, "R")]
     )
-    assert child.hash == version_hash(v.hash, v.seed_hash, (A, D), (B,), (C,))
+    assert child.trial == (A, D, C)
+    assert refused == (
+        (renamed(D, "Q"), ALREADY_KNOWN),  # the second of two equal candidates
+        (D, ALREADY_KNOWN),
+        (renamed(SLOW, "W"), ALREADY_KNOWN),
+        (renamed(C, "R"), ALREADY_KNOWN),
+    )
+    assert (child.parent, child.live, child.withdrawn) == (HELD.hash, (B,), (MEANS,))
+    # a candidate refused as malformed still makes a later one of its form a known one (judged against every earlier
+    # candidate, as written); a later call takes it
+    broken = replace(D, steps=(Step("plant", {"about": "{X}", "text": "x"}),))
+    child, refused = extend(HELD, SEED, [broken, D])
+    assert (child, refused) == (HELD, ((broken, MALFORMED), (D, ALREADY_KNOWN)))
+    assert extend(HELD, SEED, [D])[1] == ()
+
+
+def test_extend_of_another_seed_raises():
+    other = replace(SEED, forms=(SLOW, BECAUSE))
+    with pytest.raises(SeedError, match="seed"):
+        _ = extend(HELD, other, [D])
+
+
+def test_after_extend_the_build_finds_no_structural_problem():
+    """Whatever is offered, what a version teaches after ``extend`` is buildable: ``build_version`` never raises
+    ``SeedError`` for structural reasons."""
+    offered = [
+        D,
+        renamed(SLOW, "Y"),
+        renamed(D, "Q"),
+        Form("{X} is planted", (Step("plant", {"about": "{X}", "text": "x"}),)),
+        ANSWER,
+        renamed(ANSWER, "Z"),  # no {X}: the same text, refused as known
+        Form(
+            "because of {Z}",
+            (Step("ground", {"about": ASKED_ABOUT, "text": "{Z}"}),),
+            answers="reason",
+        ),
+        Form("{A} means {B}", (Step("mean", {"about": "{A}", "text": "{B}"}),)),
+        BECAUSE,
+        replace(C, answers="reason"),
+        C,
+    ]
+    child, refused = extend(HELD, SEED, offered)
+    assert len(refused) + len(child.trial) - len(HELD.trial) == len(offered)
+    taught = (*SEED.forms, *child.live, *child.trial)
+    assert structural_problems(replace(SEED, forms=taught)) == []
 
 
 # -- promote --------------------------------------------------------------------------------------------------------
@@ -205,7 +328,19 @@ READY: tuple[tuple[str, Grade, str], ...] = (
         (((A_NAMES[1], "rejection", "p-1"),), {A.text: A_NAMES}, "withdrawn"),
         (((A_NAMES[0], "bare_yes", "p-1"),), {A.text: A_NAMES}, "trial"),
         (
-            (*READY, (A_NAMES[1], "correction", "p-3")),
+            (
+                *READY,
+                (A_NAMES[1], "rejection", "p-3"),
+                (A_NAMES[1], "correction", "p-4"),
+            ),
+            {A.text: A_NAMES},
+            "trial",
+        ),
+        (
+            (
+                (A_NAMES[0], "bare_yes", "p-1"),
+                *((A_NAMES[1], "rejection", p) for p in ("p-2", "p-3")),
+            ),
             {A.text: A_NAMES},
             "withdrawn",
         ),
@@ -216,7 +351,8 @@ READY: tuple[tuple[str, Grade, str], ...] = (
         "ready",
         "failing",
         "neither",
-        "failing-and-ready-withdrawn-wins",
+        "a-ready-name-and-a-failing-name-judged-together",
+        "failing-over-both-names",
         "no-entry-in-names",
         "no-names",
     ],
@@ -228,8 +364,6 @@ def test_promote_decides_each_trial_form(
     where: str,
 ):
     standing = ledger(tmp_path, *records)
-    if where == "withdrawn" and len(records) > 1:
-        assert standing.ready(A_NAMES[0]) and standing.failing(A_NAMES[1])
     v = version(root(SEED).hash, trial=(A, B))
     moved = promote(v, standing, names)
     placed = {
@@ -246,6 +380,62 @@ def test_promote_decides_each_trial_form(
         assert moved.hash == version_hash(
             v.hash, v.seed_hash, moved.trial, moved.live, moved.withdrawn
         )
+
+
+#: one form's two names, as the reviewer's sequence has them
+T_NAMES = ("t.t1.0", "t.t1.0#v1")
+
+
+@pytest.mark.parametrize(
+    "records, where",
+    [
+        (
+            (
+                (T_NAMES[0], "elaborated_yes", "p-1"),
+                (T_NAMES[0], "bare_yes", "p-2"),
+                (T_NAMES[1], "rejection", "p-3"),
+                (T_NAMES[1], "bare_yes", "p-4"),
+            ),
+            "trial",  # one name is ready on its own, but somebody rejected the form
+        ),
+        (
+            ((T_NAMES[0], "elaborated_yes", "p-1"), (T_NAMES[1], "bare_yes", "p-2")),
+            "live",  # two persons, each under one name
+        ),
+        (
+            (
+                (T_NAMES[0], "bare_yes", "p-1"),
+                (T_NAMES[1], "bare_yes", "p-2"),
+                *((T_NAMES[1], "rejection", p) for p in ("p-3", "p-4", "p-5")),
+            ),
+            "withdrawn",  # the failures on one name outnumber the yeses on both
+        ),
+        (
+            (
+                (T_NAMES[0], "rejection", "p-1"),
+                (T_NAMES[1], "elaborated_yes", "p-2"),
+                (T_NAMES[1], "bare_yes", "p-3"),
+            ),
+            "trial",  # one name fails on its own, the form does not
+        ),
+    ],
+    ids=[
+        "ready-name-with-a-rejection-on-the-other",
+        "yeses-spread-over-names",
+        "failures-outnumber-all-yeses",
+        "failing-name-outweighed-by-the-other",
+    ],
+)
+def test_promote_judges_a_form_over_all_its_names_together(
+    tmp_path: Path, records: tuple[tuple[str, Grade, str], ...], where: str
+):
+    standing = Standing(tmp_path / "standing.json")
+    for name, grade, person in records:
+        standing.record([name], grade, person)
+    v = version(root(SEED).hash, trial=(A,))
+    moved = promote(v, standing, {A.text: T_NAMES})
+    placed = {"trial": moved.trial, "live": moved.live, "withdrawn": moved.withdrawn}
+    assert placed[where] == (A,)
 
 
 def test_promote_moves_only_trial_forms(tmp_path: Path):
@@ -296,12 +486,12 @@ def test_child_is_a_superset_of_parent_live_forms(tmp_path: Path):
         standing.record([name], "bare_yes", "p-2")
 
     chain = [root(SEED)]
-    chain.append(extend(chain[-1], [A, B, C]))
+    chain.append(grown(chain[-1], [A, B, C]))
     yes("c.t3.0")
     yes("a.t1.0#v0")
     chain.append(promote(chain[-1], standing, names))
     assert chain[-1].live == (A, C)  # in the order they were added, not graded
-    chain.append(extend(chain[-1], [D]))
+    chain.append(grown(chain[-1], [D]))
     yes("b.t2.0")
     standing.record(["d.t4.0"], "rejection", "p-3")
     chain.append(promote(chain[-1], standing, names))
@@ -397,10 +587,74 @@ class UntouchableEngine:
 
 
 def test_build_version_refuses_another_seed_before_the_engine():
-    v = extend(root(SEED), [MEANS])
+    v = grown(root(SEED), [MEANS])
     other = replace(SEED, forms=(SLOW, BECAUSE))
     with pytest.raises(SeedError, match="seed"):
         _ = build_version(other, v, UntouchableEngine())  # pyright: ignore[reportArgumentType]
+
+
+def test_build_version_refuses_a_broken_version_without_quoting_it():
+    """A version ``extend`` could not have made (hand-made here): the build's refusal is passed on as a fixed sentence,
+    carrying no trace of the build's message, which quotes forms."""
+    words = "an interviewee's own words"
+    broken = Form(f"{{X}} is {words}", (Step("plant", {"about": "{X}", "text": "x"}),))
+    for v in (
+        version(root(SEED).hash, trial=(broken,)),
+        version(root(SEED).hash, live=(renamed(SLOW, "Y"),)),
+    ):
+        with pytest.raises(SeedError) as raised:
+            _ = build_version(SEED, v, UntouchableEngine())  # pyright: ignore[reportArgumentType]
+        message = str(raised.value)
+        assert v.hash in message
+        assert words not in message and "slow" not in message and "{" not in message
+        assert (raised.value.__cause__, raised.value.__context__) == (None, None)
+
+
+# -- drop_refused ------------------------------------------------------------------------------------------------------
+
+
+def test_drop_refused_withdraws_a_trial_form_the_kernel_refused():
+    v = version(root(SEED).hash, trial=(A, B, D), live=(C,), withdrawn=(MEANS,))
+    built = grammar_with(
+        {SLOW.text: ("s",), A.text: ("a",), C.text: ("c",), D.text: ("d",)},
+        hash=v.hash,
+    )
+    child = drop_refused(v, built)
+    assert (child.parent, child.trial, child.live, child.withdrawn) == (
+        v.hash,
+        (A, D),
+        (C,),
+        (MEANS, B),
+    )
+    assert child.hash == version_hash(v.hash, v.seed_hash, (A, D), (C,), (MEANS, B))
+    # two refused: appended in trial order
+    both = drop_refused(v, grammar_with({C.text: ("c",), A.text: ("a",)}, hash=v.hash))
+    assert both.withdrawn == (MEANS, B, D) and both.trial == (A,)
+
+
+def test_drop_refused_returns_v_when_the_kernel_refused_none():
+    v = version(root(SEED).hash, trial=(A,), live=(C,))
+    assert (
+        drop_refused(v, grammar_with({A.text: ("a",), C.text: ("c",)}, hash=v.hash))
+        is v
+    )
+    start = root(SEED)
+    assert (
+        drop_refused(start, grammar_with({SLOW.text: ("s",)}, hash=start.hash)) is start
+    )
+
+
+def test_drop_refused_needs_this_versions_build():
+    v = version(root(SEED).hash, trial=(A,))
+    with pytest.raises(ValueError, match="build"):
+        _ = drop_refused(v, grammar_with({}, hash=root(SEED).hash))
+
+
+def test_drop_refused_stops_on_a_live_form_the_kernel_no_longer_accepts():
+    v = version(root(SEED).hash, trial=(A,), live=(C,))
+    with pytest.raises(SeedError) as raised:
+        _ = drop_refused(v, grammar_with({A.text: ("a",)}, hash=v.hash))
+    assert "gamma" not in str(raised.value) and "live" in str(raised.value)
 
 
 # -- the directory ----------------------------------------------------------------------------------------------------
@@ -410,7 +664,7 @@ def chain_of(*steps: Iterable[Form]) -> list[GrammarVersion]:
     """root, then one extend per step."""
     out = [root(SEED)]
     for forms in steps:
-        out.append(extend(out[-1], forms))
+        out.append(grown(out[-1], forms))
     return out
 
 
@@ -420,7 +674,7 @@ def listing(directory: Path) -> list[str]:
 
 def test_save_and_load_round_trip(tmp_path: Path):
     store = Versions(tmp_path / "versions")
-    v0, v1 = chain_of([A, replace(B, answers="reason")])
+    v0, v1 = chain_of([A, ANSWER, BECAUSE])
     for v in (v0, v1):
         store.save(v)
         loaded = store.load(v.hash)
@@ -483,8 +737,8 @@ def test_a_save_that_is_not_a_child_of_the_head_raises(tmp_path: Path):
     store.save(v0)
     store.save(v1)
     before = {name: (directory / name).read_bytes() for name in listing(directory)}
-    sibling = extend(v0, [C])
-    for refused in (sibling, v0, extend(v2, [D])):
+    sibling = grown(v0, [C])
+    for refused in (sibling, v0, grown(v2, [D])):
         with pytest.raises(ValueError, match="head"):
             store.save(refused)
     # a hash that is not its content's, and a child growing from another seed
@@ -497,6 +751,77 @@ def test_a_save_that_is_not_a_child_of_the_head_raises(tmp_path: Path):
     } == before
     store.save(v2)
     assert store.head() == v2
+
+
+def test_a_child_keeps_every_form_of_its_parent(tmp_path: Path):
+    """The parent's live and withdrawn forms start the child's, every form of the parent is in the child, and the seed
+    is the parent's."""
+    directory = tmp_path / "versions"
+    store = Versions(directory)
+    start = root(SEED)
+    store.save(start)
+    parent = version(start.hash, trial=(B,), live=(A,), withdrawn=(MEANS,))
+    store.save(parent)
+    before = {name: (directory / name).read_bytes() for name in listing(directory)}
+    for broken in (
+        version(
+            parent.hash, trial=(B, MEANS)
+        ),  # drops a live form, brings a withdrawn one back
+        version(
+            parent.hash, trial=(B,), live=(D, A), withdrawn=(MEANS,)
+        ),  # live not a prefix
+        version(parent.hash, live=(A,), withdrawn=(B, MEANS)),  # withdrawn not a prefix
+        version(parent.hash, live=(A,), withdrawn=(MEANS,)),  # a trial form vanished
+    ):
+        with pytest.raises(ValueError, match="parent"):
+            store.save(broken)
+    assert {
+        name: (directory / name).read_bytes() for name in listing(directory)
+    } == before
+    promoted = version(parent.hash, trial=(D,), live=(A, B), withdrawn=(MEANS,))
+    store.save(promoted)
+    assert store.head() == promoted
+    other = Versions(tmp_path / "other")
+    withdrawn = version(parent.hash, live=(A,), withdrawn=(MEANS, B))
+    for v in (start, parent, withdrawn):
+        other.save(v)
+    assert other.head() == withdrawn
+
+
+def test_each_write_is_fsynced_and_the_directory_after_its_rename(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """So a power cut cannot keep HEAD and lose the version file it names."""
+    import stat
+
+    directory = tmp_path / "versions"
+    store = Versions(directory)
+    v0, v1 = chain_of([A])
+    store.save(v0)
+    events: list[str] = []
+    real_fsync, real_replace = os.fsync, os.replace
+
+    def fsync(fd: int) -> None:
+        events.append(
+            "fsync dir" if stat.S_ISDIR(os.fstat(fd).st_mode) else "fsync file"
+        )
+        real_fsync(fd)
+
+    def replace_file(source: str, target: str | Path) -> None:
+        events.append(f"rename {Path(target).name}")
+        real_replace(source, target)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(os, "replace", replace_file)
+    store.save(v1)
+    assert events == [
+        "fsync file",
+        f"rename {v1.hash}.json",
+        "fsync dir",
+        "fsync file",
+        "rename HEAD",
+        "fsync dir",
+    ]
 
 
 def test_a_form_in_two_tuples_is_refused(tmp_path: Path):
@@ -551,7 +876,7 @@ def test_a_tampered_file_raises_on_load(tmp_path: Path):
         with pytest.raises(ValueError, match="version"):
             _ = store.head()  # the head is that version
         with pytest.raises(ValueError):
-            store.save(extend(v1, [B]))  # nothing is built on it
+            store.save(grown(v1, [B]))  # nothing is built on it
     assert store.load(v0.hash) == v0
 
 
@@ -714,7 +1039,7 @@ LOG = [
 def test_a_trial_form_reads_provisionally_until_it_goes_live(
     interview_engine: Any, tmp_path: Path
 ):
-    trial = extend(root(SEED), [MEANS])
+    trial = grown(root(SEED), [MEANS])
     grammar = build_version(SEED, trial, interview_engine)
     assert (grammar.hash, grammar.refused) == (trial.hash, [])
     assert grammar.trial == frozenset(grammar.forms[MEANS.text]) != frozenset()
@@ -758,7 +1083,7 @@ def test_a_trial_form_reads_provisionally_until_it_goes_live(
 
 @pytest.mark.needs_fcg
 def test_a_withdrawn_form_no_longer_reads(interview_engine: Any, tmp_path: Path):
-    trial = extend(root(SEED), [MEANS])
+    trial = grown(root(SEED), [MEANS])
     grammar = build_version(SEED, trial, interview_engine)
     meaning = folded(grammar, LOG).current("meaning", TOPIC)
     assert meaning is not None and meaning.receipt is not None
@@ -778,7 +1103,7 @@ def test_a_withdrawn_form_no_longer_reads(interview_engine: Any, tmp_path: Path)
 @pytest.mark.needs_fcg
 def test_a_trial_answer_form_reads_provisionally(interview_engine: Any):
     """An answer form on trial is recorded like a main form: its reading, when its state was asked, is provisional."""
-    v = extend(root(SEED), [ANSWER])
+    v = grown(root(SEED), [ANSWER])
     grammar = build_version(SEED, v, interview_engine)
     assert grammar.refused == [] and grammar.answers is not None
     assert grammar.trial == frozenset(grammar.forms[ANSWER.text]) != frozenset()
@@ -791,3 +1116,60 @@ def test_a_trial_answer_form_reads_provisionally(interview_engine: Any):
     assert set(entries) == {"position", "reason"}
     assert (entries["reason"].text, entries["reason"].provisional) == ("handoffs", True)
     assert entries["position"].provisional is False
+
+
+@pytest.mark.needs_fcg
+def test_a_trial_form_the_kernel_refuses_is_withdrawn(interview_engine: Any):
+    """A form with no literal word passes ``extend`` (it is structurally sound) and the kernel refuses it at build time:
+    ``drop_refused`` takes it off trial, and the next build teaches the rest."""
+    no_word = Form("{X}!", (Step("hold", {"about": "{X}", "text": "fine"}),))
+    v = grown(root(SEED), [no_word, MEANS])
+    grammar = build_version(SEED, v, interview_engine)
+    assert [text for text, _ in grammar.refused] == [no_word.text]
+    assert no_word.text not in grammar.forms
+    child = drop_refused(v, grammar)
+    assert (child.parent, child.trial, child.withdrawn) == (
+        v.hash,
+        (MEANS,),
+        (no_word,),
+    )
+    rebuilt = build_version(SEED, child, interview_engine)
+    assert rebuilt.refused == [] and drop_refused(child, rebuilt) is child
+
+
+def receipt_names(grammar: Grammar, text: str) -> tuple[str, ...]:
+    """The construction names on the receipt ``text`` reads to (one sentence: every effect shares it)."""
+    reader = grammar.reader()
+    try:
+        [found] = reader.read(text)
+    finally:
+        reader.close()
+    receipts = {effect.receipt for effect in found.effects}
+    assert len(receipts) == 1, text
+    return receipts.pop().constructions
+
+
+@pytest.mark.needs_fcg
+def test_every_reading_of_a_form_names_its_own_spec_ids(interview_engine: Any):
+    """Each sentence a form reads carries names that map to that form's spec ids and to no other form's: the ledger's
+    grades for a form land only under its names (how many names that is, the report records)."""
+    grammar = build_version(SEED, grown(root(SEED), [MEANS, BECAUSE]), interview_engine)
+    assert grammar.refused == []
+    sentences = {
+        MEANS.text: (
+            MEANS_SENTENCE,
+            "ownership means control",
+            "a protocol means shared rules for everyone",
+        ),
+        BECAUSE.text: (
+            "onboarding is too slow because of the docs",
+            "the review is too slow because of the handoffs",
+        ),
+    }
+    for text, said in sentences.items():
+        ids = set(grammar.forms[text])
+        others = {i for t, held in grammar.forms.items() if t != text for i in held}
+        for sentence in said:
+            names = receipt_names(grammar, sentence)
+            assert any(spec_id(n) in ids for n in names), (sentence, names)
+            assert not any(spec_id(n) in others for n in names), (sentence, names)

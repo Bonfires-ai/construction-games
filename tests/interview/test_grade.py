@@ -8,7 +8,14 @@ from pathlib import Path
 
 import pytest
 
-from construction_games.interview.grade import Grade, Standing, grade
+from construction_games.interview.grade import (
+    GRADES,
+    Grade,
+    Standing,
+    failing_counts,
+    grade,
+    ready_counts,
+)
 from construction_games.interview.log import Event
 from construction_games.interview.state import Effect, Read, Receipt, fold
 
@@ -345,6 +352,33 @@ def test_standing_survives_reload(tmp_path: Path):
         assert again.failing(cxn) == standing.failing(cxn)
     assert again.ready(CXN)
     assert again.failing("np-bare") is False  # one yes against one no
+
+
+def counts(**given: int) -> dict[Grade, int]:
+    """The four grade counts: zeros but ``given``."""
+    assert set(given) <= set(GRADES)
+    return {g: given.get(g, 0) for g in GRADES}
+
+
+def test_the_rule_is_written_once_and_the_ledger_uses_it(tmp_path: Path):
+    two = {"p1", "p2"}
+    assert ready_counts(counts(elaborated_yes=1, bare_yes=1), two)
+    assert not ready_counts(counts(elaborated_yes=1, bare_yes=1), {"p1"})
+    assert not ready_counts(counts(bare_yes=2), two)
+    assert not ready_counts(counts(elaborated_yes=2, rejection=1), two)
+    assert not ready_counts(counts(elaborated_yes=2, correction=1), two)
+    assert failing_counts(counts(rejection=1))
+    assert failing_counts(counts(correction=1, rejection=1, bare_yes=1))
+    assert not failing_counts(counts(correction=1, elaborated_yes=1))
+    assert not failing_counts(counts())
+    standing = ledger(tmp_path)
+    standing.record([CXN], "elaborated_yes", "p1")
+    standing.record([CXN], "bare_yes", "p2")
+    standing.record([CXN], "rejection", "p3")
+    for cxn in (CXN, "never-seen"):
+        tally, people = standing.tally(cxn), standing.people(cxn)
+        assert standing.ready(cxn) == ready_counts(tally, people)
+        assert standing.failing(cxn) == failing_counts(tally)
 
 
 def test_names_are_every_construction_the_ledger_holds(tmp_path: Path):

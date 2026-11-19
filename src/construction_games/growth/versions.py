@@ -6,27 +6,35 @@ since in one of three tuples: ``trial`` (taught; a fill read through one is prov
 count) and ``withdrawn`` (not taught). A status is this project's record, not a kernel status: a trial form is taught
 and confirmed like any other, so it reads for everyone.
 
-Order and identity. A form is identified by its ``text``: no text is in two tuples, or twice in one. Every tuple keeps
-the order in which its forms arrived. ``extend`` appends new forms to ``trial``; ``promote`` appends the forms it moves
-to the end of ``live`` or ``withdrawn``, in their trial order, so a parent's live forms are the start of its child's
-and are taught in the same order. ``version_hash`` depends on that order.
+Order and identity. In a version a form is identified by its ``text``: no text is in two tuples, or twice in one;
+``extend`` compares a new form by its kernel ``skeleton``, as the build does. Every tuple keeps the order in which its
+forms arrived. ``extend`` appends new forms to ``trial``; ``promote`` and ``drop_refused`` append the forms they move to
+the end of ``live`` or ``withdrawn``, in their trial order, so a parent's live forms are the start of its child's and
+are taught in the same order. ``version_hash`` depends on that order.
 
 * ``root(seed)``: the version with no parent and no forms.
-* ``extend(v, forms)``: a child with the forms not yet known, by text, appended to ``trial`` (a withdrawn form does not
-  come back); ``v`` itself when none is new. Forms are not checked against the seed or the kernel here.
-* ``promote(v, standing, names)``: a trial form is withdrawn when any of its names is ``failing`` in the standing
-  ledger, else goes live when any of them is ``ready``, else stays on trial; a form with no names stays on trial. Live,
-  withdrawn and seed forms are never touched. ``v`` itself when nothing moved. ``standing_names`` gives ``names``.
+* ``extend(v, seed, forms)``: a child with the acceptable forms appended to ``trial`` (``v`` itself when none is), and
+  the refused ones with a fixed reason: ``ALREADY_KNOWN`` (one form, to the kernel, with a seed, trial or live form or
+  an earlier candidate), ``WITHDRAWN_EARLIER`` (a withdrawn form does not come back, even with its slots renamed) or
+  ``MALFORMED`` (it adds a structural problem). So a version ``extend`` made always builds.
+* ``promote(v, standing, names)``: each trial form is judged over all its names together (summed grade counts, the
+  union of the persons), with the ledger's one rule (``grade.failing_counts``, ``grade.ready_counts``): withdrawn when
+  failing, else live when ready, else it stays on trial. Live, withdrawn and seed forms are never touched. ``v`` itself
+  when nothing moved. ``standing_names`` gives ``names``.
 * ``build_version(seed, v, engine)``: the grammar that teaches the seed's forms, then the live ones, then the trial
   ones (a trial form never comes before a live one in teaching order); its hash is the version's, so every receipt
-  names the version, and its ``trial`` holds the spec ids of the forms on trial. ``SeedError`` for another seed.
+  names the version, and its ``trial`` holds the spec ids of the forms on trial. ``SeedError`` for another seed, and
+  (with a fixed sentence) for structural problems.
+* ``drop_refused(v, grammar)``: a trial form the kernel refused at build time (not in ``grammar.forms``) is withdrawn,
+  so it cannot stay on trial forever; a live form the kernel refuses is a fault (``SeedError``).
 
 The directory. ``Versions(dir)`` keeps one file per version, ``<hash>.json``, and ``HEAD``, which holds the head's
-hash. Each is written atomically (a temporary file in the same directory, flushed and fsynced, then renamed), the
-version file before ``HEAD``. History is linear: a version is saved only as a child of the head. No version file is
-ever rewritten or removed, and nothing is written outside ``dir``. In real use ``dir`` is under the git-ignored
-``data/interview/``, because a trial form can hold an interviewee's words; for the same reason an error names a version
-by its hash and never quotes a form.
+hash. Each is written atomically (a temporary file in the same directory, flushed and fsynced, renamed, then the
+directory fsynced), the version file before ``HEAD``. History is linear: a version is saved only as a child of the head
+that keeps it (the parent's live and withdrawn forms start the child's, every form of the parent is in the child, the
+seed is the same). No version file is ever rewritten or removed, and nothing is written outside ``dir``. In real use
+``dir`` is under the git-ignored ``data/interview/``, because a trial form can hold an interviewee's words; for the
+same reason an error names a version by its hash and never quotes a form, and a refusal's reason is a fixed sentence.
 """
 
 from __future__ import annotations
@@ -36,6 +44,7 @@ import json
 import os
 import re
 import tempfile
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -44,9 +53,21 @@ from typing import cast
 from memory_kernel.runtime.constructions import spec_id
 from memory_kernel.runtime.engine import RuntimeEngine
 
-from construction_games.interview.grade import Standing
+from construction_games.interview.grade import (
+    GRADES,
+    Grade,
+    Standing,
+    failing_counts,
+    ready_counts,
+)
 from construction_games.seed.build import Grammar, build_grammar, grammar_hash
-from construction_games.seed.model import Form, Seed, Step
+from construction_games.seed.model import (
+    Form,
+    Seed,
+    Step,
+    skeleton,
+    structural_problems,
+)
 from construction_games.seed.texts import SeedError
 
 #: the file in a versions directory that names the head
@@ -57,6 +78,14 @@ _STATUSES = ("trial", "live", "withdrawn")
 _FIELDS = frozenset({"hash", "parent", "seed_hash", *_STATUSES})
 _FORM_FIELDS = frozenset({"text", "steps", "answers"})
 _STEP_FIELDS = frozenset({"tool", "args", "category"})
+#: why ``extend`` refused a form: fixed sentences that quote nothing from it
+ALREADY_KNOWN = "already known"
+WITHDRAWN_EARLIER = "withdrawn earlier"
+MALFORMED = "malformed"
+#: why ``build_version`` and ``drop_refused`` stop: fixed sentences that quote no form (``build_grammar``'s own
+#: message quotes forms, and a trial form can hold an interviewee's words)
+UNBUILDABLE = "cannot be built with its seed: a form of it has structural problems"
+LIVE_REFUSED = "a live form is no longer accepted by the kernel"
 
 
 @dataclass(frozen=True)
@@ -137,34 +166,93 @@ def _texts(v: GrammarVersion) -> list[str]:
     return [form.text for form in (*v.trial, *v.live, *v.withdrawn)]
 
 
-def extend(v: GrammarVersion, forms: Iterable[Form]) -> GrammarVersion:
-    """A child of ``v`` with ``forms`` appended to ``trial``, in the order given, leaving out a form whose text ``v``
-    already holds (on trial, live or withdrawn) or that was given earlier; ``v`` itself when nothing is new."""
-    known = set(_texts(v))
-    new: list[Form] = []
+def _check_seed(seed: Seed, v: GrammarVersion) -> None:
+    if grammar_hash(seed) != v.seed_hash:
+        raise SeedError(f"version {v.hash} grows from another seed than the one given")
+
+
+def _adds_problems(seed: Seed, taught: tuple[Form, ...], candidate: Form) -> bool:
+    """Whether ``structural_problems`` over the seed's forms, ``taught`` and ``candidate`` reports a problem that the
+    same check without ``candidate`` does not."""
+    without = Counter(structural_problems(replace(seed, forms=(*seed.forms, *taught))))
+    found = Counter(
+        structural_problems(replace(seed, forms=(*seed.forms, *taught, candidate)))
+    )
+    return bool(found - without)
+
+
+def extend(
+    v: GrammarVersion, seed: Seed, forms: Iterable[Form]
+) -> tuple[GrammarVersion, tuple[tuple[Form, str], ...]]:
+    """A child of ``v`` with the acceptable ``forms`` appended to ``trial`` (``v`` itself when none is), and the forms
+    refused, each with its reason. Candidates are judged in the order given, by their kernel ``skeleton``: one equal to
+    a seed form's, a trial or live form's, or an earlier candidate's of this call is ``ALREADY_KNOWN``; one equal to a
+    withdrawn form's is ``WITHDRAWN_EARLIER``; one that adds a structural problem to the seed's forms, the live and
+    trial forms and the candidates accepted so far is ``MALFORMED``. So the build of the child never fails for a
+    structural reason. ``SeedError`` when ``seed`` is not the seed ``v`` grows from."""
+    _check_seed(seed, v)
+    known = {skeleton(form.text) for form in (*seed.forms, *v.trial, *v.live)}
+    gone = {skeleton(form.text) for form in v.withdrawn}
+    accepted: list[Form] = []
+    refused: list[tuple[Form, str]] = []
     for form in forms:
-        if form.text not in known:
-            known.add(form.text)
-            new.append(form)
-    if not new:
+        shape = skeleton(form.text)
+        reason: str | None = None
+        if shape in known:
+            reason = ALREADY_KNOWN
+        elif shape in gone:
+            reason = WITHDRAWN_EARLIER
+        elif _adds_problems(seed, (*v.live, *v.trial, *accepted), form):
+            reason = MALFORMED
+        known.add(shape)  # an earlier candidate, accepted or refused
+        if reason is None:
+            accepted.append(form)
+        else:
+            refused.append((form, reason))
+    if not accepted:
+        return v, tuple(refused)
+    child = _version(v.hash, v.seed_hash, (*v.trial, *accepted), v.live, v.withdrawn)
+    return child, tuple(refused)
+
+
+def drop_refused(v: GrammarVersion, grammar: Grammar) -> GrammarVersion:
+    """A child of ``v`` with every trial form the kernel refused in ``grammar`` (its text is not a key of
+    ``grammar.forms``) moved to the end of ``withdrawn``, in trial order; ``v`` itself when there is none.
+    ``ValueError`` when ``grammar`` is not this version's build (``grammar.hash != v.hash``); ``SeedError`` when a
+    live form is missing from it (a live form the kernel no longer accepts is a fault to stop on). Live forms never
+    move."""
+    if grammar.hash != v.hash:
+        raise ValueError(f"the grammar is not the build of version {v.hash}")
+    if any(form.text not in grammar.forms for form in v.live):
+        raise SeedError(f"version {v.hash}: {LIVE_REFUSED}")
+    dropped = [form for form in v.trial if form.text not in grammar.forms]
+    if not dropped:
         return v
-    return _version(v.hash, v.seed_hash, (*v.trial, *new), v.live, v.withdrawn)
+    kept = [form for form in v.trial if form.text in grammar.forms]
+    return _version(v.hash, v.seed_hash, kept, v.live, (*v.withdrawn, *dropped))
 
 
 def promote(
     v: GrammarVersion, standing: Standing, names: Mapping[str, tuple[str, ...]]
 ) -> GrammarVersion:
-    """A child of ``v`` in which each trial form is withdrawn when ``standing.failing`` holds for any of its names
-    (``names``: form text to the construction names that stand for it in the ledger), else goes live when
-    ``standing.ready`` holds for any of them, else stays on trial; a moved form is appended to its new tuple. Only
-    trial forms move. ``v`` itself when nothing moved."""
+    """A child of ``v`` in which each trial form is judged over all its names together (``names``: form text to the
+    construction names that stand for it in the ledger): the four grade counts summed over them and the union of the
+    persons who said yes. Withdrawn when ``failing_counts`` holds for the sums, else live when ``ready_counts`` holds,
+    else it stays on trial (so does a form with no names). A moved form is appended to its new tuple. Only trial forms
+    move. ``v`` itself when nothing moved."""
     trial: list[Form] = []
     live, withdrawn = list(v.live), list(v.withdrawn)
     for form in v.trial:
-        held = names.get(form.text, ())
-        if any(standing.failing(name) for name in held):
+        # a name given twice counts once
+        held = tuple(dict.fromkeys(names.get(form.text, ())))
+        tallies = [standing.tally(name) for name in held]
+        counts: dict[Grade, int] = {
+            grade: sum(tally[grade] for tally in tallies) for grade in GRADES
+        }
+        people = {person for name in held for person in standing.people(name)}
+        if failing_counts(counts):
             withdrawn.append(form)
-        elif any(standing.ready(name) for name in held):
+        elif ready_counts(counts, people):
             live.append(form)
         else:
             trial.append(form)
@@ -186,10 +274,18 @@ def standing_names(grammar: Grammar, standing: Standing) -> dict[str, tuple[str,
 def build_version(seed: Seed, v: GrammarVersion, engine: RuntimeEngine) -> Grammar:
     """The grammar of ``v`` on ``engine``: ``build_grammar`` with the live forms, then the trial forms, after the
     seed's; its ``hash`` is ``v.hash`` and its ``trial`` the spec ids the trial forms were taught as. ``SeedError``,
-    before the engine is touched, when ``seed`` is not the seed ``v`` grows from."""
-    if grammar_hash(seed) != v.seed_hash:
-        raise SeedError(f"version {v.hash} grows from another seed than the one given")
-    grammar = build_grammar(seed, engine, trial=(*v.live, *v.trial))
+    before the engine is touched, when ``seed`` is not the seed ``v`` grows from, and when the build finds structural
+    problems (a version ``extend`` made never has them): then with the fixed sentence ``UNBUILDABLE``, carrying no
+    trace of the build's own message, which quotes forms."""
+    _check_seed(seed, v)
+    built: Grammar | None = None
+    try:
+        built = build_grammar(seed, engine, trial=(*v.live, *v.trial))
+    except SeedError:
+        pass  # raised below, outside this block, so the build's error is neither cause nor context
+    if built is None:
+        raise SeedError(f"version {v.hash} {UNBUILDABLE}") from None
+    grammar = built
     trial = frozenset(
         spec for form in v.trial for spec in grammar.forms.get(form.text, ())
     )
@@ -205,6 +301,24 @@ def _check(v: GrammarVersion) -> None:
         raise ValueError(f"version {v.hash} holds a form more than once")
 
 
+def _keeps(parent: GrammarVersion, child: GrammarVersion) -> None:
+    """``ValueError`` unless ``child`` keeps ``parent``: the parent's live forms start the child's, so do its withdrawn
+    forms, every form of the parent is somewhere in the child, and the seed is the same."""
+    if child.seed_hash != parent.seed_hash:
+        raise ValueError(
+            f"version {child.hash} grows from another seed than its parent {parent.hash}"
+        )
+    kept = (
+        child.live[: len(parent.live)] == parent.live
+        and child.withdrawn[: len(parent.withdrawn)] == parent.withdrawn
+        and set(_texts(parent)) <= set(_texts(child))
+    )
+    if not kept:
+        raise ValueError(
+            f"version {child.hash} does not keep the forms of its parent {parent.hash}"
+        )
+
+
 class Versions:
     """The versions directory ``dir`` (see the module docstring). Reading never writes; a missing directory holds no
     version."""
@@ -215,7 +329,7 @@ class Versions:
     def save(self, v: GrammarVersion) -> None:
         """Write ``v`` and make it the head. ``ValueError`` when ``v.hash`` is not the hash of its fields, a form is in
         it twice, the directory's head is broken, ``v`` is not a child of the head (``v.parent`` must be the head's
-        hash, or None when there is no head), or it grows from another seed than the head. Saving the head again does
+        hash, or None when there is no head), or it does not keep its parent (``_keeps``). Saving the head again does
         nothing. A version file left by a save cut short before ``HEAD`` was written is kept as it is."""
         _check(v)
         head = self.head()
@@ -226,15 +340,14 @@ class Versions:
             raise ValueError(
                 f"version {v.hash} is not a child of the head ({expected or 'none'})"
             )
-        if head is not None and v.seed_hash != head.seed_hash:
-            raise ValueError(
-                f"version {v.hash} grows from another seed than the head {head.hash}"
-            )
+        if head is not None:
+            _keeps(head, v)
         self._dir.mkdir(parents=True, exist_ok=True)
         path = self._file(v.hash)
         if path.exists():
-            if self.load(v.hash) != v:  # never rewritten
-                raise ValueError(f"version file {path.name} holds another version")
+            # Kept, never rewritten: ``load`` proves the file parses and hashes to its name, and ``v`` hashes to the
+            # same name (``_check``), so the file holds ``v``. A file that does not load raises here.
+            _ = self.load(v.hash)
         else:
             _write(path, _dump(v))
         _write(self._dir / HEAD, f"{v.hash}\n")
@@ -294,6 +407,12 @@ def _write(path: Path, text: str) -> None:
     except BaseException:
         Path(temporary).unlink(missing_ok=True)
         raise
+    # the rename itself is durable only once the directory is: so HEAD can never outlive the version file it names
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
 
 
 # -- reading a version file ----------------------------------------------------------------------------------------
