@@ -29,6 +29,8 @@ import hashlib
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 
+import pytest
+
 from construction_games.analysis.categories import (
     Category,
     CategorySet,
@@ -53,12 +55,15 @@ from construction_games.analysis.findings import (
     uptake_per_work,
     viewpoints,
 )
+from construction_games.analysis import finding, findings
 from construction_games.analysis.table import RowKind, Session, Table, build_table
+from construction_games.interview.log import Event
 from construction_games.interview.schema import Status
-from construction_games.interview.state import Fill, squash
+from construction_games.interview.state import Fill, fold, squash
 from construction_games.seed.model import Category as SeedCategory
 from construction_games.seed.model import Seed
-from tests.analysis.test_table import D, E, by_words, entry, state
+from tests.analysis.test_table import D, E, by_words, entry, reader, said, state
+from tests.analysis.test_table import one as one_sentence
 
 SINCE = "v-test"
 
@@ -231,7 +236,6 @@ def slots(f: Finding, *names: str) -> tuple[str | int, ...]:
 
 
 def test_consensus():
-    found = consensus(TABLE, SEED, CATEGORIES)
     """The link place is no consensus: p2 filled it too (a confirmed agent reading no category reads)."""
     found = consensus(TABLE, SEED, CATEGORIES)
     assert ids(found) == [
@@ -251,10 +255,25 @@ def test_consensus():
         f"cxn.dm-plain.p{n}" for n in range(1, 7)
     ]
     objection = one(found, "consensus:ethereum:objection:o-fees")
-    assert slots(objection, "n", "m") == (2, 2)
+    assert slots(objection, "n", "m", "pending") == (2, 2, 0)
     assert (
         "confirmed" not in objection.text_slots
     )  # an objects cell has no confirmed kind
+
+
+def test_a_consensus_says_how_many_readings_wait_there():
+    """Two people hold p-neutral and a third's position is an unconfirmed agent reading: a consensus of the two who
+    spoke, with one pending beside it."""
+    sessions = {
+        "s-1": Session("p1", state(E, entry("position", "p1 holds"))),
+        "s-2": Session("p2", state(E, entry("position", "p2 holds"))),
+        "s-3": Session("p3", state(E, entry("position", "p3 waits", agent=True))),
+    }
+    table = build_table(
+        sessions, by_words({"p1 holds": "p-neutral", "p2 holds": "p-neutral"})
+    )
+    (found,) = consensus(table, SEED, CATEGORIES)
+    assert slots(found, "n", "m", "pending") == (2, 2, 1)
 
 
 def test_divides():
@@ -356,6 +375,101 @@ def test_same_position_different_meaning():
         2,
         "m-commons",
         1,
+    )
+
+
+def test_a_holder_under_two_meanings_is_no_difference_by_itself():
+    """One person restated the meaning (m-tool, then m-commons) and holds p-neutral; another holds it under m-tool.
+    They share m-tool, so no two holders mean different things: no finding. A third holding it under m-commons
+    alone differs from the second."""
+
+    def person(row: str, *meanings: str) -> Session:
+        fills = [entry("meaning", f"{row} means {m}") for m in meanings]
+        return Session(row, state(E, *fills, entry("position", f"{row} holds")))
+
+    def found(*rows: Session) -> list[str]:
+        words = {f"{s.row} holds": "p-neutral" for s in rows}
+        words |= {
+            f"{s.row} means {m}": m for s in rows for m in ("m-tool", "m-commons")
+        }
+        table = build_table({s.row: s for s in rows}, by_words(words))
+        return ids(same_position_different_meaning(table, SEED, CATEGORIES))
+
+    both, tool = person("p1", "m-tool", "m-commons"), person("p2", "m-tool")
+    assert found(both, tool) == []
+    assert found(both, tool, person("p3", "m-commons")) == [
+        "same_position_different_meaning:ethereum:p-neutral"
+    ]
+
+
+def test_one_confirmed_statement_never_puts_a_person_on_both_sides():
+    """The agent read "it is neutral" (p-neutral) and the person confirmed it. After a batch a live form reads the
+    whole sentence, which a category of the other side reads (p-captured, set against p-neutral in the seed). It is one
+    statement: the person is on the confirmed side alone, and the divide has nobody on both."""
+    words = "it is neutral though miners capture it"
+    about = "the base layer"
+    events = [
+        said("s-1", 1, "a shared computer"),
+        Event("asked", "s-1", "p1", E, 2, state="position", about=about),
+        said("s-1", 3, words),
+        Event(
+            "agent_fill",
+            "s-1",
+            "p1",
+            E,
+            4,
+            state="position",
+            about=about,
+            span=(0, 13),
+            model="m-test",
+        ),
+        Event(
+            "reflected",
+            "s-1",
+            "p1",
+            E,
+            5,
+            state="position",
+            about=about,
+            text="it is neutral",
+            turn=3,
+        ),
+        said("s-1", 6, "yes"),
+    ]
+    grown = {
+        "a shared computer": one_sentence(
+            "a shared computer", ("mean", E, "a shared computer")
+        ),
+        words: one_sentence(words, ("hold", about, words)),
+        "yes": "yes",
+    }
+    graph = fold(events, reader(grown))
+    assert (
+        len(graph.entries("position", about)) == 2
+    )  # the confirmed reading and the form's reread
+    sessions = {
+        "s-1": Session("p1", graph),
+        "s-2": Session("p2", state(E, entry("position", "it is neutral, plain"))),
+        "s-3": Session("p3", state(E, entry("position", "it is captured, plain"))),
+    }
+    found = {
+        "a shared computer": "m-tool",
+        "it is neutral": "p-neutral",
+        words: "p-captured",
+        "it is neutral, plain": "p-neutral",
+        "it is captured, plain": "p-captured",
+    }
+    table = build_table(sessions, by_words(found))
+    assert table.cell("p1", (E, "position", "p-captured")) is None
+    (divide,) = [
+        f for f in divides(table, SEED, CATEGORIES) if f.text_slots["source"] == "seed"
+    ]
+    assert slots(divide, "category_a", "n_a", "category_b", "n_b", "both") == (
+        "p-captured",
+        1,
+        "p-neutral",
+        2,
+        0,
     )
 
 
@@ -648,6 +762,49 @@ def test_a_finding_rechecks_against_its_table_and_a_tampered_one_does_not():
         {k: s for k, s in SIX.sessions.items() if s.row != "p6"}, by_words(SIX.found)
     )
     assert not recheck(view, without_p6, SEED, CATEGORIES)
+
+
+def test_recheck_is_type_strict_and_lets_a_kinds_own_error_through(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A slot of another type that compares equal is a different finding (2.0 is not 2, False is not 0). A kind that
+    fails for a reason of its own raises; it is not read as "does not match"."""
+    found = all_findings(TABLE, SEED, CATEGORIES)
+    first = one(found, "divides:seed:ethereum:position:p-captured:p-neutral")
+    assert not recheck(
+        replace(first, text_slots={**first.text_slots, "n_a": 2.0}),
+        TABLE,
+        SEED,
+        CATEGORIES,
+    )
+    lone = one(found, "lone_dissent:ethereum:condition:c-scale")
+    assert lone.text_slots["opposed"] == 0
+    assert not recheck(
+        replace(lone, text_slots={**lone.text_slots, "opposed": False}),
+        TABLE,
+        SEED,
+        CATEGORIES,
+    )
+    as_float = replace(first, contributions=float(first.contributions))
+    assert not recheck(as_float, TABLE, SEED, CATEGORIES)
+
+    def broken(table: Table, seed: Seed, categories: CategorySet) -> list[Finding]:
+        del table, seed, categories
+        raise RuntimeError("a bug of the kind's own")
+
+    monkeypatch.setitem(findings._BY_KIND, "divides", broken)  # pyright: ignore[reportPrivateUsage]
+    with pytest.raises(RuntimeError):
+        _ = recheck(first, TABLE, SEED, CATEGORIES)
+
+
+def test_two_names_with_one_id_are_refused(monkeypatch: pytest.MonkeyPatch):
+    def constant(name: str) -> str:
+        del name
+        return "cx-000000000000"
+
+    monkeypatch.setattr(finding, "construction_id", constant)
+    with pytest.raises(ValueError, match="share one id"):
+        _ = construction_names(TABLE)
 
 
 def test_one_person_cannot_be_separated_into_viewpoints():

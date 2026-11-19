@@ -36,8 +36,10 @@ again. A caller saves each store's root (``versions.root(seed)``, ``seed_categor
 
 ``category_base(store, seed)`` is the set a batch grows: the store's head, or the root when the store is empty.
 ``add_categories``, called by ``run_batch`` after the child's replay, once every read under the interview grammar is
-done, grows it. It takes the current entry of each placed key (``SessionState.current``: never a withdrawn one) of
-every session, grouped by (topic, state) in order of first appearance, and keeps the uncategorised ones; for a group
+done, grows it. It takes the entries that stand under each placed key of every session (``table.standing``, the
+table's own selection: each turn's reading of each statement, never a withdrawn one, and an agent's reading not yet
+confirmed among them), grouped by (topic, state) in order of first appearance, and keeps the uncategorised ones. So
+every fill the table tallies as uncategorised is offered. For a group
 with stored phrasings it builds that group's category grammar to know which. A group of at least ``MIN_TEXTS`` such
 fills is offered to the ``CategoryProposer`` once, with one text per fill, in log order (so the identical words of two
 fills are two texts). Each proposed (label, phrasings) is checked, in order:
@@ -46,8 +48,9 @@ fills are two texts). Each proposed (label, phrasings) is checked, in order:
   first, as a text's are before it is read (K3), and of the phrasings one kernel skeleton holds (``model.skeleton``:
   "takes forever", "took forever" and "Takes forever" are one) only the first is kept, since the kernel would refuse
   the others as the same root;
-- a label that shares no run of ``LABEL_RUN`` (four) consecutive words with a text it was proposed from, case aside
-  (``COPIES_TEXT``: a label is shown to the group agent in its findings, so it must not quote a person);
+- a label that shares no run of ``LABEL_RUN`` (four) consecutive words with a text it was proposed from, words being
+  lower-cased runs of letters and digits compared whole (``analysis.words``: case, full stops, commas and hyphens
+  aside) (``COPIES_TEXT``: a label is shown to the group agent in its findings, so it must not quote a person);
 - a label new for its topic and state, ignoring case and spacing (``LABEL_KNOWN``);
 - no phrasing whose skeleton another category of the group holds (``COMPETES``: the kernel would refuse it, and the
   text is that category's);
@@ -92,7 +95,9 @@ from construction_games.interview.reader import KERNEL_MARKS
 from construction_games.interview.schema import STATES, TOPICS
 from construction_games.interview.state import Fill, squash
 from construction_games.seed.model import MAX_FORM_TEXT, MAX_LABEL, Seed, skeleton
-from construction_games.seed.texts import SeedError, copies_text
+from construction_games.analysis.table import standing
+from construction_games.analysis.words import shares_run, words
+from construction_games.seed.texts import SeedError
 
 if TYPE_CHECKING:
     from memory_kernel.runtime.engine import RuntimeEngine
@@ -322,14 +327,14 @@ def _check_seed(seed: Seed, base: CategorySet) -> None:
 
 
 def _groups(replays: Mapping[str, Replayed]) -> dict[tuple[str, str], list[Fill]]:
-    """The current entry of each placed key of every session, by (topic, state), in order of first appearance."""
+    """The entries that stand under each placed key of every session (``table.standing``, the table's own selection),
+    by (topic, state), in order of first appearance."""
     groups: dict[tuple[str, str], list[Fill]] = {}
     for found in replays.values():
         topic = found.state.topic
-        for key in found.state.fills:
-            current = found.state.current(*key)
-            if current is not None:
-                groups.setdefault((topic, current.state), []).append(current)
+        for fills in standing(found.state).values():
+            for fill in fills:
+                groups.setdefault((topic, fill.state), []).append(fill)
     return groups
 
 
@@ -378,9 +383,10 @@ def _ask(
 
 
 def _copies(label: str, texts: Sequence[str]) -> bool:
-    """Whether ``label`` shares a run of ``LABEL_RUN`` or more consecutive words with one of ``texts``, case aside, as
-    ``seed.texts.copies_text`` matches a seed category's fields against a work."""
-    return any(copies_text(text.lower(), label.lower(), LABEL_RUN) for text in texts)
+    """Whether ``label`` shares a run of ``LABEL_RUN`` or more consecutive words with one of ``texts``, words being
+    lower-cased runs of letters and digits compared whole (``analysis.words``): case and punctuation aside."""
+    held = words(label)
+    return any(shares_run(held, words(text), LABEL_RUN) for text in texts)
 
 
 def _candidate(proposal: object, topic: str, state: str, since: str) -> Category | None:

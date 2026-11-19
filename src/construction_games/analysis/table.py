@@ -12,18 +12,24 @@ lookup.
 
 Which entries count. A key's live entries (``SessionState.entries``: placed, not withdrawn) are taken turn by turn.
 
-* **Rival readings.** Two entries of one turn are rival readings when they read the same words. Their receipts'
-  sentence spans overlap, or, where an entry carries no span (an agent's or a reply's), their squashed words are
-  equal; rivals of rivals are rivals too.
+* **Rival readings.** Two entries of one turn are rivals, readings of one statement, when one's words hold the
+  other's as a run of whole words (``words``: lower-cased letters and digits).
+  - When both carry a receipt, their sentence spans must also overlap. A receipt's span is its sentence's, not its
+    words'.
+  - Rivals of rivals are rivals too.
+  - So a confirmed agent reading ("fees are too high") and a grown form's reread of its sentence ("the fees are too
+    high for me") are one statement. So are a reply entry the fold re-created for confirmed words and a later reading
+    of words inside them. Equal words never come as two entries: the fold merges them.
 * **Which rival stands.** Of each group of rivals one stands, as ``SessionState.current`` settles it: the last counted
-  confirmed one (a confirmed entry beats its proposed sibling, a reread of its words), else the last counted one,
-  else the last.
-* **Separate contributions.** Entries that read different words are separate, whether they come from one turn (two
-  reasons in one answer) or from two. Each is a cell in its own category's column and keeps its edge.
-* **An entry of no span** whose words match no other entry of its turn stands on its own. So a reply entry is the
-  rival of the reading it confirmed (the same words), never of another reason in that turn.
+  confirmed one, else the last counted one (the latest), else the last.
+* **Separate contributions.** Entries whose words hold neither the other's are separate, whether they come from one
+  sentence, from two sentences of one answer, or from two turns. Each is a cell in its own category's column and keeps
+  its edge.
 * **Nothing hides an earlier entry.** A provisional entry never hides an earlier counted one. A correction withdraws
   the entry it corrects, so it is gone.
+
+``standing(graph)`` gives these entries. It is the one definition of a session's contributions: the table counts
+those that count, and the category proposer is offered all of them.
 
 An entry *counts* when it is:
 
@@ -97,6 +103,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
+from construction_games.analysis.words import within, words
 from construction_games.interview.schema import PARENT, STATES, TOPICS
 from construction_games.interview.state import Fill, Key, SessionState, squash
 
@@ -117,6 +124,7 @@ __all__ = [
     "build_table",
     "cell_entries",
     "sessions_of",
+    "standing",
 ]
 
 Cell = Literal["holds", "confirmed", "objects", "asked_empty", "not_asked"]
@@ -207,12 +215,13 @@ def _counts(fill: Fill) -> bool:
 
 
 def _rivals(a: Fill, b: Fill) -> bool:
-    """Whether two entries of one key and turn read the same words: their spans overlap when both carry one (a
-    receipt's sentence span), else their squashed words are equal."""
+    """Whether two entries of one key and turn read one statement: one's words hold the other's as a run of whole
+    words (``words.within``), and, when both carry a receipt, their sentence spans overlap."""
     if a.receipt is not None and b.receipt is not None:
         (s1, e1), (s2, e2) = a.receipt.span, b.receipt.span
-        return s1 < e2 and s2 < e1
-    return squash(a.text) == squash(b.text)
+        if not (s1 < e2 and s2 < e1):
+            return False
+    return within(words(a.text), words(b.text))
 
 
 def _groups(fills: list[Fill]) -> list[list[Fill]]:
@@ -242,17 +251,27 @@ def _stands(entries: list[Fill]) -> list[Fill]:
     return out
 
 
+def standing(graph: SessionState) -> dict[Key, list[Fill]]:
+    """The entries that stand under each placed key of ``graph`` (keys with no live entry left out), in key order:
+    the one definition of a session's contributions, shared by the table (which counts those that ``count``) and the
+    category proposer (``categories``, which is offered every one of them, as Task 11 offers every fill not
+    withdrawn)."""
+    out: dict[Key, list[Fill]] = {}
+    for key in graph.fills:
+        found = graph.entries(*key)
+        if found:
+            out[key] = _stands(found)
+    return out
+
+
 def _read(graph: SessionState) -> tuple[dict[Key, list[Fill]], set[str]]:
     """The counted entries that stand under each placed key of ``graph`` (keys with none left out), in key order, and
     the states that have a live entry."""
     counted: dict[Key, list[Fill]] = {}
     live: set[str] = set()
-    for key in graph.fills:
-        found = graph.entries(*key)
-        if not found:
-            continue
+    for key, stands in standing(graph).items():
         live.add(key[0])
-        kept = [fill for fill in _stands(found) if _counts(fill)]
+        kept = [fill for fill in stands if _counts(fill)]
         if kept:
             counted[key] = kept
     return counted, live

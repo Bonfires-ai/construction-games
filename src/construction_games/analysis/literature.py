@@ -30,6 +30,7 @@ __all__ = [
     "Literature",
     "Opposition",
     "OppositionSource",
+    "UnknownCategory",
     "literature",
     "model_proposed",
     "oppositions",
@@ -59,11 +60,17 @@ class Literature:
     declared: dict[tuple[str, str], str]
 
     def known(self, category: str) -> Known:
-        """The category ``category``. ``ValueError`` when the category set does not hold it."""
+        """The category ``category``. ``UnknownCategory`` when the category set does not hold it."""
         found = self.categories.get(category)
         if found is None:
-            raise ValueError(f"a cell's category {category} is not in the category set")
+            raise UnknownCategory(
+                f"a cell's category {category} is not in the category set"
+            )
         return found
+
+
+class UnknownCategory(ValueError):
+    """A cell's category is not in the category set the findings were given: the table and the set do not match."""
 
 
 def literature(seed: Seed, categories: CategorySet) -> Literature:

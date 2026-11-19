@@ -39,6 +39,7 @@ from construction_games.analysis.categories import (
     seed_categories,
     set_hash,
 )
+from construction_games.analysis.table import Session, build_table
 from construction_games.analysis.category_grammar import (
     REFUSED_BY_KERNEL,
     CategoryGrammar,
@@ -72,6 +73,7 @@ from tests.growth.test_batch import (
     replayed,
     said,
 )
+from tests.analysis.test_table import E, entry, state
 from tests.growth.test_versions import UntouchableEngine, category, grammar_with
 from tests.interview.test_reader import HOLD_STEP, StubRuntime, Walk, claimed
 
@@ -617,24 +619,77 @@ def test_a_label_that_copies_four_words_of_its_texts_is_refused(
     stub_categories: StubCategories, caplog: pytest.LogCaptureFixture
 ):
     """A batch category's label is shown to the group agent, so it must not quote a person: a label sharing a run of
-    four or more consecutive words with a text it was proposed from (case aside) is refused, counted under a fixed
-    reason and never logged. Three shared words are not refused."""
-    texts = ["it takes forever to ship anything", "it takes forever to ship"]
+    four or more consecutive words with a text it was proposed from is refused, counted under a fixed reason and never
+    logged. Words are compared as lower-cased runs of letters and digits, so case, a full stop, a comma or a hyphen
+    inside the run, and the text's own commas, change nothing; and they are compared whole, so "his" is not "this".
+    Three shared words are not refused."""
+    texts = [
+        "honestly it takes forever to ship anything, fees, delays and outages",
+        "this is too slow, it takes forever to ship",
+    ]
     replays = {f"s-{n}": agent_meaning(f"s-{n}", text) for n, text in enumerate(texts)}
     proposer = proposing(
         ("Takes Forever To Ship", list(texts)),
-        ("forever to ship", list(texts)),
+        ("Takes forever to ship.", list(texts)),
+        ("Takes forever, to ship", list(texts)),
+        ("takes-forever-to-ship", list(texts)),
+        ("fees delays and outages", list(texts)),
+        ("his is too slow", list(texts)),
+        ("forever to ship", ["forever to ship"]),
     )
     caplog.set_level(logging.DEBUG)
     added = add_categories(
         replays, grammar_with({}), seed_categories(SEED), proposer, NO_ENGINE, SINCE
     )
-    assert counts(added) == (1, 1, 0, {COPIES_TEXT: 1})
-    assert added.categories.categories[-1].label == "forever to ship"
-    assert "orever" not in caplog.text
+    # the three-word label is not a copy: it is refused only for reading neither text
+    assert added.refused == {COPIES_TEXT: 5, READS_TOO_FEW: 1}
+    assert added.new == 1
+    assert added.categories.categories[-1].label == "his is too slow"
+    assert "orever" not in caplog.text and "outages" not in caplog.text
     assert (
-        len(stub_categories.builds) == 1
-    )  # the copying label was refused before any build
+        len(stub_categories.builds) == 2
+    )  # the copying labels were refused before any build
+
+
+def test_every_fill_the_table_counts_is_offered_to_the_proposer(
+    stub_categories: StubCategories,
+):
+    """The proposer is offered the entries that stand, as the table takes them (one definition, ``table.standing``):
+    under one key, two reasons of two turns and two reasons from two sentences of one answer are four texts, all of
+    which the table tallies as uncategorised. An unconfirmed agent reading stands too: Task 11 offers every fill not
+    withdrawn, though the table does not count it yet (it is pending there)."""
+    graph = state(
+        E,
+        entry("position", "it is fair"),
+        entry("reason", "a first reason nothing reads", turn=-10),
+        entry("reason", "a second reason nothing reads", turn=-9),
+        entry("reason", "one answer, first", turn=-8, span=(0, 18)),
+        entry("reason", "one answer, second", turn=-8, span=(19, 40)),
+        entry("reason", "the agent's own reading", turn=-7, agent=True),
+    )
+    proposer = FakeCategoryProposer()
+    _ = add_categories(
+        {"s-1": Replayed((), graph, ())},
+        grammar_with({}),
+        seed_categories(SEED),
+        proposer,
+        NO_ENGINE,
+        SINCE,
+    )
+    reasons = (
+        "a first reason nothing reads",
+        "a second reason nothing reads",
+        "one answer, first",
+        "one answer, second",
+        "the agent's own reading",
+    )
+    assert proposer.calls == [CategoryCall(reasons, "reason", E)]
+    table = build_table({"s-1": Session("p1", graph)}, lambda fill, topic: None)
+    assert table.uncategorised[(E, "reason")] == {"p1": 4}
+    assert (
+        table.pending == {}
+    )  # the place has counted entries: the agent's reading waits beside them
+    assert stub_categories.builds == []
 
 
 def test_variants_of_one_phrasing_make_one_category(stub_categories: StubCategories):

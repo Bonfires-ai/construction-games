@@ -48,9 +48,14 @@ def construction_id(name: str) -> str:
 
 
 def construction_names(table: Table) -> dict[str, str]:
-    """The checker's map from each construction id to its name, over every name behind a cell of ``table``, by id."""
-    names = {name for found in table.constructions.values() for name in found}
-    return dict(sorted((construction_id(name), name) for name in names))
+    """The checker's map from each construction id to its name, over every name behind a cell of ``table``, by id.
+    ``ValueError`` (a fixed sentence) when two names give one id: an id must name one construction."""
+    out: dict[str, str] = {}
+    for name in sorted({n for found in table.constructions.values() for n in found}):
+        cid = construction_id(name)
+        if out.setdefault(cid, name) != name:
+            raise ValueError("two construction names share one id")
+    return dict(sorted(out.items()))
 
 
 def make(

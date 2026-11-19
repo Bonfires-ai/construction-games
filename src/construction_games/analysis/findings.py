@@ -44,7 +44,8 @@ in the group holds (only ``uptake_per_work``'s zeros cover the last).
 
 The kinds:
 
-* ``consensus``: a category held by everyone who filled its place, when two people or more did.
+* ``consensus``: a category held by everyone who filled its place, when two people or more did. ``pending`` says how
+  many more spoke there whose readings do not count yet, so a consensus is never shown without them.
 * ``divides``:
   - **seed** or **model**: two paired categories of one place, each held by someone who does not hold the other:
     "n_a hold a, n_b hold b, of the m who spoke here", with each side's reasons.
@@ -53,7 +54,9 @@ The kinds:
 * ``viewpoints``: the clusters of two people or more (``analysis.viewpoints``), with the columns every member holds
   (``held``: it can be 0, a cluster aligned on no common column) and, of those, the ones no one outside holds. When
   the people are too sparse or too few to separate, one ``viewpoints_not_separable`` finding instead.
-* ``same_position_different_meaning``: a position whose holders hold it under two meaning categories or more.
+* ``same_position_different_meaning``: a position two of whose holders mean different things by the topic: their
+  meaning categories have none in common. A person who restated the meaning counts under each of their meanings, so
+  the per-meaning counts can add up past n.
 * ``grounded_or_bare``: each position: how many holders gave it a counted reason (categorised or not), and how many
   none.
 * ``conditions``: each condition category, with the positions it sits under.
@@ -76,6 +79,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable
+from typing import cast
 
 from construction_games.analysis.categories import CategorySet
 from construction_games.analysis.finding import (
@@ -94,6 +98,7 @@ from construction_games.analysis.finding import (
 from construction_games.analysis.literature import (
     Literature,
     Opposition,
+    UnknownCategory,
     literature,
     oppositions,
     paired,
@@ -146,6 +151,8 @@ def consensus(table: Table, seed: Seed, categories: CategorySet) -> list[Finding
             slots["confirmed"] = sum(
                 1 for row in holders if table.cells[(row, column)] == "confirmed"
             )
+        pending = table.pending.get((column[0], column[1]), ())
+        slots["pending"] = sum(1 for row in pending if table.kind[row] == "person")
         slots |= shape(table, column, holders)
         cells = ((r, column) for r in holders)
         out.append(make("consensus", column[0], column, slots, table, cells))
@@ -265,8 +272,12 @@ def same_position_different_meaning(
         holders = table.holders(column)
         under = parents(table, column, holders)
         meanings = rows_per(under)
-        if len(meanings) < 2:
-            continue
+        by_row: dict[str, set[str]] = {}
+        for row, (_, _, meaning) in under:
+            by_row.setdefault(row, set()).add(meaning)
+        held = list(by_row.values())
+        if not any(a.isdisjoint(b) for i, a in enumerate(held) for b in held[i + 1 :]):
+            continue  # no two holders mean different things (a restated meaning counts under each)
         spoke = table.spoke_here((column[0], column[1]))
         slots = {**about(lit, column), "n": len(holders), "m": len(spoke)}
         slots |= listed("meaning", meanings, lit)
@@ -361,7 +372,8 @@ def silences(table: Table, seed: Seed, categories: CategorySet) -> list[Finding]
 
 
 def unanticipated(table: Table, seed: Seed, categories: CategorySet) -> list[Finding]:
-    """Fills no category reads, per place (see the module docstring for what this leaves out)."""
+    """Fills no category reads, per place. Sentences nothing read at all (``SessionState.gaps``) never reach the table
+    and are not here."""
     del seed, categories
     out: list[Finding] = []
     for (topic, state), tally in table.uncategorised.items():
@@ -477,14 +489,35 @@ def all_findings(table: Table, seed: Seed, categories: CategorySet) -> list[Find
 def recheck(
     finding: Finding, table: Table, seed: Seed, categories: CategorySet
 ) -> bool:
-    """Whether running ``finding``'s kind on ``table`` gives ``finding`` again, field for field (every slot, cell,
-    construction id and count). False for an unknown kind, and for a table whose categories the set does not hold."""
+    """Whether running ``finding``'s kind on ``table`` gives ``finding`` again, field for field and type for type
+    (every slot, cell, construction id and count: ``2.0`` is not ``2``, ``False`` is not ``0``). False for an unknown
+    kind, and for a table holding a category the set does not (``UnknownCategory``). Any other error of the kind is
+    raised: it is a fault, not a mismatch."""
     kind = _BY_KIND.get(finding.kind)
     if kind is None:
         return False
     try:
-        return finding in kind(table, seed, categories)
-    except (
-        ValueError
-    ):  # a cell's category is not in the set: the finding cannot have come from them
+        again = kind(table, seed, categories)
+    except UnknownCategory:  # the finding cannot have come from this table and set
         return False
+    return any(_same(finding, made) for made in again)
+
+
+def _strict(a: object, b: object) -> bool:
+    """Equal and of one type, all the way down tuples."""
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, tuple) and isinstance(b, tuple):
+        xs, ys = cast(tuple[object, ...], a), cast(tuple[object, ...], b)
+        return len(xs) == len(ys) and all(_strict(x, y) for x, y in zip(xs, ys))
+    return a == b
+
+
+def _same(a: Finding, b: Finding) -> bool:
+    slots = a.text_slots.keys() == b.text_slots.keys() and all(
+        _strict(value, b.text_slots[key]) for key, value in a.text_slots.items()
+    )
+    fields = (a.id, a.kind, a.topic, a.constructions, a.contributions, a.cells)
+    return slots and _strict(
+        fields, (b.id, b.kind, b.topic, b.constructions, b.contributions, b.cells)
+    )
