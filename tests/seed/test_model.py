@@ -222,7 +222,7 @@ PROBLEMS: dict[str, tuple[Callable[[], Seed], str]] = {
                 ),
             ),
         ),
-        "once their slots are renamed",
+        "one form to the kernel",
     ),
     "answer_step_text_not_its_slot": (
         lambda: with_answer_step(args={"about": ASKED_ABOUT, "text": "the docs"}),
@@ -286,13 +286,9 @@ PROBLEMS: dict[str, tuple[Callable[[], Seed], str]] = {
         lambda: replace(GOOD, terms=(TERM, TERM)),
         "declared 2 times",
     ),
-    "two_terms_share_a_construction_id": (
+    "two_terms_are_one_term_to_the_lookup": (
         lambda: replace(GOOD, terms=(TERM, replace(TERM, text="Stigmergy"))),
-        "concept.stigmergy",
-    ),
-    "term_without_a_construction_id": (
-        lambda: with_term(replace(TERM, text="λόγος")),
-        "construction id",
+        "the same term to the lookup",
     ),
 }
 
@@ -326,8 +322,7 @@ STRUCTURAL = (
     "term_unknown_topic",
     "term_unknown_category",
     "duplicate_term_text",
-    "two_terms_share_a_construction_id",
-    "term_without_a_construction_id",
+    "two_terms_are_one_term_to_the_lookup",
 )
 
 
@@ -339,6 +334,29 @@ def test_only_the_structural_problems_stop_a_build(kind: str):
         assert len(found) == 1 and fragment in found[0], found
     else:
         assert found == []
+
+
+@pytest.mark.parametrize(
+    "variant",
+    ["{X} Is too slow", "{X}  is too  slow", "{X} are too slow", "{Y} is too slow"],
+)
+def test_forms_one_to_the_kernel_are_duplicates(variant: str):
+    def slow(text: str) -> Form:
+        slot = "{" + text[1] + "}"
+        return Form(text, (Step("hold", {"about": slot, "text": "too slow"}),))
+
+    seed = replace(GOOD, forms=(*GOOD.forms, slow("{X} is too slow"), slow(variant)))
+    problems = seed.problems(TEXTS)
+    assert len(problems) == 1 and "one form to the kernel" in problems[0], problems
+    assert structural_problems(seed) == problems
+
+
+def test_a_term_of_non_ascii_letters_and_hyphens_has_no_problem():
+    seed = replace(
+        GOOD,
+        terms=(TERM, replace(TERM, text="λόγος"), replace(TERM, text="peer-to-peer")),
+    )
+    assert seed.problems(TEXTS) == []
 
 
 def test_problems_never_raise_on_an_empty_texts_mapping():

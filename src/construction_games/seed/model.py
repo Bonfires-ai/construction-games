@@ -4,9 +4,9 @@ define, with its JSON form and the checks that keep each citation attached to th
 A ``Category`` is one thing one work says, with a verbatim quotation (checked against the work's text by
 ``Seed.problems``). A ``Form`` is a sentence pattern taught as one construction whose body runs its ``Step``s in order;
 a step may express a category. A form with ``answers`` is an answer form (read only when that state was asked), with
-one step whose ``about`` is the reader's ``ASKED_ABOUT`` literal. A ``Term`` is a one-word filler for a noun-phrase
-slot, built as the construction ``concept.<slug>`` (``concept_id``), defined by meaning categories (two works that
-define it differently give two).
+one step whose ``about`` is the reader's ``ASKED_ABOUT`` literal. A ``Term`` is a word (or a hyphenated one) defined by
+meaning categories (two works that define it differently give two); it is no construction: its categories are cited
+when it occurs in an entry's words, by ``seed.build.terms_in``, which compares texts as ``lookup_key`` gives them.
 
 ``Seed.problems(texts)`` lists every problem in a plain sentence each; ``structural_problems`` is the part of them that
 makes a build meaningless (``seed.build.build_grammar`` raises for those). The JSON is
@@ -21,12 +21,13 @@ import functools
 import hashlib
 import json
 import re
-import unicodedata
 from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, cast
+
+from memory_kernel.runtime.constructions import CompileError, CxnSpec, normalised_form
 
 from construction_games.interview.reader import ASKED_ABOUT
 from construction_games.interview.schema import (
@@ -41,8 +42,8 @@ from construction_games.seed.texts import MAX_QUOTE, SeedError, squash, verify_q
 _SLOT = re.compile(r"\{([^{}]*)\}")
 #: one word: letters or digits, which a hyphen or an apostrophe may join ("cosmo-local")
 _WORD = re.compile(r"[^\W_]+(?:[-'’][^\W_]+)*")
-#: what a construction id's slug keeps
-_SLUG_DROP = re.compile(r"[^a-z0-9]+")
+#: what the term lookup reads as one space: runs of whitespace, hyphens (ASCII, U+2010, U+2011) and en dashes
+_JOINS = re.compile(r"[\s\-\u2010\u2011\u2013]+")
 OPPOSITIONS = ("cited", "inferred")
 
 
@@ -107,24 +108,46 @@ def structural_problems(seed: Seed) -> list[str]:
     naming the tool's parameters, an unknown topic or state, a duplicate category id, a step or term naming an unknown
     category, an answer form that is not what ``teach_answer_forms`` teaches (not one step or one slot, its tool not
     answering ``answers`` or taking more than ``about`` and ``text``, its ``about`` not ``ASKED_ABOUT``, its ``text``
-    not the form's slot), forms of one runtime whose texts are equal once their slots are renamed (the kernel would keep
-    whichever is taught first), a main form and an answer form with one text, and terms whose construction ids collide
-    or are empty. Quotations are never checked here."""
+    not the form's slot), forms of one runtime that are one form to the kernel (``skeleton``: the kernel would keep
+    whichever is taught first), a main form and an answer form with one text, and terms that are one term to the lookup
+    (``lookup_key``). Quotations are never checked here."""
     return [sentence for structural, sentence in _checks(seed, None) if structural]
 
 
-def term_slug(text: str) -> str:
-    """The ASCII slug of a term: NFKD, ASCII only, lowercased, every run of other characters one ``-``, ends trimmed;
-    "" when nothing is left."""
-    ascii_text = (
-        unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
-    )
-    return _SLUG_DROP.sub("-", ascii_text.lower()).strip("-")
+def lookup_key(text: str) -> str:
+    """``text`` as the term lookup compares it: lowercased, every run of whitespace, hyphens and en dashes one space,
+    ends trimmed ("Re-use" and "re  use" are both "re use")."""
+    return _JOINS.sub(" ", text.lower()).strip()
 
 
-def concept_id(text: str) -> str:
-    """The id of a term's filler construction: ``concept.<slug>``."""
-    return f"concept.{term_slug(text)}"
+@functools.lru_cache(maxsize=4096)
+def skeleton(text: str) -> tuple[str, ...]:
+    """A form's literal skeleton as the kernel compares forms at teach time: each literal normalised by the kernel's
+    public ``normalised_form`` (lowercased, verbs as marked lemmas, spacing as tokens), every slot ``{}`` whatever its
+    name, so "{X} is too slow", "{Y} Is too  slow" and "{X} are too slow" are one skeleton. A text the kernel's
+    compiler refuses falls back to the text with its slots renamed."""
+    parts: list[str | dict[str, str]] = []
+    at = 0
+    for match in [*_SLOT.finditer(text), None]:
+        literal = text[at : match.start() if match else len(text)].strip()
+        if literal:
+            parts.append(literal)
+        if match is None:
+            break
+        parts.append({"slot": f"s{len(parts)}", "fills": "np"})
+        at = match.end()
+    try:
+        shell = CxnSpec(
+            id="skeleton",
+            kind="taught",
+            unit="root",
+            form=parts,
+            meaning=[["answer", "?_"]],
+        )
+        form = normalised_form(shell)
+    except CompileError:
+        return (_SLOT.sub("{}", text),)
+    return tuple("{}" if isinstance(part, dict) else part for part in form)
 
 
 def slots(text: str) -> list[str]:
@@ -302,15 +325,15 @@ def _answer_checks(form: Form) -> Iterator[tuple[bool, str]]:
 
 
 def _duplicate_form_checks(forms: Sequence[Form]) -> Iterator[tuple[bool, str]]:
-    """Forms taught on one runtime (the main forms; the answer forms) whose texts are equal once their slots are
-    renamed: the kernel keeps whichever is taught first. And a main form and an answer form with one text: their
-    constructions could share an id in the citation map."""
+    """Forms taught on one runtime (the main forms; the answer forms) that are one form to the kernel (``skeleton``):
+    the kernel keeps whichever is taught first. And a main form and an answer form with one text: their constructions
+    could share an id in the citation map."""
     main = [form.text for form in forms if form.answers is None]
     answers = [form.text for form in forms if form.answers is not None]
     for texts in (main, answers):
-        by_skeleton: dict[str, list[str]] = {}
+        by_skeleton: dict[tuple[str, ...], list[str]] = {}
         for text in texts:
-            by_skeleton.setdefault(_SLOT.sub("{}", text), []).append(text)
+            by_skeleton.setdefault(skeleton(text), []).append(text)
         for same in by_skeleton.values():
             if len(same) == 1:
                 continue
@@ -319,7 +342,8 @@ def _duplicate_form_checks(forms: Sequence[Form]) -> Iterator[tuple[bool, str]]:
             else:
                 yield (
                     True,
-                    f"the forms {sorted(set(same))} have the same text once their slots are renamed",
+                    f"the forms {sorted(set(same))} are one form to the kernel (the same literals once normalised, "
+                    + "whatever their slots' names)",
                 )
     for text in sorted(set(main) & set(answers)):
         yield True, f"a main form and an answer form share the text {text!r}"
@@ -332,11 +356,6 @@ def _term_checks(
         name = f"term {term.text!r}"
         if not _WORD.fullmatch(term.text):
             yield False, f"{name} is not one word"
-        if not term_slug(term.text):
-            yield (
-                True,
-                f"{name} gives no construction id: it has no ASCII letter or digit",
-            )
         if term.topic not in TOPICS:
             yield True, f"{name}: unknown topic {term.topic!r}"
         for ref in term.categories:
@@ -350,15 +369,14 @@ def _term_checks(
                 )
     for value, n in _duplicates([term.text for term in terms]):
         yield True, f"term {value!r} is declared {n} times"
-    by_id: dict[str, list[str]] = {}
+    by_key: dict[str, list[str]] = {}
     for term in terms:
-        if term_slug(term.text) and term.text not in by_id.setdefault(
-            concept_id(term.text), []
-        ):
-            by_id[concept_id(term.text)].append(term.text)
-    for cxn_id, texts in by_id.items():
+        same = by_key.setdefault(lookup_key(term.text), [])
+        if term.text not in same:
+            same.append(term.text)
+    for texts in by_key.values():
         if len(texts) > 1:
-            yield True, f"the terms {texts} share the construction id {cxn_id}"
+            yield True, f"the terms {texts} are the same term to the lookup"
 
 
 # -- JSON ------------------------------------------------------------------------------------------------------------

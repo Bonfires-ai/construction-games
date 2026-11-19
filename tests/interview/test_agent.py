@@ -396,7 +396,7 @@ class GrammarWithAFailingReader:
     def reader(self) -> ReaderThatFailsToClose:
         return ReaderThatFailsToClose()
 
-    def categories_for(self, receipt: object) -> tuple[()]:
+    def cite(self, fill: object) -> tuple[()]:
         return ()
 
 
@@ -434,7 +434,7 @@ class RecordingGrammar:
     def reader(self) -> ClosingReader:
         return ClosingReader()
 
-    def categories_for(self, receipt: object) -> tuple[()]:
+    def cite(self, fill: object) -> tuple[()]:
         return ()
 
 
@@ -527,7 +527,7 @@ def test_the_model_sees_the_categories_the_persons_words_echoed(tmp_path: Path):
         s.log,
         Standing(s.standing_path),
         session=s.session,
-        cited=lambda _receipt: [echoed],
+        cited=lambda _fill: [echoed],
     )
     model = ScriptedModel(
         says("What does it mean to you?"), *[says(None)] * 2, *[says("Why?")] * 2
@@ -542,7 +542,7 @@ def test_the_model_sees_the_categories_the_persons_words_echoed(tmp_path: Path):
         assert part in system
     assert "reflection" in system and "attribute" in system
     assert echoed.quote not in system
-    # a turn no construction read cites nothing
+    # a turn that brings no entry cites nothing
     _ = agent.reply(harness, UNREAD)
     quiet = model.requests[2]["messages"][0]["content"]
     assert echoed.label not in quiet and echoed.work not in quiet

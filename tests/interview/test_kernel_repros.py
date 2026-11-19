@@ -6,11 +6,15 @@ clause slot, meaning one ``ground(?x, ?y)`` step) never reads completely: the ke
 and a slot is filled only by a filler of its own kind, so the clause's text stays in the root. Given a clause filler of
 its own (``CLAUSE_FILLER``) the row reads. The rule the seed follows instead (the ledger's "Reasons that are sentences"):
 a taught form whose last slot is the reason, and the answer form ``because {Y}`` for a short answer. Its limits, and
-which form wins a sentence two forms read, are pinned here too."""
+which form wins a sentence two forms read, are pinned here too.
+
+K1, the one-word filler that does not apply: a filler whose word alone is tagged a verb compiles to the verb-marked
+pattern and never applies in a sentence (``test_a_filler_whose_word_alone_is_a_verb_never_applies``)."""
 
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from collections.abc import Callable, Iterator
 from dataclasses import replace
@@ -22,6 +26,7 @@ from memory_kernel.runtime.constructions import (
     CONSUME,
     CxnSpec,
     Standing,
+    compile_spec,
     precedence,
     spec_id,
 )
@@ -32,7 +37,7 @@ from memory_kernel.runtime.teach import TeachRequest, confirm, teach
 from construction_games.interview.kernel_shims import reading_with
 from construction_games.interview.reader import AnswerForm, Reader, teach_answer_forms
 from construction_games.interview.state import Read
-from tests.interview.conftest import CATALOGUE, CHAT, TEACHER
+from tests.interview.conftest import CATALOGUE, CHAT, TEACHER, term_filler
 
 GRAMMAR = "grammar-hash-for-tests"
 X_SLOT = {"slot": "x", "fills": "np"}
@@ -402,3 +407,27 @@ def test_the_longer_taught_form_wins_a_sentence_both_forms_read(
     assert _effects(reader_for(mined), text) == [
         ("hold", "onboarding is too slow because the handoffs", "too slow")
     ]
+
+
+# -- K1: a one-word filler whose word alone is tagged a verb --------------------------------------------------------
+
+
+@pytest.mark.needs_fcg
+def test_a_filler_whose_word_alone_is_a_verb_never_applies(make_runtime: Any):
+    """K1. The kernel compiles a filler from its literal alone, so a word the tagger reads as a verb on its own
+    ("stigmergy") compiles to the verb-marked pattern ``⟪stigmergy⟫``. In a sentence the word is not a verb
+    ("stigmergy is too slow" is ``⟦ stigmergy be too slow ⟧``), so the filler never applies: the base ``np-bare``
+    fills the slot instead. The kernel worktree's fix (an as-written alternate) is unreleased; the demo builds no term
+    fillers and cites terms by lookup (``seed.build.terms_in``)."""
+    spec = term_filler("stigmergy")
+    [cxn] = compile_spec(spec).cxns
+    assert "⟪stigmergy⟫" in json.dumps(cxn.conditional_pole, ensure_ascii=False)
+    runtime = make_runtime(
+        CATALOGUE, spec
+    )  # "{X} is too slow" and the filler, stored as a live row
+    complete, applied, slots, _ = _reading(runtime, "stigmergy is too slow")
+    assert complete and slots == {"x": "stigmergy"}
+    assert "np-bare" in applied
+    assert "concept.stigmergy" not in applied, (
+        "the kernel now applies a verb-tagged one-word filler in a sentence: K1 is released, update the ledger"
+    )

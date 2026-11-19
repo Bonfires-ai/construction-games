@@ -3,51 +3,46 @@
 ``build_grammar(seed, engine, trial)`` builds two runtimes on ``engine`` over the project catalogue, each over an
 in-memory store (``interview.memory_store``: nothing is written to disk):
 
-* the main runtime. Each term becomes a one-word noun-phrase filler ``concept.<slug>`` (``model.concept_id``). On
-  kernel 2.0.1 a filler compiled from the term alone may never match the term in a sentence (ledger K1), so
-  ``kernel_shims.decide_term_filler`` checks its pattern against the term's token run in a sentence: a filler that
-  matches is stored as an ordinary row, one that does not gets the run as its pattern and is registered with
-  ``kernel_shims.register_extras`` (added after every load by ``reading_with``), and a term whose run cannot be read
-  is refused naming K1 (never cited). Then each form without ``answers``
-  (the seed's, then the trial's, in the order given) is taught and confirmed with the kernel's ``teach`` and
-  ``confirm``, its steps in order as a structured body;
-* the answers runtime, only when an answer form is given: each answer form taught by
-  ``reader.teach_answer_forms``, one form per call, after the main runtime's block has ended (never nested).
+* the main runtime: each form without ``answers`` (the seed's, then the trial's, in the order given) taught and
+  confirmed with the kernel's ``teach`` and ``confirm``, its steps in order as a structured body;
+* the answers runtime, only when an answer form is given: each answer form taught by ``reader.teach_answer_forms``,
+  one form per call, after the main runtime's block has ended (never nested).
 
-What the kernel refuses (a term filler that does not compile or could never apply, a form ``teach`` refuses, an answer
-form ``teach_answer_forms`` refuses) is recorded in ``Grammar.refused`` with the reason (the kernel's; K1's for a
-filler that could never apply; for an answer form, the message of ``teach_answer_forms``'s ``ValueError``, which
-carries the kernel's problems) and the build goes on. A seed
-with structural problems (``model.structural_problems``, over the seed's and the trial's forms) raises ``SeedError``
-before the engine is touched. Quotations are not checked here: callers run ``Seed.problems(texts)``.
+What the kernel refuses (a form ``teach`` refuses, an answer form ``teach_answer_forms`` refuses) is recorded in
+``Grammar.refused`` with the kernel's reason (for an answer form, the message of ``teach_answer_forms``'s
+``ValueError``, which carries the kernel's problems) and the build goes on. A seed with structural problems
+(``model.structural_problems``, over the seed's and the trial's forms) raises ``SeedError`` before the engine is
+touched. Quotations are not checked here: callers run ``Seed.problems(texts)``.
 
-Citations. ``Grammar.cited`` maps a construction's spec id to the categories it carries: a taught form's steps'
-categories, in step order, without duplicates and skipping steps with none, and a term's categories. A receipt names
-the construction, not the step, so a reading of a two-step form leads to both steps' categories. The map is the
-source; nothing is written into the kernel's ``provenance`` for it.
+Citations. ``Grammar.cited`` maps a form construction's spec id to the categories it carries: the form's steps'
+categories, in step order, without duplicates and skipping steps with none. A receipt names the construction, not the
+step, so a reading of a two-step form leads to both steps' categories. The map is the source; nothing is written into
+the kernel's ``provenance`` for it.
+
+Terms are not constructions. On the pinned kernel a filler's pattern is normalised from its literal alone while a
+sentence is normalised in context, so whether a term's filler applies depends on the tagger (ledger K1, K9). A term's
+categories are cited instead when the term occurs in an entry's words, by ``terms_in``: a lookup that does not depend on
+the tagger, the engine, capitalisation or position. ``Grammar.cite(fill)`` gives a fill's citations: its form's
+categories, then its terms'.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
-import pyfcg
 from memory_kernel.runtime.api import Runtime, default_registry
-from memory_kernel.runtime.constructions import CxnSpec, spec_id
+from memory_kernel.runtime.constructions import spec_id
 from memory_kernel.runtime.engine import RuntimeEngine
 from memory_kernel.runtime.lexicon import Lexicon, QuestionMap
 from memory_kernel.runtime.store import ConstructionStore
 from memory_kernel.runtime.teach import TeachRequest, confirm, teach
 
-from construction_games.interview.kernel_shims import (
-    decide_term_filler,
-    reading_with,
-    register_extras,
-)
+from construction_games.interview.kernel_shims import reading_with
 from construction_games.interview.memory_store import InProcessWriter, NoGraph
 from construction_games.interview.reader import (
     ANSWER_TEACHER,
@@ -57,13 +52,13 @@ from construction_games.interview.reader import (
     teach_answer_forms,
 )
 from construction_games.interview.schema import load_catalogue
-from construction_games.interview.state import Receipt
+from construction_games.interview.state import Fill, Receipt
 from construction_games.seed.model import (
     Category,
     Form,
     Seed,
     Term,
-    concept_id,
+    lookup_key,
     structural_problems,
 )
 from construction_games.seed.texts import SeedError
@@ -73,25 +68,60 @@ BONFIRE = "construction-games-interview"
 TEACHER = ANSWER_TEACHER
 
 
+def terms_in(text: str, terms: Sequence[Term]) -> tuple[Term, ...]:
+    """The terms that occur in ``text``, in order of first occurrence, without duplicates. Both sides are compared as
+    ``lookup_key`` gives them, so case, hyphens, en dashes and spacing do not matter ("Re-use", "re use", "RE–USE" all
+    hold ``re-use``), and a term matches only on word boundaries: the characters before and after it are not letters or
+    digits, so "fork" is not in "pitchfork". No inflection is matched: a plural or any other suffix glued to the term
+    is part of another word ("forks" does not hold ``fork``). A possessive's apostrophe is not a letter, so "fork's"
+    does hold ``fork``. It does not depend on a tagger, the engine, capitalisation or position."""
+    haystack = lookup_key(text)
+    found: list[tuple[int, int, Term]] = []
+    for index, term in enumerate(terms):
+        key = lookup_key(term.text)
+        if not key:
+            continue
+        match = re.search(rf"(?<![^\W_]){re.escape(key)}(?![^\W_])", haystack)
+        if match is not None and all(term is not t for _, _, t in found):
+            found.append((match.start(), index, term))
+    return tuple(term for _, _, term in sorted(found, key=lambda item: item[:2]))
+
+
 @dataclass
 class Grammar:
-    """A built grammar: its hash, the main runtime, the answers runtime (None when no answer form was given), the
-    citations by construction spec id, and what the kernel refused as ``(form or term text, reason)``."""
+    """A built grammar: its hash, the main runtime, the answers runtime (None when no answer form was given), the form
+    citations by construction spec id, what the kernel refused as ``(form text, reason)``, the seed's terms, and the
+    seed's categories by id (what a term's categories are resolved against)."""
 
     hash: str
     runtime: Runtime
     answers: Runtime | None
     cited: dict[str, tuple[Category, ...]]
     refused: list[tuple[str, str]]
+    terms: tuple[Term, ...]
+    categories: Mapping[str, Category]
 
     def categories_for(self, receipt: Receipt) -> tuple[Category, ...]:
-        """The categories the constructions named by ``receipt`` carry (each name mapped to its spec id with the
+        """The categories the form constructions named by ``receipt`` carry (each name mapped to its spec id with the
         kernel's ``spec_id``), in the receipt's order, without duplicates."""
         found: list[Category] = []
         for name in receipt.constructions:
             for category in self.cited.get(spec_id(name), ()):
                 if category not in found:
                     found.append(category)
+        return tuple(found)
+
+    def cite(self, fill: Fill) -> tuple[Category, ...]:
+        """What ``fill`` echoes: the categories of the constructions in its receipt (``categories_for``; none for a
+        fill with no receipt, such as an agent-read one), then the categories of the terms found in its ``about``, then
+        in its ``text`` (``terms_in``), without duplicates."""
+        found = list(self.categories_for(fill.receipt)) if fill.receipt else []
+        for words in (fill.about, fill.text):
+            for term in terms_in(words, self.terms):
+                for ref in term.categories:
+                    category = self.categories.get(ref)
+                    if category is not None and category not in found:
+                        found.append(category)
         return tuple(found)
 
     def reader(self) -> Reader:
@@ -139,18 +169,6 @@ def _runtime(engine: RuntimeEngine) -> Runtime:
     )
 
 
-def _term_spec(term: Term) -> CxnSpec:
-    return CxnSpec(
-        id=concept_id(term.text),
-        kind="mined",
-        unit="filler",
-        fills="np",
-        status="live",
-        form=[term.text],
-        meaning=[["name-span", "?x", "?l", "?r"]],
-    )
-
-
 def _categories(
     refs: Iterable[str | None], known: Mapping[str, Category]
 ) -> tuple[Category, ...]:
@@ -160,32 +178,6 @@ def _categories(
         if ref is not None and known[ref] not in out:
             out.append(known[ref])
     return tuple(out)
-
-
-def _add_terms(
-    runtime: Runtime,
-    terms: Sequence[Term],
-    known: Mapping[str, Category],
-    cited: dict[str, tuple[Category, ...]],
-    refused: list[tuple[str, str]],
-) -> list[pyfcg.Construction]:
-    """Store each term's filler, shim it, or record it refused (``kernel_shims.decide_term_filler``, K1); returns the
-    shimmed constructions, to be registered."""
-    extras: list[pyfcg.Construction] = []
-    for term in terms:
-        spec = _term_spec(term)
-        decided = decide_term_filler(spec)
-        if decided.kind == "refused":
-            refused.append((term.text, decided.reason or "K1"))
-            continue
-        if decided.kind == "extra" and decided.cxn is not None:
-            extras.append(decided.cxn)
-        else:
-            runtime.store.put(spec)
-        categories = _categories(term.categories, known)
-        if categories:
-            cited[spec.id] = categories
-    return extras
 
 
 def _teach_forms(
@@ -257,14 +249,14 @@ def build_grammar(
     cited: dict[str, tuple[Category, ...]] = {}
     refused: list[tuple[str, str]] = []
     main = _runtime(engine)
-    extras = _add_terms(main, seed.terms, known, cited, refused)
     _teach_forms(
         main, [f for f in whole.forms if f.answers is None], known, cited, refused
     )
-    register_extras(main, extras)
     answer_forms = [f for f in whole.forms if f.answers is not None]
     answers: Runtime | None = None
     if answer_forms:
         answers = _runtime(engine)
         _teach_answers(answers, answer_forms, known, cited, refused)
-    return Grammar(grammar_hash(seed, trial), main, answers, cited, refused)
+    return Grammar(
+        grammar_hash(seed, trial), main, answers, cited, refused, seed.terms, known
+    )

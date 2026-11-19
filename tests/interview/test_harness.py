@@ -897,12 +897,19 @@ def test_resuming_after_an_unanswered_question_reissues_it(tmp_path: Path):
 # -- cited categories ------------------------------------------------------------------------------------------------
 
 
-def cite(receipt: Receipt) -> list[str]:
-    """Stands in for ``Grammar.categories_for``: one category per construction, and one every reading shares."""
-    return [f"category of {receipt.constructions[0]}", "shared category"]
+class Cite:
+    """Stands in for ``Grammar.cite``: records each fill it is given and answers one category per fill (by its source
+    and state) and one every fill shares."""
+
+    def __init__(self) -> None:
+        self.given: list[Fill] = []
+
+    def __call__(self, fill: Fill) -> list[str]:
+        self.given.append(fill)
+        return [f"category of {fill.source} {fill.state}", "shared category"]
 
 
-def cited_harness(s: Session) -> Harness:
+def cited_harness(s: Session, cite: Cite) -> Harness:
     return Harness(
         PERSON,
         TOPIC,
@@ -914,39 +921,46 @@ def cited_harness(s: Session) -> Harness:
     )
 
 
-def test_cited_lists_the_categories_of_the_turns_new_construction_fills(s: Session):
-    harness = cited_harness(s)
+def test_cited_lists_the_categories_of_the_turns_new_fills(s: Session):
+    cite = Cite()
+    harness = cited_harness(s, cite)
     assert harness.start().cited == []
     _ = harness.next()
     context = harness.turn(TWO_STEPS)
-    assert {fill.source for fill in context.fills} == {"construction"}
+    assert cite.given == context.fills and len(context.fills) == 2
     assert context.cited == [
-        "category of cxn.test.hold",
+        "category of construction position",
         "shared category",
-        "category of cxn.test.ground",
+        "category of construction reason",
     ]
     _ = harness.next()
     # a reply adds no entry, and the entries already listed are not cited again
     assert harness.turn("yes").cited == []
+    assert len(cite.given) == 2
 
 
-def test_an_agent_fill_is_never_cited(s: Session):
+def test_an_agent_fill_is_cited_too(s: Session):
     _ = s.opened()
     _ = s.harness.turn(UNREAD)
     fill = s.harness.propose_fill("meaning", TOPIC, "mostly about trust", "a-model")
     assert isinstance(fill, Fill) and fill.source == "agent"
     _ = s.harness.next()
-    context = cited_harness(s).start()  # a resumed start lists the agent's entry as new
-    assert [f.source for f in context.fills] == ["agent"]
-    assert context.cited == []
+    cite = Cite()
+    context = cited_harness(
+        s, cite
+    ).start()  # a resumed start lists the agent's entry as new
+    assert cite.given == context.fills and [f.source for f in context.fills] == [
+        "agent"
+    ]
+    assert context.cited == ["category of agent meaning", "shared category"]
 
 
 def test_start_cites_the_entries_a_resumed_log_holds(s: Session):
     _ = s.opened()
     _ = s.harness.turn(HOLD)
     _ = s.harness.next()
-    assert cited_harness(s).start().cited == [
-        "category of cxn.test.hold",
+    assert cited_harness(s, Cite()).start().cited == [
+        "category of construction position",
         "shared category",
     ]
 

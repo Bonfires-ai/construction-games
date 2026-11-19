@@ -78,7 +78,6 @@ from construction_games.interview.state import (
     Fill,
     Identity,
     Read,
-    Receipt,
     Refused,
     SessionState,
     admit_agent_fill,
@@ -102,8 +101,8 @@ REPLY_WORDS = frozenset({"yes", "no"})
 @dataclass(frozen=True)
 class TurnContext:
     """What the agent learns from a turn (or the start). ``fills``: the entries new since the previous context, placed
-    or unattached. ``cited``: the categories the harness's ``cited`` callable gives for the receipts of the new
-    entries a construction read, in order, without duplicates (empty without the callable). ``open``:
+    or unattached. ``cited``: the categories the harness's ``cited`` callable gives for each new entry (read by a
+    construction or by the agent), in order, without duplicates (empty without the callable). ``open``:
     ``state.open()``. ``unread``: this turn's sentences no construction read, for the agent only. ``failed``: the turn
     was logged but could not be read; every list is then empty."""
 
@@ -182,8 +181,8 @@ def _reissued(event: Event) -> Move | None:
 class Harness:
     """One person's session on one topic (see the module docstring). ``session`` names the session in ``log`` (a new
     id when None); ``budget`` is the number of questions asked on the topic, and ``reflections`` the number of
-    reflections in the session, before the interviewer stops asking or reflecting. ``cited`` (the grammar's
-    ``categories_for``) gives the categories a receipt leads to; each context's ``cited`` comes from it."""
+    reflections in the session, before the interviewer stops asking or reflecting. ``cited`` (the grammar's ``cite``)
+    gives the categories an entry echoes; each context's ``cited`` comes from it."""
 
     def __init__(
         self,
@@ -195,7 +194,7 @@ class Harness:
         session: str | None = None,
         budget: int = 4,
         reflections: int = 12,
-        cited: Callable[[Receipt], Sequence[Any]] | None = None,
+        cited: Callable[[Fill], Sequence[Any]] | None = None,
     ) -> None:
         self._person: str = person
         self._topic: str = topic
@@ -208,7 +207,7 @@ class Harness:
         )
         self._budget: int = budget
         self._reflections: int = reflections
-        self._cite: Callable[[Receipt], Sequence[Any]] | None = cited
+        self._cite: Callable[[Fill], Sequence[Any]] | None = cited
         self._cache: dict[tuple[str, Key | None], list[Read]] = {}
         self._state: SessionState = fold([], self._read, topic)
         self._known: set[Identity] = set()
@@ -485,15 +484,12 @@ class Harness:
         return new
 
     def _cited(self, fills: list[Fill]) -> list[Any]:
-        """The categories ``cited`` gives for the receipts of ``fills`` a construction read, in order, without
-        duplicates; [] without ``cited``."""
+        """The categories ``cited`` gives for each of ``fills``, in order, without duplicates; [] without ``cited``."""
         out: list[Any] = []
         if self._cite is None:
             return out
         for fill in fills:
-            if fill.source != "construction" or fill.receipt is None:
-                continue
-            for category in self._cite(fill.receipt):
+            for category in self._cite(fill):
                 if category not in out:
                     out.append(category)
         return out

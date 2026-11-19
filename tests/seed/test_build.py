@@ -10,8 +10,9 @@ from typing import Any
 import pytest
 
 from construction_games.interview.reader import ASKED_ABOUT
-from construction_games.interview.state import Read
-from construction_games.seed.build import Grammar, build_grammar, grammar_hash
+from construction_games.interview.schema import TOOL_STATE
+from construction_games.interview.state import Effect, Fill, Read, Receipt
+from construction_games.seed.build import Grammar, build_grammar, grammar_hash, terms_in
 from construction_games.seed.model import Category, Form, Seed, Step, Term
 from construction_games.seed.texts import SeedError, squash
 
@@ -207,6 +208,107 @@ def test_a_broken_trial_form_raises_too():
         _ = build_grammar(seed(SLOW), UntouchableEngine(), trial)  # pyright: ignore[reportArgumentType]
 
 
+# -- terms, found by lookup ------------------------------------------------------------------------------------------
+
+
+def term(text: str) -> Term:
+    return Term(text, "decentralization", ("c-swarm-a",))
+
+
+#: declared in this order; found in order of first occurrence in the text
+LOOKUP_TERMS = tuple(
+    term(text) for text in ("fork", "re-use", "stigmergy", "peer-to-peer", "café")
+)
+
+
+@pytest.mark.parametrize(
+    "text, found",
+    [
+        ("re-use is too slow", ("re-use",)),
+        ("Re-use is too slow", ("re-use",)),
+        ("RE-USE IS TOO SLOW", ("re-use",)),
+        ("re use is too slow", ("re-use",)),
+        ("re\u2013use is too slow", ("re-use",)),
+        ("fork the project", ("fork",)),
+        ("they fork the project", ("fork",)),
+        ("they chose to fork", ("fork",)),
+        ("a pitchfork and a forklift", ()),
+        ("two forks", ()),
+        ("the fork's history", ("fork",)),
+        ("stigmergy needs re-use, then a fork", ("stigmergy", "re-use", "fork")),
+        ("fork, fork and fork again", ("fork",)),
+        ("Peer to peer, PEER-TO-PEER and peer-to-peer", ("peer-to-peer",)),
+        ("Café commons", ("café",)),
+        ("cafés", ()),
+    ],
+    ids=[
+        "exact",
+        "capitalised",
+        "all-caps",
+        "hyphen-versus-space",
+        "en-dash",
+        "at-the-start",
+        "in-the-middle",
+        "at-the-end",
+        "inside-a-longer-word",
+        "plural",
+        "possessive",
+        "two-terms-in-order-of-occurrence",
+        "a-term-twice",
+        "three-part-hyphenated",
+        "non-ascii-letters",
+        "non-ascii-plural",
+    ],
+)
+def test_terms_in(text: str, found: tuple[str, ...]):
+    assert tuple(t.text for t in terms_in(text, LOOKUP_TERMS)) == found
+
+
+def grammar_citing(
+    cited: dict[str, tuple[Category, ...]], terms: tuple[Term, ...]
+) -> Grammar:
+    """A grammar for ``cite`` alone (no runtime is touched)."""
+    return Grammar(
+        hash="g-test",
+        runtime=None,  # pyright: ignore[reportArgumentType]
+        answers=None,
+        cited=cited,
+        refused=[],
+        terms=terms,
+        categories={c.id: c for c in CATEGORIES},
+    )
+
+
+def test_cite_gives_the_forms_categories_then_its_terms():
+    grammar = grammar_citing(
+        {"is-too-slow.t1.0": (SLOW_VIEW, SWARM_A)}, (STIGMERGY, CO_CREATE, RE_USE)
+    )
+    receipt = Receipt(("is-too-slow.t1.0#v1", "np-bare"), "g-test", (0, 30), None)
+    read = Fill(
+        state="position",
+        about="Stigmergy",  # its category is the form's too: given once
+        text="too slow for co-create",
+        turn=1,
+        status="proposed",
+        source="construction",
+        receipt=receipt,
+    )
+    assert grammar.cite(read) == (SLOW_VIEW, SWARM_A, SWARM_B)
+    # an agent-read entry has no receipt: its terms only, the about's before the text's
+    agent = replace(
+        read, about="co-create", text="mostly stigmergy", source="agent", receipt=None
+    )
+    assert grammar.cite(agent) == (SWARM_B, SWARM_A)
+    # a term with two meaning categories cites both
+    assert grammar.cite(replace(agent, about="trust", text="re-use")) == (
+        SWARM_A,
+        SWARM_B,
+    )
+    assert grammar.cite(replace(agent, about="trust", text="nothing")) == ()
+    # categories_for stays about forms only
+    assert grammar.categories_for(receipt) == (SLOW_VIEW, SWARM_A)
+
+
 # -- on the engine --------------------------------------------------------------------------------------------------
 
 
@@ -277,50 +379,41 @@ def test_an_answer_form_reads_only_when_its_state_was_asked(interview_engine: An
     assert grammar.categories_for(effect.receipt) == (HANDOFFS,)
 
 
+#: the terms of the citation tests: a word, and two hyphenated ones (``re-use`` holds both meaning categories)
+CO_CREATE = Term("co-create", "cosmolocalism", ("c-swarm-b",))
+RE_USE = Term("re-use", "cosmolocalism", ("c-swarm-a", "c-swarm-b"))
+
+
+def fill_of(effect: Effect, turn: int = 1) -> Fill:
+    """The entry a construction-read effect becomes, built from the effect (state from its tool, receipt kept)."""
+    return Fill(
+        state=TOOL_STATE[effect.tool],
+        about=effect.about,
+        text=effect.text,
+        turn=turn,
+        status="proposed",
+        source="construction",
+        receipt=effect.receipt,
+    )
+
+
 @pytest.mark.needs_fcg
-def test_term_filler_fires_through_the_shim(interview_engine: Any):
-    grammar = build_grammar(seed(SLOW, terms=(STIGMERGY,)), interview_engine)
-    assert grammar.refused == []
-    assert grammar.runtime.store.get("concept.stigmergy") is None  # shimmed, not stored
-    for _ in range(2):  # two reads: the store is loaded again for the second
-        [found] = read(grammar, "stigmergy is too slow")
+def test_a_term_is_cited_whatever_its_case_or_position(interview_engine: Any):
+    grammar = build_grammar(
+        seed(SLOW_CITED, terms=(STIGMERGY, CO_CREATE, RE_USE)), interview_engine
+    )
+    assert grammar.refused == [] and grammar.terms == (STIGMERGY, CO_CREATE, RE_USE)
+    assert all(not s.id.startswith("concept.") for s in grammar.runtime.store.all())
+    expected = {
+        "Co-create is too slow.": ("Co-create", (SLOW_VIEW, SWARM_B)),
+        "I think re-use is too slow": ("I think re-use", (SLOW_VIEW, SWARM_A, SWARM_B)),
+        "STIGMERGY is too slow": ("STIGMERGY", (SLOW_VIEW, SWARM_A)),
+    }
+    for sentence, (about, categories) in expected.items():
+        [found] = read(grammar, sentence)
         [effect] = found.effects
-        assert "concept.stigmergy" in effect.receipt.constructions
-        assert grammar.categories_for(effect.receipt) == (SWARM_A,)
-
-
-#: hyphenated terms: compiled as they occur ("co-create"), or shimmed to their run in a sentence (the other two)
-HYPHENATED = ("co-create", "cross-pollinate", "re-use")
-
-
-@pytest.mark.needs_fcg
-def test_hyphenated_terms_fire(interview_engine: Any):
-    terms = tuple(Term(text, "cosmolocalism", ("c-swarm-a",)) for text in HYPHENATED)
-    grammar = build_grammar(seed(SLOW, terms=terms), interview_engine)
-    refused = {text for text, _ in grammar.refused}
-    for text in HYPHENATED:
-        if (
-            text in refused
-        ):  # a term that cannot fire must be refused, never built silently
-            assert f"concept.{text}" not in grammar.cited
-            continue
-        [found] = read(grammar, f"{text} is too slow")
-        [effect] = found.effects
-        assert f"concept.{text}" in effect.receipt.constructions, text
-        assert grammar.categories_for(effect.receipt) == (SWARM_A,)
-    # on en_core_web_sm every one of them fires
-    assert refused == set()
-
-
-@pytest.mark.needs_fcg
-def test_a_term_that_compiles_plain_needs_no_shim(interview_engine: Any):
-    grammar = build_grammar(seed(SLOW, terms=(ETHEREUM,)), interview_engine)
-    row = grammar.runtime.store.get("concept.ethereum")
-    assert row is not None and row.status == "live"
-    [found] = read(grammar, "ethereum is too slow")
-    [effect] = found.effects
-    assert "concept.ethereum" in effect.receipt.constructions
-    assert grammar.categories_for(effect.receipt) == (CHAIN,)
+        assert effect.about == about, sentence
+        assert grammar.cite(fill_of(effect)) == categories, sentence
 
 
 @pytest.mark.needs_fcg
@@ -351,15 +444,3 @@ def test_trial_forms_are_taught_too(interview_engine: Any):
         "decentralization",
         "nobody owns it",
     )
-
-
-@pytest.mark.needs_fcg
-def test_two_definitions_of_one_term_are_both_cited(interview_engine: Any):
-    two = replace(STIGMERGY, categories=("c-swarm-a", "c-swarm-b"))
-    grammar = build_grammar(seed(SLOW_CITED, terms=(two,)), interview_engine)
-    [found] = read(grammar, "stigmergy is too slow")
-    [effect] = found.effects
-    # the form's category and the term's two, in the order the receipt names their constructions (root, then filler)
-    assert "concept.stigmergy" in effect.receipt.constructions
-    assert grammar.categories_for(effect.receipt) == (SLOW_VIEW, SWARM_A, SWARM_B)
-    assert grammar.cited["concept.stigmergy"] == (SWARM_A, SWARM_B)
