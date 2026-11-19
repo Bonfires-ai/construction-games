@@ -280,8 +280,8 @@ def test_a_text_is_planned_as_written():
             assert reader.read(text) is None, text
     finally:
         reader.close()
-    stub = cast(StubRuntime, grammar.runtime)
-    assert [turn.text for turn, _ in stub.calls] == ["takes forever!."]
+    assert isinstance(grammar.runtime, StubRuntime)
+    assert [turn.text for turn, _ in grammar.runtime.calls] == ["takes forever!."]
 
 
 def test_a_reading_the_category_grammar_cannot_vouch_for_is_no_category():
