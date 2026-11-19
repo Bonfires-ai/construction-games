@@ -105,12 +105,15 @@ def interview_engine(
 @pytest.fixture
 def make_runtime(interview_engine: Any) -> Callable[..., Any]:
     """``make(catalogue, *rows)``: a started ``Runtime`` on the shared engine over a fresh in-memory store holding
-    ``rows``, with ``{X} is too slow`` taught and confirmed (a call of ``hold`` about ``{X}``)."""
+    ``rows``, with ``{X} is too slow`` taught and confirmed (a call of ``hold`` about ``{X}``). It claims the engine
+    (``kernel_shims.claim_engine``): the runtime made last is the one that reads; one made before it is stale."""
     from memory_kernel.runtime.api import Runtime, default_registry
     from memory_kernel.runtime.catalogue import parse_catalogue
     from memory_kernel.runtime.lexicon import Lexicon, QuestionMap
     from memory_kernel.runtime.store import ConstructionStore
     from memory_kernel.runtime.teach import TeachRequest, confirm, teach
+
+    from construction_games.interview.kernel_shims import claim_engine
 
     def make(catalogue: dict[str, Any], *rows: Any) -> Any:
         import json
@@ -128,14 +131,14 @@ def make_runtime(interview_engine: Any) -> Callable[..., Any]:
             lexicon=Lexicon([], QuestionMap.load()),
             cards=parsed.cards,
         )
-        runtime.start()
-        body: list[str | dict[str, Any]] = [
-            {"call": "hold", "args": {"about": "{X}", "text": "too slow"}}
-        ]
-        request = TeachRequest(["{X} is too slow"], body, {}, TEACHER, CHAT)
-        draft = teach(store, interview_engine, request, registry=runtime.registry)
-        assert not draft.problems, draft.problems
-        confirm(store, interview_engine, draft.draft_id, by=TEACHER)
+        with claim_engine(runtime):
+            body: list[str | dict[str, Any]] = [
+                {"call": "hold", "args": {"about": "{X}", "text": "too slow"}}
+            ]
+            request = TeachRequest(["{X} is too slow"], body, {}, TEACHER, CHAT)
+            draft = teach(store, interview_engine, request, registry=runtime.registry)
+            assert not draft.problems, draft.problems
+            confirm(store, interview_engine, draft.draft_id, by=TEACHER)
         return runtime
 
     return make

@@ -1,19 +1,21 @@
 """A seed turned into the grammar the reader and the harness use: the one way a grammar is built in this project.
 
-``build_grammar(seed, engine, trial)`` builds two runtimes on ``engine`` over the project catalogue, each over an
-in-memory store (``interview.memory_store``: nothing is written to disk):
-
-* the main runtime: each form without ``answers`` (the seed's, then the trial's, in the order given) taught and
-  confirmed with the kernel's ``teach`` and ``confirm``, its steps in order as a structured body;
-* the answers runtime, only when an answer form is given: each answer form taught by ``reader.teach_answer_forms``,
-  one form per call, after the main runtime's block has ended (never nested).
+``build_grammar(seed, engine, trial)`` builds one runtime on ``engine`` over the project catalogue and an in-memory
+store (``interview.memory_store``: nothing is written to disk), inside one ``kernel_shims.claim_engine`` block: first
+each form without ``answers`` (the seed's, then the trial's, in the order given) taught and confirmed with the kernel's
+``teach`` and ``confirm``, its steps in order as a structured body; then each answer form, taught by
+``reader.teach_answer_forms``, one form per call. ``Grammar.answer_specs`` holds the answer forms' spec ids, which the
+reader gates on. One engine holds one grammar: a ``Grammar`` built on an engine is valid until another grammar is built
+on that engine, after which its ``reader()`` and any reader made from it raise ``kernel_shims.StaleGrammar``.
 
 What the kernel refuses (a form ``teach`` refuses, an answer form ``teach_answer_forms`` refuses) is recorded in
 ``Grammar.refused`` with the kernel's reason (for an answer form, the message of ``teach_answer_forms``'s
 ``ValueError``, which carries the kernel's problems) and the build goes on. So is a form on which the kernel raises any
-other error while teaching or confirming it, with the fixed reason ``KERNEL_RAISED`` and the error's type. A seed with structural problems
-(``model.structural_problems``, over the seed's and the trial's forms) raises ``SeedError`` before the engine is
-touched. Quotations are not checked here: callers run ``Seed.problems(texts)``.
+other error while teaching or confirming it, with the fixed reason ``KERNEL_RAISED`` and the error's type. In one
+runtime every form competes with every other at teach time: a main form and an answer form that are one form to the
+kernel (``model.skeleton``) cannot both be taught, and the kernel refuses the answer form, taught second.
+A seed with structural problems (``model.structural_problems``, over the seed's and the trial's forms) raises
+``SeedError`` before the engine is touched. Quotations are not checked here: callers run ``Seed.problems(texts)``.
 
 Citations. ``Grammar.cited`` maps a form construction's spec id to the categories it carries: the form's steps'
 categories, in step order, without duplicates and skipping steps with none. A receipt names the construction, not the
@@ -48,7 +50,7 @@ from memory_kernel.runtime.lexicon import Lexicon, QuestionMap
 from memory_kernel.runtime.store import ConstructionStore
 from memory_kernel.runtime.teach import TeachRequest, confirm, teach
 
-from construction_games.interview.kernel_shims import reading_with
+from construction_games.interview.kernel_shims import check_engine, claim_engine
 from construction_games.interview.memory_store import InProcessWriter, NoGraph
 from construction_games.interview.reader import (
     ANSWER_TEACHER,
@@ -102,22 +104,22 @@ def terms_in(text: str, terms: Sequence[Term]) -> tuple[Term, ...]:
 
 @dataclass
 class Grammar:
-    """A built grammar: its hash, the main runtime, the answers runtime (None when no answer form was given), the form
-    citations by construction spec id, what the kernel refused as ``(form text, reason)``, the seed's terms, the
-    seed's categories by id (what a term's categories are resolved against), each taught form's spec ids by its text
-    (``forms``: a main form's as ``confirm`` returned them, an answer form's as the rows its store gained; a refused
-    form is not there), and the spec ids of the forms on trial (``trial``: empty here, set by
-    ``growth.versions.build_version``)."""
+    """A built grammar: its hash, the runtime that holds every form, the form citations by construction spec id, what
+    the kernel refused as ``(form text, reason)``, the seed's terms, the seed's categories by id (what a term's
+    categories are resolved against), each taught form's spec ids by its text (``forms``: a main form's as ``confirm``
+    returned them, an answer form's as the rows the store gained; a refused form is not there), the spec ids of the
+    forms on trial (``trial``: empty here, set by ``growth.versions.build_version``), and the spec ids of the answer
+    forms (``answer_specs``: the reader gates on them)."""
 
     hash: str
     runtime: Runtime
-    answers: Runtime | None
     cited: dict[str, tuple[Category, ...]]
     refused: list[tuple[str, str]]
     terms: tuple[Term, ...]
     categories: Mapping[str, Category]
     forms: dict[str, tuple[str, ...]] = field(default_factory=dict)
     trial: frozenset[str] = frozenset()
+    answer_specs: frozenset[str] = frozenset()
 
     def categories_for(self, receipt: Receipt) -> tuple[Category, ...]:
         """The categories the form constructions named by ``receipt`` carry (each name mapped to its spec id with the
@@ -143,9 +145,13 @@ class Grammar:
         return tuple(found)
 
     def reader(self) -> Reader:
-        """A new ``Reader`` over this grammar's runtimes, its receipts carrying this grammar's hash and whether they
-        rest on a construction on trial (``trial``)."""
-        return Reader(self.runtime, self.hash, answers=self.answers, trial=self.trial)
+        """A new ``Reader`` over this grammar's runtime and answer forms, its receipts carrying this grammar's hash and
+        whether they rest on a construction on trial (``trial``). ``StaleGrammar`` when another grammar was built on
+        the engine since this one."""
+        check_engine(self.runtime)
+        return Reader(
+            self.runtime, self.hash, answer_specs=self.answer_specs, trial=self.trial
+        )
 
 
 def _canonical(value: object) -> str:
@@ -207,33 +213,32 @@ def _teach_forms(
     refused: list[tuple[str, str]],
     taught: dict[str, tuple[str, ...]],
 ) -> None:
-    """Teach and confirm each form on ``runtime``, inside one ``reading_with`` block, recording in ``taught`` the spec
-    ids ``confirm`` returned for it. An error raised while teaching or confirming one form refuses that form
-    (``KERNEL_RAISED`` and the error's type) and the others are still taught."""
-    with reading_with(runtime):
-        for form in forms:
-            body: list[str | dict[str, Any]] = [
-                {"call": step.tool, "args": dict(step.args)} for step in form.steps
-            ]
-            request = TeachRequest([form.text], body, {}, TEACHER, CHAT)
-            try:
-                draft = teach(
-                    runtime.store, runtime.engine, request, registry=runtime.registry
-                )
-                if draft.problems:
-                    refused.append((form.text, "; ".join(draft.problems)))
-                    continue
-                specs = list(
-                    confirm(runtime.store, runtime.engine, draft.draft_id, by=TEACHER)
-                )
-            except Exception as exc:  # one form's failure never ends the build
-                refused.append((form.text, _raised(exc)))
+    """Teach and confirm each form on ``runtime`` (the engine holds its grammar: the build's ``claim_engine`` block),
+    recording in ``taught`` the spec ids ``confirm`` returned for it. An error raised while teaching or confirming one
+    form refuses that form (``KERNEL_RAISED`` and the error's type) and the others are still taught."""
+    for form in forms:
+        body: list[str | dict[str, Any]] = [
+            {"call": step.tool, "args": dict(step.args)} for step in form.steps
+        ]
+        request = TeachRequest([form.text], body, {}, TEACHER, CHAT)
+        try:
+            draft = teach(
+                runtime.store, runtime.engine, request, registry=runtime.registry
+            )
+            if draft.problems:
+                refused.append((form.text, "; ".join(draft.problems)))
                 continue
-            taught[form.text] = tuple(spec.id for spec in specs)
-            categories = _categories((s.category for s in form.steps), known)
-            for spec in specs:
-                if categories:
-                    cited[spec.id] = categories
+            specs = list(
+                confirm(runtime.store, runtime.engine, draft.draft_id, by=TEACHER)
+            )
+        except Exception as exc:  # one form's failure never ends the build
+            refused.append((form.text, _raised(exc)))
+            continue
+        taught[form.text] = tuple(spec.id for spec in specs)
+        categories = _categories((s.category for s in form.steps), known)
+        for spec in specs:
+            if categories:
+                cited[spec.id] = categories
 
 
 def _teach_answers(
@@ -284,21 +289,22 @@ def build_grammar(
     cited: dict[str, tuple[Category, ...]] = {}
     refused: list[tuple[str, str]] = []
     taught: dict[str, tuple[str, ...]] = {}
-    main = _runtime(engine)
+    runtime = _runtime(engine)
     main_forms = [f for f in whole.forms if f.answers is None]
-    _teach_forms(main, main_forms, known, cited, refused, taught)
     answer_forms = [f for f in whole.forms if f.answers is not None]
-    answers: Runtime | None = None
-    if answer_forms:
-        answers = _runtime(engine)
-        _teach_answers(answers, answer_forms, known, cited, refused, taught)
+    with claim_engine(runtime):
+        _teach_forms(runtime, main_forms, known, cited, refused, taught)
+        _teach_answers(runtime, answer_forms, known, cited, refused, taught)
+    answer_specs = frozenset(
+        spec for form in answer_forms for spec in taught.get(form.text, ())
+    )
     return Grammar(
         grammar_hash(seed, trial),
-        main,
-        answers,
+        runtime,
         cited,
         refused,
         seed.terms,
         known,
         forms=taught,
+        answer_specs=answer_specs,
     )

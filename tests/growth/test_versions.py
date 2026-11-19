@@ -527,7 +527,6 @@ def grammar_with(forms: dict[str, tuple[str, ...]], **fields: Any) -> Grammar:
     given: dict[str, Any] = {
         "hash": "v-test",
         "runtime": None,
-        "answers": None,
         "cited": {},
         "refused": [],
         "terms": (),
@@ -567,12 +566,12 @@ def test_standing_names_ties_each_form_to_its_names_in_the_ledger(tmp_path: Path
 def test_trial_fill_is_provisional():
     """A grammar's reader marks a reading by a construction on trial; the fill it becomes is provisional, and the same
     reading by a construction not on trial is not. (A stub runtime: its reading applies ``taught.t0``.)"""
-    from tests.interview.test_reader import HOLD_STEP, StubRuntime, Walk
+    from tests.interview.test_reader import HOLD_STEP, StubRuntime, Walk, claimed
 
     events = [Event("said", SESSION, PERSON, TOPIC, 1, text=SLOW_SENTENCE)]
 
     def fill_under(trial: frozenset[str]) -> Fill:
-        runtime = StubRuntime(walk=Walk(HOLD_STEP))
+        runtime = claimed(StubRuntime(walk=Walk(HOLD_STEP)))
         reader = grammar_with({}, runtime=runtime, trial=trial).reader()
         try:
             state = fold(events, reader.read)
@@ -729,7 +728,7 @@ def test_an_engine_fault_while_teaching_a_trial_form_withdraws_nothing(
     def unlocked(_runtime: object) -> nullcontext[None]:
         return nullcontext()
 
-    monkeypatch.setattr(build, "reading_with", unlocked)
+    monkeypatch.setattr(build, "claim_engine", unlocked)
     monkeypatch.setattr(build, "teach", teach)
     monkeypatch.setattr(build, "confirm", confirm)
     v = grown(root(SEED), [A, D])
@@ -1112,17 +1111,19 @@ def taught_ids(grammar: Grammar, form: Form) -> tuple[str, ...]:
 def test_spec_ids_are_stable_across_builds(interview_engine: Any):
     """The same form taught in two separately built grammars gets the same spec ids, and a sentence it reads carries
     names that map to those ids in both; taught after another form, too (what the standing ledger relies on)."""
-    first = build_grammar(SEED, interview_engine, [MEANS])
-    second = build_grammar(SEED, interview_engine, [MEANS])
-    later = build_grammar(SEED, interview_engine, [BECAUSE, MEANS])
+    built: list[tuple[Grammar, tuple[str, ...]]] = []
+    for trial in ([MEANS], [MEANS], [BECAUSE, MEANS]):
+        grammar = build_grammar(SEED, interview_engine, trial)
+        # read before the next build: a grammar is valid until another one is built on its engine
+        built.append((grammar, applied(grammar, MEANS_SENTENCE)))
+    (first, _), (second, _), (later, _) = built
     ids = taught_ids(first, MEANS)
     assert ids, "the form was not taught"
     assert taught_ids(second, MEANS) == ids
     assert taught_ids(later, MEANS) == ids
-    for grammar in (first, second, later):
+    for grammar, names in built:
         assert grammar.refused == []
         assert tuple(sorted(grammar.forms[MEANS.text])) == ids
-        names = applied(grammar, MEANS_SENTENCE)
         assert {spec_id(n) for n in names} & set(ids), names
     # every taught form is in ``forms``, with or without categories
     assert list(first.forms) == [SLOW.text, MEANS.text]
@@ -1219,7 +1220,8 @@ def test_a_trial_answer_form_reads_provisionally(interview_engine: Any):
     """An answer form on trial is recorded like a main form: its reading, when its state was asked, is provisional."""
     v = grown(root(SEED), [ANSWER])
     grammar = build_version(SEED, v, interview_engine)
-    assert grammar.refused == [] and grammar.answers is not None
+    assert grammar.refused == []
+    assert grammar.answer_specs == frozenset(grammar.forms[ANSWER.text])
     assert grammar.trial == frozenset(grammar.forms[ANSWER.text]) != frozenset()
     events = [
         Event("said", SESSION, PERSON, TOPIC, 1, text=f"{SLOW_SENTENCE}."),

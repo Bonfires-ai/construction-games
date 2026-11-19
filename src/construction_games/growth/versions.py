@@ -24,7 +24,8 @@ are taught in the same order. ``version_hash`` depends on that order.
 * ``build_version(seed, v, engine)``: the grammar that teaches the seed's forms, then the live ones, then the trial
   ones (a trial form never comes before a live one in teaching order); its hash is the version's, so every receipt
   names the version, and its ``trial`` holds the spec ids of the forms on trial. ``SeedError`` for another seed, and
-  (with a fixed sentence) for structural problems.
+  (with a fixed sentence) for structural problems. Like every grammar it is valid until another grammar is built on
+  ``engine`` (building a child after its parent makes the parent's grammar stale: ``build.build_grammar``).
 * ``drop_refused(v, grammar)``: a trial form the kernel examined and refused at build time (not in ``grammar.forms``,
   its reason the kernel's problems) is withdrawn, so it cannot stay on trial forever. A form the kernel raised on
   while teaching it (a reason beginning with ``build.KERNEL_RAISED``), or missing with no reason, means the build did

@@ -34,7 +34,7 @@ from memory_kernel.runtime.executor import Turn
 from memory_kernel.runtime.normalise import normalise
 from memory_kernel.runtime.teach import TeachRequest, confirm, teach
 
-from construction_games.interview.kernel_shims import reading_with
+from construction_games.interview.kernel_shims import engine_held
 from construction_games.interview.reader import AnswerForm, Reader, teach_answer_forms
 from construction_games.interview.state import Read
 from tests.interview.conftest import CATALOGUE, CHAT, TEACHER, term_filler
@@ -89,7 +89,7 @@ def _turn(text: str) -> Turn:
 
 
 def _plan(runtime: Any, text: str) -> Any:
-    with reading_with(runtime):
+    with engine_held(runtime):
         return asyncio.run(runtime.plan(_turn(text), window=0))
 
 
@@ -99,7 +99,7 @@ def _reading(
     """What the engine returns for ``text``: ``complete``, the applied spec ids, each slot's normalised text (by slot
     name) and the text ``left`` in the root."""
     norm = normalise(text).text
-    with reading_with(runtime):
+    with engine_held(runtime):
         reading = runtime.engine.comprehend(norm)
     assert reading is not None
     slots: dict[str, str] = {}
@@ -137,11 +137,11 @@ def _live(runtime: Any, form: list[object]) -> CxnSpec:
 
 @pytest.fixture
 def reader_for() -> Iterator[Callable[..., Reader]]:
-    """``make(runtime, answers=None)``: a ``Reader``, closed at teardown."""
+    """``make(runtime, answer_specs=frozenset())``: a ``Reader``, closed at teardown."""
     made: list[Reader] = []
 
-    def make(runtime: Any, answers: Any = None) -> Reader:
-        reader = Reader(runtime, GRAMMAR, answers)
+    def make(runtime: Any, answer_specs: frozenset[str] = frozenset()) -> Reader:
+        reader = Reader(runtime, GRAMMAR, answer_specs)
         made.append(reader)
         return reader
 
@@ -337,10 +337,16 @@ def test_a_short_reason_reads_through_the_answer_form(
 ):
     """Candidate (c) works for the short-answer path. The answer form ``because {Y}`` (a ``ground`` answer for
     ``reason``) reads a reason sentence that names no topic when ``reason`` was asked. The topic comes from the asked
-    state, and the text is cut as in (a). Not asked, the same sentence is unread."""
-    answers = make_runtime(CATALOGUE)
-    teach_answer_forms(answers, [AnswerForm("because {Y}", "ground", "reason")])
-    reader = reader_for(make_runtime(CATALOGUE), answers)
+    state, and the text is cut as in (a). Not asked, the same sentence is unread. The answer form is taught in the
+    same runtime as ``{X} is too slow`` and the reader knows it by its spec id."""
+    runtime = make_runtime(CATALOGUE)
+    form = AnswerForm("because {Y}", "ground", "reason")
+    teach_answer_forms(runtime, [form])
+    answer = frozenset(
+        s.id for s in runtime.store.live() if s.provenance.get("form") == form.text
+    )
+    assert answer
+    reader = reader_for(runtime, answer)
     asked = ("reason", "onboarding")
     for sentence, text in {
         "because nobody owns it": "nobody owns it",

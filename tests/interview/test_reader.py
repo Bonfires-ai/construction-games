@@ -1,11 +1,12 @@
 """The reader: a turn split into sentences, each read by the runtime grammar into effects with receipts.
 
 Engine tests (``needs_fcg``) run on a runtime taught ``{X} is too slow`` (the conftest's ``make_runtime``) and
-``{X} is too slow because of {Y}`` (here); the answer-form tests add a second runtime (the answers) taught
-``because of {Y}`` as an answer for ``reason``. All runtimes share one engine; the reader loads its own runtime's grammar
-for every turn (``kernel_shims.reading_with``), so a test may read with any runtime it made, in any order; a test that
-calls the kernel directly does so inside ``reading_with``. The split rule, the reply rule, the plans the reader refuses
-and its failures are tested on a stub runtime (a real store, an engine that only counts loads), without the engine."""
+``{X} is too slow because of {Y}`` (here); the answer-form tests teach ``because of {Y}`` as an answer for ``reason``
+in the same runtime. All runtimes share one engine, which holds the grammar of the runtime claimed last
+(``kernel_shims.claim_engine``: ``make_runtime`` claims), so a test reads with the runtime it made last; a test that
+calls the kernel directly does so inside ``kernel_shims.engine_held``. The split rule, the reply rule, the plans the
+reader refuses and its failures are tested on a stub runtime (a real store, an engine that only counts loads), claimed
+before it is read, without the engine."""
 
 from __future__ import annotations
 
@@ -32,7 +33,11 @@ from memory_kernel.runtime.store import ConstructionStore
 from memory_kernel.runtime.teach import TeachRequest, confirm, teach
 
 from construction_games import guards
-from construction_games.interview.kernel_shims import reading_with
+from construction_games.interview.kernel_shims import (
+    StaleGrammar,
+    claim_engine,
+    engine_held,
+)
 from construction_games.interview.reader import (
     ASKED_ABOUT,
     AnswerForm,
@@ -180,15 +185,31 @@ def stub() -> StubRuntime:
     return StubRuntime()
 
 
+def claimed(runtime: StubRuntime) -> StubRuntime:
+    """``runtime``, its engine claimed for it (its store loaded once into the fake engine)."""
+    with claim_engine(runtime):  # pyright: ignore[reportArgumentType]
+        pass
+    return runtime
+
+
+def reader_of(
+    runtime: StubRuntime,
+    answer_specs: frozenset[str] = frozenset(),
+    trial: frozenset[str] = frozenset(),
+) -> Reader:
+    """A reader over ``runtime``, claimed first."""
+    return Reader(claimed(runtime), GRAMMAR, answer_specs, trial)  # pyright: ignore[reportArgumentType]
+
+
 @pytest.fixture
 def stub_reader(stub: StubRuntime) -> Iterator[Reader]:
-    reader = Reader(stub, GRAMMAR)  # pyright: ignore[reportArgumentType]
+    reader = reader_of(stub)
     yield reader
     reader.close()
 
 
 def read_with(runtime: StubRuntime, text: str) -> list[Read]:
-    reader = Reader(runtime, GRAMMAR)  # pyright: ignore[reportArgumentType]
+    reader = reader_of(runtime)
     try:
         return reader.read(text)
     finally:
@@ -239,7 +260,7 @@ def test_yes_and_no_are_replies(stub: StubRuntime, stub_reader: Reader):
     assert stub_reader.read("No.") == [Read("No", (), "no", False)]
     assert stub_reader.read("YES !") == [Read("YES", (), "yes", False)]
     assert stub.calls == []  # the rule is the reader's: the grammar never saw them
-    assert stub.engine.loads == 0  # and a turn with nothing to plan loads nothing
+    assert stub.engine.loads == 1  # the claim's: a read loads nothing
 
 
 def test_a_reply_is_a_whole_token(stub: StubRuntime, stub_reader: Reader):
@@ -315,7 +336,7 @@ def test_a_question_is_never_planned(stub: StubRuntime, stub_reader: Reader):
         Read("is it too slow?", (), None, True),
     ]
     assert stub.calls == []
-    assert stub.engine.loads == 0
+    assert stub.engine.loads == 1  # the claim's: a read loads nothing
 
 
 def test_a_sentence_of_marks_alone_is_unread_without_planning(
@@ -339,22 +360,20 @@ def test_the_reader_turns_off_standing(stub: StubRuntime):
     assert stub.record_standing is False
 
 
-def test_every_turn_that_plans_loads_the_grammar_once(
-    stub: StubRuntime, stub_reader: Reader
-):
+def test_a_read_never_loads_the_grammar(stub: StubRuntime, stub_reader: Reader):
+    assert stub.engine.loads == 1  # the claim loaded it
     _ = stub_reader.read("onboarding is too slow. the docs are too slow")
-    assert stub.engine.loads == 1
     _ = stub_reader.read("yes")
-    assert stub.engine.loads == 1
     _ = stub_reader.read("no, onboarding is too slow")
-    assert stub.engine.loads == 2
+    assert stub.engine.loads == 1
+    assert len(stub.calls) == 3
 
 
 def test_a_read_waits_for_the_engine_lock(stub: StubRuntime, stub_reader: Reader):
     held, release, done = threading.Event(), threading.Event(), threading.Event()
 
     def hold() -> None:
-        with reading_with(stub):  # pyright: ignore[reportArgumentType]
+        with claim_engine(stub):  # pyright: ignore[reportArgumentType]
             held.set()
             _ = release.wait(10)
 
@@ -374,37 +393,86 @@ def test_a_read_waits_for_the_engine_lock(stub: StubRuntime, stub_reader: Reader
     reader.join()
 
 
-def test_reentering_for_the_same_runtime_does_not_reload(
+def test_reentering_a_claim_for_the_same_runtime_does_not_reload(
     stub: StubRuntime, stub_reader: Reader
 ):
-    with reading_with(stub):  # pyright: ignore[reportArgumentType]
-        assert stub.engine.loads == 1
-        with reading_with(stub):  # pyright: ignore[reportArgumentType]
+    with claim_engine(stub):  # pyright: ignore[reportArgumentType]
+        assert stub.engine.loads == 2  # the fixture's claim, then this one
+        with claim_engine(stub):  # pyright: ignore[reportArgumentType]
             pass
         assert stub_reader.read("onboarding is too slow")[0].unread
-        assert stub.engine.loads == 1
-    _ = stub_reader.read("onboarding is too slow")
-    assert stub.engine.loads == 2  # out of the block, a read loads again
+        assert stub.engine.loads == 2
 
 
-def test_nesting_for_another_runtime_on_the_engine_is_an_error(stub: StubRuntime):
+def test_a_reader_whose_engine_another_runtime_claimed_raises(stub: StubRuntime):
+    """One engine holds one grammar: once another runtime's store is loaded into the engine, a reader of the first
+    raises ``StaleGrammar`` (never reading with the other grammar, never reloading its own), before planning."""
     other = StubRuntime()
     other.engine = stub.engine  # two runtimes, one engine
-    reader = Reader(other, GRAMMAR)  # pyright: ignore[reportArgumentType]
+    first = reader_of(stub)
     try:
-        with reading_with(stub):  # pyright: ignore[reportArgumentType]
-            with pytest.raises(RuntimeError, match="another runtime"):
-                with reading_with(other):  # pyright: ignore[reportArgumentType]
-                    pass
-            with pytest.raises(RuntimeError, match="another runtime"):
-                _ = reader.read("onboarding is too slow")
-        assert other.calls == []
-        assert reader.read("onboarding is too slow")[
-            0
-        ].unread  # once the block ends, it reads
+        assert first.read("onboarding is too slow")[0].unread
+        second = reader_of(other)
+        try:
+            with pytest.raises(StaleGrammar, match="another grammar"):
+                _ = first.read("onboarding is too slow")
+            assert [r.unread for r in second.read("onboarding is too slow")] == [True]
+        finally:
+            second.close()
+    finally:
+        first.close()
+    assert [len(runtime.calls) for runtime in (stub, other)] == [1, 1]
+    assert stub.engine.loads == 2  # one load per claim, none per read
+
+
+def test_a_runtime_that_was_never_claimed_raises(stub: StubRuntime):
+    reader = Reader(stub, GRAMMAR)  # pyright: ignore[reportArgumentType]
+    try:
+        with pytest.raises(StaleGrammar):
+            _ = reader.read("yes")
     finally:
         reader.close()
-    assert stub.engine.loads == 2
+    assert stub.calls == []
+
+
+def test_two_runtimes_over_one_store_read_alike(stub: StubRuntime):
+    """The engine holds a store's grammar, so a runtime over the claimed store reads too."""
+    again = StubRuntime()
+    again.engine, again.store = stub.engine, stub.store
+    _ = claimed(stub)
+    reader = Reader(again, GRAMMAR)  # pyright: ignore[reportArgumentType]
+    try:
+        assert reader.read("onboarding is too slow")[0].unread
+    finally:
+        reader.close()
+    assert len(again.calls) == 1
+
+
+def test_a_claim_inside_a_block_for_another_store_on_the_engine_is_an_error(
+    stub: StubRuntime,
+):
+    other = StubRuntime()
+    other.engine = stub.engine
+    with claim_engine(stub):  # pyright: ignore[reportArgumentType]
+        with pytest.raises(RuntimeError, match="another grammar"):
+            with claim_engine(other):  # pyright: ignore[reportArgumentType]
+                pass
+        with engine_held(stub):  # pyright: ignore[reportArgumentType]
+            pass  # the same store's block nests
+    assert stub.engine.loads == 1
+
+
+def test_a_claim_whose_load_fails_leaves_the_engine_nobodys(stub: StubRuntime):
+    reader = reader_of(stub)
+    try:
+        stub.engine.error = RuntimeEngineError("runtime engine is not running")
+        with pytest.raises(RuntimeEngineError):
+            _ = claimed(stub)
+        stub.engine.error = None
+        with pytest.raises(StaleGrammar):
+            _ = reader.read("onboarding is too slow")
+    finally:
+        reader.close()
 
 
 def test_a_plan_that_raises_is_unread_and_logged_without_text(
@@ -441,17 +509,6 @@ def test_an_engine_error_out_of_plan_raises_engine_unavailable():
     with pytest.raises(EngineUnavailable, match="RuntimeEngineError") as raised:
         _ = read_with(runtime, "the secret words are too slow")
     assert "secret" not in str(raised.value)
-    assert (raised.value.__cause__, raised.value.__context__) == (None, None)
-
-
-def test_an_engine_failure_while_loading_raises_engine_unavailable():
-    runtime = StubRuntime()
-    runtime.engine.error = RuntimeEngineError(
-        "runtime engine is not running: start() it first"
-    )
-    with pytest.raises(EngineUnavailable, match="RuntimeEngineError") as raised:
-        _ = read_with(runtime, "the secret words are too slow")
-    assert runtime.calls == []
     assert (raised.value.__cause__, raised.value.__context__) == (None, None)
 
 
@@ -527,7 +584,7 @@ def test_a_resume_that_raises_is_unread_and_logged_without_text(
 
 def test_a_receipt_is_on_trial_when_a_construction_it_names_is_on_trial():
     def receipt_of(walk: Walk, trial: frozenset[str]) -> Receipt:
-        reader = Reader(StubRuntime(walk=walk), GRAMMAR, trial=trial)  # pyright: ignore[reportArgumentType]
+        reader = reader_of(StubRuntime(walk=walk), trial=trial)
         try:
             [read] = reader.read(TWO_STEPS)
         finally:
@@ -591,47 +648,49 @@ GROUND_ASKED = ("ground", {"about": ASKED_ABOUT, "text": "handoffs"})
 HOLD_ASKED = ("hold", {"about": ASKED_ABOUT, "text": "slow"})
 
 
+#: the stub answer form's spec id: the default walk's root (``taught.t0``)
+ANSWER_SPECS = frozenset({"taught.t0"})
+
+
 def answering(*steps: StepAndArgs) -> StubRuntime:
-    """An answers stub reading every sentence through ``steps`` (by default one ``ground`` about ``ASKED_ABOUT``)."""
+    """A stub whose one grammar reads every sentence through an answer form (its root is ``taught.t0``, one of
+    ``ANSWER_SPECS``) with ``steps`` (by default one ``ground`` about ``ASKED_ABOUT``)."""
     return StubRuntime(walk=Walk(*(steps or (GROUND_ASKED,))))
 
 
-def read_answering(
-    main: StubRuntime,
-    answers: StubRuntime,
+def read_asked(
+    runtime: StubRuntime,
     text: str,
     asked: tuple[str, str] | None,
+    answer_specs: frozenset[str] = ANSWER_SPECS,
 ) -> list[Read]:
-    reader = Reader(main, GRAMMAR, answers)  # pyright: ignore[reportArgumentType]
+    reader = reader_of(runtime, answer_specs)
     try:
         return reader.read(text, asked)
     finally:
         reader.close()
 
 
-def test_without_asked_the_answers_are_never_consulted(stub: StubRuntime):
-    answers = answering()
-    assert read_answering(stub, answers, SHORT, None) == [Read(SHORT, (), None, True)]
-    assert answers.calls == []
-    assert answers.engine.loads == 0
-    assert [turn.text for turn, _ in stub.calls] == [SHORT]
+def test_without_asked_an_answer_form_reading_is_unread():
+    runtime = answering()
+    assert read_asked(runtime, SHORT, None) == [Read(SHORT, (), None, True)]
+    assert [turn.text for turn, _ in runtime.calls] == [SHORT]  # planned once
 
 
-def test_an_asked_about_with_no_words_never_reaches_the_answers(stub: StubRuntime):
-    answers = (
+def test_an_asked_about_with_no_words_leaves_an_answer_unread():
+    runtime = (
         answering()
     )  # an answer would be about nothing: every effect needs an about
     for blank in ("", "  "):
-        assert read_answering(stub, answers, SHORT, ("reason", blank)) == [
+        assert read_asked(runtime, SHORT, ("reason", blank)) == [
             Read(SHORT, (), None, True)
         ]
-    assert answers.calls == []
 
 
-def test_an_unread_sentence_is_read_by_the_answers_when_asked(stub: StubRuntime):
-    answers = answering()
+def test_an_answer_form_reading_counts_when_asked():
+    runtime = answering()
     text = "No, because of the handoffs."
-    reply, rest = read_answering(stub, answers, text, ("reason", "onboarding flow"))
+    reply, rest = read_asked(runtime, text, ("reason", "onboarding flow"))
     assert reply == Read("No", (), "no", False)
     receipt = Receipt(("taught.t0", "np-bare"), GRAMMAR, (4, len(text)), "reason")
     assert rest == Read(
@@ -640,16 +699,15 @@ def test_an_unread_sentence_is_read_by_the_answers_when_asked(stub: StubRuntime)
         None,
         False,
     )
-    # the same stripped sentence, on the same fixed turn, after the main grammar left it unread
-    assert [(turn.text, window) for turn, window in stub.calls] == [(SHORT, 0)]
-    assert [(turn.text, window) for turn, window in answers.calls] == [(SHORT, 0)]
-    assert answers.calls[0][0].speaker == "person"
+    # the stripped sentence, planned once on the fixed turn
+    assert [(turn.text, window) for turn, window in runtime.calls] == [(SHORT, 0)]
+    assert runtime.calls[0][0].speaker == "person"
 
 
-def test_an_answer_read_by_a_construction_on_trial_carries_it(stub: StubRuntime):
+def test_an_answer_read_by_a_construction_on_trial_carries_it():
     cases = ((frozenset({"taught.t0"}), True), (frozenset[str](), False))
     for trial, expected in cases:
-        reader = Reader(stub, GRAMMAR, answering(), trial=trial)  # pyright: ignore[reportArgumentType]
+        reader = reader_of(answering(), ANSWER_SPECS, trial)
         try:
             [read] = reader.read(SHORT, ("reason", "onboarding"))
         finally:
@@ -658,90 +716,54 @@ def test_an_answer_read_by_a_construction_on_trial_carries_it(stub: StubRuntime)
         assert effect.receipt.trial is expected
 
 
-def test_an_answer_for_another_state_stays_unread(stub: StubRuntime):
-    answers = answering()
+def test_an_answer_for_another_state_stays_unread():
+    runtime = answering()
     for asked in (("objection", "onboarding"), ("position", "onboarding")):
-        assert read_answering(stub, answers, SHORT, asked) == [
-            Read(SHORT, (), None, True)
-        ]
-    assert len(answers.calls) == 2
+        assert read_asked(runtime, SHORT, asked) == [Read(SHORT, (), None, True)]
+    assert len(runtime.calls) == 2
 
 
-def test_an_answer_counts_only_when_every_effect_answers_the_asked_state(
-    stub: StubRuntime,
-):
+def test_an_answer_counts_only_when_every_effect_answers_the_asked_state():
     mixed = answering(GROUND_ASKED, HOLD_ASKED)
-    assert read_answering(stub, mixed, SHORT, ("reason", "onboarding")) == [
+    assert read_asked(mixed, SHORT, ("reason", "onboarding")) == [
         Read(SHORT, (), None, True)
     ]
     both = answering(GROUND_ASKED, ("ground", {"about": ASKED_ABOUT, "text": "slow"}))
-    [read] = read_answering(stub, both, SHORT, ("reason", "onboarding"))
+    [read] = read_asked(both, SHORT, ("reason", "onboarding"))
     assert [(e.tool, e.about, e.text) for e in read.effects] == [
         ("ground", "onboarding", "handoffs"),
         ("ground", "onboarding", "slow"),
     ]
 
 
-def test_a_sentence_the_main_grammar_reads_never_reaches_the_answers():
-    main = StubRuntime(walk=Walk(HOLD_STEP))
-    answers = answering(HOLD_ASKED)
-    [read] = read_answering(main, answers, TWO_STEPS, ("position", "pricing"))
-    assert [(e.tool, e.about) for e in read.effects] == [("hold", "onboarding")]
-    assert answers.calls == []
-    assert answers.engine.loads == 0
+def test_a_reading_through_no_answer_form_is_read_whatever_was_asked():
+    """The gate is on the applied root's spec id, never on the literal ``about``: a main form's reading counts as it
+    is, asked or not, even when its about is the word "asked"."""
+    other = frozenset(
+        {"answer.t9"}
+    )  # the grammar's answer form is another construction
+    runtime = StubRuntime(walk=Walk(HOLD_STEP))
+    for asked in (None, ("position", "pricing"), ("reason", "pricing")):
+        [read] = read_asked(runtime, TWO_STEPS, asked, other)
+        assert [(e.tool, e.about) for e in read.effects] == [("hold", "onboarding")]
+    literal = StubRuntime(walk=Walk(("hold", {"about": ASKED_ABOUT, "text": "x"})))
+    [read] = read_asked(literal, "asked is too slow", None, other)
+    assert [(e.tool, e.about) for e in read.effects] == [("hold", ASKED_ABOUT)]
+    # the root is the kernel's spec id, so an answer form read through an alternate is gated as well
+    alternate = StubRuntime(walk=Walk(GROUND_ASKED, applied=("taught.t0#v1", "np-the")))
+    assert read_asked(alternate, SHORT, None) == [Read(SHORT, (), None, True)]
 
 
-def test_replies_and_questions_never_reach_the_answers(stub: StubRuntime):
-    answers = answering()
+def test_replies_and_questions_never_reach_the_grammar():
+    runtime = answering()
     text = "Yes. Is it because of the handoffs? ⟦ because of the handoffs"
-    reads = read_answering(stub, answers, text, ("reason", "onboarding"))
+    reads = read_asked(runtime, text, ("reason", "onboarding"))
     assert [(r.reply, r.unread) for r in reads] == [
         ("yes", False),
         (None, True),
         (None, True),
     ]
-    assert answers.calls == []
-    assert stub.calls == []
-
-
-def test_the_answers_block_follows_the_main_block_on_a_shared_engine(
-    stub: StubRuntime,
-):
-    answers = answering()
-    answers.engine = stub.engine  # one engine: a nested block would raise
-    reader = Reader(stub, GRAMMAR, answers)  # pyright: ignore[reportArgumentType]
-    try:
-        [read] = reader.read(SHORT, ("reason", "onboarding"))
-        assert not read.unread
-        assert stub.engine.loads == 2  # the main grammar, then the answers
-        _ = reader.read("onboarding is too slow", ("reason", "onboarding"))
-        assert (
-            stub.engine.loads == 4
-        )  # the next turn loads the main grammar again first
-    finally:
-        reader.close()
-
-
-def test_the_reader_turns_off_the_answers_standing(stub: StubRuntime):
-    answers = answering()
-    _ = Reader(stub, GRAMMAR, answers)  # pyright: ignore[reportArgumentType]
-    assert answers.record_standing is False
-
-
-def test_an_engine_failure_in_the_answers_raises_engine_unavailable(
-    stub: StubRuntime,
-):
-    answers = StubRuntime(error=RuntimeEngineError("answered 'the secret words'"))
-    with pytest.raises(EngineUnavailable, match="RuntimeEngineError") as raised:
-        _ = read_answering(stub, answers, "the secret words", ("reason", "x"))
-    assert "secret" not in str(raised.value)
-    assert (raised.value.__cause__, raised.value.__context__) == (None, None)
-    loading = answering()
-    loading.engine.error = RuntimeEngineError("runtime engine is not running")
-    with pytest.raises(EngineUnavailable, match="RuntimeEngineError") as raised:
-        _ = read_answering(stub, loading, "the secret words", ("reason", "x"))
-    assert loading.calls == []
-    assert (raised.value.__cause__, raised.value.__context__) == (None, None)
+    assert runtime.calls == []
 
 
 def test_teaching_an_answer_form_for_a_tool_of_another_state_is_refused(
@@ -855,7 +877,7 @@ def test_two_steps_give_two_effects(two_forms: tuple[Any, str, str], reader: Rea
     assert because in {spec_id(n) for n in first.receipt.constructions}
     # the kernel plans one step at a time: its pending step is the first effect, and resumed with that step's
     # result it pends the second
-    with reading_with(runtime):
+    with engine_held(runtime):
         plan = asyncio.run(runtime.plan(_turn(TWO_STEPS), window=0))
     [step] = plan.tool_steps
     assert (step["tool"], step["args"]) == (
@@ -965,31 +987,32 @@ def test_unread_turn(reader: Reader):
 
 @pytest.mark.needs_fcg
 def test_replay_without_the_construction_is_unread(make_runtime: Any):
-    taught_both = with_because(make_runtime)
-    taught_one = make_runtime(
-        CATALOGUE
-    )  # started last: the engine holds its grammar until a read loads another
-    with_form, without = (
-        Reader(taught_both, GRAMMAR),
-        Reader(taught_one, "another-grammar-hash"),
-    )
+    with_form = Reader(with_because(make_runtime), GRAMMAR)
     try:
         [read] = with_form.read(TWO_STEPS)
         assert [e.tool for e in read.effects] == ["hold", "ground"]
-        assert without.read(TWO_STEPS) == [Read(TWO_STEPS, (), None, True)]
     finally:
         with_form.close()
+    # made last, so the engine now holds its grammar, which lacks the because form
+    without = Reader(make_runtime(CATALOGUE), "another-grammar-hash")
+    try:
+        assert without.read(TWO_STEPS) == [Read(TWO_STEPS, (), None, True)]
+    finally:
         without.close()
 
 
 @pytest.mark.needs_fcg
-def test_a_reader_reads_with_its_own_grammar(make_runtime: Any):
+def test_a_reader_whose_engine_holds_another_grammar_raises(make_runtime: Any):
+    """One engine holds one grammar: once a runtime made later loads its own, a reader of the earlier runtime raises
+    ``StaleGrammar`` rather than read with the later grammar, and nothing reloads the earlier one."""
     a = Reader(with_because(make_runtime), GRAMMAR)
-    b = Reader(make_runtime(CATALOGUE), "another-grammar-hash")  # B started last
+    b = Reader(make_runtime(CATALOGUE), "another-grammar-hash")  # B made last
     try:
-        assert [len(r.effects) for r in a.read(TWO_STEPS)] == [2]
+        with pytest.raises(StaleGrammar):
+            _ = a.read(TWO_STEPS)
         assert b.read(TWO_STEPS) == [Read(TWO_STEPS, (), None, True)]
-        assert [len(r.effects) for r in a.read(TWO_STEPS)] == [2]
+        with pytest.raises(StaleGrammar):
+            _ = a.read(TWO_STEPS)
     finally:
         a.close()
         b.close()
@@ -1072,7 +1095,7 @@ def test_reads_leave_standing_unchanged(
     assert standing() == before
     # the control: the same repair planned with standing on does count a failed use
     runtime.record_standing = True
-    with reading_with(runtime):
+    with engine_held(runtime):
         assert asyncio.run(runtime.plan(_turn(repairs[0]), window=0)).status == "repair"
     assert standing() != before
 
@@ -1102,11 +1125,11 @@ def test_a_multi_step_read_writes_no_standing_and_no_memory(interview_engine: An
         store=store,
         lexicon=Lexicon([], QuestionMap.load()),
     )
-    runtime.start()
-    request = TeachRequest([BECAUSE_FORM], BECAUSE_BODY, {}, TEACHER, CHAT)
-    draft = teach(store, interview_engine, request, registry=runtime.registry)
-    assert not draft.problems, draft.problems
-    _ = confirm(store, interview_engine, draft.draft_id, by=TEACHER)
+    with claim_engine(runtime):
+        request = TeachRequest([BECAUSE_FORM], BECAUSE_BODY, {}, TEACHER, CHAT)
+        draft = teach(store, interview_engine, request, registry=runtime.registry)
+        assert not draft.problems, draft.problems
+        _ = confirm(store, interview_engine, draft.draft_id, by=TEACHER)
     standing = {s.id: s.standing for s in store.all()}
     nodes = copy.deepcopy(writer.nodes)
     reader = Reader(runtime, GRAMMAR)
@@ -1137,22 +1160,23 @@ def test_read_inside_a_running_event_loop(reader: Reader):
 BECAUSE_ANSWER = AnswerForm("because of {Y}", "ground", "reason")
 
 
-def answers_runtime(make_runtime: Any) -> Any:
-    """A runtime (its own store, on the shared engine) taught ``because of {Y}`` as an answer for ``reason``."""
-    answers = make_runtime(CATALOGUE)
-    teach_answer_forms(answers, [BECAUSE_ANSWER])
-    return answers
+def with_answer(runtime: Any) -> tuple[Any, frozenset[str]]:
+    """``runtime`` taught ``because of {Y}`` as an answer for ``reason`` too, and that answer form's spec ids."""
+    teach_answer_forms(runtime, [BECAUSE_ANSWER])
+    specs = frozenset(
+        s.id
+        for s in runtime.store.live()
+        if s.provenance.get("form") == BECAUSE_ANSWER.text
+    )
+    assert specs
+    return runtime, specs
 
 
 @pytest.mark.needs_fcg
 def test_because_reads_only_when_reason_was_asked(make_runtime: Any):
-    main, answers = make_runtime(CATALOGUE), answers_runtime(make_runtime)
-    [because] = {
-        s.id
-        for s in answers.store.live()
-        if s.provenance.get("form") == BECAUSE_ANSWER.text
-    }
-    reader = Reader(main, GRAMMAR, answers)
+    runtime, specs = with_answer(make_runtime(CATALOGUE))
+    [because] = specs
+    reader = Reader(runtime, GRAMMAR, specs)
     try:
         assert reader.read(SHORT) == [Read(SHORT, (), None, True)]
         [read] = reader.read(SHORT, ("reason", "onboarding"))
@@ -1182,8 +1206,8 @@ def test_because_reads_only_when_reason_was_asked(make_runtime: Any):
         ]
     finally:
         reader.close()
-    # the main grammar alone does not read it, asked or not
-    alone = Reader(main, GRAMMAR)
+    # the main forms alone do not read it, asked or not
+    alone = Reader(make_runtime(CATALOGUE), GRAMMAR)
     try:
         assert alone.read(SHORT, ("reason", "onboarding")) == [
             Read(SHORT, (), None, True)
@@ -1194,7 +1218,8 @@ def test_because_reads_only_when_reason_was_asked(make_runtime: Any):
 
 @pytest.mark.needs_fcg
 def test_an_answer_form_for_another_state_stays_unread(make_runtime: Any):
-    reader = Reader(make_runtime(CATALOGUE), GRAMMAR, answers_runtime(make_runtime))
+    runtime, specs = with_answer(make_runtime(CATALOGUE))
+    reader = Reader(runtime, GRAMMAR, specs)
     try:
         for asked in (("objection", "onboarding"), ("position", "onboarding")):
             assert reader.read(SHORT, asked) == [Read(SHORT, (), None, True)], asked
@@ -1206,8 +1231,10 @@ def test_an_answer_form_for_another_state_stays_unread(make_runtime: Any):
 def test_a_sentence_the_main_grammar_reads_is_not_read_again_as_an_answer(
     make_runtime: Any,
 ):
-    # both runtimes read "{X} is too slow" as a position; read as an answer its about would be the asked one
-    reader = Reader(make_runtime(CATALOGUE), GRAMMAR, answers_runtime(make_runtime))
+    # "{X} is too slow" is a main form: its reading is a position whatever was asked, never an answer about the
+    # asked key
+    runtime, specs = with_answer(make_runtime(CATALOGUE))
+    reader = Reader(runtime, GRAMMAR, specs)
     try:
         [read] = reader.read("onboarding is too slow", ("position", "pricing"))
         assert [(e.tool, e.about, e.text) for e in read.effects] == [
@@ -1220,25 +1247,18 @@ def test_a_sentence_the_main_grammar_reads_is_not_read_again_as_an_answer(
 
 @pytest.mark.needs_fcg
 def test_after_an_answer_the_main_grammar_reads_the_next_turn(make_runtime: Any):
-    main, answers = with_because(make_runtime), answers_runtime(make_runtime)
-    control = Reader(
-        answers, GRAMMAR
-    )  # the control: the answers' grammar does not read the main sentence
-    try:
-        assert control.read(TWO_STEPS) == [Read(TWO_STEPS, (), None, True)]
-    finally:
-        control.close()
-    reader = Reader(main, GRAMMAR, answers)
+    runtime, specs = with_answer(with_because(make_runtime))
+    reader = Reader(runtime, GRAMMAR, specs)
     try:
         [answer] = reader.read(SHORT, ("reason", "onboarding"))
         assert [(e.tool, e.about) for e in answer.effects] == [("ground", "onboarding")]
-        # the engine last held the answers' grammar, which has no "{X} is too slow because of {Y}"
+        # the next turn, asked the same, is read by the main forms
         [read] = reader.read(TWO_STEPS, ("reason", "onboarding"))
         assert [(e.tool, e.about, e.text) for e in read.effects] == [
             ("hold", "onboarding", "too slow"),
             ("ground", "onboarding", "docs"),
         ]
-        # and in one turn: the main grammar reads its sentence, the answers the one it left unread
+        # and in one turn: the main forms read their sentence, the answer form the other
         both = reader.read(TWO_STEPS + ". " + SHORT, ("reason", "pricing"))
         assert [[(e.tool, e.about) for e in r.effects] for r in both] == [
             [("hold", "onboarding"), ("ground", "onboarding")],

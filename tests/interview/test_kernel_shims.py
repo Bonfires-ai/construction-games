@@ -46,12 +46,13 @@ def test_final_mark_strip_still_needed(make_runtime: Any):
 
 
 @pytest.mark.needs_fcg
-def test_reading_with_still_needed(make_runtime: Any):
+def test_engine_holder_still_needed(make_runtime: Any):
     first = _with_because(make_runtime(CATALOGUE))
     make_runtime(CATALOGUE)  # a second runtime on the same engine loads its own grammar
     plan = _plan(first, "onboarding is too slow because of the docs")
     assert plan.status == "unread", (
-        "a started runtime now re-asserts its grammar: delete reading_with (K5)"
+        "a started runtime now notices that its engine holds another grammar (it reloads or raises): delete the "
+        "engine holder (K5)"
     )
 
 
@@ -66,7 +67,7 @@ def test_no_term_filler_shim_is_left():
     # K1 has no shim: the demo cites terms by lookup (``seed.build.terms_in``) and builds no term fillers
     assert SHIMS == {
         "strip_final_mark": "K3",
-        "reading_with": "K5",
+        "engine_holder": "K5",
     }
     from construction_games.interview import kernel_shims
 

@@ -394,9 +394,11 @@ def _answer_checks(form: Form) -> Iterator[tuple[bool, str]]:
 
 
 def _duplicate_form_checks(forms: Sequence[Form]) -> Iterator[tuple[bool, str]]:
-    """Forms taught on one runtime (the main forms; the answer forms) that are one form to the kernel (``skeleton``):
-    the kernel keeps whichever is taught first. And a main form and an answer form with one text: their constructions
-    could share an id in the citation map."""
+    """Forms of one kind (the main forms; the answer forms) that are one form to the kernel (``skeleton``): the kernel
+    keeps whichever is taught first. And a main form and an answer form with one text: their constructions could share
+    an id in the citation map. A main form and an answer form of one skeleton but other texts are not a structural
+    problem: all forms are taught in one runtime, and the kernel refuses the answer form, taught second, at build time
+    (``build.build_grammar`` records it in ``refused``)."""
     main = [form.text for form in forms if form.answers is None]
     answers = [form.text for form in forms if form.answers is not None]
     for texts in (main, answers):

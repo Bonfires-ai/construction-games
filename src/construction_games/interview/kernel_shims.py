@@ -1,11 +1,22 @@
-"""Demo-side workarounds for defects in the memory-kernel runtime (pinned at 2.0.1).
+"""Demo-side workarounds for the memory-kernel runtime (pinned at 2.0.1).
 
 Every shim answers one row of ``docs/findings/07-kernel-ledger.md`` and has a ``*_still_needed`` test in
-``tests/interview/test_kernel_shims.py`` that fails once the kernel no longer has the defect; a shim is deleted in the
-commit that moves the pin past its fix. ``SHIMS`` names each one: most live here, and one lives in ``reader.py``, the
-one place that needs it (``strip_final_mark``: ``reader._strip_final_mark``). K1 has no shim: the demo cites terms by
-lookup (``seed.build.terms_in``) and builds no term fillers. K4 has none either: the reader walks a plan the kernel's
-own way, one tool step at a time (``reader._walk``).
+``tests/interview/test_kernel_shims.py`` that fails once the kernel no longer needs it; a shim is deleted in the commit
+that moves the pin past its fix. ``SHIMS`` names each one: most live here, and one lives in ``reader.py``, the one place
+that needs it (``strip_final_mark``: ``reader._strip_final_mark``). K1 has no shim: the demo cites terms by lookup
+(``seed.build.terms_in``) and builds no term fillers. K4 has none either: the reader walks a plan the kernel's own way,
+one tool step at a time (``reader._walk``).
+
+The engine holder (K5). One engine holds one grammar, and a started runtime never loads its grammar again, so a
+runtime whose engine was loaded with another grammar since reads with that other grammar, and nothing in the kernel
+says so (the kernel never shares an engine between live runtimes: the demo keeps one grammar per engine at a time).
+The holder is what remains of the old ``reading_with``: a process-wide record, per engine, of the store whose grammar
+the engine holds, kept only through ``claim_engine``. ``claim_engine(runtime)`` loads ``runtime``'s store into its
+engine and records it (a build, a test fixture that makes a runtime, ``reader.teach_answer_forms``);
+``engine_held(runtime)`` raises ``StaleGrammar`` unless the engine holds ``runtime``'s store, and never loads. Both
+hold the engine's lock (one per engine object, process-wide) for their whole block, so no claim of that engine, in any
+thread, comes between a check and the read it guards. The record is keyed on the store, which is what a load puts in
+the engine: two runtimes over one store read alike.
 """
 
 from __future__ import annotations
@@ -20,24 +31,34 @@ from memory_kernel.runtime.store import load_store
 
 if TYPE_CHECKING:
     from memory_kernel.runtime.api import Runtime
+    from memory_kernel.runtime.store import ConstructionStore
 
 #: shim name -> the ledger row it works around
 SHIMS: dict[str, str] = {
     "strip_final_mark": "K3",
-    "reading_with": "K5",
+    "engine_holder": "K5",
 }
 
-#: one lock per engine object, for every project use of ``reading_with`` in this process
+#: one lock per engine object, for every claim and every held block in this process
 _ENGINE_LOCKS: weakref.WeakKeyDictionary[object, threading.RLock] = (
     weakref.WeakKeyDictionary()
 )
-_ENGINE_LOCKS_GUARD = threading.Lock()
-#: per thread, the engines ``reading_with`` holds and the runtime it holds each for (``_held``)
+#: per engine object, the store whose grammar it holds (the last ``claim_engine`` that completed its load)
+_HOLDERS: weakref.WeakKeyDictionary[object, weakref.ref[ConstructionStore]] = (
+    weakref.WeakKeyDictionary()
+)
+_GUARD = threading.Lock()
+#: per thread, the engines this thread is inside a block for and the store of each (``_held``)
 _HELD = threading.local()
 
 
+class StaleGrammar(RuntimeError):
+    """A runtime whose engine holds another grammar now: reading with it would misread. A grammar is valid until
+    another one is built on its engine; build it again to read with it."""
+
+
 def _engine_lock(engine: object) -> threading.RLock:
-    with _ENGINE_LOCKS_GUARD:
+    with _GUARD:
         lock = _ENGINE_LOCKS.get(engine)
         if lock is None:
             lock = _ENGINE_LOCKS[engine] = threading.RLock()
@@ -45,39 +66,74 @@ def _engine_lock(engine: object) -> threading.RLock:
 
 
 def _held() -> dict[int, object]:
-    """This thread's held engines: ``id(engine)`` -> the runtime ``reading_with`` holds it for."""
+    """This thread's held engines: ``id(engine)`` -> the store its block is for."""
     held: dict[int, object] | None = getattr(_HELD, "engines", None)
     if held is None:
         held = _HELD.engines = {}
     return held
 
 
-@contextmanager
-def reading_with(runtime: Runtime) -> Iterator[None]:
-    """K5: one engine holds one grammar, and a started runtime never loads its grammar again, so a runtime whose engine
-    another runtime loaded since reads with that other grammar. Inside this block the engine holds ``runtime``'s
-    grammar: it takes the process-wide lock of ``runtime``'s engine for the whole block (so no other use of this helper,
-    in any thread, loads that engine meanwhile), starts ``runtime`` when it has not started (``Runtime.start``, a no-op
-    otherwise), and then loads ``runtime``'s store into the engine with the kernel's ``load_store``, on every entry.
+def _holds(engine: object, store: object) -> bool:
+    with _GUARD:
+        holder = _HOLDERS.get(engine)
+    return holder is not None and holder() is store
 
-    Re-entering the block in the same thread for the same runtime is allowed and does not load again. Entering it for
-    another runtime while this thread holds the same engine for a different one raises ``RuntimeError``: the inner load
-    would replace the outer block's grammar. A load replaces the whole grammar: anything added to the engine after a load
-    is gone at the next entry. An engine failure raises the kernel's ``RuntimeEngineError``."""
-    engine, held = runtime.engine, _held()
-    holder = held.get(id(engine))
-    if holder is runtime:
-        yield  # already inside a block for this runtime: its grammar is loaded
+
+@contextmanager
+def _block(runtime: Runtime, claim: bool) -> Iterator[None]:
+    engine, store, held = runtime.engine, runtime.store, _held()
+    inside = held.get(id(engine))
+    if inside is store:
+        yield  # already inside a block for this store: the engine holds it
         return
-    if holder is not None:
+    if inside is not None:
         raise RuntimeError(
-            "reading_with: this thread holds the engine for another runtime; nesting would replace its grammar"
+            "this thread holds the engine for another grammar; a claim inside its block would replace it"
         )
     with _engine_lock(engine):
-        runtime.start()
-        _ = load_store(runtime.store, runtime.engine)
-        held[id(engine)] = runtime
+        if claim:
+            with _GUARD:
+                _ = _HOLDERS.pop(engine, None)  # nobody's until the load completes
+            runtime.start()
+            _ = load_store(store, engine)
+            with _GUARD:
+                _HOLDERS[engine] = weakref.ref(store)
+        elif not _holds(engine, store):
+            raise StaleGrammar(
+                "the engine holds another grammar now: a grammar is valid until another one is built on its engine"
+            )
+        held[id(engine)] = store
         try:
             yield
         finally:
             del held[id(engine)]
+
+
+@contextmanager
+def claim_engine(runtime: Runtime) -> Iterator[None]:
+    """K5: inside this block the engine holds ``runtime``'s grammar. It takes the engine's lock for the whole block,
+    starts ``runtime`` (``Runtime.start``: the engine is started when it is not running) and loads ``runtime``'s store
+    with the kernel's ``load_store``, then records the store as the engine's: from then on, until the next claim of the
+    engine, ``engine_held`` lets ``runtime`` (and any runtime over that store) read. A claim whose load fails leaves the
+    engine nobody's and raises the kernel's ``RuntimeEngineError``.
+
+    Re-entering a block for the same store in the same thread is allowed and loads nothing. A claim for another store
+    inside a block this thread holds for the same engine raises ``RuntimeError``: it would replace the outer block's
+    grammar."""
+    with _block(runtime, claim=True):
+        yield
+
+
+@contextmanager
+def engine_held(runtime: Runtime) -> Iterator[None]:
+    """K5: the engine holds ``runtime``'s grammar for the whole block: it takes the engine's lock, and raises
+    ``StaleGrammar`` unless the engine's recorded store (``claim_engine``) is ``runtime``'s. It never loads. Nesting
+    follows ``claim_engine``'s rules."""
+    with _block(runtime, claim=False):
+        yield
+
+
+def check_engine(runtime: Runtime) -> None:
+    """``StaleGrammar`` unless the engine holds ``runtime``'s grammar now (``engine_held`` for an empty block)."""
+    with engine_held(runtime):
+        pass

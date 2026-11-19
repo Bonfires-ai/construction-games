@@ -1471,7 +1471,7 @@ def test_form_the_kernel_refuses_is_dropped_with_its_reason(interview_engine: An
     )  # the kernel's own text is not kept
     assert seed.problems(TEXTS) == []
     grammar = build_grammar(seed, interview_engine)
-    assert grammar.refused == [] and grammar.answers is None
+    assert grammar.refused == [] and grammar.answer_specs == frozenset()
     reader = grammar.reader()
     try:
         [found] = reader.read("onboarding is too slow", None)

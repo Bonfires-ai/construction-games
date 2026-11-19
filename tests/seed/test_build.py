@@ -13,7 +13,14 @@ from construction_games.interview.reader import ASKED_ABOUT
 from construction_games.interview.schema import TOOL_STATE
 from construction_games.interview.state import Effect, Fill, Read, Receipt
 from construction_games.seed.build import Grammar, build_grammar, grammar_hash, terms_in
-from construction_games.seed.model import Category, Form, Seed, Step, Term
+from construction_games.seed.model import (
+    Category,
+    Form,
+    Seed,
+    Step,
+    Term,
+    structural_problems,
+)
 from construction_games.seed.texts import SeedError, squash
 
 
@@ -271,7 +278,6 @@ def grammar_citing(
     return Grammar(
         hash="g-test",
         runtime=None,  # pyright: ignore[reportArgumentType]
-        answers=None,
         cited=cited,
         refused=[],
         terms=terms,
@@ -325,7 +331,11 @@ def read(
 @pytest.mark.needs_fcg
 def test_built_grammar_reads_a_seed_form(interview_engine: Any):
     grammar = build_grammar(seed(SLOW), interview_engine)
-    assert (grammar.refused, grammar.answers, grammar.cited) == ([], None, {})
+    assert (grammar.refused, grammar.answer_specs, grammar.cited) == (
+        [],
+        frozenset(),
+        {},
+    )
     assert grammar.hash == grammar_hash(seed(SLOW))
     [found] = read(grammar, "onboarding is too slow.")
     [effect] = found.effects
@@ -363,7 +373,10 @@ def test_a_two_step_form_gives_two_effects_and_both_citations(interview_engine: 
 @pytest.mark.needs_fcg
 def test_an_answer_form_reads_only_when_its_state_was_asked(interview_engine: Any):
     grammar = build_grammar(seed(SLOW, ANSWER), interview_engine)
-    assert grammar.refused == [] and grammar.answers is not None
+    assert grammar.refused == []
+    # one runtime holds both forms; the answer form's spec ids are what the reader gates on
+    assert grammar.answer_specs == frozenset(grammar.forms[ANSWER.text]) != frozenset()
+    assert grammar.answer_specs <= {s.id for s in grammar.runtime.store.live()}
     short = "because of the handoffs"
     assert read(grammar, short) == [Read(short, (), None, True)]
     assert read(grammar, short, ("position", "onboarding")) == [
@@ -433,6 +446,77 @@ def test_refused_form_is_reported_not_raised(interview_engine: Any):
     assert [e.tool for e in found.effects] == ["hold"]
 
 
+#: an answer form with more literal characters than ``SLOW`` ("because the team" against "is too slow"), so in one
+#: runtime it loads later and wins a sentence both read (the diagnosis's residual difference)
+TEAM_ANSWER = Form(
+    "because the team {Y}",
+    (Step("ground", {"about": ASKED_ABOUT, "text": "{Y}"}, "c-handoffs"),),
+    answers="reason",
+)
+
+
+@pytest.mark.needs_fcg
+def test_a_longer_answer_form_wins_a_sentence_a_main_form_also_reads(
+    interview_engine: Any,
+):
+    """The one known difference of one runtime (``docs/findings/09-kernel-diagnosis.md``, "Residual difference"): a
+    sentence that starts with an answer form's literal and that a main form also reads goes to the answer form when it
+    has more literal characters. With nothing asked the sentence is then unread, where the main form alone reads it.
+    A documented limit: the build and ``structural_problems`` report nothing for it."""
+    sentence = "because the team is too slow"
+    alone = build_grammar(seed(SLOW), interview_engine)
+    [found] = read(alone, sentence)
+    assert [(e.tool, e.about, e.text) for e in found.effects] == [
+        ("hold", "because the team", "too slow")
+    ]
+    both = seed(SLOW, TEAM_ANSWER)
+    assert structural_problems(both) == []
+    grammar = build_grammar(both, interview_engine)
+    assert grammar.refused == []
+    assert read(grammar, sentence) == [Read(sentence, (), None, True)]
+    [found] = read(grammar, sentence, ("reason", "onboarding"))
+    assert [(e.tool, e.about, e.text) for e in found.effects] == [
+        ("ground", "onboarding", "is too slow")
+    ]
+
+
+@pytest.mark.needs_fcg
+def test_a_grammar_is_valid_until_another_is_built_on_its_engine(
+    interview_engine: Any,
+):
+    """One engine holds one grammar: building a second grammar on it makes the first one stale. Its ``reader()``, and a
+    reader made from it before, raise instead of reading with the other grammar; nothing reloads it silently."""
+    first = build_grammar(seed(BECAUSE), interview_engine)
+    early = first.reader()
+    try:
+        [found] = early.read("onboarding is too slow because of the docs")
+        assert len(found.effects) == 2
+        second = build_grammar(seed(SLOW), interview_engine)
+        with pytest.raises(RuntimeError, match="another grammar"):
+            _ = early.read("onboarding is too slow because of the docs")
+        with pytest.raises(RuntimeError, match="another grammar"):
+            _ = first.reader()
+    finally:
+        early.close()
+    [found] = read(second, "onboarding is too slow")
+    assert [e.tool for e in found.effects] == ["hold"]
+
+
+@pytest.mark.needs_fcg
+def test_a_main_and_an_answer_form_of_one_skeleton_compete_in_one_runtime(
+    interview_engine: Any,
+):
+    """In one runtime every form competes with every other at teach time: a main form and an answer form that are one
+    form to the kernel cannot both be taught, and the answer form, taught second, is refused (``structural_problems``
+    compares within a kind only, so the build reports it as a refusal, not a structural problem)."""
+    main = Form("because of {X}", (Step("hold", {"about": "{X}", "text": "a reason"}),))
+    pair = seed(main, ANSWER)
+    assert structural_problems(pair) == []
+    grammar = build_grammar(pair, interview_engine)
+    assert [text for text, _ in grammar.refused] == [ANSWER.text]
+    assert (list(grammar.forms), grammar.answer_specs) == ([main.text], frozenset())
+
+
 @pytest.mark.needs_fcg
 def test_trial_forms_are_taught_too(interview_engine: Any):
     grammar = build_grammar(seed(SLOW), interview_engine, iter([MEANS]))
@@ -480,7 +564,7 @@ def test_a_form_whose_teaching_raises_is_refused_and_the_build_goes_on(
     def teach_answers(runtime: Any, forms: Any) -> None:
         raise KeyError("an invented answer form")
 
-    monkeypatch.setattr(build, "reading_with", lambda runtime: nullcontext())
+    monkeypatch.setattr(build, "claim_engine", lambda runtime: nullcontext())
     monkeypatch.setattr(build, "teach", teach)
     monkeypatch.setattr(build, "confirm", confirm)
     monkeypatch.setattr(build, "teach_answer_forms", teach_answers)
