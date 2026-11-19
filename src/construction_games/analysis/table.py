@@ -10,12 +10,19 @@ a categorise callable ``(fill, the session's topic) -> category id or None``, so
 caller categorises ``cell_entries`` one category grammar at a time (``categories.categorise``) and hands the table a
 lookup.
 
-Which entries count. For each key of a session, its current entry (``SessionState.current``: a confirmed entry is kept
-over another reading of its turn, so a confirmed entry with a proposed sibling counts as confirmed). It is left out
-when it is provisional (``Fill.provisional``: read through a form on trial), withdrawn, or reopened (the person said a
-bare "no" to it: treated as withdrawn); an unattached entry is never one. Each key gives at most one entry, so several
-reasons a person gave under one key count once, as the last. An entry that counts *fills* its place, and is
-categorised: with a category it makes a cell; without one it makes no column and is counted in ``uncategorised``.
+Which entries count. A key's live entries (``SessionState.entries``: placed, not withdrawn) are taken turn by turn. Of
+the readings of one turn, one stands, as ``SessionState.current`` settles it: the last counted confirmed one (a
+confirmed entry beats its proposed sibling, another reading of its turn), else the last counted one, else the last.
+Entries of different turns are separate contributions: a second reason under a position is a second cell beside the
+first, and a provisional entry never hides an earlier counted one. A correction withdraws the entry it corrects, so it
+is gone. An entry *counts* when it is:
+
+* not provisional (``Fill.provisional``: read through a form on trial);
+* proposed or confirmed (a reopened entry, which the person answered with a bare "no", does not count);
+* confirmed, when the agent read it (an agent-read fill counts only once the person confirmed it).
+
+An unattached entry is never one. A counted entry *fills* its place and is categorised: with a category it makes a
+cell; without one it makes no column and is counted in ``uncategorised``.
 
 Cells, for a row and a column ``(t, s, c)``:
 
@@ -24,48 +31,60 @@ Cells, for a row and a column ``(t, s, c)``:
 * ``holds``: such an entry is there, and none of them is confirmed;
 * ``objects``: ``s`` is ``objection`` and a counted objection of the row on ``t`` is categorised ``c``, whatever its
   status;
-* no cell (``Table.cell`` gives None): the row filled the place ``(t, s)``, but with other categories, or none;
-* ``asked_empty``: the row filled nothing at ``(t, s)``, and a key of state ``s`` on ``t`` was asked and got nothing
-  (the fold's ``asked_empty`` mark) or holds a rejected reading (a reopened current entry: the state was put to the
-  person, and the fold marks no key a turn read);
-* ``not_asked``: the row filled nothing at ``(t, s)`` and was never asked there (a row with no session on ``t``
+* no cell (``Table.cell`` gives None): the row spoke at the place ``(t, s)`` (a live entry there), but holds nothing
+  in this column: it filled the place with other categories or none, or what it said there does not count yet
+  (``pending``);
+* ``asked_empty``: the row has no live entry at ``(t, s)``, and a question named a key of state ``s`` on ``t`` and got
+  nothing (the fold's ``asked_empty`` mark);
+* ``not_asked``: the row has no live entry at ``(t, s)`` and was never asked there (a row with no session on ``t``
   included).
 
-When two entries of one row land in one column (two keys, or two sessions on one topic), the more settled one stands:
-confirmed over holds.
+When two entries of one row land in one column (two turns, two keys, or two sessions on one topic), one cell stands,
+the more settled: confirmed over holds.
 
 What else is kept. Every place-level count comes with the rows behind it:
 
 * ``spoke``: the rows that filled each place;
-* ``silent``: the rows asked there that filled nothing;
+* ``pending``: the rows with a live entry there of which none counts yet (an unconfirmed agent reading, a rejected
+  reading, a provisional one). They spoke, so they are never silent;
+* ``silent``: the rows asked there that have no live entry there;
 * ``uncategorised``: per place and row, the counted entries with no category.
 
 Beyond the counts:
 
 * ``constructions``: the construction names on the receipts behind each held cell. An agent's or a reply's entry has
-  none.
-* ``shapes``: each position cell's depth (the longest filled chain under it: the position, a reason, the reason's
-  example) and breadth (how many of its children are filled: reason, objection, condition, link), categorised or not.
-  When two keys share a cell, the larger depth and breadth stand.
+  none. A name can embed a slug of a person's words: it is private, like the table, and never put in a finding as it
+  is (``findings`` gives opaque ids).
+* ``shapes``: each position cell's depth and breadth, categorised children or not.
+  - Depth is the longest filled chain under it: the position, a reason, the reason's example.
+  - Breadth is the number of independent branches: the counted entries of its children (reasons, objections,
+    conditions, links).
+  - When two keys share a cell, the larger depth stands and their branches add up.
 * ``targets``: each link cell's targets, kept only when they are one of the topics. Any other target is a person's
   words.
 
-The group graph (``edges``). Each row's edges from a held cell to the held cell of a child key: meaning to position,
-position to reason, objection, condition and link, and reason to example. Every edge is kept: an edge one row alone
-has, the same edge of two rows, and the same edge twice in one row. Edges follow the state tree, so the graph has no
-cycle. A link's target topic is not an edge for this reason. Disagreement is not in the graph: it is a relation over
-category nodes built by ``findings.oppositions``. An entry with no category is no node, so there is no edge to it.
+The group graph (``edges``). Each row's edges from a held cell of a key to the held cell of each counted entry of a
+child key:
+
+* meaning to position;
+* position to reason, objection, condition and link;
+* reason to example.
+
+Every edge is kept: an edge one row alone has, the same edge of two rows, and the same edge twice in one row. Edges
+follow the state tree, so the graph has no cycle, and a link's target topic is not an edge for this reason.
+Disagreement is not in the graph: it is a relation over category nodes (``literature.oppositions``). An entry with no
+category is no node, so there is no edge to it.
 
 Order. ``rows`` are sorted by id, ``columns`` and every tuple of rows are sorted, and ``edges`` by (row, parent,
 child). The same sessions in any order give an equal table. The table holds row ids, topic, state and category names
-and construction names, and never a person's words.
+and construction names, and never a person's words in any other field.
 """
 
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
 from construction_games.interview.schema import PARENT, STATES, TOPICS
@@ -119,7 +138,7 @@ class Session:
 
 @dataclass(frozen=True, order=True)
 class Edge:
-    """One row's edge in the group graph, from a parent key's cell to a child key's cell."""
+    """One row's edge in the group graph, from a parent key's cell to a child entry's cell."""
 
     row: str
     parent: Column
@@ -138,13 +157,14 @@ class Shape:
 @dataclass(frozen=True)
 class Table:
     """The table (see the module docstring). ``cells`` maps every (row, column) to its cell, except where the row
-    filled the column's place with other categories."""
+    spoke at the column's place without holding its category."""
 
     rows: list[str]
     columns: list[Column]
     cells: dict[At, Cell]
     kind: dict[str, RowKind]
     spoke: dict[Place, tuple[str, ...]]
+    pending: dict[Place, tuple[str, ...]]
     silent: dict[Place, tuple[str, ...]]
     uncategorised: dict[Place, dict[str, int]]
     constructions: dict[At, tuple[str, ...]]
@@ -157,7 +177,7 @@ class Table:
         return [row for row in self.rows if self.kind[row] == "person"]
 
     def cell(self, row: str, column: Column) -> Cell | None:
-        """The cell of ``row`` in ``column``, or None when the row filled its place with other categories."""
+        """The cell of ``row`` in ``column``, or None when the row spoke at its place without holding it."""
         return self.cells.get((row, column))
 
     def holders(self, column: Column) -> list[str]:
@@ -170,18 +190,40 @@ class Table:
 
 
 def _counts(fill: Fill) -> bool:
-    """Whether a current entry counts: not provisional, withdrawn or reopened."""
-    return not fill.provisional and fill.status not in ("withdrawn", "reopened")
+    """Whether an entry counts: not provisional, proposed or confirmed, and confirmed when the agent read it."""
+    if fill.provisional or fill.status not in ("proposed", "confirmed"):
+        return False
+    return fill.source != "agent" or fill.status == "confirmed"
 
 
-def _counted(graph: SessionState) -> dict[Key, Fill]:
-    """The counted current entry of each placed key of ``graph``, in key order."""
-    out: dict[Key, Fill] = {}
-    for key in graph.fills:
-        current = graph.current(*key)
-        if current is not None and _counts(current):
-            out[key] = current
+def _stands(entries: list[Fill]) -> list[Fill]:
+    """Of a key's live entries, the one that stands for each turn, in turn order: the turn's last counted confirmed
+    entry, else its last counted one, else its last."""
+    by_turn: dict[int, list[Fill]] = {}
+    for fill in entries:
+        by_turn.setdefault(fill.turn, []).append(fill)
+    out: list[Fill] = []
+    for _, fills in sorted(by_turn.items()):
+        counted = [fill for fill in fills if _counts(fill)]
+        confirmed = [fill for fill in counted if fill.status == "confirmed"]
+        out.append((confirmed or counted or fills)[-1])
     return out
+
+
+def _read(graph: SessionState) -> tuple[dict[Key, list[Fill]], set[str]]:
+    """The counted entries that stand under each placed key of ``graph`` (keys with none left out), in key order, and
+    the states that have a live entry."""
+    counted: dict[Key, list[Fill]] = {}
+    live: set[str] = set()
+    for key in graph.fills:
+        found = graph.entries(*key)
+        if not found:
+            continue
+        live.add(key[0])
+        kept = [fill for fill in _stands(found) if _counts(fill)]
+        if kept:
+            counted[key] = kept
+    return counted, live
 
 
 def _parent(topic: str, key: Key) -> Key | None:
@@ -197,20 +239,27 @@ def _value(fill: Fill) -> Cell:
     return "confirmed" if fill.status == "confirmed" else "holds"
 
 
-def _shape(about: str, counted: Mapping[Key, Fill]) -> Shape:
+def _shape(about: str, counted: Mapping[Key, list[Fill]]) -> Shape:
     children = tuple(state for state in _CHILDREN if (state, about) in counted)
     if "reason" in children and ("example", about) in counted:
         depth = 3
     else:
         depth = 2 if children else 1
-    return Shape(depth, len(children), children)
+    breadth = sum(len(counted[(state, about)]) for state in children)
+    return Shape(depth, breadth, children)
 
 
-def _merged(held: Shape | None, new: Shape) -> Shape:
-    if held is None:
-        return new
-    children = tuple(s for s in _CHILDREN if s in held.children or s in new.children)
-    return Shape(max(held.depth, new.depth), max(held.breadth, new.breadth), children)
+def _merged(parts: Iterable[Shape]) -> Shape:
+    """One cell's shape from the shapes of the keys it holds: the largest depth, the branches added up."""
+    shapes = list(parts)
+    children = tuple(
+        s for s in _CHILDREN if any(s in shape.children for shape in shapes)
+    )
+    return Shape(
+        max(shape.depth for shape in shapes),
+        sum(shape.breadth for shape in shapes),
+        children,
+    )
 
 
 def _target(fill: Fill) -> tuple[str, ...]:
@@ -220,15 +269,17 @@ def _target(fill: Fill) -> tuple[str, ...]:
 
 
 def cell_entries(sessions: Mapping[str, Session]) -> dict[Place, list[Fill]]:
-    """The entries ``build_table`` categorises: the counted current entry of each key of every session, by place (in
-    sorted order), each place's in the order of ``sessions`` and their keys."""
+    """The entries ``build_table`` categorises: the counted entries that stand under each key of every session (one per
+    turn), by place (in sorted order), each place's in the order of ``sessions``, their keys and turns."""
     out: dict[Place, list[Fill]] = {}
     for session in sessions.values():
         topic = session.state.topic
         if not topic:
             continue
-        for fill in _counted(session.state).values():
-            out.setdefault((topic, fill.state), []).append(fill)
+        counted, _ = _read(session.state)
+        for fills in counted.values():
+            for fill in fills:
+                out.setdefault((topic, fill.state), []).append(fill)
     return {place: out[place] for place in sorted(out)}
 
 
@@ -244,80 +295,87 @@ def sessions_of(replays: Mapping[str, Replayed]) -> dict[str, Session]:
 
 @dataclass
 class _Building:
-    held: dict[At, Cell]
-    names: dict[At, set[str]]
-    spoke: dict[Place, set[str]]
-    asked: dict[Place, set[str]]
-    uncategorised: dict[Place, Counter[str]]
-    edges: list[Edge]
-    shapes: dict[At, Shape]
-    targets: dict[At, set[str]]
+    held: dict[At, Cell] = field(default_factory=dict)
+    names: dict[At, set[str]] = field(default_factory=dict)
+    spoke: dict[Place, set[str]] = field(default_factory=dict)
+    live: dict[Place, set[str]] = field(default_factory=dict)
+    asked: dict[Place, set[str]] = field(default_factory=dict)
+    uncategorised: dict[Place, Counter[str]] = field(default_factory=dict)
+    edges: list[Edge] = field(default_factory=list)
+    shapes: dict[At, dict[tuple[str, Key], Shape]] = field(default_factory=dict)
+    targets: dict[At, set[str]] = field(default_factory=dict)
 
 
-def _add(b: _Building, session: Session, categorise: Categorise) -> None:
+def _add(b: _Building, sid: str, session: Session, categorise: Categorise) -> None:
     """Add one session's cells, counts, edges, shapes and targets to ``b``."""
     graph, row = session.state, session.row
     topic = graph.topic
     if not topic:
         return
-    counted = _counted(graph)
-    category = {key: categorise(fill, topic) for key, fill in counted.items()}
-    for key, fill in counted.items():
-        place = (topic, fill.state)
+    counted, live = _read(graph)
+    category = {
+        fill: categorise(fill, topic) for fills in counted.values() for fill in fills
+    }
+    for state in live:
+        b.live.setdefault((topic, state), set()).add(row)
+    for key, fills in counted.items():
+        place = (topic, key[0])
         b.spoke.setdefault(place, set()).add(row)
-        found = category[key]
-        if found is None:
-            b.uncategorised.setdefault(place, Counter())[row] += 1
-            continue
-        at = (row, (topic, fill.state, found))
-        value = _value(fill)
-        if at not in b.held or _RANK[value] > _RANK[b.held[at]]:
-            b.held[at] = value
-        b.names.setdefault(at, set()).update(
-            fill.receipt.constructions if fill.receipt else ()
-        )
         parent = _parent(topic, key)
-        above = category.get(parent) if parent is not None else None
-        if parent is not None and above is not None:
-            b.edges.append(Edge(row, (topic, parent[0], above), at[1]))
-        if fill.state == "position":
-            b.shapes[at] = _merged(b.shapes.get(at), _shape(key[1], counted))
-        if fill.state == "link":
-            b.targets.setdefault(at, set()).update(_target(fill))
+        above = (
+            [category[f] for f in counted.get(parent, [])] if parent is not None else []
+        )
+        for fill in fills:
+            found = category[fill]
+            if found is None:
+                b.uncategorised.setdefault(place, Counter())[row] += 1
+                continue
+            at = (row, (topic, key[0], found))
+            value = _value(fill)
+            if at not in b.held or _RANK[value] > _RANK[b.held[at]]:
+                b.held[at] = value
+            b.names.setdefault(at, set()).update(
+                fill.receipt.constructions if fill.receipt else ()
+            )
+            if parent is not None:
+                for cat in dict.fromkeys(c for c in above if c is not None):
+                    b.edges.append(Edge(row, (topic, parent[0], cat), at[1]))
+            if key[0] == "position":
+                b.shapes.setdefault(at, {})[(sid, key)] = _shape(key[1], counted)
+            if key[0] == "link":
+                b.targets.setdefault(at, set()).update(_target(fill))
     for state, _ in graph.asked_empty:
         b.asked.setdefault((topic, state), set()).add(row)
-    for key in graph.fills:  # a rejected reading: its state was put to the person
-        current = graph.current(*key)
-        if current is not None and current.status == "reopened":
-            b.asked.setdefault((topic, key[0]), set()).add(row)
+
+
+def _rows(found: Mapping[Place, set[str]]) -> dict[Place, tuple[str, ...]]:
+    return {place: tuple(sorted(rows)) for place, rows in sorted(found.items()) if rows}
 
 
 def build_table(sessions: Mapping[str, Session], categorise: Categorise) -> Table:
-    """The table of ``sessions`` (by session id), each fill categorised by ``categorise`` (see the module docstring).
-    ``ValueError`` when one row is given two kinds."""
+    """The table of ``sessions`` (by session id), each counted entry categorised by ``categorise`` (see the module
+    docstring). ``ValueError`` when one row is given two kinds."""
     kind: dict[str, RowKind] = {}
     for session in sessions.values():
         if kind.setdefault(session.row, session.kind) != session.kind:
             raise ValueError("a row is given two kinds")
-    b = _Building({}, {}, {}, {}, {}, [], {}, {})
-    for session in sessions.values():
-        _add(b, session, categorise)
+    b = _Building()
+    for sid, session in sessions.items():
+        _add(b, sid, session, categorise)
     rows = sorted(kind)
     columns = sorted({column for _, column in b.held})
-    silent = {
-        place: tuple(sorted(asked - b.spoke.get(place, set())))
-        for place, asked in sorted(b.asked.items())
-        if asked - b.spoke.get(place, set())
-    }
+    nothing: set[str] = set()
+    pending = {p: live - b.spoke.get(p, nothing) for p, live in b.live.items()}
+    silent = {p: asked - b.live.get(p, nothing) for p, asked in b.asked.items()}
     cells: dict[At, Cell] = {}
     for row in rows:
         for column in columns:
             place = (column[0], column[1])
             if (row, column) in b.held:
                 cells[(row, column)] = b.held[(row, column)]
-            elif row in b.spoke.get(place, ()):
+            elif row in b.live.get(place, nothing):
                 continue
-            elif row in silent.get(place, ()):
+            elif row in silent.get(place, nothing):
                 cells[(row, column)] = "asked_empty"
             else:
                 cells[(row, column)] = "not_asked"
@@ -326,14 +384,15 @@ def build_table(sessions: Mapping[str, Session], categorise: Categorise) -> Tabl
         columns=columns,
         cells=cells,
         kind={row: kind[row] for row in rows},
-        spoke={place: tuple(sorted(found)) for place, found in sorted(b.spoke.items())},
-        silent=silent,
+        spoke=_rows(b.spoke),
+        pending=_rows(pending),
+        silent=_rows(silent),
         uncategorised={
             place: dict(sorted(tally.items()))
             for place, tally in sorted(b.uncategorised.items())
         },
         constructions={at: tuple(sorted(b.names[at])) for at in sorted(b.held)},
         edges=tuple(sorted(b.edges)),
-        shapes={at: b.shapes[at] for at in sorted(b.shapes)},
+        shapes={at: _merged(b.shapes[at].values()) for at in sorted(b.shapes)},
         targets={at: tuple(sorted(b.targets[at])) for at in sorted(b.targets)},
     )

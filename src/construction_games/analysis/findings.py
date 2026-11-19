@@ -5,29 +5,42 @@ works its categories cite and the oppositions it declares) and the category set 
 (for labels and sources). ``all_findings`` runs them all, in ``KINDS`` order. Each kind's list is sorted by id, and
 two runs give equal lists.
 
-A ``Finding``:
+A ``Finding`` (``analysis.finding``):
 
 * ``text_slots`` holds only category ids and labels, topic and state names, work ids, row ids and counts. It never
   holds a person's words. Labels of batch categories are model-written from people's words, so a finding is private
-  data like the category store: nothing here logs one or puts a label in a message.
-* ``cells`` holds the (row, column) of every cell the finding rests on, and ``contributions`` is their number.
-* ``constructions`` holds the names on the receipts behind those cells.
+  data like the category store: nothing here logs one or puts a label in a message. The category proposer refuses a
+  label that copies four words of its texts (``categories.COPIES_TEXT``).
+* ``cells`` holds the (row, column) of every cell its statement rests on, and ``contributions`` is their number:
+  each side's categories and the reason, condition, meaning, position or objection cells it counts.
+* ``constructions`` holds opaque construction ids, never names (``finding.construction_names`` is the checker's map).
 * **Place-level findings** (``silences``, ``unanticipated``) rest on no cell: their rows are in ``Table.silent`` and
   ``Table.uncategorised``.
+* **Rechecking.** ``recheck(finding, table, seed, categories)`` re-runs the finding's kind on the table and is True
+  only when it gives that finding again, field for field. This covers the numbers the cells alone do not give: an m, a
+  viewpoint's distinguishing columns, the side a reason sits on. It is how a claim is checked.
 
 Counts. Every count of people is of persons only, never of work rows. A count is "n of the m who spoke here", and it
 carries both numbers (``n``, ``m``), m being the persons who filled that place (``Table.spoke_here``).
 
-* A silence's ``n`` are people who did not fill the place, so they are not among its ``m``.
-* ``uptake_per_work`` and ``viewpoints`` span every place: there ``m`` is the persons who filled any place.
+* ``silences`` counts ``silent`` (asked there, with no live entry there) beside ``spoke`` (who filled it). The silent
+  are not among those who spoke.
+* ``uptake_per_work``'s ``m`` is the persons who filled any place where one of the work's categories sits.
+* ``viewpoints``' ``m`` is the persons who filled any place, the people the clustering compares.
 * Findings over every topic have ``topic`` "".
 
 Depth and breadth (``table.Shape``, the most any holder's cell has) are reported on the findings about one position
 category: ``consensus`` and ``lone_dissent`` (when the column is a position), ``divides`` (each side, on a position),
 ``same_position_different_meaning``, ``grounded_or_bare`` and ``outside_literature`` (on a position).
 
-The seed and the category set are read through ``analysis.literature``, as is the opposition relation: seed pairs,
-objection pairs and the empty model seam, kept outside the group graph.
+The seed and the category set are read through ``analysis.literature``, as is the opposition relation, kept outside
+the group graph. It holds seed pairs, people's objection pairs and the empty model seam. Objection pairs and seed pairs
+that cross states sit on different places, so they never count as a disagreement in the viewpoint similarity and never
+set ``opposed``: until the seam is filled, only same-place seed pairs do.
+
+Not built. The spec's comparisons of the group with written sources need work rows, which nothing makes yet. These are
+a canonical position held for another reason, what the group says that no text says, and literature positions nobody
+in the group holds (only ``uptake_per_work``'s zeros cover the last).
 
 The kinds:
 
@@ -38,16 +51,21 @@ The kinds:
   - **objection**: "n hold P; k raised O against it". It is an objection the k know of, not a rival position, so the
     k are counted among P's holders.
 * ``viewpoints``: the clusters of two people or more (``analysis.viewpoints``), with the columns every member holds
-  and, of those, the ones no one outside holds. When the people are too sparse to separate, one
-  ``viewpoints_not_separable`` finding instead.
+  (``held``: it can be 0, a cluster aligned on no common column) and, of those, the ones no one outside holds. When
+  the people are too sparse or too few to separate, one ``viewpoints_not_separable`` finding instead.
 * ``same_position_different_meaning``: a position whose holders hold it under two meaning categories or more.
-* ``grounded_or_bare``: each position: how many holders gave it a reason (categorised or not), and how many none.
+* ``grounded_or_bare``: each position: how many holders gave it a counted reason (categorised or not), and how many
+  none.
 * ``conditions``: each condition category, with the positions it sits under.
 * ``links``: each link category, with the topics it links to.
-* ``silences``: a place where people were asked and filled nothing.
-* ``unanticipated``: a place where people filled with words no category reads.
-* ``lone_dissent``: a category held by all but one of the m (three or more) who spoke at its place, where that one
-  holds another category there; ``opposed`` says whether the relation pairs one of them with it.
+* ``silences``: a place where people were asked and have no live entry. Someone whose reading there is pending
+  (unconfirmed, rejected or provisional) spoke and is not silent.
+* ``unanticipated``: a place where people filled with words no category reads (ruling 4's reading of "grouped gaps").
+  It leaves out the sentences nothing read at all (``SessionState.gaps``): they never reach the table, and the batch
+  grows forms from them.
+* ``lone_dissent``: of the m (three or more) who spoke at a place, m − 1 hold a category and the one holds a category
+  none of them holds. It never fires because someone merely lacks a category the others hold. ``opposed`` says whether
+  the opposition relation pairs the two (description, not a condition).
 * ``uptake_per_work``: each work the seed's categories cite: how many of its categories people hold, by how many
   people, on how many cells. A work whose constructions never fire has zeros.
 * ``outside_literature``: each batch category people hold, of any state. A batch category is outside the literature
@@ -57,10 +75,22 @@ The kinds:
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable
 
 from construction_games.analysis.categories import CategorySet
+from construction_games.analysis.finding import (
+    Finding,
+    Slots,
+    about,
+    children,
+    columns_of,
+    construction_names,
+    listed,
+    make,
+    parents,
+    rows_per,
+    shape,
+)
 from construction_games.analysis.literature import (
     Literature,
     Opposition,
@@ -68,7 +98,7 @@ from construction_games.analysis.literature import (
     oppositions,
     paired,
 )
-from construction_games.analysis.table import HELD, At, Column, Table
+from construction_games.analysis.table import HELD, Table
 from construction_games.analysis.viewpoints import (
     MIN_SHARED,
     clusters,
@@ -84,11 +114,13 @@ __all__ = [
     "all_findings",
     "conditions",
     "consensus",
+    "construction_names",
     "divides",
     "grounded_or_bare",
     "links",
     "lone_dissent",
     "outside_literature",
+    "recheck",
     "same_position_different_meaning",
     "silences",
     "unanticipated",
@@ -99,96 +131,6 @@ __all__ = [
 #: the fewest people who filled a place for a consensus there, and who spoke at a place for a lone dissent
 MIN_CONSENSUS = 2
 MIN_LONE = 3
-Slots = dict[str, str | int]
-
-
-@dataclass(frozen=True)
-class Finding:
-    """One finding (see the module docstring); ``contributions == len(cells)``."""
-
-    id: str
-    kind: str
-    topic: str
-    text_slots: Slots
-    constructions: tuple[str, ...]
-    contributions: int
-    cells: tuple[At, ...] = ()
-
-
-# -- shared helpers ----------------------------------------------------------------------------------------------
-
-
-def _finding(
-    kind: str,
-    topic: str,
-    key: Sequence[str],
-    slots: Slots,
-    table: Table,
-    cells: Iterable[At],
-) -> Finding:
-    rest = tuple(sorted(set(cells)))
-    names = sorted({name for at in rest for name in table.constructions.get(at, ())})
-    return Finding(
-        ":".join((kind, *key)), kind, topic, slots, tuple(names), len(rest), rest
-    )
-
-
-def _about(lit: Literature, column: Column) -> Slots:
-    return {
-        "topic": column[0],
-        "state": column[1],
-        "category": column[2],
-        "label": lit.known(column[2]).label,
-    }
-
-
-def _listed(prefix: str, counts: Counter[str], lit: Literature | None) -> Slots:
-    """``<prefix>_<i>``, its ``_label`` (when the names are categories of ``lit``) and its ``_n``, the most first, then
-    by name."""
-    out: Slots = {}
-    ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
-    for i, (name, n) in enumerate(ranked, start=1):
-        out[f"{prefix}_{i}"] = name
-        if lit is not None:
-            out[f"{prefix}_{i}_label"] = lit.known(name).label
-        out[f"{prefix}_{i}_n"] = n
-    return out
-
-
-def _shape(
-    table: Table, column: Column, holders: Sequence[str], suffix: str = ""
-) -> Slots:
-    """The depth and breadth of a position column over its holders, when it is a position."""
-    if column[1] != "position" or not holders:
-        return {}
-    shapes = [table.shapes[(row, column)] for row in holders]
-    return {
-        f"depth{suffix}": max(s.depth for s in shapes),
-        f"breadth{suffix}": max(s.breadth for s in shapes),
-    }
-
-
-def _children(
-    table: Table, column: Column, rows: Sequence[str], state: str
-) -> list[At]:
-    """The cells of state ``state`` under ``column``'s cells of ``rows``, by the graph's edges."""
-    return [
-        (e.row, e.child)
-        for e in table.edges
-        if e.parent == column and e.row in rows and e.child[1] == state
-    ]
-
-
-def _rows_per(cells: Iterable[At]) -> Counter[str]:
-    """How many distinct rows hold each category among ``cells``."""
-    return Counter(category for _, (_, _, category) in set(cells))
-
-
-def _columns_of(table: Table, state: str) -> list[Column]:
-    return [column for column in table.columns if column[1] == state]
-
-
-# -- the kinds ---------------------------------------------------------------------------------------------------
 
 
 def consensus(table: Table, seed: Seed, categories: CategorySet) -> list[Finding]:
@@ -199,26 +141,14 @@ def consensus(table: Table, seed: Seed, categories: CategorySet) -> list[Finding
         holders = table.holders(column)
         if len(spoke) < MIN_CONSENSUS or len(holders) != len(spoke):
             continue
-        confirmed = sum(
-            1 for row in holders if table.cells[(row, column)] == "confirmed"
-        )
-        slots = {
-            **_about(lit, column),
-            "n": len(holders),
-            "m": len(spoke),
-            "confirmed": confirmed,
-        }
-        slots |= _shape(table, column, holders)
-        out.append(
-            _finding(
-                "consensus",
-                column[0],
-                column,
-                slots,
-                table,
-                ((r, column) for r in holders),
+        slots = {**about(lit, column), "n": len(holders), "m": len(spoke)}
+        if column[1] != "objection":  # an objects cell has no confirmed kind
+            slots["confirmed"] = sum(
+                1 for row in holders if table.cells[(row, column)] == "confirmed"
             )
-        )
+        slots |= shape(table, column, holders)
+        cells = ((r, column) for r in holders)
+        out.append(make("consensus", column[0], column, slots, table, cells))
     return sorted(out, key=lambda f: f.id)
 
 
@@ -240,13 +170,11 @@ def _between_people(table: Table, lit: Literature, o: Opposition) -> Finding | N
     slots |= {"category_a": a.id, "label_a": a.label, "n_a": len(side_a)}
     slots |= {"category_b": b.id, "label_b": b.label, "n_b": len(side_b)}
     slots |= {"m": len(spoke), "both": len(set(side_a) & set(side_b))}
-    reasons_a, reasons_b = (
-        _children(table, ca, side_a, "reason"),
-        _children(table, cb, side_b, "reason"),
-    )
-    slots |= _listed("reason_a", _rows_per(reasons_a), lit)
-    slots |= _listed("reason_b", _rows_per(reasons_b), lit)
-    slots |= _shape(table, ca, side_a, "_a") | _shape(table, cb, side_b, "_b")
+    reasons_a = children(table, ca, side_a, "reason")
+    reasons_b = children(table, cb, side_b, "reason")
+    slots |= listed("reason_a", rows_per(reasons_a), lit)
+    slots |= listed("reason_b", rows_per(reasons_b), lit)
+    slots |= shape(table, ca, side_a, "_a") | shape(table, cb, side_b, "_b")
     cells = [
         *((r, ca) for r in side_a),
         *((r, cb) for r in side_b),
@@ -254,7 +182,7 @@ def _between_people(table: Table, lit: Literature, o: Opposition) -> Finding | N
         *reasons_b,
     ]
     key = (o.source, a.topic, a.state, a.id, b.id)
-    return _finding("divides", a.topic, key, slots, table, cells)
+    return make("divides", a.topic, key, slots, table, cells)
 
 
 def _raised(table: Table, lit: Literature, o: Opposition) -> Finding | None:
@@ -266,30 +194,26 @@ def _raised(table: Table, lit: Literature, o: Opposition) -> Finding | None:
         return None
     holders = table.holders(cp)
     spoke = table.spoke_here((position.topic, position.state))
-    reasons = _children(table, cp, holders, "reason")
-    slots: Slots = {"source": "objection", **_about(lit, cp), "n": len(holders)}
-    slots |= {
-        "objection": objection.id,
-        "objection_label": objection.label,
-        "k": len(raisers),
-    }
-    slots |= {"m": len(spoke)}
-    slots |= _listed("reason", _rows_per(reasons), lit)
-    slots |= _shape(table, cp, holders)
-    cells = [*((r, cp) for r in holders), *((r, co) for r in raisers), *reasons]
+    reasons = children(table, cp, holders, "reason")
+    raised = [at for at in children(table, cp, raisers, "objection") if at[1] == co]
+    slots: Slots = {"source": "objection", **about(lit, cp), "n": len(holders)}
+    slots |= {"objection": objection.id, "objection_label": objection.label}
+    slots |= {"k": len(raisers), "m": len(spoke)}
+    slots |= listed("reason", rows_per(reasons), lit)
+    slots |= shape(table, cp, holders)
+    cells = [*((r, cp) for r in holders), *raised, *reasons]
     key = ("objection", position.topic, position.state, position.id, objection.id)
-    return _finding("divides", position.topic, key, slots, table, cells)
+    return make("divides", position.topic, key, slots, table, cells)
 
 
 def divides(table: Table, seed: Seed, categories: CategorySet) -> list[Finding]:
     lit = literature(seed, categories)
     out: list[Finding] = []
     for o in oppositions(table, seed, categories):
-        found = (
-            _raised(table, lit, o)
-            if o.source == "objection"
-            else _between_people(table, lit, o)
-        )
+        if o.source == "objection":
+            found = _raised(table, lit, o)
+        else:
+            found = _between_people(table, lit, o)
         if found is not None:
             out.append(found)
     return sorted(out, key=lambda f: f.id)
@@ -299,7 +223,7 @@ def viewpoints(table: Table, seed: Seed, categories: CategorySet) -> list[Findin
     lit = literature(seed, categories)
     found = pairs(table, paired(oppositions(table, seed, categories)))
     everyone = people(table)
-    if not separable(found):
+    if len(everyone) < 2 or not separable(found):
         sparse = sum(1 for pair in found if pair.shared < MIN_SHARED)
         slots: Slots = {"pairs": len(found), "sparse": sparse, "people": len(everyone)}
         kind = "viewpoints_not_separable"
@@ -308,29 +232,27 @@ def viewpoints(table: Table, seed: Seed, categories: CategorySet) -> list[Findin
     for group in clusters(found):
         if len(group) < 2:
             continue
-        shape = [
+        held = [
             c
             for c in table.columns
             if all(table.cells.get((r, c)) in HELD for r in group)
         ]
         outside = [r for r in table.people() if r not in group]
         distinct = [
-            c
-            for c in shape
-            if not any(table.cells.get((r, c)) in HELD for r in outside)
+            c for c in held if not any(table.cells.get((r, c)) in HELD for r in outside)
         ]
         slots = {"n": len(group), "m": len(everyone)}
         slots |= {f"row_{i}": row for i, row in enumerate(group, start=1)}
-        slots["held"] = len(shape)
-        for i, column in enumerate(shape, start=1):
+        slots["held"] = len(held)
+        for i, column in enumerate(held, start=1):
             slots[f"held_{i}"] = column[2]
             slots[f"held_{i}_label"] = lit.known(column[2]).label
         slots["distinct"] = len(distinct)
         slots |= {
             f"distinct_{i}": column[2] for i, column in enumerate(distinct, start=1)
         }
-        cells = [(r, c) for r in group for c in shape]
-        out.append(_finding("viewpoints", "", (",".join(group),), slots, table, cells))
+        cells = [(r, c) for r in group for c in held]
+        out.append(make("viewpoints", "", (",".join(group),), slots, table, cells))
     return sorted(out, key=lambda f: f.id)
 
 
@@ -339,30 +261,20 @@ def same_position_different_meaning(
 ) -> list[Finding]:
     lit = literature(seed, categories)
     out: list[Finding] = []
-    for column in _columns_of(table, "position"):
+    for column in columns_of(table, "position"):
         holders = table.holders(column)
-        under = [
-            (e.row, e.parent)
-            for e in table.edges
-            if e.child == column and e.row in holders
-        ]
-        meanings = _rows_per(under)
+        under = parents(table, column, holders)
+        meanings = rows_per(under)
         if len(meanings) < 2:
             continue
         spoke = table.spoke_here((column[0], column[1]))
-        slots = {**_about(lit, column), "n": len(holders), "m": len(spoke)}
-        slots |= _listed("meaning", meanings, lit)
-        slots |= _shape(table, column, holders)
+        slots = {**about(lit, column), "n": len(holders), "m": len(spoke)}
+        slots |= listed("meaning", meanings, lit)
+        slots |= shape(table, column, holders)
         cells = [*((r, column) for r in holders), *under]
+        key = (column[0], column[2])
         out.append(
-            _finding(
-                "same_position_different_meaning",
-                column[0],
-                (column[0], column[2]),
-                slots,
-                table,
-                cells,
-            )
+            make("same_position_different_meaning", column[0], key, slots, table, cells)
         )
     return sorted(out, key=lambda f: f.id)
 
@@ -372,7 +284,7 @@ def grounded_or_bare(
 ) -> list[Finding]:
     lit = literature(seed, categories)
     out: list[Finding] = []
-    for column in _columns_of(table, "position"):
+    for column in columns_of(table, "position"):
         holders = table.holders(column)
         if not holders:
             continue
@@ -380,43 +292,32 @@ def grounded_or_bare(
             1 for r in holders if "reason" in table.shapes[(r, column)].children
         )
         spoke = table.spoke_here((column[0], column[1]))
-        slots = {**_about(lit, column), "n": len(holders), "m": len(spoke)}
+        slots = {**about(lit, column), "n": len(holders), "m": len(spoke)}
         slots |= {"grounded": grounded, "bare": len(holders) - grounded}
-        slots |= _shape(table, column, holders)
-        cells = ((r, column) for r in holders)
-        out.append(
-            _finding(
-                "grounded_or_bare",
-                column[0],
-                (column[0], column[2]),
-                slots,
-                table,
-                cells,
-            )
-        )
+        slots |= shape(table, column, holders)
+        cells = [
+            *((r, column) for r in holders),
+            *children(table, column, holders, "reason"),
+        ]
+        key = (column[0], column[2])
+        out.append(make("grounded_or_bare", column[0], key, slots, table, cells))
     return sorted(out, key=lambda f: f.id)
 
 
 def conditions(table: Table, seed: Seed, categories: CategorySet) -> list[Finding]:
     lit = literature(seed, categories)
     out: list[Finding] = []
-    for column in _columns_of(table, "condition"):
+    for column in columns_of(table, "condition"):
         holders = table.holders(column)
         if not holders:
             continue
-        under = [
-            (e.row, e.parent)
-            for e in table.edges
-            if e.child == column and e.row in holders
-        ]
+        under = parents(table, column, holders)
         spoke = table.spoke_here((column[0], column[1]))
-        slots = {**_about(lit, column), "n": len(holders), "m": len(spoke)}
-        slots |= _listed("position", _rows_per(under), lit)
+        slots = {**about(lit, column), "n": len(holders), "m": len(spoke)}
+        slots |= listed("position", rows_per(under), lit)
         cells = [*((r, column) for r in holders), *under]
         out.append(
-            _finding(
-                "conditions", column[0], (column[0], column[2]), slots, table, cells
-            )
+            make("conditions", column[0], (column[0], column[2]), slots, table, cells)
         )
     return sorted(out, key=lambda f: f.id)
 
@@ -424,7 +325,7 @@ def conditions(table: Table, seed: Seed, categories: CategorySet) -> list[Findin
 def links(table: Table, seed: Seed, categories: CategorySet) -> list[Finding]:
     lit = literature(seed, categories)
     out: list[Finding] = []
-    for column in _columns_of(table, "link"):
+    for column in columns_of(table, "link"):
         holders = table.holders(column)
         if not holders:
             continue
@@ -432,11 +333,11 @@ def links(table: Table, seed: Seed, categories: CategorySet) -> list[Finding]:
             t for r in holders for t in table.targets.get((r, column), ())
         )
         spoke = table.spoke_here((column[0], column[1]))
-        slots = {**_about(lit, column), "n": len(holders), "m": len(spoke)}
-        slots |= _listed("to", targets, None)
+        slots = {**about(lit, column), "n": len(holders), "m": len(spoke)}
+        slots |= listed("to", targets, None)
         cells = ((r, column) for r in holders)
         out.append(
-            _finding("links", column[0], (column[0], column[2]), slots, table, cells)
+            make("links", column[0], (column[0], column[2]), slots, table, cells)
         )
     return sorted(out, key=lambda f: f.id)
 
@@ -452,14 +353,15 @@ def silences(table: Table, seed: Seed, categories: CategorySet) -> list[Finding]
         slots: Slots = {
             "topic": topic,
             "state": state,
-            "n": len(silent),
-            "m": len(spoke),
+            "silent": len(silent),
+            "spoke": len(spoke),
         }
-        out.append(_finding("silences", topic, (topic, state), slots, table, ()))
+        out.append(make("silences", topic, (topic, state), slots, table, ()))
     return sorted(out, key=lambda f: f.id)
 
 
 def unanticipated(table: Table, seed: Seed, categories: CategorySet) -> list[Finding]:
+    """Fills no category reads, per place (see the module docstring for what this leaves out)."""
     del seed, categories
     out: list[Finding] = []
     for (topic, state), tally in table.uncategorised.items():
@@ -474,7 +376,7 @@ def unanticipated(table: Table, seed: Seed, categories: CategorySet) -> list[Fin
             "m": len(spoke),
         }
         slots["fills"] = sum(counts.values())
-        out.append(_finding("unanticipated", topic, (topic, state), slots, table, ()))
+        out.append(make("unanticipated", topic, (topic, state), slots, table, ()))
     return sorted(out, key=lambda f: f.id)
 
 
@@ -493,33 +395,38 @@ def lone_dissent(table: Table, seed: Seed, categories: CategorySet) -> list[Find
             c
             for c in table.columns
             if (c[0], c[1]) == place
-            and c != column
             and table.cells.get((lone, c)) in HELD
+            and not any(table.cells.get((r, c)) in HELD for r in holders)
         ]
         if not others:
             continue
         opposed = any(frozenset((column[2], c[2])) in opposed_pairs for c in others)
-        slots = {**_about(lit, column), "n": len(holders), "m": len(spoke)}
-        slots |= _listed("other", Counter(c[2] for c in others), lit)
+        slots = {**about(lit, column), "n": len(holders), "m": len(spoke)}
+        slots |= listed("other", Counter(c[2] for c in others), lit)
         slots["opposed"] = int(opposed)
-        slots |= _shape(table, column, holders)
+        slots |= shape(table, column, holders)
         cells = [*((r, column) for r in holders), *((lone, c) for c in others)]
-        out.append(_finding("lone_dissent", column[0], column, slots, table, cells))
+        out.append(make("lone_dissent", column[0], column, slots, table, cells))
     return sorted(out, key=lambda f: f.id)
 
 
 def uptake_per_work(table: Table, seed: Seed, categories: CategorySet) -> list[Finding]:
     lit = literature(seed, categories)
-    everyone = people(table)
     works = sorted({w for k in lit.categories.values() for w in k.works})
     out: list[Finding] = []
     for work in works:
-        ids = {k.id for k in lit.categories.values() if work in k.works}
+        cited = [k for k in lit.categories.values() if work in k.works]
+        ids = {k.id for k in cited}
+        places = {(k.topic, k.state) for k in cited}
+        spoke = {r for place in places for r in table.spoke_here(place)}
         cells = [(r, c) for c in table.columns if c[2] in ids for r in table.holders(c)]
-        held = len({c[2] for _, c in cells})
-        slots: Slots = {"work": work, "categories": len(ids), "held": held}
-        slots |= {"n": len({r for r, _ in cells}), "m": len(everyone)}
-        out.append(_finding("uptake_per_work", "", (work,), slots, table, cells))
+        slots: Slots = {
+            "work": work,
+            "categories": len(ids),
+            "held": len({c[2] for _, c in cells}),
+        }
+        slots |= {"n": len({r for r, _ in cells}), "m": len(spoke)}
+        out.append(make("uptake_per_work", "", (work,), slots, table, cells))
     return sorted(out, key=lambda f: f.id)
 
 
@@ -534,23 +441,11 @@ def outside_literature(
         if known.source != "batch" or not holders:
             continue
         spoke = table.spoke_here((column[0], column[1]))
-        slots = {
-            **_about(lit, column),
-            "source": known.source,
-            "n": len(holders),
-            "m": len(spoke),
-        }
-        slots |= _shape(table, column, holders)
-        out.append(
-            _finding(
-                "outside_literature",
-                column[0],
-                column,
-                slots,
-                table,
-                ((r, column) for r in holders),
-            )
-        )
+        slots = {**about(lit, column), "source": known.source}
+        slots |= {"n": len(holders), "m": len(spoke)}
+        slots |= shape(table, column, holders)
+        cells = ((r, column) for r in holders)
+        out.append(make("outside_literature", column[0], column, slots, table, cells))
     return sorted(out, key=lambda f: f.id)
 
 
@@ -569,8 +464,27 @@ KINDS: tuple[Kind, ...] = (
     uptake_per_work,
     outside_literature,
 )
+_BY_KIND: dict[str, Kind] = {kind.__name__: kind for kind in KINDS} | {
+    "viewpoints_not_separable": viewpoints
+}
 
 
 def all_findings(table: Table, seed: Seed, categories: CategorySet) -> list[Finding]:
     """Every kind's findings, in ``KINDS`` order."""
     return [found for kind in KINDS for found in kind(table, seed, categories)]
+
+
+def recheck(
+    finding: Finding, table: Table, seed: Seed, categories: CategorySet
+) -> bool:
+    """Whether running ``finding``'s kind on ``table`` gives ``finding`` again, field for field (every slot, cell,
+    construction id and count). False for an unknown kind, and for a table whose categories the set does not hold."""
+    kind = _BY_KIND.get(finding.kind)
+    if kind is None:
+        return False
+    try:
+        return finding in kind(table, seed, categories)
+    except (
+        ValueError
+    ):  # a cell's category is not in the set: the finding cannot have come from them
+        return False

@@ -9,7 +9,7 @@ Opposition is data, never inferred, and is kept as a relation over category node
 
 1. **seed**: the pairs the seed declares. A pair is cited when either side declares it cited, else inferred.
 2. **objection**: a person's objection fill categorised O, under their position categorised P. It gives (O, P),
-   with the rows that raised it, read from the graph's position-to-objection edges.
+   with the persons who raised it, read from the graph's position-to-objection edges (a work row's are left out).
 3. **model**: pairs a model proposes for batch categories, marked as model-proposed. None exist yet (Task 11 stores
    no oppositions), so ``model_proposed`` is the single seam for them.
 """
@@ -110,7 +110,7 @@ def oppositions(table: Table, seed: Seed, categories: CategorySet) -> list[Oppos
     out = [Opposition(a, b, "seed", mark) for (a, b), mark in lit.declared.items()]
     raised: dict[tuple[str, str], set[str]] = {}
     for edge in table.edges:
-        if edge.child[1] == "objection":
+        if edge.child[1] == "objection" and table.kind.get(edge.row) == "person":
             raised.setdefault((edge.child[2], edge.parent[2]), set()).add(edge.row)
     out += [
         Opposition(o, p, "objection", "", tuple(sorted(rows)))

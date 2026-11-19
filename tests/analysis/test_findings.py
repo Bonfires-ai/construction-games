@@ -9,7 +9,7 @@ it is invented. What each person holds, by place (E: ethereum, D: decentralizati
 row     E meaning   E position  E reason  E example  E cond.    E obj.    E link D meaning D pos.
 ======  ==========  ==========  ========  =========  =========  ========  =====  ========  ======
 p1      m-tool*     p-neutral*  r-open    x-client   c-scale    o-fees    l-dec  dm-plain  dp-yes
-p2      m-tool      p-neutral   r-open^   x-client   c-scale              l-dec^ dm-plain* dp-yes
+p2      m-tool      p-neutral   ?         x-client   c-scale              -^*    dm-plain* dp-yes
 p3      m-commons   p-neutral   -                    c-scale    o-fees           dm-plain  dp-yes
 p4      m-commons   p-captured  b-cost    -          c-scale                     dm-plain  dp-no
 p5      m-commons   p-captured  b-cost               c-scale                     dm-plain  dp-no
@@ -17,7 +17,8 @@ p6      m-commons   b-local     (asked)              c-local                    
 w1      m-tool      p-captured  r-open                                           -
 ======  ==========  ==========  ========  =========  =========  ========  =====  ========  ======
 
-``*`` confirmed, ``^`` read by the agent (no receipt); w1 is a work. Every child is under the position of its topic.
+``*`` confirmed, ``^`` read by the agent (no receipt), ``?`` read by the agent and not confirmed (no cell: the place
+is pending for p2); w1 is a work. Every child is under the position of its topic.
 The seed declares p-neutral against p-captured (cited) and dp-yes against dp-no (inferred); b-local, b-cost and c-local
 are batch categories. Works: w-one (m-tool, p-neutral, r-open, x-client, c-scale, l-dec), w-two (m-commons, p-captured,
 o-fees, dm-plain, dp-yes), w-three (dp-no) and w-four (p-never, which nobody holds)."""
@@ -26,7 +27,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from construction_games.analysis.categories import (
     Category,
@@ -39,6 +40,8 @@ from construction_games.analysis.findings import (
     all_findings,
     conditions,
     consensus,
+    construction_names,
+    recheck,
     divides,
     grounded_or_bare,
     links,
@@ -141,9 +144,9 @@ ROWS: list[Spec] = [
                          h("reason", "r-open"), h("example", "x-client"), h("condition", "c-scale"),
                          h("objection", "o-fees"), h("link", "l-dec", to=D)], ()),
     ("p1", "person", D, [h("meaning", "dm-plain"), h("position", "dp-yes")], ()),
-    ("p2", "person", E, [h("meaning", "m-tool"), h("position", "p-neutral"), h("reason", "r-open", agent=True),
-                         h("example", "x-client"), h("condition", "c-scale"), h("link", "l-dec", agent=True, to=D)],
-     ()),
+    ("p2", "person", E, [h("meaning", "m-tool"), h("position", "p-neutral"), h("reason", None, agent=True),
+                         h("example", "x-client"), h("condition", "c-scale"),
+                         h("link", None, "confirmed", agent=True, to=D)], ()),
     ("p2", "person", D, [h("meaning", "dm-plain", "confirmed"), h("position", "dp-yes")], ()),
     ("p3", "person", E, [h("meaning", "m-commons"), h("position", "p-neutral"), h("reason", None),
                          h("condition", "c-scale"), h("objection", "o-fees")], ()),
@@ -173,10 +176,14 @@ class Fixture:
 
 
 def six(
-    about: str | None = None, words: str = "words", link_to: str | None = None
+    about: str | None = None,
+    words: str = "words",
+    link_to: str | None = None,
+    name: str = "cxn",
 ) -> Fixture:
     """The fixture: every fill's words are ``"<words> <n>"`` (each distinct), every child is about ``about`` (the
-    topic by default) and ``link_to`` replaces each link's target when given."""
+    topic by default), ``link_to`` replaces each link's target when given, and each receipt names one construction
+    ``"<name>.<category>.<row>"``."""
     sessions: dict[str, Session] = {}
     found: dict[str, str] = {}
     texts: list[str] = []
@@ -194,7 +201,7 @@ def six(
                     text,
                     about=topic if st == "meaning" else under,
                     status=status,
-                    names=(f"cxn.{category or 'none'}.{row}",),
+                    names=(f"{name}.{category or 'none'}.{row}",),
                     agent=agent,
                     to=link_to if (to and link_to) else to,
                 )
@@ -225,9 +232,10 @@ def slots(f: Finding, *names: str) -> tuple[str | int, ...]:
 
 def test_consensus():
     found = consensus(TABLE, SEED, CATEGORIES)
+    """The link place is no consensus: p2 filled it too (a confirmed agent reading no category reads)."""
+    found = consensus(TABLE, SEED, CATEGORIES)
     assert ids(found) == [
         "consensus:decentralization:meaning:dm-plain",
-        "consensus:ethereum:link:l-dec",
         "consensus:ethereum:objection:o-fees",
     ]
     plain = one(found, "consensus:decentralization:meaning:dm-plain")
@@ -238,12 +246,15 @@ def test_consensus():
         "label of dm-plain",
     )
     assert plain.contributions == 6 and len(plain.cells) == 6
-    link = one(found, "consensus:ethereum:link:l-dec")
-    assert slots(link, "n", "m") == (2, 2)
-    assert link.constructions == (
-        "cxn.l-dec.p1",
-    )  # p2's link was the agent's: no receipt
-    assert link.cells == (("p1", (E, "link", "l-dec")), ("p2", (E, "link", "l-dec")))
+    names = construction_names(TABLE)
+    assert sorted(names[c] for c in plain.constructions) == [
+        f"cxn.dm-plain.p{n}" for n in range(1, 7)
+    ]
+    objection = one(found, "consensus:ethereum:objection:o-fees")
+    assert slots(objection, "n", "m") == (2, 2)
+    assert (
+        "confirmed" not in objection.text_slots
+    )  # an objects cell has no confirmed kind
 
 
 def test_divides():
@@ -264,10 +275,17 @@ def test_divides():
     )
     assert slots(raised, "reason_1", "reason_1_n", "depth", "breadth") == (
         "r-open",
-        2,
+        1,
         3,
         4,
     )
+    objections = [
+        (row, column) for row, column in raised.cells if column[1] == "objection"
+    ]
+    assert objections == [
+        ("p1", (E, "objection", "o-fees")),
+        ("p3", (E, "objection", "o-fees")),
+    ]
     people = one(found, "divides:seed:ethereum:position:p-captured:p-neutral")
     assert slots(
         people, "source", "mark", "category_a", "n_a", "category_b", "n_b", "m"
@@ -286,10 +304,12 @@ def test_divides():
         "b-cost",
         2,
         "r-open",
-        2,
+        1,
     )
     assert slots(people, "depth_a", "breadth_a", "depth_b", "breadth_b") == (3, 2, 3, 4)
-    assert "reason_b_2" not in people.text_slots  # p3's reason has no category
+    # p3's reason has no category; p2's is the agent's, unconfirmed
+    assert "reason_b_2" not in people.text_slots
+    assert ("p1", (E, "reason", "r-open")) in people.cells
     d = one(found, "divides:seed:decentralization:position:dp-no:dp-yes")
     assert slots(d, "mark", "n_a", "n_b", "m", "both") == ("inferred", 3, 3, 6, 0)
 
@@ -346,12 +366,15 @@ def test_grounded_or_bare():
         ("grounded_or_bare:decentralization:dp-yes", (3, 0, 3)),
         ("grounded_or_bare:ethereum:b-local", (1, 0, 1)),
         ("grounded_or_bare:ethereum:p-captured", (2, 2, 0)),
-        (
-            "grounded_or_bare:ethereum:p-neutral",
-            (3, 3, 0),
-        ),  # p3's reason is uncategorised: still a reason
+        # p3's reason is uncategorised: still a reason; p2's is unconfirmed: none yet
+        ("grounded_or_bare:ethereum:p-neutral", (3, 2, 1)),
     ]
     assert slots(found[2], "depth", "breadth", "m") == (2, 1, 6)
+    neutral = found[4]
+    assert (
+        "p1",
+        (E, "reason", "r-open"),
+    ) in neutral.cells  # the reason cells it rests on
 
 
 def test_conditions():
@@ -373,30 +396,65 @@ def test_conditions():
 def test_links():
     found = links(TABLE, SEED, CATEGORIES)
     assert ids(found) == ["links:ethereum:l-dec"]
-    assert slots(found[0], "n", "m", "to_1", "to_1_n") == (2, 2, D, 2)
+    assert slots(found[0], "n", "m", "to_1", "to_1_n") == (1, 2, D, 1)
 
 
 def test_silences():
+    """p6 was asked about the reason and gave nothing. p2 is not silent there: the agent read a reason, not yet
+    confirmed (pending)."""
     found = silences(TABLE, SEED, CATEGORIES)
     assert ids(found) == ["silences:ethereum:reason"]
-    assert slots(found[0], "n", "m") == (1, 5)
+    assert slots(found[0], "silent", "spoke") == (1, 4)
     assert found[0].cells == () and found[0].contributions == 0
+    assert TABLE.pending[(E, "reason")] == ("p2",)
 
 
 def test_unanticipated():
     found = unanticipated(TABLE, SEED, CATEGORIES)
     assert [(f.id, slots(f, "n", "m", "fills")) for f in found] == [
         ("unanticipated:ethereum:example", (1, 3, 1)),
-        ("unanticipated:ethereum:reason", (1, 5, 1)),
+        ("unanticipated:ethereum:link", (1, 2, 1)),
+        ("unanticipated:ethereum:reason", (1, 4, 1)),
     ]
 
 
 def test_lone_dissent():
-    """c-scale is held by five of the six who spoke on the condition; the sixth holds c-local, which nothing opposes to
-    it. The example place (two of three hold x-client) is not a lone dissent: the third holds no category there."""
+    """c-scale is held by five of the six who spoke on the condition; the sixth holds c-local, which none of the five
+    holds and nothing opposes to it. The example place (two of three hold x-client) is not a lone dissent: the third
+    holds no category there."""
     found = lone_dissent(TABLE, SEED, CATEGORIES)
     assert ids(found) == ["lone_dissent:ethereum:condition:c-scale"]
     assert slots(found[0], "n", "m", "other_1", "opposed") == (5, 6, "c-local", 0)
+
+
+def test_lone_dissent_is_never_an_omission():
+    """All six hold b-x; five also hold b-y. The sixth lacks b-y but holds nothing the five do not: no dissent, only
+    the consensus on b-x. A seventh who holds b-z alone, where six hold b-x, is one."""
+
+    def person(row: str, *held: str) -> Session:
+        return Session(
+            row,
+            state(E, *(entry("position", f"{row} {c}", about=c) for c in held)),
+        )
+
+    def run(rows: list[Session]) -> tuple[list[str], list[str]]:
+        found = {f"{s.row} {c}": c for s in rows for c in ("b-x", "b-y", "b-z")}
+        table = build_table({s.row: s for s in rows}, by_words(found))
+        cats = grown(
+            seed_categories(SEED),
+            [batch(c, "position", f"label {c}") for c in ("b-x", "b-y", "b-z")],
+        )
+        return ids(lone_dissent(table, SEED, cats)), ids(consensus(table, SEED, cats))
+
+    five = [person(f"p{n}", "b-x", "b-y") for n in range(1, 6)]
+    dissents, agreed = run([*five, person("p6", "b-x")])
+    assert dissents == []
+    assert agreed == ["consensus:ethereum:position:b-x"]
+    dissents, _ = run([*five, person("p6", "b-x", "b-y"), person("p7", "b-z")])
+    assert dissents == [
+        "lone_dissent:ethereum:position:b-x",
+        "lone_dissent:ethereum:position:b-y",
+    ]
 
 
 def test_uptake_per_work():
@@ -405,12 +463,28 @@ def test_uptake_per_work():
         (f.id, slots(f, "categories", "held", "n", "m"), f.contributions) for f in found
     ] == [
         ("uptake_per_work:w-four", (1, 0, 0, 6), 0),
-        ("uptake_per_work:w-one", (6, 6, 5, 6), 16),
+        ("uptake_per_work:w-one", (6, 6, 5, 6), 14),
         ("uptake_per_work:w-three", (1, 1, 3, 6), 3),
         ("uptake_per_work:w-two", (5, 5, 6, 6), 17),
     ]
-    assert "cxn.p-neutral.p1" in found[1].constructions
+    names = construction_names(TABLE)
+    assert "cxn.p-neutral.p1" in {names[c] for c in found[1].constructions}
     assert found[0].constructions == ()
+
+
+def test_uptake_counts_the_people_who_spoke_where_the_work_sits():
+    """Two more people who spoke only on the ethereum meaning: w-one and w-two sit there (m-tool, m-commons), so their
+    m grows; w-three sits only on the decentralization position, so its m stays the six who filled it."""
+    more = dict(SIX.sessions)
+    found = dict(SIX.found)
+    for row in ("p7", "p8"):
+        more[f"s-{row}"] = Session(row, state(E, entry("meaning", f"{row} means")))
+        found[f"{row} means"] = "m-commons"
+    table = build_table(more, by_words(found))
+    by_id = {f.id: f for f in uptake_per_work(table, SEED, CATEGORIES)}
+    assert slots(by_id["uptake_per_work:w-three"], "n", "m") == (3, 6)
+    assert slots(by_id["uptake_per_work:w-one"], "n", "m") == (5, 8)
+    assert slots(by_id["uptake_per_work:w-two"], "n", "m") == (8, 8)
 
 
 def test_outside_literature():
@@ -421,7 +495,7 @@ def test_outside_literature():
             (1, 6, "only if run locally"),
         ),
         ("outside_literature:ethereum:position:b-local", (1, 6, "local first")),
-        ("outside_literature:ethereum:reason:b-cost", (2, 5, "it costs too much")),
+        ("outside_literature:ethereum:reason:b-cost", (2, 4, "it costs too much")),
     ]
     assert slots(found[1], "depth", "breadth") == (2, 1)
 
@@ -430,17 +504,15 @@ def test_outside_literature():
 
 
 def test_counts_are_of_people_who_filled_the_state():
-    """m is the people who filled that state on that topic: six on the position, five on the reason (p6 was asked and
-    gave nothing), three on the example, two on the link; never everyone."""
+    """m is the people who filled that state on that topic: six on the position, four on the reason (p6 was asked and
+    gave nothing; p2's reason waits for a confirmation), three on the example, two on the link; never everyone."""
     by_id = {f.id: f for f in all_findings(TABLE, SEED, CATEGORIES)}
-    assert by_id["outside_literature:ethereum:reason:b-cost"].text_slots["m"] == 5
+    assert by_id["outside_literature:ethereum:reason:b-cost"].text_slots["m"] == 4
     assert by_id["unanticipated:ethereum:example"].text_slots["m"] == 3
-    assert by_id["consensus:ethereum:link:l-dec"].text_slots["m"] == 2
+    assert by_id["links:ethereum:l-dec"].text_slots["m"] == 2
     assert by_id["grounded_or_bare:ethereum:p-neutral"].text_slots["m"] == 6
     for f in by_id.values():
-        if (
-            "n" in f.text_slots and f.kind != "silences"
-        ):  # a silence's n did not fill the place
+        if "n" in f.text_slots:
             n, m = f.text_slots["n"], f.text_slots["m"]
             assert isinstance(n, int) and isinstance(m, int) and n <= m, f.id
 
@@ -457,7 +529,7 @@ def test_work_rows_are_not_counted_as_people():
         found["divides:seed:ethereum:position:p-captured:p-neutral"].text_slots["n_a"]
         == 2
     )
-    assert found["uptake_per_work:w-one"].contributions == 16
+    assert found["uptake_per_work:w-one"].contributions == 14
     assert found["uptake_per_work:w-two"].contributions == 17
     assert "unanticipated:decentralization:meaning" not in found
     assert all("w1" not in f.id for f in found.values())
@@ -531,10 +603,15 @@ def _strings(f: Finding) -> Iterator[str]:
 
 
 def test_a_finding_holds_no_interview_text():
-    """The fixture again, with distinctive words in every fill, every child's ``about`` and every link's target: no
-    field of any finding holds any of them, and nor does the table."""
+    """The fixture again, with distinctive words in every fill, every child's ``about`` and every link's target, and in
+    every construction name (a batch form's name can embed a slug of a person's words): no field of any finding holds
+    any of them. The table holds none of the words; its construction names stay with it, and the name map is the
+    checker's."""
     private = six(
-        about="zqx about phrase", words="zqx private words", link_to="zqx target phrase"
+        about="zqx about phrase",
+        words="zqx private words",
+        link_to="zqx target phrase",
+        name="qzv-slug-of-words",
     )
     table = private.table()
     assert "zqx" not in repr(table)
@@ -542,7 +619,45 @@ def test_a_finding_holds_no_interview_text():
     assert {f.kind for f in found} == set(KINDS)
     for f in found:
         for text in _strings(f):
-            assert "zqx" not in text, f.id
+            assert "zqx" not in text and "qzv" not in text, f.id
+    names = construction_names(table)
+    assert all(name.startswith("qzv-slug-of-words.") for name in names.values())
+    assert {c for f in found for c in f.constructions} <= set(names)
+
+
+def test_a_finding_rechecks_against_its_table_and_a_tampered_one_does_not():
+    """``recheck`` re-runs the finding's kind on the table: every finding as made passes; one with a count, a cell or a
+    construction changed fails, and so does any finding against a table that differs where it rests."""
+    found = all_findings(TABLE, SEED, CATEGORIES)
+    assert all(recheck(f, TABLE, SEED, CATEGORIES) for f in found)
+    first = one(found, "divides:seed:ethereum:position:p-captured:p-neutral")
+    bumped = replace(first, text_slots={**first.text_slots, "n_a": 3})
+    assert not recheck(bumped, TABLE, SEED, CATEGORIES)
+    fewer = replace(first, cells=first.cells[1:], contributions=first.contributions - 1)
+    assert not recheck(fewer, TABLE, SEED, CATEGORIES)
+    renamed = replace(first, constructions=("cx-000000000000",))
+    assert not recheck(renamed, TABLE, SEED, CATEGORIES)
+    view = one(found, "viewpoints:p1,p2,p3")
+    assert not recheck(
+        replace(view, text_slots={**view.text_slots, "distinct": 1}),
+        TABLE,
+        SEED,
+        CATEGORIES,
+    )
+    without_p6 = build_table(
+        {k: s for k, s in SIX.sessions.items() if s.row != "p6"}, by_words(SIX.found)
+    )
+    assert not recheck(view, without_p6, SEED, CATEGORIES)
+
+
+def test_one_person_cannot_be_separated_into_viewpoints():
+    table = build_table(
+        {"s-1": Session("p1", state(E, entry("meaning", "p1 means")))},
+        by_words({"p1 means": "m-tool"}),
+    )
+    result = viewpoints(table, SEED, CATEGORIES)
+    assert [f.kind for f in result] == ["viewpoints_not_separable"]
+    assert slots(result[0], "pairs", "sparse", "people") == (0, 0, 1)
 
 
 def test_viewpoint_ties_break_by_row_id():
