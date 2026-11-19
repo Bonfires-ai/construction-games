@@ -152,10 +152,12 @@ def test_no_filler_of_the_clause_kind_ships():
     """K2's cause. The compiler accepts five slot kinds (``constructions.Fills``: np, name, clause, time, verb), but
     the base grammar ships fillers of three (np, time, verb); and a filler matches only a slot of its own kind (its
     lock is ``slot <fills>``, ``constructions._filler_poles``). So nothing the kernel ships fills a clause slot. When
-    this fails a kernel release ships a clause filler: run K2 again."""
+    the first assert fails a kernel release ships a clause filler: run K2 again."""
     kinds = {spec.fills for spec in base_specs() if spec.unit == "filler"}
-    assert "clause" not in kinds, kinds
-    assert kinds == {"np", "time", "verb"}
+    assert "clause" not in kinds, "the kernel now ships a clause filler: run K2 again"
+    assert kinds == {"np", "time", "verb"}, (
+        f"the shipped filler kinds changed to {sorted(kinds)}: update K2's finding"
+    )
 
 
 @pytest.mark.needs_fcg

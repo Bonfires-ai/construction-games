@@ -28,8 +28,8 @@ which, unchanged on `release/2.0.1`, gives 181 passed and 126 skipped (the skipp
 ## Reasons that are sentences
 
 The rule (K2): capture a reason that is a sentence with a taught form that ends in its reason slot, such as
-`{X} is too slow because {Y}` with the body `ground(about={X}, text={Y})`. A noun-phrase filler then takes the rest of
-the sentence, verbs included. A short reason that names no topic is read by the answer form `because {Y}` when
+`{X} is too slow because {Y}` with the body `ground(about={X}, text={Y})`, so that a noun-phrase filler takes the rest
+of the sentence, verbs included. A short reason that names no topic is read by the answer form `because {Y}` when
 `reason` was asked.
 
 What the kernel does to the text: it keeps the reason as written ("Ana left", "it's broken", commas inside kept),
