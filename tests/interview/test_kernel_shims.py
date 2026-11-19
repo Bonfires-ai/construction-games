@@ -46,19 +46,6 @@ def test_final_mark_strip_still_needed(make_runtime: Any):
 
 
 @pytest.mark.needs_fcg
-def test_later_step_arguments_still_needed(make_runtime: Any):
-    plan = _plan(
-        _with_because(make_runtime(CATALOGUE)),
-        "onboarding is too slow because of the docs",
-    )
-    tools = [p[0] for p in plan.program if p[0] in ("hold", "ground")]
-    assert tools == ["hold", "ground"]
-    assert len(plan.tool_steps) == 1, (
-        "the plan now lists every tool step: read the later steps' arguments from it (K4)"
-    )
-
-
-@pytest.mark.needs_fcg
 def test_reading_with_still_needed(make_runtime: Any):
     first = _with_because(make_runtime(CATALOGUE))
     make_runtime(CATALOGUE)  # a second runtime on the same engine loads its own grammar
@@ -79,7 +66,6 @@ def test_no_term_filler_shim_is_left():
     # K1 has no shim: the demo cites terms by lookup (``seed.build.terms_in``) and builds no term fillers
     assert SHIMS == {
         "strip_final_mark": "K3",
-        "later_step_arguments": "K4",
         "reading_with": "K5",
     }
     from construction_games.interview import kernel_shims

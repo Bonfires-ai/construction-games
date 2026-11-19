@@ -567,12 +567,12 @@ def test_standing_names_ties_each_form_to_its_names_in_the_ledger(tmp_path: Path
 def test_trial_fill_is_provisional():
     """A grammar's reader marks a reading by a construction on trial; the fill it becomes is provisional, and the same
     reading by a construction not on trial is not. (A stub runtime: its reading applies ``taught.t0``.)"""
-    from tests.interview.test_reader import HOLD, StubRuntime, needs_tools, taught
+    from tests.interview.test_reader import HOLD_STEP, StubRuntime, Walk
 
     events = [Event("said", SESSION, PERSON, TOPIC, 1, text=SLOW_SENTENCE)]
 
     def fill_under(trial: frozenset[str]) -> Fill:
-        runtime = StubRuntime(answer=needs_tools(taught(HOLD)))
+        runtime = StubRuntime(walk=Walk(HOLD_STEP))
         reader = grammar_with({}, runtime=runtime, trial=trial).reader()
         try:
             state = fold(events, reader.read)

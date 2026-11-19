@@ -2,10 +2,10 @@
 
 Every shim answers one row of ``docs/findings/07-kernel-ledger.md`` and has a ``*_still_needed`` test in
 ``tests/interview/test_kernel_shims.py`` that fails once the kernel no longer has the defect; a shim is deleted in the
-commit that moves the pin past its fix. ``SHIMS`` names each one: most live here, and two live in ``reader.py``, the
-one place that needs them (``strip_final_mark``: ``reader._strip_final_mark``; ``later_step_arguments``:
-``Reader._calls`` and ``Reader._tool_order``). K1 has no shim: the demo cites terms by lookup (``seed.build.terms_in``)
-and builds no term fillers.
+commit that moves the pin past its fix. ``SHIMS`` names each one: most live here, and one lives in ``reader.py``, the
+one place that needs it (``strip_final_mark``: ``reader._strip_final_mark``). K1 has no shim: the demo cites terms by
+lookup (``seed.build.terms_in``) and builds no term fillers. K4 has none either: the reader walks a plan the kernel's
+own way, one tool step at a time (``reader._walk``).
 """
 
 from __future__ import annotations
@@ -24,7 +24,6 @@ if TYPE_CHECKING:
 #: shim name -> the ledger row it works around
 SHIMS: dict[str, str] = {
     "strip_final_mark": "K3",
-    "later_step_arguments": "K4",
     "reading_with": "K5",
 }
 

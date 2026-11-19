@@ -10,9 +10,11 @@ and its failures are tested on a stub runtime (a real store, an engine that only
 from __future__ import annotations
 
 import asyncio
+import copy
+import json
 import logging
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
 from typing import Any
 from urllib.parse import urlsplit
@@ -20,6 +22,7 @@ from urllib.parse import urlsplit
 import pytest
 from memory_kernel.runtime.api import Runtime, TurnPlan, unread_plan
 from memory_kernel.runtime.api import default_registry
+from memory_kernel.runtime.catalogue import parse_catalogue
 from memory_kernel.runtime.constructions import spec_id
 from memory_kernel.runtime.engine import RuntimeEngineError
 from memory_kernel.runtime.executor import Turn
@@ -75,14 +78,69 @@ class FakeEngine:
         self.loads += 1
 
 
+#: a tool step the stub's kernel pends: its tool and its arguments
+StepAndArgs = tuple[str, Mapping[str, object]]
+
+
+class Walk:
+    """What the stub's kernel makes of a sentence that needs tools: a reading (``applied``; ``complete``) whose plan
+    pends ``steps[0]``, a ``(tool, args)``; each resume of that plan pends the next step, and after the last one the
+    plan's status is ``last``. One walk serves any number of plans, each by its id."""
+
+    def __init__(
+        self,
+        *steps: StepAndArgs,
+        last: str = "answered",
+        complete: bool = True,
+        applied: tuple[str, ...] = ("taught.t0", "np-bare"),
+    ) -> None:
+        self.steps: tuple[StepAndArgs, ...] = steps
+        self.last: str = last
+        self.complete: bool = complete
+        self.applied: tuple[str, ...] = applied
+        self._open: dict[str, tuple[TurnPlan, int]] = {}
+
+    def plan(self, turn: Turn) -> TurnPlan:
+        base = unread_plan("stub", turn, [])
+        reading = {
+            **base.reading,
+            "applied": list(self.applied),
+            "root": spec_id(self.applied[0]) if self.applied else None,
+            "complete": self.complete,
+        }
+        return self._at(replace(base, reading=reading), 0)
+
+    def resume(self, plan_id: str) -> TurnPlan:
+        base, index = self._open[plan_id]
+        return self._at(base, index + 1)
+
+    def _at(self, base: TurnPlan, index: int) -> TurnPlan:
+        self._open[base.plan_id] = (base, index)
+        if index >= len(self.steps):
+            return replace(base, status=self.last, tool_steps=[])
+        tool, args = self.steps[index]
+        step: dict[str, object] = {
+            "step_id": f"{base.plan_id}:{index}:0",
+            "tool": tool,
+            "args": dict(args),
+            "side_effect": True,
+            "needs_confirmation": False,
+            "actor": "person",
+            "checks": [],
+        }
+        return replace(base, status="needs_tools", tool_steps=[step])
+
+
 class StubRuntime:
-    """A runtime whose ``plan`` records each call and answers with ``answer(turn)``, unread by default, or raises
-    ``error``. Its store is real and empty; its engine is a ``FakeEngine``."""
+    """A runtime whose ``plan`` records each call and answers with ``walk`` when one is given, else with
+    ``answer(turn)``, unread by default, or raises ``error``; its ``resume`` records each call and moves the walk on, or
+    raises ``resume_error``. Its store is real and empty; its engine is a ``FakeEngine``."""
 
     def __init__(
         self,
         answer: Callable[[Turn], TurnPlan] | None = None,
         error: Exception | None = None,
+        walk: Walk | None = None,
     ) -> None:
         self.registry: Any = default_registry(STUB_TOOLS)
         self.store: ConstructionStore = ConstructionStore(MemoryWriter())
@@ -90,7 +148,10 @@ class StubRuntime:
         self.record_standing: bool = True
         self.answer: Callable[[Turn], TurnPlan] | None = answer
         self.error: Exception | None = error
+        self.walk: Walk | None = walk
+        self.resume_error: Exception | None = None
         self.calls: list[tuple[Turn, int]] = []
+        self.resumes: list[tuple[str, list[dict[str, object]]]] = []
 
     def start(self) -> None:
         pass
@@ -99,9 +160,19 @@ class StubRuntime:
         self.calls.append((turn, window))
         if self.error is not None:
             raise self.error
+        if self.walk is not None:
+            return self.walk.plan(turn)
         if self.answer is not None:
             return self.answer(turn)
         return unread_plan("stub", turn, ["no construction read the turn"])
+
+    async def resume(self, plan_id: str, results: list[dict[str, object]]) -> TurnPlan:
+        self.resumes.append((plan_id, [dict(result) for result in results]))
+        if self.resume_error is not None:
+            raise self.resume_error
+        if self.walk is None:
+            raise AssertionError("the stub never pended a step")
+        return self.walk.resume(plan_id)
 
 
 @pytest.fixture
@@ -124,64 +195,24 @@ def read_with(runtime: StubRuntime, text: str) -> list[Read]:
         reader.close()
 
 
-HOLD: list[object] = ["hold", "?s1", "?x", "?c"]
-GROUND: list[object] = ["ground", "?s2", "?x", "?y"]
-HOLD_ARGS = {"about": "onboarding", "text": "too slow"}
-VALUES: dict[str, object] = {"?x": "onboarding", "?c": "too slow", "?y": "docs"}
+HOLD_ARGS: dict[str, object] = {"about": "onboarding", "text": "too slow"}
+GROUND_ARGS: dict[str, object] = {"about": "onboarding", "text": "docs"}
+#: the two steps of ``TWO_STEPS``, as the kernel pends them
+HOLD_STEP = ("hold", HOLD_ARGS)
+GROUND_STEP = ("ground", GROUND_ARGS)
 
 
-def taught(*calls: list[object], positions: tuple[int, ...] = ()) -> list[list[object]]:
-    """A program in the shape teach compiles a body to: a root procedure whose ``seq`` steps (at ``positions``, by
-    default 1, 2, …) are one procedure per call, each holding its tool op."""
-    program: list[list[object]] = [["procedure", "?t", "taught"]]
-    for n, call in enumerate(calls):
-        proc = f"?p{n}"
-        steps: list[list[object]] = [
-            ["seq", "?t", positions[n] if positions else n + 1, proc],
-            ["procedure", proc, call[0]],
-            ["seq", proc, 1, call[1]],
-            list(call),
-        ]
-        program += steps
-    return program
-
-
-def needs_tools(
-    program: list[list[object]],
-    *,
-    values: dict[str, object] = VALUES,
-    pending: list[object] = HOLD,
-    args: dict[str, str] = HOLD_ARGS,
-    complete: bool = True,
-) -> Callable[[Turn], TurnPlan]:
-    """An answer for the stub: a complete reading of ``program`` whose execution bound ``values`` and waits on
-    ``pending`` (an op of ``program``) with ``args``."""
-
-    def answer(turn: Turn) -> TurnPlan:
-        base = unread_plan("stub", turn, [])
-        step = {
-            "step_id": f"{base.plan_id}:{program.index(pending)}:0",
-            "tool": pending[0],
-            "args": dict(args),
-            "side_effect": True,
-            "needs_confirmation": False,
-            "actor": "person",
-            "checks": [],
-        }
-        return replace(
-            base,
-            status="needs_tools",
-            program=program,
-            memory_results=dict(values),
-            tool_steps=[step],
-            reading={
-                **base.reading,
-                "applied": ["taught.t0", "np-bare"],
-                "complete": complete,
-            },
-        )
-
-    return answer
+def committed(
+    plan_id: str, index: int, tool: str, args: Mapping[str, object]
+) -> dict[str, object]:
+    """The result the reader gives the kernel for the step it pended at ``index``."""
+    return {
+        "step_id": f"{plan_id}:{index}:0",
+        "tool": tool,
+        "args": args,
+        "verdict": "committed",
+        "value": None,
+    }
 
 
 def test_split_on_marks_before_whitespace_and_on_newlines():
@@ -443,32 +474,60 @@ def test_close_is_idempotent_and_a_later_read_starts_again(stub_reader: Reader):
     assert stub_reader.read("two") == [Read("two", (), None, True)]
 
 
-def test_a_taught_program_reads_in_seq_order():
-    [read] = read_with(StubRuntime(answer=needs_tools(taught(HOLD, GROUND))), TWO_STEPS)
+def test_the_reader_walks_the_plan_one_step_at_a_time():
+    """The kernel pends one tool step at a time (K4). The reader records each pending step's tool and arguments and
+    resumes it as committed with the value None, until the plan is answered: the effects are the steps in the order the
+    kernel pended them, every one with the sentence's receipt."""
+    runtime = StubRuntime(walk=Walk(HOLD_STEP, GROUND_STEP))
+    [read] = read_with(runtime, TWO_STEPS)
     assert [(e.tool, e.about, e.text, e.to) for e in read.effects] == [
         ("hold", "onboarding", "too slow", None),
         ("ground", "onboarding", "docs", None),
     ]
-    assert read.effects[0].receipt.constructions == ("taught.t0", "np-bare")
+    assert {e.receipt.constructions for e in read.effects} == {("taught.t0", "np-bare")}
+    [(plan_id, first), (same, second)] = runtime.resumes
+    assert same == plan_id
+    assert first == [committed(plan_id, 0, *HOLD_STEP)]
+    assert second == [committed(plan_id, 1, *GROUND_STEP)]
+    # the order is the kernel's: steps pended the other way round read the other way round
+    [read] = read_with(StubRuntime(walk=Walk(GROUND_STEP, HOLD_STEP)), TWO_STEPS)
+    assert [e.tool for e in read.effects] == ["ground", "hold"]
 
 
-def applying(
-    names: list[str], answer: Callable[[Turn], TurnPlan]
-) -> Callable[[Turn], TurnPlan]:
-    """``answer`` with the reading's applied construction names replaced by ``names``."""
+def test_a_plan_still_waiting_after_eight_resumes_is_unread():
+    nine = StubRuntime(walk=Walk(*[HOLD_STEP] * 9))
+    assert read_with(nine, TWO_STEPS) == [Read(TWO_STEPS, (), None, True)]
+    assert len(nine.resumes) == 8
+    eight = StubRuntime(walk=Walk(*[HOLD_STEP] * 8))
+    [read] = read_with(eight, TWO_STEPS)
+    assert (len(read.effects), len(eight.resumes)) == (8, 8)
 
-    def renamed(turn: Turn) -> TurnPlan:
-        plan = answer(turn)
-        return replace(plan, reading={**plan.reading, "applied": names})
 
-    return renamed
+def test_a_step_the_reader_refuses_ends_the_walk():
+    """A step with an argument the kernel left None (an earlier tool's result, which the reader never has) makes the
+    sentence unread, and nothing after it is resumed."""
+    unbound = ("ground", {"about": "onboarding", "text": None})
+    runtime = StubRuntime(walk=Walk(HOLD_STEP, unbound, GROUND_STEP))
+    assert read_with(runtime, TWO_STEPS) == [Read(TWO_STEPS, (), None, True)]
+    assert [len(results) for _, results in runtime.resumes] == [1]
+
+
+def test_a_resume_that_raises_is_unread_and_logged_without_text(
+    caplog: pytest.LogCaptureFixture,
+):
+    runtime = StubRuntime(walk=Walk(HOLD_STEP, GROUND_STEP))
+    runtime.resume_error = ValueError("the secret words leaked")
+    with caplog.at_level(logging.WARNING):
+        reads = read_with(runtime, "the secret words. yes")
+    assert reads[0] == Read("the secret words.", (), None, True)
+    [record] = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert "ValueError" in record.getMessage()
+    assert "secret" not in record.getMessage()
 
 
 def test_a_receipt_is_on_trial_when_a_construction_it_names_is_on_trial():
-    def receipt_of(
-        answer: Callable[[Turn], TurnPlan], trial: frozenset[str]
-    ) -> Receipt:
-        reader = Reader(StubRuntime(answer=answer), GRAMMAR, trial=trial)  # pyright: ignore[reportArgumentType]
+    def receipt_of(walk: Walk, trial: frozenset[str]) -> Receipt:
+        reader = Reader(StubRuntime(walk=walk), GRAMMAR, trial=trial)  # pyright: ignore[reportArgumentType]
         try:
             [read] = reader.read(TWO_STEPS)
         finally:
@@ -477,8 +536,8 @@ def test_a_receipt_is_on_trial_when_a_construction_it_names_is_on_trial():
         assert len(receipts) == 1  # one receipt per sentence
         return receipts.pop()
 
-    plain = needs_tools(taught(HOLD, GROUND))
-    alternate = applying(["taught.t0#v1", "np-bare"], plain)
+    plain = Walk(HOLD_STEP, GROUND_STEP)
+    alternate = Walk(HOLD_STEP, GROUND_STEP, applied=("taught.t0#v1", "np-bare"))
     assert receipt_of(plain, frozenset({"taught.t0"})).trial is True
     # an alternate's name maps to its spec id (the kernel's spec_id)
     assert receipt_of(alternate, frozenset({"taught.t0"})).trial is True
@@ -486,72 +545,41 @@ def test_a_receipt_is_on_trial_when_a_construction_it_names_is_on_trial():
         assert receipt_of(plain, trial).trial is False, trial
         assert receipt_of(alternate, trial).trial is False, trial
     # by default nothing is on trial
-    [read] = read_with(StubRuntime(answer=plain), TWO_STEPS)
+    [read] = read_with(StubRuntime(walk=plain), TWO_STEPS)
     assert {effect.receipt.trial for effect in read.effects} == {False}
 
 
-def test_steps_follow_seq_positions_not_program_order():
-    program = taught(GROUND, HOLD, positions=(2, 1))
-    [read] = read_with(StubRuntime(answer=needs_tools(program)), TWO_STEPS)
-    assert [e.tool for e in read.effects] == ["hold", "ground"]
-
-
-def test_a_deeper_nested_procedure_reads_in_place():
-    program: list[list[object]] = [
-        ["procedure", "?r", "outer"],
-        ["seq", "?r", 1, "?t"],
-        *taught(HOLD, GROUND),
-    ]
-    [read] = read_with(StubRuntime(answer=needs_tools(program)), TWO_STEPS)
-    assert [e.tool for e in read.effects] == ["hold", "ground"]
-
-
 def test_a_link_carries_its_target():
-    link: list[object] = ["link", "?s1", "?x", "?c", "?z"]
-    answer = needs_tools(
-        taught(link),
-        values={**VALUES, "?z": "pricing"},
-        pending=link,
-        args={**HOLD_ARGS, "to": "pricing"},
-    )
+    link = ("link", {**HOLD_ARGS, "to": "pricing"})
     [read] = read_with(
-        StubRuntime(answer=answer), "onboarding is too slow like pricing"
+        StubRuntime(walk=Walk(link)), "onboarding is too slow like pricing"
     )
     assert [(e.tool, e.to) for e in read.effects] == [("link", "pricing")]
 
 
-UNREAD_PLANS: dict[str, Callable[[Turn], TurnPlan]] = {
-    "a distribute op": needs_tools(
-        [*taught(HOLD, GROUND), ["distribute", "?p0", "?x"]]
+UNREAD_WALKS: dict[str, Walk] = {
+    "an argument the kernel left unbound": Walk(
+        HOLD_STEP, ("ground", {"about": "onboarding", "text": None})
     ),
-    "an arity mismatch": needs_tools(taught(HOLD, ["ground", "?s2", "?x"])),
-    "an unbound argument": needs_tools(
-        taught(HOLD, GROUND), values={"?x": "onboarding", "?c": "too slow"}
+    "a non-string argument": Walk(
+        HOLD_STEP, ("ground", {"about": "onboarding", "text": ["docs"]})
     ),
-    "a non-string argument": needs_tools(
-        taught(HOLD, GROUND), values={**VALUES, "?y": ["docs"]}
+    "an empty argument": Walk(
+        HOLD_STEP, ("ground", {"about": "onboarding", "text": "  "})
     ),
-    "an empty argument": needs_tools(
-        taught(HOLD, GROUND), values={**VALUES, "?y": "  "}
-    ),
-    "an empty about": needs_tools(taught(HOLD, ["note", "?s2", "?y"])),
-    "an empty text": needs_tools(taught(HOLD, ["tag", "?s2", "?x"])),
-    "a pending step that is not the first": needs_tools(
-        taught(HOLD, GROUND),
-        pending=GROUND,
-        args={"about": "onboarding", "text": "docs"},
-    ),
-    "a pending step with other arguments": needs_tools(
-        taught(HOLD, GROUND), args={"about": "onboarding", "text": "slow"}
-    ),
-    "a tool op outside any procedure": needs_tools([*taught(HOLD), list(GROUND)]),
-    "an incomplete reading": needs_tools(taught(HOLD, GROUND), complete=False),
+    "an empty target": Walk(("link", {**HOLD_ARGS, "to": " "})),
+    "a step without an about": Walk(HOLD_STEP, ("note", {"text": "docs"})),
+    "a step without a text": Walk(HOLD_STEP, ("tag", {"about": "onboarding"})),
+    "an incomplete reading": Walk(HOLD_STEP, GROUND_STEP, complete=False),
+    "a plan that ends in a repair": Walk(HOLD_STEP, GROUND_STEP, last="repair"),
+    "a plan that waits on no step": Walk(last="needs_tools"),
+    "a plan answered without a tool step": Walk(last="answered"),
 }
 
 
-@pytest.mark.parametrize("branch", list(UNREAD_PLANS))
+@pytest.mark.parametrize("branch", list(UNREAD_WALKS))
 def test_a_plan_the_reader_cannot_vouch_for_is_unread(branch: str):
-    runtime = StubRuntime(answer=UNREAD_PLANS[branch])
+    runtime = StubRuntime(walk=UNREAD_WALKS[branch])
     assert read_with(runtime, TWO_STEPS) == [Read(TWO_STEPS, (), None, True)]
 
 
@@ -559,20 +587,13 @@ def test_a_plan_the_reader_cannot_vouch_for_is_unread(branch: str):
 
 SHORT = "because of the handoffs"
 #: an answer form's step: its ``about`` is the literal ``ASKED_ABOUT``
-GROUND_ASKED: list[object] = ["ground", "?s1", "?a", "?y"]
-HOLD_ASKED: list[object] = ["hold", "?s2", "?a", "?c"]
-ANSWER_VALUES: dict[str, object] = {"?a": ASKED_ABOUT, "?y": "handoffs", "?c": "slow"}
-ANSWER_ARGS = {"about": ASKED_ABOUT, "text": "handoffs"}
+GROUND_ASKED = ("ground", {"about": ASKED_ABOUT, "text": "handoffs"})
+HOLD_ASKED = ("hold", {"about": ASKED_ABOUT, "text": "slow"})
 
 
-def answering(*calls: list[object]) -> StubRuntime:
-    """An answers stub reading every sentence through ``calls`` (by default one ``ground`` about ``ASKED_ABOUT``)."""
-    steps = calls or (GROUND_ASKED,)
-    return StubRuntime(
-        answer=needs_tools(
-            taught(*steps), values=ANSWER_VALUES, pending=steps[0], args=ANSWER_ARGS
-        )
-    )
+def answering(*steps: StepAndArgs) -> StubRuntime:
+    """An answers stub reading every sentence through ``steps`` (by default one ``ground`` about ``ASKED_ABOUT``)."""
+    return StubRuntime(walk=Walk(*(steps or (GROUND_ASKED,))))
 
 
 def read_answering(
@@ -653,7 +674,7 @@ def test_an_answer_counts_only_when_every_effect_answers_the_asked_state(
     assert read_answering(stub, mixed, SHORT, ("reason", "onboarding")) == [
         Read(SHORT, (), None, True)
     ]
-    both = answering(GROUND_ASKED, ["ground", "?s2", "?a", "?c"])
+    both = answering(GROUND_ASKED, ("ground", {"about": ASKED_ABOUT, "text": "slow"}))
     [read] = read_answering(stub, both, SHORT, ("reason", "onboarding"))
     assert [(e.tool, e.about, e.text) for e in read.effects] == [
         ("ground", "onboarding", "handoffs"),
@@ -662,7 +683,7 @@ def test_an_answer_counts_only_when_every_effect_answers_the_asked_state(
 
 
 def test_a_sentence_the_main_grammar_reads_never_reaches_the_answers():
-    main = StubRuntime(answer=needs_tools(taught(HOLD)))
+    main = StubRuntime(walk=Walk(HOLD_STEP))
     answers = answering(HOLD_ASKED)
     [read] = read_answering(main, answers, TWO_STEPS, ("position", "pricing"))
     assert [(e.tool, e.about) for e in read.effects] == [("hold", "onboarding")]
@@ -1054,6 +1075,49 @@ def test_reads_leave_standing_unchanged(
     with reading_with(runtime):
         assert asyncio.run(runtime.plan(_turn(repairs[0]), window=0)).status == "repair"
     assert standing() != before
+
+
+class RecordingGraph(NoGraph):
+    """The empty graph's memory reader, recording every query it is asked."""
+
+    def __init__(self) -> None:
+        self.queries: list[str] = []
+
+    async def rows(self, cypher: str, params: Any) -> list[dict[str, Any]]:
+        self.queries.append(cypher)
+        return []
+
+
+@pytest.mark.needs_fcg
+def test_a_multi_step_read_writes_no_standing_and_no_memory(interview_engine: Any):
+    """The walk resumes every step, and still nothing is written: the store's standing and rows (its writer's nodes)
+    are unchanged, and the memory reader is never asked anything."""
+    graph, writer = RecordingGraph(), MemoryWriter()
+    store = ConstructionStore(writer)
+    runtime = Runtime(
+        "construction-games-interview",
+        interview_engine,
+        graph,
+        default_registry(parse_catalogue(json.dumps(CATALOGUE).encode(), "c").tools),
+        store=store,
+        lexicon=Lexicon([], QuestionMap.load()),
+    )
+    runtime.start()
+    request = TeachRequest([BECAUSE_FORM], BECAUSE_BODY, {}, TEACHER, CHAT)
+    draft = teach(store, interview_engine, request, registry=runtime.registry)
+    assert not draft.problems, draft.problems
+    _ = confirm(store, interview_engine, draft.draft_id, by=TEACHER)
+    standing = {s.id: s.standing for s in store.all()}
+    nodes = copy.deepcopy(writer.nodes)
+    reader = Reader(runtime, GRAMMAR)
+    try:
+        [read] = reader.read(TWO_STEPS)
+    finally:
+        reader.close()
+    assert [e.tool for e in read.effects] == ["hold", "ground"]
+    assert {s.id: s.standing for s in store.all()} == standing
+    assert writer.nodes == nodes
+    assert graph.queries == []
 
 
 @pytest.mark.needs_fcg
