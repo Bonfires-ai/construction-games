@@ -8,6 +8,7 @@ to a category id (``by_words``), so no grammar and no engine is used."""
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 
 import pytest
 
@@ -48,16 +49,18 @@ def entry(
     agent: bool = False,
     trial: bool = False,
     to: str | None = None,
+    span: tuple[int, int] = (0, 1),
 ) -> Fill:
     """An entry under ``(state, about)`` (a meaning is about the session's topic: pass it as ``about``): a
-    construction's with a receipt naming ``names`` (one invented name by default), or the agent's."""
+    construction's with a receipt naming ``names`` (one invented name by default) and the sentence ``span``, or the
+    agent's (no receipt, so no span)."""
     receipt = (
         None
         if agent
         else Receipt(
             constructions=names if names is not None else (f"cxn.{squash(text)}",),
             grammar="g-test",
-            span=(0, 1),
+            span=span,
             asked=None,
             trial=trial,
         )
@@ -112,10 +115,13 @@ def table_of(sessions: Mapping[str, Session], found: Mapping[str, str]) -> Table
 
 
 def test_a_confirmed_entry_with_a_proposed_sibling_is_confirmed():
-    """A reread confirmed key: the confirmed entry and a proposed reading of the same turn. ``status()`` reports the
-    least settled (proposed); the cell comes from ``current()``, which is the confirmed entry."""
-    held = entry("position", "it is a fair base", status="confirmed", turn=3)
-    sibling = entry("position", "a fair base", turn=3)
+    """A reread confirmed key: the confirmed entry and a proposed reading of the same words (the same sentence, its
+    span overlapping) in the same turn are rivals. ``status()`` reports the least settled (proposed); the one cell is
+    the confirmed entry's, as ``current()`` gives it."""
+    held = entry(
+        "position", "it is a fair base", status="confirmed", turn=3, span=(0, 18)
+    )
+    sibling = entry("position", "a fair base", turn=3, span=(6, 18))
     graph = state(E, entry("meaning", "a shared computer"), held, sibling)
     assert graph.status("position", E) == "proposed"
     assert graph.current("position", E) == held
@@ -127,6 +133,57 @@ def test_a_confirmed_entry_with_a_proposed_sibling_is_confirmed():
 
     assert table.cells[("p1", (E, "position", "p1"))] == "confirmed"
     assert (E, "position", "p2") not in table.columns
+
+
+def test_two_reasons_in_one_answer_are_two_cells():
+    """One multi-sentence answer gives two reasons under one position: they read different words (their sentences'
+    spans do not overlap), so each is a cell and keeps its edge. Confirming one of them later leaves the other
+    standing: one cell confirmed, one holds. An agent's entry (no span) of other words in that turn stands on its own."""
+    # the answer: "nobody owns it. The fees are high." (two sentences, one turn)
+    owners = entry("reason", "nobody owns it", turn=7, span=(0, 15))
+    fees = entry("reason", "the fees are high", turn=7, span=(16, 34))
+    graph = state(E, entry("position", "it is fair"), owners, fees)
+    found = {
+        "it is fair": "p-fair",
+        "nobody owns it": "r-owner",
+        "the fees are high": "r-fees",
+        "it is cheap to fork": "r-fork",
+    }
+    p, owner, fee, fork = (
+        (E, "position", "p-fair"),
+        (E, "reason", "r-owner"),
+        (E, "reason", "r-fees"),
+        (E, "reason", "r-fork"),
+    )
+    table = table_of({"s-1": Session("p1", graph)}, found)
+    assert (table.cells[("p1", owner)], table.cells[("p1", fee)]) == ("holds", "holds")
+    assert table.edges == (Edge("p1", p, fee), Edge("p1", p, owner))
+
+    confirmed = replace(owners, status="confirmed", replied=8)
+    agent = entry(
+        "reason", "it is cheap to fork", turn=7, agent=True, status="confirmed"
+    )
+    later = state(E, entry("position", "it is fair"), confirmed, fees, agent)
+    table = table_of({"s-1": Session("p1", later)}, found)
+    assert table.cells[("p1", owner)] == "confirmed"
+    assert table.cells[("p1", fee)] == "holds"
+    assert table.cells[("p1", fork)] == "confirmed"
+    assert len(table.edges) == 3
+
+
+def test_rivals_are_entries_of_one_turn_on_the_same_words():
+    """Rival readings of one turn: overlapping spans, or, for an entry with no span, equal words (squashed). Among
+    rivals the confirmed one stands; an entry matching none stands on its own."""
+    reading = entry("reason", "Nobody owns it", turn=5, span=(0, 15))
+    agent = entry("reason", "nobody  owns it", turn=5, agent=True, status="confirmed")
+    graph = state(E, entry("position", "it is fair"), reading, agent)
+    table = table_of(
+        {"s-1": Session("p1", graph)},
+        {"it is fair": "p-fair", "Nobody owns it": "r-a", "nobody  owns it": "r-b"},
+    )
+    assert table.cells[("p1", (E, "reason", "r-b"))] == "confirmed"
+    assert (E, "reason", "r-a") not in table.columns
+    assert cell_entries({"s-1": Session("p1", graph)})[(E, "reason")] == [agent]
 
 
 def test_two_sessions_of_one_row_on_one_topic_give_one_cell():
@@ -409,8 +466,8 @@ def test_a_row_given_two_kinds_is_refused():
 def test_no_edge_is_dropped_in_the_group_graph():
     """Every row's edges between its cells are kept: an edge one row alone has, the same edge of two rows, the same
     edge twice in one row (two positions of one category, each with its reason), and a second reason under one
-    position, from a later turn, which keeps the first reason's cell and edge. An edge to an uncategorised fill has no
-    node, so it is not an edge of the graph."""
+    position, from a later turn or from the same answer, which keeps the first reason's cell and edge. An edge to an
+    uncategorised fill has no node, so it is not an edge of the graph."""
     one = state(
         E,
         entry("meaning", "a shared computer"),
@@ -447,11 +504,24 @@ def test_no_edge_is_dropped_in_the_group_graph():
         entry("reason", "a first reason", status="confirmed"),
         entry("reason", "a second reason"),
     )
+    # one answer of two sentences, each a reason: other words, so two cells and two edges
+    fourth = state(
+        E,
+        entry("position", "it is fair, you see"),
+        entry("reason", "a first reason, said", turn=9, span=(0, 21)),
+        entry("reason", "a second reason, said", turn=9, span=(22, 44)),
+    )
+    found |= {
+        "it is fair, you see": "p1",
+        "a first reason, said": "r1",
+        "a second reason, said": "r2",
+    }
     table = table_of(
         {
             "s-1": Session("a", one),
             "s-2": Session("b", other),
             "s-3": Session("c", third),
+            "s-4": Session("d", fourth),
         },
         found,
     )
@@ -473,9 +543,12 @@ def test_no_edge_is_dropped_in_the_group_graph():
         Edge("b", p, r),
         Edge("c", p, r),
         Edge("c", p, r2),
+        Edge("d", p, r),
+        Edge("d", p, r2),
     )
     assert table.cells[("c", r)] == "confirmed"
     assert table.cells[("c", r2)] == "holds"
+    assert (table.cells[("d", r)], table.cells[("d", r2)]) == ("holds", "holds")
 
 
 def test_a_position_cell_has_its_depth_and_breadth():

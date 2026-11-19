@@ -10,12 +10,22 @@ a categorise callable ``(fill, the session's topic) -> category id or None``, so
 caller categorises ``cell_entries`` one category grammar at a time (``categories.categorise``) and hands the table a
 lookup.
 
-Which entries count. A key's live entries (``SessionState.entries``: placed, not withdrawn) are taken turn by turn. Of
-the readings of one turn, one stands, as ``SessionState.current`` settles it: the last counted confirmed one (a
-confirmed entry beats its proposed sibling, another reading of its turn), else the last counted one, else the last.
-Entries of different turns are separate contributions: a second reason under a position is a second cell beside the
-first, and a provisional entry never hides an earlier counted one. A correction withdraws the entry it corrects, so it
-is gone. An entry *counts* when it is:
+Which entries count. A key's live entries (``SessionState.entries``: placed, not withdrawn) are taken turn by turn.
+
+* **Rival readings.** Two entries of one turn are rival readings when they read the same words. Their receipts'
+  sentence spans overlap, or, where an entry carries no span (an agent's or a reply's), their squashed words are
+  equal; rivals of rivals are rivals too.
+* **Which rival stands.** Of each group of rivals one stands, as ``SessionState.current`` settles it: the last counted
+  confirmed one (a confirmed entry beats its proposed sibling, a reread of its words), else the last counted one,
+  else the last.
+* **Separate contributions.** Entries that read different words are separate, whether they come from one turn (two
+  reasons in one answer) or from two. Each is a cell in its own category's column and keeps its edge.
+* **An entry of no span** whose words match no other entry of its turn stands on its own. So a reply entry is the
+  rival of the reading it confirmed (the same words), never of another reason in that turn.
+* **Nothing hides an earlier entry.** A provisional entry never hides an earlier counted one. A correction withdraws
+  the entry it corrects, so it is gone.
+
+An entry *counts* when it is:
 
 * not provisional (``Fill.provisional``: read through a form on trial);
 * proposed or confirmed (a reopened entry, which the person answered with a bare "no", does not count);
@@ -196,17 +206,39 @@ def _counts(fill: Fill) -> bool:
     return fill.source != "agent" or fill.status == "confirmed"
 
 
+def _rivals(a: Fill, b: Fill) -> bool:
+    """Whether two entries of one key and turn read the same words: their spans overlap when both carry one (a
+    receipt's sentence span), else their squashed words are equal."""
+    if a.receipt is not None and b.receipt is not None:
+        (s1, e1), (s2, e2) = a.receipt.span, b.receipt.span
+        return s1 < e2 and s2 < e1
+    return squash(a.text) == squash(b.text)
+
+
+def _groups(fills: list[Fill]) -> list[list[Fill]]:
+    """``fills`` (one key's, one turn's) in groups of rival readings (rivals of rivals included), each in order of
+    arrival, the groups in order of their first entry."""
+    groups: list[list[Fill]] = []
+    for fill in fills:
+        joined = [g for g in groups if any(_rivals(fill, other) for other in g)]
+        merged = [e for g in joined for e in g] + [fill]
+        groups = [g for g in groups if g not in joined]
+        groups.append(sorted(merged, key=fills.index))
+    return sorted(groups, key=lambda g: fills.index(g[0]))
+
+
 def _stands(entries: list[Fill]) -> list[Fill]:
-    """Of a key's live entries, the one that stands for each turn, in turn order: the turn's last counted confirmed
-    entry, else its last counted one, else its last."""
+    """Of a key's live entries, the ones that stand, by turn: of each group of rival readings in a turn, the last
+    counted confirmed entry, else its last counted one, else its last."""
     by_turn: dict[int, list[Fill]] = {}
     for fill in entries:
         by_turn.setdefault(fill.turn, []).append(fill)
     out: list[Fill] = []
     for _, fills in sorted(by_turn.items()):
-        counted = [fill for fill in fills if _counts(fill)]
-        confirmed = [fill for fill in counted if fill.status == "confirmed"]
-        out.append((confirmed or counted or fills)[-1])
+        for rivals in _groups(fills):
+            counted = [fill for fill in rivals if _counts(fill)]
+            confirmed = [fill for fill in counted if fill.status == "confirmed"]
+            out.append((confirmed or counted or rivals)[-1])
     return out
 
 
@@ -270,7 +302,8 @@ def _target(fill: Fill) -> tuple[str, ...]:
 
 def cell_entries(sessions: Mapping[str, Session]) -> dict[Place, list[Fill]]:
     """The entries ``build_table`` categorises: the counted entries that stand under each key of every session (one per
-    turn), by place (in sorted order), each place's in the order of ``sessions``, their keys and turns."""
+    group of rival readings of a turn), by place (in sorted order), each place's in the order of ``sessions``, their
+    keys and turns."""
     out: dict[Place, list[Fill]] = {}
     for session in sessions.values():
         topic = session.state.topic
