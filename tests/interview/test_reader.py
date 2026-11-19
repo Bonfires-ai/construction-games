@@ -452,6 +452,44 @@ def test_a_taught_program_reads_in_seq_order():
     assert read.effects[0].receipt.constructions == ("taught.t0", "np-bare")
 
 
+def applying(
+    names: list[str], answer: Callable[[Turn], TurnPlan]
+) -> Callable[[Turn], TurnPlan]:
+    """``answer`` with the reading's applied construction names replaced by ``names``."""
+
+    def renamed(turn: Turn) -> TurnPlan:
+        plan = answer(turn)
+        return replace(plan, reading={**plan.reading, "applied": names})
+
+    return renamed
+
+
+def test_a_receipt_is_on_trial_when_a_construction_it_names_is_on_trial():
+    def receipt_of(
+        answer: Callable[[Turn], TurnPlan], trial: frozenset[str]
+    ) -> Receipt:
+        reader = Reader(StubRuntime(answer=answer), GRAMMAR, trial=trial)  # pyright: ignore[reportArgumentType]
+        try:
+            [read] = reader.read(TWO_STEPS)
+        finally:
+            reader.close()
+        receipts = {effect.receipt for effect in read.effects}
+        assert len(receipts) == 1  # one receipt per sentence
+        return receipts.pop()
+
+    plain = needs_tools(taught(HOLD, GROUND))
+    alternate = applying(["taught.t0#v1", "np-bare"], plain)
+    assert receipt_of(plain, frozenset({"taught.t0"})).trial is True
+    # an alternate's name maps to its spec id (the kernel's spec_id)
+    assert receipt_of(alternate, frozenset({"taught.t0"})).trial is True
+    for trial in (frozenset[str](), frozenset({"taught.t1"}), frozenset({"np"})):
+        assert receipt_of(plain, trial).trial is False, trial
+        assert receipt_of(alternate, trial).trial is False, trial
+    # by default nothing is on trial
+    [read] = read_with(StubRuntime(answer=plain), TWO_STEPS)
+    assert {effect.receipt.trial for effect in read.effects} == {False}
+
+
 def test_steps_follow_seq_positions_not_program_order():
     program = taught(GROUND, HOLD, positions=(2, 1))
     [read] = read_with(StubRuntime(answer=needs_tools(program)), TWO_STEPS)
@@ -585,6 +623,18 @@ def test_an_unread_sentence_is_read_by_the_answers_when_asked(stub: StubRuntime)
     assert [(turn.text, window) for turn, window in stub.calls] == [(SHORT, 0)]
     assert [(turn.text, window) for turn, window in answers.calls] == [(SHORT, 0)]
     assert answers.calls[0][0].speaker == "person"
+
+
+def test_an_answer_read_by_a_construction_on_trial_carries_it(stub: StubRuntime):
+    cases = ((frozenset({"taught.t0"}), True), (frozenset[str](), False))
+    for trial, expected in cases:
+        reader = Reader(stub, GRAMMAR, answering(), trial=trial)  # pyright: ignore[reportArgumentType]
+        try:
+            [read] = reader.read(SHORT, ("reason", "onboarding"))
+        finally:
+            reader.close()
+        [effect] = read.effects
+        assert effect.receipt.trial is expected
 
 
 def test_an_answer_for_another_state_stays_unread(stub: StubRuntime):

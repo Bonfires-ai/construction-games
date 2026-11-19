@@ -25,6 +25,11 @@ sentence is normalised in context, so whether a term's filler applies depends on
 categories are cited instead when the term occurs in an entry's words, by ``terms_in``: a lookup that does not depend on
 the tagger, the engine, capitalisation or position. ``Grammar.cite(fill)`` gives a fill's citations: its form's
 categories, then its terms'.
+
+Versions. ``Grammar.forms`` maps each taught form's text to its spec ids; they are the same in every build (the kernel
+derives a spec id from the form and the teach request, never from the store). ``Grammar.trial`` holds the spec ids of
+the forms on trial, empty here: ``growth.versions.build_version`` sets it, and the reader marks every receipt that rests
+on one of them.
 """
 
 from __future__ import annotations
@@ -33,7 +38,7 @@ import hashlib
 import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from memory_kernel.runtime.api import Runtime, default_registry
@@ -98,8 +103,11 @@ def terms_in(text: str, terms: Sequence[Term]) -> tuple[Term, ...]:
 @dataclass
 class Grammar:
     """A built grammar: its hash, the main runtime, the answers runtime (None when no answer form was given), the form
-    citations by construction spec id, what the kernel refused as ``(form text, reason)``, the seed's terms, and the
-    seed's categories by id (what a term's categories are resolved against)."""
+    citations by construction spec id, what the kernel refused as ``(form text, reason)``, the seed's terms, the
+    seed's categories by id (what a term's categories are resolved against), each taught form's spec ids by its text
+    (``forms``: a main form's as ``confirm`` returned them, an answer form's as the rows its store gained; a refused
+    form is not there), and the spec ids of the forms on trial (``trial``: empty here, set by
+    ``growth.versions.build_version``)."""
 
     hash: str
     runtime: Runtime
@@ -108,6 +116,8 @@ class Grammar:
     refused: list[tuple[str, str]]
     terms: tuple[Term, ...]
     categories: Mapping[str, Category]
+    forms: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    trial: frozenset[str] = frozenset()
 
     def categories_for(self, receipt: Receipt) -> tuple[Category, ...]:
         """The categories the form constructions named by ``receipt`` carry (each name mapped to its spec id with the
@@ -133,8 +143,9 @@ class Grammar:
         return tuple(found)
 
     def reader(self) -> Reader:
-        """A new ``Reader`` over this grammar's runtimes, its receipts carrying this grammar's hash."""
-        return Reader(self.runtime, self.hash, answers=self.answers)
+        """A new ``Reader`` over this grammar's runtimes, its receipts carrying this grammar's hash and whether they
+        rest on a construction on trial (``trial``)."""
+        return Reader(self.runtime, self.hash, answers=self.answers, trial=self.trial)
 
 
 def _canonical(value: object) -> str:
@@ -194,9 +205,11 @@ def _teach_forms(
     known: Mapping[str, Category],
     cited: dict[str, tuple[Category, ...]],
     refused: list[tuple[str, str]],
+    taught: dict[str, tuple[str, ...]],
 ) -> None:
-    """Teach and confirm each form on ``runtime``, inside one ``reading_with`` block. An error raised while teaching or
-    confirming one form refuses that form (``KERNEL_RAISED`` and the error's type) and the others are still taught."""
+    """Teach and confirm each form on ``runtime``, inside one ``reading_with`` block, recording in ``taught`` the spec
+    ids ``confirm`` returned for it. An error raised while teaching or confirming one form refuses that form
+    (``KERNEL_RAISED`` and the error's type) and the others are still taught."""
     with reading_with(runtime):
         for form in forms:
             body: list[str | dict[str, Any]] = [
@@ -216,6 +229,7 @@ def _teach_forms(
             except Exception as exc:  # one form's failure never ends the build
                 refused.append((form.text, _raised(exc)))
                 continue
+            taught[form.text] = tuple(spec.id for spec in specs)
             categories = _categories((s.category for s in form.steps), known)
             for spec in specs:
                 if categories:
@@ -228,9 +242,10 @@ def _teach_answers(
     known: Mapping[str, Category],
     cited: dict[str, tuple[Category, ...]],
     refused: list[tuple[str, str]],
+    taught: dict[str, tuple[str, ...]],
 ) -> None:
     """Teach each answer form on ``runtime`` with ``teach_answer_forms``, one form per call; a form's construction is
-    the row the store gained."""
+    the row the store gained, recorded in ``taught`` (its spec ids, sorted)."""
     for form in forms:
         assert form.answers is not None  # only answer forms come here
         before = {spec.id for spec in runtime.store.all()}
@@ -244,12 +259,15 @@ def _teach_answers(
         except Exception as exc:  # one form's failure never ends the build
             refused.append((form.text, _raised(exc)))
             continue
+        gained = sorted(
+            spec.id for spec in runtime.store.all() if spec.id not in before
+        )
+        taught[form.text] = tuple(gained)
         categories = _categories((s.category for s in form.steps), known)
         if not categories:
             continue
-        for spec in runtime.store.all():
-            if spec.id not in before:
-                cited[spec.id] = categories
+        for new_id in gained:
+            cited[new_id] = categories
 
 
 def build_grammar(
@@ -265,15 +283,22 @@ def build_grammar(
     known = {category.id: category for category in seed.categories}
     cited: dict[str, tuple[Category, ...]] = {}
     refused: list[tuple[str, str]] = []
+    taught: dict[str, tuple[str, ...]] = {}
     main = _runtime(engine)
-    _teach_forms(
-        main, [f for f in whole.forms if f.answers is None], known, cited, refused
-    )
+    main_forms = [f for f in whole.forms if f.answers is None]
+    _teach_forms(main, main_forms, known, cited, refused, taught)
     answer_forms = [f for f in whole.forms if f.answers is not None]
     answers: Runtime | None = None
     if answer_forms:
         answers = _runtime(engine)
-        _teach_answers(answers, answer_forms, known, cited, refused)
+        _teach_answers(answers, answer_forms, known, cited, refused, taught)
     return Grammar(
-        grammar_hash(seed, trial), main, answers, cited, refused, seed.terms, known
+        grammar_hash(seed, trial),
+        main,
+        answers,
+        cited,
+        refused,
+        seed.terms,
+        known,
+        forms=taught,
     )

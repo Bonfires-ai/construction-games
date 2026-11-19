@@ -49,12 +49,14 @@ _SETTLED: dict[Status, int] = {"reopened": 0, "proposed": 1, "confirmed": 2}
 @dataclass(frozen=True)
 class Receipt:
     """What a construction reading rests on: the constructions necessary to it, the grammar's hash, the sentence's
-    span in the turn, and the asked state when it supplied the target."""
+    span in the turn, the asked state when it supplied the target, and whether one of its constructions is on trial in
+    that grammar (``growth.versions``: its fills are provisional)."""
 
     constructions: tuple[str, ...]
     grammar: str
     span: tuple[int, int]
     asked: str | None
+    trial: bool = False
 
 
 @dataclass(frozen=True)
@@ -89,7 +91,7 @@ class Fill:
     replied to that this fold's reader did not give). ``to`` is a link's target and ``None`` for any other state.
     ``also_agent`` marks a construction reading the agent also made, word for word, from the same turn. ``replied``
     is the ``seq`` of the turn whose reply set the status. ``same_as`` names an earlier equal reason under another
-    position, as ``"reason|<about_key>"``."""
+    position, as ``"reason|<about_key>"``. ``provisional`` is derived, not stored (see the property)."""
 
     state: str
     about: str
@@ -103,6 +105,18 @@ class Fill:
     also_agent: bool = False
     replied: int | None = None
     same_as: str | None = None
+
+    @property
+    def provisional(self) -> bool:
+        """A construction reading whose receipt is on trial, unless the agent read the same words from the same turn
+        (that reading stands on its own). An agent or reply entry never is. The fold places, reflects and replies to a
+        provisional entry like any other; it is not part of ``identity``."""
+        return (
+            self.source == "construction"
+            and self.receipt is not None
+            and self.receipt.trial
+            and not self.also_agent
+        )
 
 
 @dataclass(frozen=True)

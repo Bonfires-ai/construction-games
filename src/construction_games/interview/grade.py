@@ -96,6 +96,10 @@ class Standing:
         """The four grade counts of ``cxn`` (zeros for a construction never graded)."""
         return dict(self._tally.get(cxn) or _zeros())
 
+    def names(self) -> set[str]:
+        """Every construction name the ledger holds (a copy)."""
+        return set(self._tally) | set(self._people)
+
     def people(self, cxn: str) -> set[str]:
         """The persons who said yes (elaborated or bare) to ``cxn``."""
         return set(self._people.get(cxn, ()))

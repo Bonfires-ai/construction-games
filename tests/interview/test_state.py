@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 import random
-from dataclasses import asdict, replace
+from dataclasses import asdict, fields, replace
 from pathlib import Path
 from typing import cast
 
@@ -779,6 +779,103 @@ def test_a_construction_and_the_agent_reading_the_same_words_are_one_entry() -> 
     assert [
         (f.text, f.source, f.also_agent) for f in alone.fills[("reason", TOPIC)]
     ] == [("THE fees are  high", "agent", False)]
+
+
+# --- readings by a construction on trial ---
+
+
+def on_trial(tool: str, about: str, text: str, sentence: str) -> Effect:
+    """An effect whose receipt names a construction on trial."""
+    return Effect(tool, about, text, None, replace(receipt(tool, sentence), trial=True))
+
+
+#: GROUND_AGAIN read by a construction on trial, to the words the agent reads below
+TRIAL_GROUND = {
+    GROUND_AGAIN: [
+        read_of(GROUND_AGAIN, on_trial("ground", "ethereum", A, GROUND_AGAIN))
+    ]
+}
+
+
+def test_a_receipt_is_not_on_trial_by_default() -> None:
+    assert Receipt(("cxn.test.hold",), "g-test", (0, 1), None).trial is False
+
+
+def test_a_reading_on_trial_is_provisional_unless_the_agent_read_it_too() -> None:
+    script = held()
+    turn = script.said(GROUND_AGAIN)
+    state = fold(script.events, reader(TRIAL_GROUND))
+    [reason] = state.fills[("reason", TOPIC)]
+    assert (reason.source, reason.also_agent, reason.provisional) == (
+        "construction",
+        False,
+        True,
+    )
+    assert reason.status == "proposed"  # placed like any other reading
+    position = state.current("position", TOPIC)  # a reading not on trial
+    assert position is not None and position.provisional is False
+
+    # the agent read the same words from the same turn: that reading stands on its own and the entry counts
+    script.agent_fill("reason", TOPIC, span_of(GROUND_AGAIN, "THE fees are  high"))
+    both = fold(script.events, reader(TRIAL_GROUND))
+    [reason] = both.fills[("reason", TOPIC)]
+    assert (reason.source, reason.also_agent, reason.turn, reason.provisional) == (
+        "construction",
+        True,
+        turn,
+        False,
+    )
+    # the agent's reading alone is never provisional
+    alone = fold(script.events, reader(drop=(GROUND_AGAIN,)))
+    [agent] = alone.fills[("reason", TOPIC)]
+    assert (agent.source, agent.provisional) == ("agent", False)
+
+
+def test_a_reply_leaves_a_reading_on_trial_provisional_and_a_reply_entry_never_is() -> (
+    None
+):
+    script = held()
+    turn = script.said(GROUND_AGAIN)
+    script.reflected("reason", TOPIC, A, turn)
+    _ = script.said("yes")
+    # replied to like any other: confirmed, and still provisional (what leaves it out is not the fold)
+    [reason] = fold(script.events, reader(TRIAL_GROUND)).fills[("reason", TOPIC)]
+    assert (reason.status, reason.source, reason.provisional) == (
+        "confirmed",
+        "construction",
+        True,
+    )
+    # a reader that does not read the turn: the reply's words are a reply entry, never provisional
+    [reason] = fold(script.events, reader(drop=(GROUND_AGAIN,))).fills[
+        ("reason", TOPIC)
+    ]
+    assert (reason.status, reason.source, reason.provisional) == (
+        "confirmed",
+        "reply",
+        False,
+    )
+
+
+def test_provisional_is_derived_and_not_part_of_the_entry() -> None:
+    fill = Fill(
+        state="reason",
+        about=TOPIC,
+        text=A,
+        turn=3,
+        status="proposed",
+        source="construction",
+        receipt=replace(receipt("ground", GROUND), trial=True),
+    )
+    assert fill.provisional is True
+    for source in ("agent", "reply"):
+        assert replace(fill, source=source).provisional is False, source
+    assert replace(fill, receipt=None).provisional is False
+    assert replace(fill, also_agent=True).provisional is False
+    assert replace(fill, receipt=receipt("ground", GROUND)).provisional is False
+    assert "provisional" not in {f.name for f in fields(Fill)}
+    assert identity(fill) == identity(replace(fill, receipt=receipt("ground", GROUND)))
+    with pytest.raises(AttributeError):
+        setattr(fill, "provisional", False)
 
 
 def test_identity_is_key_turn_and_squashed_words_and_target() -> None:

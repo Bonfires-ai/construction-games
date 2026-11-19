@@ -347,6 +347,19 @@ def test_standing_survives_reload(tmp_path: Path):
     assert again.failing("np-bare") is False  # one yes against one no
 
 
+def test_names_are_every_construction_the_ledger_holds(tmp_path: Path):
+    path = tmp_path / "interview" / "standing.json"
+    standing = Standing(path)
+    assert standing.names() == set()
+    standing.record([CXN, "np-bare"], "bare_yes", "p1")
+    standing.record(["taught.other.t1#v1"], "rejection", "p2")
+    held = {CXN, "np-bare", "taught.other.t1#v1"}
+    assert standing.names() == held
+    assert Standing(path).names() == held
+    standing.names().add("never-seen")  # a copy: changing it changes nothing
+    assert standing.names() == held
+
+
 def test_every_record_is_written_and_leaves_no_temporary_file(tmp_path: Path):
     path = tmp_path / "interview" / "standing.json"
     standing = Standing(path)

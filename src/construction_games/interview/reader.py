@@ -58,6 +58,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal
 
+from memory_kernel.runtime.constructions import spec_id
 from memory_kernel.runtime.engine import RuntimeEngineError
 from memory_kernel.runtime.executor import VALUE_SPECS, Turn
 from memory_kernel.runtime.normalise import (
@@ -99,6 +100,8 @@ ASKED_ABOUT = "asked"
 ANSWER_TEACHER = "interviewer"
 #: a ``{Name}`` slot in a form, as the kernel's teach finds them
 _SLOT = re.compile(r"\{([^{}]*)\}")
+#: a reader's default ``trial``: no construction is on trial
+NOTHING_ON_TRIAL: frozenset[str] = frozenset()
 
 
 class EngineUnavailable(RuntimeError):
@@ -253,18 +256,25 @@ class _Job:
 
 class Reader:
     """Reads a turn with ``runtime``'s grammar, and a short answer with ``answers``' answer forms (see the module
-    docstring); ``grammar`` is the grammar version's hash every receipt carries.
+    docstring); ``grammar`` is the grammar version's hash every receipt carries. ``trial`` holds the spec ids of the
+    constructions on trial in that version (``growth.versions``): a receipt is ``trial`` when any construction name it
+    carries maps (the kernel's ``spec_id``) to one of them, in either runtime.
 
     The reader turns the standing writes of ``runtime`` and ``answers`` off (``record_standing = False``). It runs the
     kernel's coroutines on a private event loop in a worker thread of its own, started on the first read and stopped by
     ``close``, so ``read`` is synchronous and works whether or not the caller is inside a running event loop."""
 
     def __init__(
-        self, runtime: Runtime, grammar: str, answers: Runtime | None = None
+        self,
+        runtime: Runtime,
+        grammar: str,
+        answers: Runtime | None = None,
+        trial: frozenset[str] = NOTHING_ON_TRIAL,
     ) -> None:
         self._runtime: Runtime = runtime
         self._answers: Runtime | None = answers
         self._grammar: str = grammar
+        self._trial: frozenset[str] = frozenset(trial)
         runtime.record_standing = False
         self._specs: Mapping[str, OpSpec] = _specs_of(runtime)
         self._answer_specs: Mapping[str, OpSpec] = {}
@@ -412,11 +422,13 @@ class Reader:
         plan = result
         if any(str(d).startswith(ENGINE_FAILURE) for d in plan.diagnostics):
             raise self._engine_failed(RuntimeEngineError.__name__)
+        constructions = tuple(plan.reading.get("applied") or ())
         receipt = Receipt(
-            constructions=tuple(plan.reading.get("applied") or ()),
+            constructions=constructions,
             grammar=self._grammar,
             span=job.span,
             asked=asked[0] if asked is not None else None,
+            trial=any(spec_id(name) in self._trial for name in constructions),
         )
         try:
             effects = self._effects(plan, receipt, specs)
