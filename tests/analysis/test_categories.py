@@ -25,6 +25,7 @@ from memory_kernel.runtime.executor import Turn
 from construction_games.analysis import categories
 from construction_games.analysis.categories import (
     COMPETES,
+    COPIES_TEXT,
     LABEL_KNOWN,
     MALFORMED,
     READS_TOO_FEW,
@@ -610,6 +611,30 @@ def test_only_uncategorised_fills_are_offered_and_a_proposal_is_checked(
     assert added.categories.parent == stored.hash
     # a phrasing's final mark is dropped, as a text's is before it is read (K3)
     assert added.categories.categories[-1].forms == ("shared control", "nobody runs it")
+
+
+def test_a_label_that_copies_four_words_of_its_texts_is_refused(
+    stub_categories: StubCategories, caplog: pytest.LogCaptureFixture
+):
+    """A batch category's label is shown to the group agent, so it must not quote a person: a label sharing a run of
+    four or more consecutive words with a text it was proposed from (case aside) is refused, counted under a fixed
+    reason and never logged. Three shared words are not refused."""
+    texts = ["it takes forever to ship anything", "it takes forever to ship"]
+    replays = {f"s-{n}": agent_meaning(f"s-{n}", text) for n, text in enumerate(texts)}
+    proposer = proposing(
+        ("Takes Forever To Ship", list(texts)),
+        ("forever to ship", list(texts)),
+    )
+    caplog.set_level(logging.DEBUG)
+    added = add_categories(
+        replays, grammar_with({}), seed_categories(SEED), proposer, NO_ENGINE, SINCE
+    )
+    assert counts(added) == (1, 1, 0, {COPIES_TEXT: 1})
+    assert added.categories.categories[-1].label == "forever to ship"
+    assert "orever" not in caplog.text
+    assert (
+        len(stub_categories.builds) == 1
+    )  # the copying label was refused before any build
 
 
 def test_variants_of_one_phrasing_make_one_category(stub_categories: StubCategories):

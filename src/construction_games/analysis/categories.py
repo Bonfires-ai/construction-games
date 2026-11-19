@@ -46,6 +46,8 @@ fills are two texts). Each proposed (label, phrasings) is checked, in order:
   first, as a text's are before it is read (K3), and of the phrasings one kernel skeleton holds (``model.skeleton``:
   "takes forever", "took forever" and "Takes forever" are one) only the first is kept, since the kernel would refuse
   the others as the same root;
+- a label that shares no run of ``LABEL_RUN`` (four) consecutive words with a text it was proposed from, case aside
+  (``COPIES_TEXT``: a label is shown to the group agent in its findings, so it must not quote a person);
 - a label new for its topic and state, ignoring case and spacing (``LABEL_KNOWN``);
 - no phrasing whose skeleton another category of the group holds (``COMPETES``: the kernel would refuse it, and the
   text is that category's);
@@ -90,7 +92,7 @@ from construction_games.interview.reader import KERNEL_MARKS
 from construction_games.interview.schema import STATES, TOPICS
 from construction_games.interview.state import Fill, squash
 from construction_games.seed.model import MAX_FORM_TEXT, MAX_LABEL, Seed, skeleton
-from construction_games.seed.texts import SeedError
+from construction_games.seed.texts import SeedError, copies_text
 
 if TYPE_CHECKING:
     from memory_kernel.runtime.engine import RuntimeEngine
@@ -124,6 +126,11 @@ MALFORMED = "it is not a label with phrasings"
 LABEL_KNOWN = "its label is not new for its state"
 READS_TOO_FEW = "it reads fewer than two of the texts it was proposed from"
 COMPETES = "a phrasing of it is another category's: it would compete"
+COPIES_TEXT = (
+    "its label copies four or more consecutive words of a text it was proposed from"
+)
+#: a label sharing a run of this many consecutive words with a text it was proposed from quotes a person
+LABEL_RUN = 4
 #: why categorising stops: fixed sentences
 STORED_REFUSED = "a stored category is no longer taught by the kernel"
 OTHER_SEED = "the category store does not start from the seed's categories"
@@ -273,6 +280,9 @@ def add_categories(
             if candidate is None:
                 refused[MALFORMED] += 1
                 continue
+            if _copies(candidate.label, texts):
+                refused[COPIES_TEXT] += 1
+                continue
             if squash(candidate.label) in labels:
                 refused[LABEL_KNOWN] += 1
                 continue
@@ -365,6 +375,12 @@ def _ask(
         )
         return None
     return cast(list[object], found)
+
+
+def _copies(label: str, texts: Sequence[str]) -> bool:
+    """Whether ``label`` shares a run of ``LABEL_RUN`` or more consecutive words with one of ``texts``, case aside, as
+    ``seed.texts.copies_text`` matches a seed category's fields against a work."""
+    return any(copies_text(text.lower(), label.lower(), LABEL_RUN) for text in texts)
 
 
 def _candidate(proposal: object, topic: str, state: str, since: str) -> Category | None:
