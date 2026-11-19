@@ -31,6 +31,8 @@ TEXT = (
 )
 TEXTS = {WORK: TEXT}
 QUOTE = "every bed should be tended by whoever passed it"
+#: the work's first sentence, twelve words and more: as a label, claim or passage it copies the work
+COPIED = "The gardeners agreed that every bed should be tended by whoever passed it."
 OTHER_QUOTE = "a promise kept by many feet"
 
 
@@ -159,8 +161,50 @@ PROBLEMS: dict[str, tuple[Callable[[], Seed], str]] = {
         lambda: with_category(0, opposition="cited"),
         "opposes nothing",
     ),
+    "label_too_long": (
+        lambda: with_category(0, label="l" * 81),
+        "label is longer than 80",
+    ),
+    "passage_too_long": (
+        lambda: with_category(0, passage="p" * 121),
+        "passage is longer than 120",
+    ),
+    "claim_too_long": (
+        lambda: with_category(0, claim="claim " * 67),
+        "claim is longer than 400",
+    ),
+    "claim_copies_the_work": (lambda: with_category(0, claim=COPIED), "claim copies"),
+    "label_copies_the_work": (lambda: with_category(0, label=COPIED), "label copies"),
+    "passage_copies_the_work": (
+        lambda: with_category(0, passage=COPIED),
+        "passage copies",
+    ),
+    "quote_too_short": (
+        lambda: with_category(
+            0, quote="every bed should", quote_sha256=sha("every bed should")
+        ),
+        "too short or cuts a word",
+    ),
+    "quote_cuts_a_word": (
+        lambda: with_category(
+            0,
+            quote="very bed should be tended by",
+            quote_sha256=sha("very bed should be tended by"),
+        ),
+        "too short or cuts a word",
+    ),
     # forms and their steps
     "form_without_steps": (lambda: with_form(0, replace(TENDED, steps=())), "no steps"),
+    "form_text_too_long": (
+        lambda: with_form(
+            0, replace(TENDED, text="{X} is tended by " + "many, " * 20 + "many")
+        ),
+        "longer than 120",
+    ),
+    "literal_argument_too_long": (
+        lambda: with_step(args={"about": "{X}", "text": "t" * 121}),
+        "a literal argument is longer than 120",
+    ),
     "unknown_tool": (lambda: with_step(tool="plant"), "unknown tool"),
     "args_not_the_tools_parameters": (
         lambda: with_step(args={"about": "{X}"}),
@@ -269,6 +313,10 @@ PROBLEMS: dict[str, tuple[Callable[[], Seed], str]] = {
     "term_not_one_word": (
         lambda: with_term(replace(TERM, text="stig mergy")),
         "one word",
+    ),
+    "term_too_long": (
+        lambda: with_term(replace(TERM, text="s" * 41)),
+        "longer than 40",
     ),
     "term_unknown_topic": (
         lambda: with_term(replace(TERM, topic="gardening")),

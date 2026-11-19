@@ -21,6 +21,8 @@ from pathlib import Path
 
 MANIFEST = Path(__file__).with_name("bibliography.toml")
 MAX_QUOTE = 300
+#: what a work id may be: lowercase letters, digits and hyphens (so a path built from it stays in its directory)
+WORK_ID = re.compile(r"[a-z0-9-]+")
 _FIELDS = ("id", "title", "path", "sha256", "licence")
 
 
@@ -52,6 +54,10 @@ def load_bibliography(path: Path | None = None) -> list[Work]:
                 raise SeedError(
                     f"manifest entry {row.get('id', '?')!r} lacks field {field!r}"
                 )
+        if not WORK_ID.fullmatch(row["id"]):
+            raise SeedError(
+                f"work id {row['id']!r} is not lowercase letters, digits and hyphens"
+            )
         if row["id"] in seen:
             raise SeedError(f"duplicate work id {row['id']!r}")
         seen.add(row["id"])
@@ -276,3 +282,59 @@ def verify_quote(text: str, quote: str) -> bool:
         return False
     haystacks = _readings(text)
     return any(n in h for n in needles for h in haystacks)
+
+
+#: a substantial quotation has, after ``squash``, at least this many characters and this many words
+MIN_QUOTE_CHARS = 20
+MIN_QUOTE_WORDS = 4
+#: a text copies a work when it holds this many consecutive words of it
+COPY_RUN = 12
+
+
+@lru_cache(maxsize=8)
+def _haystacks(text: str) -> tuple[str, ...]:
+    """``_readings(text)``, kept for the few works a run compares against."""
+    return tuple(sorted(_readings(text)))
+
+
+def _is_word_char(char: str) -> bool:
+    return char.isalnum()
+
+
+def quote_is_substantial(text: str, quote: str) -> bool:
+    """True when ``quote`` can stand for a claim: after ``squash`` it has at least ``MIN_QUOTE_CHARS`` characters and
+    ``MIN_QUOTE_WORDS`` words (whitespace-separated runs holding a letter or a digit), and at one of its occurrences in
+    ``text`` (both texts read as ``verify_quote`` reads them, a hyphen at a line break both ways) the characters just
+    before and just after it are not letters or digits: it begins and ends on whole words. False when it does not
+    occur; never raises. ``verify_quote`` is unchanged: this is a second, separate check."""
+    squashed = squash(quote)
+    words = [word for word in squashed.split() if any(_is_word_char(c) for c in word)]
+    if len(squashed) < MIN_QUOTE_CHARS or len(words) < MIN_QUOTE_WORDS:
+        return False
+    needles = {needle for needle in _readings(quote) if needle}
+    for haystack in _haystacks(text):
+        for needle in needles:
+            start = haystack.find(needle)
+            while start != -1:
+                end = start + len(needle)
+                before = haystack[start - 1] if start > 0 else " "
+                after = haystack[end] if end < len(haystack) else " "
+                if not _is_word_char(before) and not _is_word_char(after):
+                    return True
+                start = haystack.find(needle, start + 1)
+    return False
+
+
+def copies_text(text: str, words: str, run: int = COPY_RUN) -> bool:
+    """True when ``words`` holds ``run`` or more consecutive words (whitespace-separated, after ``squash``) that occur
+    verbatim in ``text``, compared as ``verify_quote`` compares: after ``squash``, case kept, a hyphen at a line break
+    of ``text`` read both ways. Never raises."""
+    tokens = squash(words).split(" ")
+    if len(tokens) < run:
+        return False
+    haystacks = _haystacks(text)
+    return any(
+        " ".join(tokens[at : at + run]) in haystack
+        for at in range(len(tokens) - run + 1)
+        for haystack in haystacks
+    )

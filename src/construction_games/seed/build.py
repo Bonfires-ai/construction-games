@@ -10,7 +10,8 @@ in-memory store (``interview.memory_store``: nothing is written to disk):
 
 What the kernel refuses (a form ``teach`` refuses, an answer form ``teach_answer_forms`` refuses) is recorded in
 ``Grammar.refused`` with the kernel's reason (for an answer form, the message of ``teach_answer_forms``'s
-``ValueError``, which carries the kernel's problems) and the build goes on. A seed with structural problems
+``ValueError``, which carries the kernel's problems) and the build goes on. So is a form on which the kernel raises any
+other error while teaching or confirming it, with the fixed reason ``KERNEL_RAISED`` and the error's type. A seed with structural problems
 (``model.structural_problems``, over the seed's and the trial's forms) raises ``SeedError`` before the engine is
 touched. Quotations are not checked here: callers run ``Seed.problems(texts)``.
 
@@ -66,6 +67,13 @@ from construction_games.seed.texts import SeedError
 #: the runtimes' bonfire name, and who teaches the forms in which chat (the reader's answer teacher and chat)
 BONFIRE = "construction-games-interview"
 TEACHER = ANSWER_TEACHER
+#: how a refusal begins when the kernel raised an error while teaching or confirming a form (not a problem it reported):
+#: the error's type follows; its message is not kept
+KERNEL_RAISED = "the kernel raised "
+
+
+def _raised(exc: Exception) -> str:
+    return f"{KERNEL_RAISED}{type(exc).__name__}"
 
 
 def terms_in(text: str, terms: Sequence[Term]) -> tuple[Term, ...]:
@@ -187,23 +195,29 @@ def _teach_forms(
     cited: dict[str, tuple[Category, ...]],
     refused: list[tuple[str, str]],
 ) -> None:
-    """Teach and confirm each form on ``runtime``, inside one ``reading_with`` block."""
+    """Teach and confirm each form on ``runtime``, inside one ``reading_with`` block. An error raised while teaching or
+    confirming one form refuses that form (``KERNEL_RAISED`` and the error's type) and the others are still taught."""
     with reading_with(runtime):
         for form in forms:
             body: list[str | dict[str, Any]] = [
                 {"call": step.tool, "args": dict(step.args)} for step in form.steps
             ]
             request = TeachRequest([form.text], body, {}, TEACHER, CHAT)
-            draft = teach(
-                runtime.store, runtime.engine, request, registry=runtime.registry
-            )
-            if draft.problems:
-                refused.append((form.text, "; ".join(draft.problems)))
+            try:
+                draft = teach(
+                    runtime.store, runtime.engine, request, registry=runtime.registry
+                )
+                if draft.problems:
+                    refused.append((form.text, "; ".join(draft.problems)))
+                    continue
+                specs = list(
+                    confirm(runtime.store, runtime.engine, draft.draft_id, by=TEACHER)
+                )
+            except Exception as exc:  # one form's failure never ends the build
+                refused.append((form.text, _raised(exc)))
                 continue
-            for spec in confirm(
-                runtime.store, runtime.engine, draft.draft_id, by=TEACHER
-            ):
-                categories = _categories((s.category for s in form.steps), known)
+            categories = _categories((s.category for s in form.steps), known)
+            for spec in specs:
                 if categories:
                     cited[spec.id] = categories
 
@@ -224,8 +238,11 @@ def _teach_answers(
             teach_answer_forms(
                 runtime, [AnswerForm(form.text, form.steps[0].tool, form.answers)]
             )
-        except ValueError as exc:
+        except ValueError as exc:  # the kernel's problems with the form
             refused.append((form.text, str(exc)))
+            continue
+        except Exception as exc:  # one form's failure never ends the build
+            refused.append((form.text, _raised(exc)))
             continue
         categories = _categories((s.category for s in form.steps), known)
         if not categories:

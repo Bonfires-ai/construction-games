@@ -36,7 +36,15 @@ from construction_games.interview.schema import (
     TOPICS,
     load_catalogue,
 )
-from construction_games.seed.texts import MAX_QUOTE, SeedError, squash, verify_quote
+from construction_games.seed.texts import (
+    COPY_RUN,
+    MAX_QUOTE,
+    SeedError,
+    copies_text,
+    quote_is_substantial,
+    squash,
+    verify_quote,
+)
 
 #: a ``{Name}`` slot in a form's text, as the kernel's teach finds them
 _SLOT = re.compile(r"\{([^{}]*)\}")
@@ -45,6 +53,15 @@ _WORD = re.compile(r"[^\W_]+(?:[-'’][^\W_]+)*")
 #: what the term lookup reads as one space: runs of whitespace, hyphens (ASCII, U+2010, U+2011) and en dashes
 _JOINS = re.compile(r"[\s\-\u2010\u2011\u2013]+")
 OPPOSITIONS = ("cited", "inferred")
+#: the longest a category's label, passage and claim, a form's text, a step's literal argument and a term may be, in
+#: characters: only a quotation carries a work's words, and it is capped by ``texts.MAX_QUOTE``
+MAX_LABEL = 80
+MAX_PASSAGE = 120
+MAX_CLAIM = 400
+MAX_FORM_TEXT = 120
+MAX_LITERAL = 120
+MAX_TERM = 40
+_CATEGORY_CAPS = (("label", MAX_LABEL), ("passage", MAX_PASSAGE), ("claim", MAX_CLAIM))
 
 
 @dataclass(frozen=True)
@@ -217,6 +234,9 @@ def _category_checks(
             yield True, f"{name}: unknown topic {c.topic!r}"
         if c.state not in STATES:
             yield True, f"{name}: unknown state {c.state!r}"
+        for field, cap in _CATEGORY_CAPS:
+            if len(getattr(c, field)) > cap:
+                yield False, f"{name}: its {field} is longer than {cap} characters"
         if texts is not None:
             if c.work not in texts:
                 yield False, f"{name}: the work {c.work!r} is not among the texts"
@@ -230,6 +250,15 @@ def _category_checks(
                     False,
                     f"{name}: the quotation is not found in the work {c.work!r}",
                 )
+            elif not quote_is_substantial(texts[c.work], c.quote):
+                yield False, f"{name}: the quotation is too short or cuts a word"
+            if c.work in texts:
+                for field, _ in _CATEGORY_CAPS:
+                    if copies_text(texts[c.work], getattr(c, field)):
+                        yield (
+                            False,
+                            f"{name}: its {field} copies {COPY_RUN} or more consecutive words of the work",
+                        )
             if c.quote_sha256 != _sha256(c.quote):
                 yield (
                     False,
@@ -255,11 +284,21 @@ def _form_checks(
     params = _tool_params()
     for form in forms:
         name = f"form {form.text!r}"
+        if len(form.text) > MAX_FORM_TEXT:
+            yield False, f"{name} is longer than {MAX_FORM_TEXT} characters"
         if not form.steps:
             yield True, f"{name} has no steps"
             continue
         for number, step in enumerate(form.steps, start=1):
             where = f"{name}, step {number}"
+            if any(
+                step_slot(value) is None and len(value) > MAX_LITERAL
+                for value in step.args.values()
+            ):
+                yield (
+                    False,
+                    f"{where}: a literal argument is longer than {MAX_LITERAL} characters",
+                )
             tool_params = params.get(step.tool)
             if tool_params is None:
                 yield True, f"{where}: unknown tool {step.tool!r}"
@@ -375,6 +414,8 @@ def _term_checks(
         name = f"term {term.text!r}"
         if not _WORD.fullmatch(term.text):
             yield False, f"{name} is not one word"
+        if len(term.text) > MAX_TERM:
+            yield False, f"{name} is longer than {MAX_TERM} characters"
         if term.topic not in TOPICS:
             yield True, f"{name}: unknown topic {term.topic!r}"
         for ref in term.categories:

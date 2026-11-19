@@ -22,7 +22,7 @@ import pytest
 
 from construction_games.interview.reader import ASKED_ABOUT
 from construction_games.interview.schema import STATES, TOPICS, load_catalogue
-from construction_games.seed import propose, texts
+from construction_games.seed import build, propose, texts
 from construction_games.seed.build import build_grammar
 from construction_games.seed.model import (
     Category,
@@ -36,7 +36,12 @@ from construction_games.seed.model import (
     structural_problems,
 )
 from construction_games.seed.propose import Dropped, ModelProposer, chunks, propose_seed
-from construction_games.seed.texts import SeedError, Work, load_bibliography
+from construction_games.seed.texts import (
+    SeedError,
+    Work,
+    load_bibliography,
+    verify_quote,
+)
 
 
 def _no_space(text: str) -> str:
@@ -144,7 +149,7 @@ COSMO_A = (
 )
 COSMO_B = "cosmo-local names the habit of copying a neighbour’s tool and improving it"
 VILLAGE = "A depot in every village keeps repairs quick."
-NOT_FOUND = "the quotation is not found in the work"
+NOT_FOUND = propose.NOT_FOUND
 
 
 class Scripted:
@@ -248,7 +253,7 @@ def test_entry_with_unverifiable_quote_is_dropped():
             1,
             "category",
             "too long",
-            "the quotation is longer than 300 characters",
+            propose.QUOTE_TOO_LONG,
         ),
         Dropped("w-alpha", 1, "category", "another work", NOT_FOUND),
     ]
@@ -257,22 +262,22 @@ def test_entry_with_unverifiable_quote_is_dropped():
 @pytest.mark.parametrize(
     ("fields", "reason"),
     [
-        ({"topic": "gardening"}, "the topic is not one of"),
+        ({"topic": "gardening"}, propose.UNKNOWN_TOPIC),
         (
             {"topic": "ethereum"},
-            "the topic is not one of",
+            propose.UNKNOWN_TOPIC,
         ),  # a known topic, but not asked for
-        ({"state": "belief"}, "the state is not one of"),
-        ({"label": ""}, "label is not a non-empty string"),
-        ({"claim": None}, "claim is not a non-empty string"),
-        ({"passage": 7}, "passage is not a non-empty string"),
-        ({"quote": ["a", "list"]}, "quote is not a non-empty string"),
-        ({"key": 5}, "key is not a non-empty string"),
-        ({"key": {"a": 1}}, "key is not a non-empty string"),
-        ({"topic": ["decentralization"]}, "the topic is not one of"),
-        ({"opposes": "c9"}, "opposes is not a list of keys"),
-        ({"opposes": [1, 2]}, "opposes is not a list of keys"),
-        ({"label": "?!…"}, "the label gives no id"),
+        ({"state": "belief"}, propose.UNKNOWN_STATE),
+        ({"label": ""}, propose.FIELD_MISSING),
+        ({"claim": None}, propose.FIELD_MISSING),
+        ({"passage": 7}, propose.FIELD_MISSING),
+        ({"quote": ["a", "list"]}, propose.FIELD_MISSING),
+        ({"key": 5}, propose.FIELD_MISSING),
+        ({"key": {"a": 1}}, propose.FIELD_MISSING),
+        ({"topic": ["decentralization"]}, propose.FIELD_MISSING),
+        ({"opposes": "c9"}, propose.FIELD_MISSING),
+        ({"opposes": [1, 2]}, propose.FIELD_MISSING),
+        ({"label": "?!…"}, propose.NO_ID),
     ],
 )
 def test_a_category_with_a_bad_field_is_dropped(fields: dict[str, Any], reason: str):
@@ -282,7 +287,7 @@ def test_a_category_with_a_bad_field_is_dropped(fields: dict[str, Any], reason: 
     assert seed.categories == ()
     [drop] = dropped
     assert (drop.work, drop.chunk, drop.kind) == ("w-alpha", 1, "category")
-    assert drop.reason.startswith(reason), drop.reason
+    assert drop.reason == reason, drop.reason
     assert drop.what == (row["label"] if isinstance(row["label"], str) else "")
 
 
@@ -291,7 +296,7 @@ def test_a_category_missing_a_field_is_dropped():
         row = cat("c1", LEDGER, label="the ledger")
         del row[field]
         seed, [drop] = run(proposal(row))
-        assert seed.categories == () and field in drop.reason, field
+        assert seed.categories == () and drop.reason == propose.FIELD_MISSING, field
     row = cat("c1", LEDGER, label="the ledger")
     del row["opposes"]  # opposes may be left out
     seed, dropped = run(proposal(row))
@@ -319,7 +324,7 @@ def test_a_key_used_twice_in_one_chunk_drops_both_categories():
     )
     assert [c.label for c in seed.categories] == ["the channels"]
     assert seed.categories[0].opposes == ()  # the ambiguous key names nothing
-    reason = "its key is used by more than one category of the chunk"
+    reason = propose.KEY_TWICE
     assert dropped == [
         Dropped("w-alpha", 1, "category", "the ledger", reason),
         Dropped("w-alpha", 1, "category", "the ladders", reason),
@@ -519,14 +524,14 @@ def test_a_form_citing_a_dropped_category_is_dropped():
             1,
             "form",
             "{X} keeps no ledger",
-            "step 1 cites the key 'gone', which names no kept category",
+            propose.STEP_KEY,
         ),
         Dropped(
             "w-alpha",
             1,
             "form",
             "{X} is in the ledger",
-            "step 1 cites the key 'nowhere', which names no kept category",
+            propose.STEP_KEY,
         ),
     ]
 
@@ -534,29 +539,29 @@ def test_a_form_citing_a_dropped_category_is_dropped():
 @pytest.mark.parametrize(
     ("bad", "reason"),
     [
-        (form("{X} is planted", step("plant")), "step 1: unknown tool 'plant'"),
+        (form("{X} is planted", step("plant")), propose.UNKNOWN_TOOL),
         (
             form("{X} is slow", {"tool": "hold", "args": {"about": "{X}"}}),
-            "step 1: the args name ['about'], but the tool 'hold' takes ['about', 'text']",
+            propose.ARGUMENTS,
         ),
         (
             form("{X} is slow for {Y}", step("hold", text="slow")),
-            "no step uses the text's slot {Y}",
+            propose.SLOT,
         ),
         (
             form("{X} is slow", step("hold", text="{Z}")),
-            "step 1: the args use the slot {Z}, which the text does not have",
+            propose.SLOT,
         ),
         (
             form("{X} is owned by nobody", step("hold", text="owned", category="r")),
-            f"step 1: '{CHANNEL_ID}' is a reason category, but the tool 'hold' fills position",
+            propose.STEP_STATE,
         ),
-        (form("{X} is slow"), "has no steps"),
+        (form("{X} is slow"), propose.NO_STEPS),
         (
             form(
                 "because {Y}", step("ground", about="{X}", text="{Y}"), answers="reason"
             ),
-            "its about argument must be the literal 'asked'",
+            propose.ANSWER_FORM,
         ),
         (
             form(
@@ -564,28 +569,28 @@ def test_a_form_citing_a_dropped_category_is_dropped():
                 step("link", about=ASKED_ABOUT, text="{Y}", to="{Y}"),
                 answers="link",
             ),
-            "the tool 'link' takes ['about', 'text', 'to'], but an answer form gives only about and text",
+            propose.ANSWER_FORM,
         ),
-        (form("", step("hold")), "text is not a non-empty string"),
-        (form(["{X} is slow"], step("hold")), "text is not a non-empty string"),
-        ({"text": "{X} is slow", "steps": "hold"}, "steps is not a list of steps"),
-        (form("{X} is slow", "hold"), "steps is not a list of steps"),
-        (form("{X} is slow", step(["hold"])), "step 1: tool is not a string"),
+        (form("", step("hold")), propose.FIELD_MISSING),
+        (form(["{X} is slow"], step("hold")), propose.FIELD_MISSING),
+        ({"text": "{X} is slow", "steps": "hold"}, propose.FIELD_MISSING),
+        (form("{X} is slow", "hold"), propose.FIELD_MISSING),
+        (form("{X} is slow", step(["hold"])), propose.FIELD_MISSING),
         (
             form("{X} is slow", {"tool": "hold", "args": ["{X}", "slow"]}),
-            "step 1: args is not an object of strings",
+            propose.FIELD_MISSING,
         ),
         (
             form("{X} is slow", step("hold", text=3)),
-            "step 1: args is not an object of strings",
+            propose.FIELD_MISSING,
         ),
         (
             form("{X} is slow", step("hold", category=["v"])),
-            "step 1: category is not a key or null",
+            propose.FIELD_MISSING,
         ),
         (
             form("{X} is slow", step("hold"), answers=["reason"]),
-            "answers is not a state or null",
+            propose.FIELD_MISSING,
         ),
     ],
 )
@@ -597,7 +602,7 @@ def test_a_form_with_a_structural_problem_is_dropped_with_that_reason(
     [drop] = dropped
     assert (drop.work, drop.chunk, drop.kind) == ("w-alpha", 1, "form")
     assert drop.what == (bad["text"] if isinstance(bad["text"], str) else "")
-    assert reason in drop.reason, drop.reason
+    assert drop.reason == reason, drop.reason
     if drop.what:
         assert (
             repr(drop.what) not in drop.reason
@@ -643,7 +648,7 @@ def test_a_form_duplicating_a_kept_forms_skeleton_is_dropped():
         "because of {Y}",
         "{X} is too slow because of {Y}",
     ]
-    same = "is one form to the kernel with a form already kept (the same literals once normalised)"
+    same = propose.SAME_FORM
     assert dropped == [
         Dropped("w-long", 2, "form", "{Y} Is too  slow", same),
         Dropped("w-long", 2, "form", "{X} are too slow", same),
@@ -653,7 +658,7 @@ def test_a_form_duplicating_a_kept_forms_skeleton_is_dropped():
             2,
             "form",
             "because of {Y}",
-            "shares its text with a kept answer form",
+            propose.OTHER_KIND,
         ),
     ]
 
@@ -693,19 +698,19 @@ def test_two_definitions_of_one_term_are_two_categories():
 @pytest.mark.parametrize(
     ("bad", "reason"),
     [
-        (term("ledger", "v"), f"'{LEDGER_ID}' is a position category, not a meaning"),
-        (term("cosmo-local", "nowhere"), "the key 'nowhere' names no kept category"),
-        (term("cosmo-local", "gone"), "the key 'gone' names no kept category"),
-        (term("cosmo-local"), "names no meaning category"),
-        (term("peer to peer", "m"), "is not one word"),
-        (term("cosmo-local", "m", topic="ethereum"), "the topic is not one of"),
-        (term("cosmo-local", "m", topic="gardening"), "the topic is not one of"),
-        (term(7, "m"), "text is not a non-empty string"),
+        (term("ledger", "v"), propose.NOT_A_MEANING),
+        (term("cosmo-local", "nowhere"), propose.TERM_KEY),
+        (term("cosmo-local", "gone"), propose.TERM_KEY),
+        (term("cosmo-local"), propose.TERM_EMPTY),
+        (term("peer to peer", "m"), propose.NOT_ONE_WORD),
+        (term("cosmo-local", "m", topic="ethereum"), propose.UNKNOWN_TOPIC),
+        (term("cosmo-local", "m", topic="gardening"), propose.UNKNOWN_TOPIC),
+        (term(7, "m"), propose.FIELD_MISSING),
         (
             {"text": "cosmo-local", "topic": "cosmolocalism", "categories": "m"},
-            "categories is not a list of keys",
+            propose.FIELD_MISSING,
         ),
-        ({"text": "cosmo-local", "categories": ["m"]}, "the topic is not one of"),
+        ({"text": "cosmo-local", "categories": ["m"]}, propose.FIELD_MISSING),
     ],
 )
 def test_a_term_is_kept_only_with_kept_meaning_categories(
@@ -732,7 +737,7 @@ def test_a_term_is_kept_only_with_kept_meaning_categories(
         "term",
         bad["text"] if isinstance(bad["text"], str) else "",
     )
-    assert reason in drop.reason, drop.reason
+    assert drop.reason == reason, drop.reason
 
 
 def test_a_term_again_under_another_topic_is_dropped():
@@ -754,7 +759,7 @@ def test_a_term_again_under_another_topic_is_dropped():
             1,
             "term",
             "Cosmo-Local",
-            "the same term is already kept under the topic 'cosmolocalism'",
+            propose.OTHER_TOPIC,
         )
     ]
 
@@ -775,35 +780,33 @@ def test_a_bad_chunk_does_not_stop_the_run():
     )
     assert [c.label for c in seed.categories] == ["kept"]
     assert dropped == [
-        Dropped("w-long", 1, "chunk", "", "the proposer failed (RuntimeError)"),
-        Dropped("w-long", 2, "chunk", "", "the proposal is not a JSON object"),
+        Dropped("w-long", 1, "chunk", "", propose.PROPOSER_FAILED),
+        Dropped("w-long", 2, "chunk", "", propose.WRONG_SHAPE),
     ]
 
 
 @pytest.mark.parametrize(
     ("reply", "reason"),
     [
-        ("a string", "the proposal is not a JSON object"),
-        (None, "the proposal is not a JSON object"),
-        (
-            {"categories": [], "forms": []},
-            "the proposal's terms is missing or not a list",
-        ),
-        (
-            {"categories": {}, "forms": [], "terms": []},
-            "the proposal's categories is missing or not a list",
-        ),
+        ("a string", propose.WRONG_SHAPE),
+        (None, propose.WRONG_SHAPE),
+        ({"categories": [], "forms": []}, propose.WRONG_SHAPE),
+        ({"categories": {}, "forms": [], "terms": []}, propose.WRONG_SHAPE),
         (
             {"categories": [], "forms": ["{X} is slow"], "terms": []},
-            "an entry of the proposal's forms is not an object",
+            propose.WRONG_SHAPE,
         ),
         (
             {"categories": [], "forms": [], "terms": [], "extra": {1, 2}},
-            "the proposal is not JSON data",
+            propose.NOT_JSON_DATA,
         ),
-        (propose.ProposalError("the reply is not JSON"), "the reply is not JSON"),
-        (ValueError(SECRET), "the proposer failed (ValueError)"),
-        (TimeoutError(SECRET), "the proposer failed (TimeoutError)"),
+        (propose.ProposalError(propose.REPLY_NOT_JSON), propose.REPLY_NOT_JSON),
+        (
+            propose.ProposalError(f"not a fixed sentence: {SECRET}"),
+            propose.PROPOSER_FAILED,
+        ),
+        (ValueError(SECRET), propose.PROPOSER_FAILED),
+        (TimeoutError(SECRET), propose.PROPOSER_FAILED),
     ],
 )
 def test_a_proposal_not_of_the_shape_drops_its_chunk(reply: Any, reason: str):
@@ -899,10 +902,11 @@ def test_cache_makes_a_second_run_call_nothing(tmp_path: Path):
         if path.is_file()
     )
     assert files == ["w-beta/1.json", "w-long/1.json", "w-long/2.json", "w-long/3.json"]
-    assert (
-        json.loads((tmp_path / "w-long" / "1.json").read_text(encoding="utf-8"))
-        == CACHED_REPLIES[0]
-    )
+    assert json.loads((tmp_path / "w-long" / "1.json").read_text(encoding="utf-8")) == {
+        "model": propose.UNNAMED_PROPOSER,
+        "chunk_sha256": hashlib.sha256(LONG_CHUNKS[0].encode("utf-8")).hexdigest(),
+        "proposal": CACHED_REPLIES[0],
+    }
     second = Scripted()  # any call fails the run's chunks, and is recorded
     assert propose_seed(
         [LONG_WORK, BETA], second, None, texts=TEXTS, cache_dir=tmp_path
@@ -915,9 +919,7 @@ def test_an_interrupted_run_resumes_from_the_cache(tmp_path: Path):
         proposal(cat("a", LEDGER, label="ledger")), TimeoutError("slow"), proposal()
     )
     _, dropped = propose_seed([LONG_WORK], first, None, texts=TEXTS, cache_dir=tmp_path)
-    assert dropped == [
-        Dropped("w-long", 2, "chunk", "", "the proposer failed (TimeoutError)")
-    ]
+    assert dropped == [Dropped("w-long", 2, "chunk", "", propose.PROPOSER_FAILED)]
     assert not (tmp_path / "w-long" / "2.json").exists()  # a failure is not cached
     second = Scripted(proposal(cat("b", LADDERS, label="ladders")))
     seed, dropped = propose_seed(
@@ -929,18 +931,24 @@ def test_an_interrupted_run_resumes_from_the_cache(tmp_path: Path):
     assert [c.label for c in seed.categories] == ["ledger", "ladders"] and dropped == []
     broken = tmp_path / "w-long" / "3.json"
     _ = broken.write_text("{not json", encoding="utf-8")
-    third = Scripted()
-    _, dropped = propose_seed([LONG_WORK], third, None, texts=TEXTS, cache_dir=tmp_path)
-    assert third.calls == []
-    assert dropped == [
-        Dropped(
-            "w-long",
-            3,
-            "chunk",
-            "",
-            f"the cached proposal {broken} cannot be read as JSON",
-        )
-    ]
+    third = Scripted(proposal(cat("c", DEPOTS, label="depots")))
+    seed, dropped = propose_seed(
+        [LONG_WORK], third, None, texts=TEXTS, cache_dir=tmp_path
+    )
+    assert [chunk for _, chunk, _ in third.calls] == [
+        LONG_CHUNKS[2]
+    ]  # a corrupt file is a miss
+    assert [c.label for c in seed.categories] == [
+        "ledger",
+        "ladders",
+        "depots",
+    ] and dropped == []
+    assert (
+        json.loads(broken.read_text(encoding="utf-8"))["proposal"]["categories"][0][
+            "key"
+        ]
+        == "c"
+    )
 
 
 # -- the returned seed -----------------------------------------------------------------------------------------------
@@ -1070,6 +1078,9 @@ def test_model_proposer_sends_one_request_per_chunk(offline: list[str]):
         for tool in load_catalogue().tools
     )
     assert "300 characters" in prompt and "JSON" in prompt
+    # the caps, the copy rule and the substantial quotation, as the checks apply them
+    assert all(f"at most {n} characters" in prompt for n in (80, 120, 400, 40))
+    assert "in your own words" in prompt and "at least four whole words" in prompt
     assert (
         "ethereum" not in second["messages"][0]["content"]
     )  # only the topics asked for
@@ -1170,8 +1181,8 @@ def test_an_http_error_drops_its_chunk_with_its_status():
     seed, dropped = propose_seed([ALPHA, BETA], model.proposer(), None, texts=TEXTS)
     assert seed.categories == ()
     assert dropped == [
-        Dropped("w-alpha", 1, "chunk", "", "the proposer failed (HTTPStatusError 401)"),
-        Dropped("w-beta", 1, "chunk", "", "the proposer failed (ReadTimeout)"),
+        Dropped("w-alpha", 1, "chunk", "", propose.KEY_REFUSED),
+        Dropped("w-beta", 1, "chunk", "", propose.NO_RESPONSE),
     ]
 
 
@@ -1189,7 +1200,7 @@ def bibliography(tmp_path: Path) -> Path:
         _ = path.write_text(text, encoding="utf-8")
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         rows.append(
-            f'[[work]]\nid = "{id}"\ntitle = "{id}, invented"\npath = "{path}"\nsha256 = "{digest}"\n'
+            f'[[work]]\nid = "{id}"\ntitle = "{work(id).title}"\npath = "{path}"\nsha256 = "{digest}"\n'
             + 'licence = "invented"\n'
         )
     manifest = tmp_path / "bibliography.toml"
@@ -1227,37 +1238,52 @@ def cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path / "cache"
 
 
-def test_dry_run_prints_what_would_be_sent_and_sends_nothing(
+def sent(work: Work, text: str) -> tuple[int, int]:
+    """What one request for ``text`` sends: the chunk's characters, and the rest of its messages' characters."""
+    whole = sum(len(m["content"]) for m in propose.request_messages(work, text, TOPICS))
+    return len(text), whole - len(text)
+
+
+def counted(name: str, pairs: list[tuple[int, int]]) -> str:
+    text, rest = sum(p[0] for p in pairs), sum(p[1] for p in pairs)
+    return (
+        f"{name}: {len(pairs)} chunks to send, {text} characters of text and {rest} of instructions, "
+        + f"{text + rest} in all"
+    )
+
+
+def test_dry_run_counts_everything_a_run_would_send_and_sends_nothing(
     cli: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], offline: list[str]
 ):
     out = tmp_path / "seed.json"
     requested = len(offline)
-    alpha, long_ = len(ALPHA_TEXT), sum(len(c) for c in LONG_CHUNKS)
+    alpha = [sent(ALPHA, ALPHA_TEXT)]
+    long_ = [sent(LONG_WORK, c) for c in LONG_CHUNKS]
+    assert alpha[0][1] > len(
+        propose.instructions(TOPICS)
+    )  # the instructions are counted, per request
     assert propose.main(["--out", str(out), "--dry-run"]) == 0
     printed = capsys.readouterr().out.splitlines()
-    assert printed[:2] == [
-        f"w-alpha: 1 chunks, {alpha} characters to send",
-        f"w-long: 3 chunks, {long_} characters to send",
-    ]
-    assert printed[2].startswith(f"total: 4 chunks, {alpha + long_} characters to send")
+    assert printed[:2] == [counted("w-alpha", alpha), counted("w-long", long_)]
+    assert printed[2].startswith(counted("total", alpha + long_))
     assert not out.exists() and len(offline) == requested
-    # the limit, the works asked for, and what the cache already holds
+    # the limit, the works asked for, and what the cache holds for the model named
+    entry = {
+        "model": MODEL,
+        "chunk_sha256": hashlib.sha256(LONG_CHUNKS[0].encode("utf-8")).hexdigest(),
+        "proposal": proposal(),
+    }
     _ = (cli / "w-long").mkdir(parents=True)
-    _ = (cli / "w-long" / "1.json").write_text(json.dumps(proposal()), encoding="utf-8")
-    assert (
-        propose.main(
-            ["--out", str(out), "--dry-run", "--works", "w-long", "--limit-chunks", "2"]
-        )
-        == 0
-    )
+    _ = (cli / "w-long" / "1.json").write_text(json.dumps(entry), encoding="utf-8")
+    args = ["--out", str(out), "--dry-run", "--works", "w-long", "--limit-chunks", "2"]
+    assert propose.main([*args, "--model", MODEL]) == 0
     printed = capsys.readouterr().out.splitlines()
     assert (
-        printed[0]
-        == f"w-long: 1 chunks, {len(LONG_CHUNKS[1])} characters to send (1 more cached)"
+        printed[0] == counted("w-long", long_[1:2]) + " (1 more cached for this model)"
     )
-    assert printed[1].startswith(
-        f"total: 1 chunks, {len(LONG_CHUNKS[1])} characters to send"
-    )
+    assert printed[1].startswith(counted("total", long_[1:2]))
+    assert propose.main(args) == 0  # without a model, nothing in the cache can match
+    assert capsys.readouterr().out.splitlines()[0] == counted("w-long", long_[:2])
     assert propose.main(["--out", str(out), "--dry-run", "--works", "w-gamma"]) == 2
     assert "w-gamma" in capsys.readouterr().err
 
@@ -1298,48 +1324,50 @@ class FakeEngine:
         self.stopped += 1
 
 
-def test_a_run_writes_the_seed_prints_counts_and_stops_the_engine(
+class NoRefusals:
+    """What ``build_grammar`` gives the kernel check when nothing is refused (the engine is fake)."""
+
+    refused: list[tuple[str, str]] = []
+
+
+def scripted_cli(monkeypatch: pytest.MonkeyPatch, model: ScriptedModel) -> None:
+    """The command line with a key, a fake engine, no kernel refusal, and ``model`` behind its HTTP client."""
+
+    def client(**options: Any) -> httpx.Client:
+        return REAL_CLIENT(transport=httpx.MockTransport(model.handle), **options)
+
+    FakeEngine.built = []
+    monkeypatch.setattr(propose, "RuntimeEngine", FakeEngine)
+    monkeypatch.setattr(propose, "build_grammar", lambda seed, engine: NoRefusals())
+    monkeypatch.setattr(httpx, "Client", client)
+    monkeypatch.setenv("OPENROUTER_API_KEY", KEY)
+
+
+def test_a_run_writes_the_seed_prints_counts_per_work_and_stops_the_engine(
     cli: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ):
-    seed, dropped = run(
-        proposal(
-            LEDGER_VIEW,
-            cat("gone", "a sentence the work never says", label="unverified"),
-            forms=[
-                form(
-                    "{X} keeps one ledger",
-                    step("hold", text="one ledger", category="v"),
+    model = ScriptedModel(
+        replying(
+            json.dumps(
+                proposal(
+                    LEDGER_VIEW,
+                    meaning("m", COSMO_A),
+                    cat("gone", "a sentence the work never says", label="unverified"),
+                    forms=[
+                        form(
+                            "{X} keeps one ledger",
+                            step("hold", text="one ledger", category="v"),
+                        )
+                    ],
+                    terms=[term("cosmo-local", "m")],
                 )
-            ],
+            )
         )
     )
-    dropped.append(
-        Dropped(
-            "w-alpha",
-            1,
-            "form",
-            "{X}!",
-            "refused by the kernel: it has no literal word",
-        )
-    )
-    seen: dict[str, Any] = {}
-
-    def proposed(
-        works: Sequence[Work], proposer: Any, engine: Any, **options: Any
-    ) -> tuple[Seed, list[Dropped]]:
-        seen.update(
-            works=[w.id for w in works], proposer=proposer, engine=engine, **options
-        )
-        return seed, dropped
-
-    FakeEngine.built = []
-    monkeypatch.setattr(propose, "RuntimeEngine", FakeEngine)
-    monkeypatch.setattr(httpx, "Client", REAL_CLIENT)
-    monkeypatch.setattr(propose, "propose_seed", proposed)
-    monkeypatch.setenv("OPENROUTER_API_KEY", KEY)
+    scripted_cli(monkeypatch, model)
     out = tmp_path / "out" / "seed.json"
     assert (
         propose.main(
@@ -1356,29 +1384,25 @@ def test_a_run_writes_the_seed_prints_counts_and_stops_the_engine(
         )
         == 0
     )
-    assert load_seed(out) == seed
-    assert (seen["works"], seen["limit_chunks"], seen["cache_dir"]) == (
-        ["w-alpha"],
-        3,
-        cli,
+    seed = load_seed(out)
+    assert len(seed.categories) == 2 and len(seed.forms) == 1 and len(seed.terms) == 1
+    assert (
+        len(model.requests) == 1
+        and model.requests[0].headers["authorization"] == f"Bearer {KEY}"
     )
-    assert isinstance(seen["proposer"], ModelProposer)
+    assert (cli / "w-alpha" / "1.json").is_file()  # the run's cache
     [engine] = FakeEngine.built
-    assert seen["engine"] is engine and (
-        engine.port,
-        engine.started,
-        engine.stopped,
-    ) == (9771, 1, 1)
+    assert (engine.port, engine.started, engine.stopped) == (9771, 1, 1)
     printed = capsys.readouterr()
     assert KEY not in printed.out + printed.err
-    assert LEDGER not in printed.out  # counts and labels, never a quotation
-    assert "1  category: the quotation is not found in the work" in printed.out
-    assert "1  form: refused by the kernel: it has no literal word" in printed.out
+    assert LEDGER not in printed.out  # counts and reasons, never a quotation
+    assert "  w-alpha: 2 categories, 1 forms, 1 terms" in printed.out
+    assert f"    1  category: {NOT_FOUND}" in printed.out
 
-    def failing(*_: object, **__: object) -> tuple[Seed, list[Dropped]]:
+    def failing(*_: object, **__: object) -> Any:
         raise RuntimeError("the run broke")
 
-    monkeypatch.setattr(propose, "propose_seed", failing)
+    monkeypatch.setattr(propose, "_propose", failing)
     with pytest.raises(RuntimeError):
         _ = propose.main(["--out", str(out), "--model", MODEL])
     assert FakeEngine.built[-1].stopped == 1  # stopped in a finally
@@ -1413,9 +1437,8 @@ def test_form_the_kernel_refuses_is_dropped_with_its_reason(interview_engine: An
         ("w-alpha", 1, "form", "{Y}!"),
     ]
     assert all(
-        d.reason.startswith("refused by the kernel: ") and "no literal" in d.reason
-        for d in dropped
-    )
+        d.reason == propose.KERNEL_REFUSED for d in dropped
+    )  # the kernel's own text is not kept
     assert seed.problems(TEXTS) == []
     grammar = build_grammar(seed, interview_engine)
     assert grammar.refused == [] and grammar.answers is None
@@ -1431,3 +1454,313 @@ def test_form_the_kernel_refuses_is_dropped_with_its_reason(interview_engine: An
         "too slow",
     )
     assert grammar.categories_for(effect.receipt) == (seed.categories[0],)
+
+
+# -- fix round 1: nothing a model wrote reaches a reason, caps, copies, trivial quotations, the cache's record -------
+
+LEAK = ALPHA_TEXT[:180]  # what a model might copy from the work into a name of its own
+
+
+def runs_of(text: str, size: int = 20) -> set[str]:
+    return {text[at : at + size] for at in range(len(text) - size + 1)}
+
+
+LEAKY = proposal(
+    LEDGER_VIEW,
+    forms=[
+        form(
+            "{X} keeps a ledger", step("hold", text="a ledger", category=LEAK)
+        ),  # a step's key
+        form("{X} keeps the ledger", step(LEAK, text="the ledger")),  # a tool's name
+        form(
+            "{X} keeps their ledger",
+            {
+                "tool": "hold",
+                "args": {"about": "{X}", "text": "x", LEAK: "y"},
+            },  # an argument's name
+        ),
+        form(
+            "because {Y}", step("ground", about=ASKED_ABOUT, text="{Y}"), answers=LEAK
+        ),  # answers
+        form(
+            "{" + LEAK + "} is slow", step("hold", about="{" + LEAK + "}", text="slow")
+        ),  # a slot's name
+    ],
+    terms=[term("cosmo-local", LEAK)],  # a term's key
+)
+
+
+def test_nothing_a_model_wrote_reaches_a_reason_or_the_command_line(
+    cli: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    leaked = runs_of(LEAK)
+    _, dropped = run(LEAKY)
+    assert [d.reason for d in dropped] == [
+        propose.STEP_KEY,
+        propose.UNKNOWN_TOOL,
+        propose.ARGUMENTS,
+        propose.ANSWER_FORM,
+        propose.TOO_LONG,
+        propose.TERM_KEY,
+    ]
+    assert all(d.reason in propose.REASONS for d in dropped)
+    assert not any(piece in d.reason for d in dropped for piece in leaked)
+    scripted_cli(monkeypatch, ScriptedModel(replying(json.dumps(LEAKY))))
+    assert (
+        propose.main(
+            [
+                "--out",
+                str(tmp_path / "seed.json"),
+                "--model",
+                MODEL,
+                "--works",
+                "w-alpha",
+            ]
+        )
+        == 0
+    )
+    printed = capsys.readouterr()
+    lines = (printed.out + printed.err).splitlines()
+    assert lines and not any(piece in line for line in lines for piece in leaked)
+
+
+def test_every_reason_is_one_fixed_sentence():
+    reasons = propose.REASONS
+    assert isinstance(reasons, tuple) and len(set(reasons)) == len(reasons)
+    for reason in reasons:
+        assert (
+            reason == reason.strip()
+            and reason
+            and not any(c in reason for c in '{}"\n')
+        ), reason
+    named = {
+        value
+        for name, value in vars(propose).items()
+        if name.isupper() and value in reasons
+    }
+    assert named == set(reasons)  # each reason is a named sentence of the module
+    with pytest.raises(AssertionError):
+        propose._Assembly({}, TOPICS).drop(
+            "w-alpha", 1, "chunk", "", "a sentence of no one's choosing"
+        )  # pyright: ignore[reportPrivateUsage]
+
+
+def test_what_is_cut_to_80_characters():
+    label = "a label far too long to keep " * 4
+    _, [drop] = run(proposal(cat("c1", LEDGER, label=label)))
+    assert drop.reason == propose.TOO_LONG
+    assert drop.what == label[:79] + "…" and len(drop.what) == 80
+
+
+@pytest.mark.parametrize(
+    ("field", "cap"), [("label", 80), ("passage", 120), ("claim", 400)]
+)
+def test_a_category_field_over_its_cap_is_dropped(field: str, cap: int):
+    row = cat("c1", LEDGER, label="the ledger")
+    row[field] = "a" * cap
+    seed, dropped = run(proposal(row))
+    assert len(seed.categories) == 1 and dropped == []
+    row[field] = "a" * (cap + 1)
+    seed, [drop] = run(proposal(row))
+    assert seed.categories == () and drop.reason == propose.TOO_LONG
+
+
+def test_a_form_or_term_over_its_cap_is_dropped():
+    seed, dropped = run(
+        proposal(
+            meaning("m", COSMO_A),
+            forms=[
+                form(
+                    "{X} is " + "slow " * 23 + "today", step("hold", text="slow")
+                ),  # 127 characters
+                form(
+                    "{X} is slow", step("hold", text="s" * 121)
+                ),  # a literal argument of 121
+                form("{X} is fine", step("hold", text="f" * 120)),
+            ],
+            terms=[term("c" * 41, "m"), term("c" * 40, "m")],
+        )
+    )
+    assert [f.text for f in seed.forms] == ["{X} is fine"]
+    assert [t.text for t in seed.terms] == ["c" * 40]
+    assert [(d.kind, d.reason) for d in dropped] == [
+        ("form", propose.TOO_LONG),
+        ("form", propose.TOO_LONG),
+        ("term", propose.TOO_LONG),
+    ]
+
+
+COPIED_LABEL = (
+    "Nobody should own the irrigation channels, because water belongs to the valley."
+)
+
+
+def test_a_claim_or_label_that_copies_the_work_is_dropped():
+    paragraphs = (
+        "The orchard cooperative keeps one ledger for every grower. "
+        + "A grower who shares her ladders gains more than she lends."
+    )
+    paraphrase = (
+        "Sharing ladders pays: a grower who shares gains more than she lends, the work says, and one ledger "
+        + "serves every grower."
+    )
+    seed, dropped = run(
+        proposal(
+            cat("c1", LEDGER, label="one ledger", claim=paragraphs),
+            cat("c2", CHANNELS, label=COPIED_LABEL),
+            cat("c3", LADDERS, label="shared ladders", claim=paraphrase),
+        )
+    )
+    assert [c.label for c in seed.categories] == ["shared ladders"]
+    assert [(d.what, d.reason) for d in dropped] == [
+        ("one ledger", propose.COPIES),
+        (COPIED_LABEL, propose.COPIES),
+    ]
+
+
+@pytest.mark.parametrize(
+    "quote",
+    ["e", "the", "rchard cooperative keeps one ledger", "Cosmo-local"],
+    ids=["one-letter", "function-word", "mid-word", "bare-term"],
+)
+def test_a_trivial_quotation_is_dropped(quote: str):
+    assert verify_quote(ALPHA_TEXT, quote)  # each is in the work
+    seed, [drop] = run(proposal(cat("c1", quote, label="trivial")))
+    assert seed.categories == () and drop.reason == propose.NOT_SUBSTANTIAL
+
+
+def test_a_quotation_of_four_whole_words_is_kept():
+    seed, dropped = run(proposal(cat("c1", "keeps one ledger for", label="four words")))
+    assert [c.quote for c in seed.categories] == [
+        "keeps one ledger for"
+    ] and dropped == []
+
+
+class Named(Scripted):
+    """A scripted proposer with a model id."""
+
+    def __init__(self, model: str, *replies: Any) -> None:
+        super().__init__(*replies)
+        self.model: str = model
+
+
+def test_the_cache_records_what_made_each_proposal(tmp_path: Path):
+    assert chunks(ALPHA_TEXT) == [ALPHA_TEXT]
+    entry = tmp_path / "w-alpha" / "1.json"
+
+    def again(proposer: Scripted) -> tuple[Seed, list[Dropped]]:
+        return propose_seed([ALPHA], proposer, None, texts=TEXTS, cache_dir=tmp_path)
+
+    seed, _ = again(Named("vendor/a", proposal(cat("a", LEDGER, label="ledger"))))
+    assert json.loads(entry.read_text(encoding="utf-8"))["model"] == "vendor/a"
+    same = Named("vendor/a")
+    assert (
+        again(same)[0] == seed and same.calls == []
+    )  # the same model and chunk: read back
+    other = Named("vendor/b", proposal(cat("b", LADDERS, label="ladders")))
+    seed, _ = again(other)  # another model: proposed again, the file replaced
+    assert len(other.calls) == 1 and [c.label for c in seed.categories] == ["ladders"]
+    assert json.loads(entry.read_text(encoding="utf-8"))["model"] == "vendor/b"
+    data = json.loads(entry.read_text(encoding="utf-8"))
+    data["chunk_sha256"] = "0" * 64  # as if the chunk had changed
+    _ = entry.write_text(json.dumps(data), encoding="utf-8")
+    changed = Named("vendor/b", proposal())
+    _ = again(changed)
+    assert len(changed.calls) == 1
+    entry.unlink()
+    wrong = Named("vendor/b", {"categories": "none"})
+    _, dropped = again(wrong)
+    assert dropped == [Dropped("w-alpha", 1, "chunk", "", propose.WRONG_SHAPE)]
+    assert not entry.exists()  # a proposal of the wrong shape is never cached
+    data["proposal"] = {"categories": 1}
+    data["chunk_sha256"] = hashlib.sha256(ALPHA_TEXT.encode("utf-8")).hexdigest()
+    _ = entry.write_text(json.dumps(data), encoding="utf-8")
+    fresh = Named("vendor/b", proposal())
+    _ = again(fresh)
+    assert len(fresh.calls) == 1  # a cached proposal of the wrong shape is a miss
+
+
+def unwritable(path: Path, text: str) -> None:
+    raise OSError("the disk is full")
+
+
+def test_a_cache_that_cannot_be_written_loses_no_proposal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    monkeypatch.setattr(propose, "_write", unwritable)
+    caplog.set_level(logging.WARNING)
+    proposer = Scripted(
+        proposal(cat("a", LEDGER, label="ledger")), proposal(), proposal()
+    )
+    seed, dropped = propose_seed(
+        [LONG_WORK], proposer, None, texts=TEXTS, cache_dir=tmp_path
+    )
+    assert [c.label for c in seed.categories] == ["ledger"] and dropped == []
+    assert [r.getMessage() for r in caplog.records if r.name == propose.__name__] == [
+        propose.CACHE_WARNING
+    ]
+
+
+def test_the_command_line_prints_one_warning_when_the_cache_cannot_be_written(
+    cli: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    monkeypatch.setattr(propose, "_write", unwritable)
+    scripted_cli(monkeypatch, ScriptedModel(*[replying(json.dumps(proposal()))] * 4))
+    assert propose.main(["--out", str(tmp_path / "seed.json"), "--model", MODEL]) == 0
+    assert capsys.readouterr().err.splitlines().count(propose.CACHE_WARNING) == 1
+
+
+def test_a_form_the_kernel_raised_on_is_dropped_with_a_fixed_reason(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    class Refusing:
+        refused: list[tuple[str, str]] = [
+            ("{X} is too slow", build.KERNEL_RAISED + "RuntimeError"),
+            ("{X} keeps one ledger", "the kernel's own words about the form"),
+        ]
+
+    monkeypatch.setattr(propose, "build_grammar", lambda seed, engine: Refusing())
+    proposer = Scripted(
+        proposal(
+            LEDGER_VIEW,
+            forms=[
+                form("{X} is too slow", step("hold", text="too slow")),
+                form(
+                    "{X} keeps one ledger",
+                    step("hold", text="one ledger", category="v"),
+                ),
+                form("{X} is fine", step("hold")),
+            ],
+        )
+    )
+    seed, dropped = propose_seed([ALPHA], proposer, object(), texts=TEXTS)  # pyright: ignore[reportArgumentType]
+    assert [f.text for f in seed.forms] == ["{X} is fine"]
+    assert [(d.what, d.reason) for d in dropped] == [
+        ("{X} is too slow", propose.KERNEL_ERROR),
+        ("{X} keeps one ledger", propose.KERNEL_REFUSED),
+    ]
+
+
+def test_a_work_id_that_is_not_a_slug_is_refused_before_any_call():
+    proposer = Scripted(proposal())
+    with pytest.raises(SeedError):
+        _ = propose_seed(
+            [work("../escape")], proposer, None, texts={"../escape": ALPHA_TEXT}
+        )
+    assert proposer.calls == []
+
+
+def test_the_model_proposer_names_its_model_and_sends_the_counted_messages():
+    model = ScriptedModel(replying(json.dumps(proposal())))
+    proposer = model.proposer()
+    assert proposer.model == MODEL
+    _ = proposer.propose(ALPHA, "An invented chunk.", TOPICS)
+    assert model.bodies()[0]["messages"] == propose.request_messages(
+        ALPHA, "An invented chunk.", TOPICS
+    )

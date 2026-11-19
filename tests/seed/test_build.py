@@ -444,3 +444,53 @@ def test_trial_forms_are_taught_too(interview_engine: Any):
         "decentralization",
         "nobody owns it",
     )
+
+
+# -- a failure of the kernel on one form ------------------------------------------------------------------------------
+
+
+class _Draft:
+    problems: list[str] = []
+    draft_id: str = "draft"
+
+
+def test_a_form_whose_teaching_raises_is_refused_and_the_build_goes_on(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """An error the kernel raises (not a problem it reports) while teaching or confirming one form refuses that form
+    with a fixed reason naming the error's type, and the other forms are still taught."""
+    from contextlib import nullcontext
+
+    from construction_games.seed import build
+
+    taught: list[str] = []
+
+    def teach(store: Any, engine: Any, request: Any, registry: Any) -> _Draft:
+        [text] = request.forms
+        if text == BECAUSE.text:
+            raise RuntimeError("the engine went away while teaching an invented form")
+        taught.append(text)
+        return _Draft()
+
+    def confirm(store: Any, engine: Any, draft_id: str, by: str) -> list[Any]:
+        if taught[-1] == MEANS.text:
+            raise TimeoutError("slow")
+        return []
+
+    def teach_answers(runtime: Any, forms: Any) -> None:
+        raise KeyError("an invented answer form")
+
+    monkeypatch.setattr(build, "reading_with", lambda runtime: nullcontext())
+    monkeypatch.setattr(build, "teach", teach)
+    monkeypatch.setattr(build, "confirm", confirm)
+    monkeypatch.setattr(build, "teach_answer_forms", teach_answers)
+    grammar = build_grammar(seed(SLOW, BECAUSE, MEANS, ANSWER), object())  # pyright: ignore[reportArgumentType]
+    assert taught == [
+        SLOW.text,
+        MEANS.text,
+    ]  # the build went on after the form that raised
+    assert grammar.refused == [
+        (BECAUSE.text, "the kernel raised RuntimeError"),
+        (MEANS.text, "the kernel raised TimeoutError"),
+        (ANSWER.text, "the kernel raised KeyError"),
+    ]

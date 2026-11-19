@@ -15,6 +15,8 @@ from construction_games.seed.texts import (
     load_text,
     _Opf,
     _spine_members,
+    copies_text,
+    quote_is_substantial,
     squash,
     verify_quote,
 )
@@ -287,3 +289,81 @@ def test_real_epub_resolves_every_spine_item() -> None:
         parser.feed(archive.read(opf).decode("utf-8"))
         assert len(parser.spine) > 0
         assert len(_spine_members(archive)) == len(parser.spine)
+
+
+INVENTED = (
+    "The orchard cooperative keeps one ledger for every grower, and a well-\n"
+    "known rule says the ledger is read aloud each spring.\n\n"
+    "Nobody should own the irrigation channels, because water belongs to the valley."
+)
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "e",  # one letter
+        "the",  # a function word
+        "ledger",  # a bare term
+        "rchard cooperative keeps one ledger",  # starts inside a word
+        "orchard cooperative keeps one ledg",  # ends inside a word
+        "keeps one ledger",  # three words
+        "a b c d e",  # four words, under 20 characters
+        "not in the invented text at all",  # not there
+    ],
+)
+def test_a_trivial_or_cut_quotation_is_not_substantial(quote: str) -> None:
+    assert not quote_is_substantial(INVENTED, quote)
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "keeps one ledger for",  # four words, 20 characters, on word boundaries
+        "The orchard cooperative keeps one ledger",  # at the start of the text
+        "because water belongs to the valley.",  # at the end, with its full stop
+        "a well-known rule says",  # across a hyphenated line break, read with the hyphen kept
+        "the ledger is read aloud",
+    ],
+)
+def test_a_quotation_of_four_whole_words_is_substantial(quote: str) -> None:
+    assert verify_quote(INVENTED, quote)
+    assert quote_is_substantial(INVENTED, quote)
+
+
+def test_one_occurrence_on_word_boundaries_is_enough() -> None:
+    text = "the swarm keeps no ledgers here; the swarm keeps no ledger here"
+    assert quote_is_substantial(text, "the swarm keeps no ledger")
+
+
+def test_copies_text_finds_a_run_of_twelve_words() -> None:
+    copied = "Nobody should own the irrigation channels, because water belongs to the valley."
+    assert copies_text(INVENTED, copied)  # twelve words, all in the text
+    assert copies_text(INVENTED, f"As the work puts it, {copied} So it says.")
+    assert copies_text(
+        INVENTED,
+        "the ledger is read aloud each spring. Nobody should own the irrigation",
+    )
+    # eleven words in a row, or short shared phrases, are not a copy
+    assert not copies_text(
+        INVENTED, "should own the irrigation channels, because water belongs to the"
+    )
+    assert not copies_text(
+        INVENTED,
+        "No one owns the channels: water is the valley's, and one ledger serves every grower.",
+    )
+    assert not copies_text(INVENTED, copied.lower())  # case matters, as for quotations
+
+
+def test_load_bibliography_refuses_a_work_id_that_is_not_a_slug(tmp_path: Path) -> None:
+    for bad in ("Ethereum", "a_b", "../escape", "a/b", "a b", "", "é"):
+        manifest = tmp_path / "bad.toml"
+        manifest.write_text(
+            f'[[work]]\nid = "{bad}"\ntitle = "T"\npath = "/x"\nsha256 = "00"\nlicence = "L"\n'
+        )
+        with pytest.raises(SeedError):
+            load_bibliography(manifest)
+    ok = tmp_path / "ok.toml"
+    ok.write_text(
+        '[[work]]\nid = "a-2013"\ntitle = "T"\npath = "/x"\nsha256 = "00"\nlicence = "L"\n'
+    )
+    assert [w.id for w in load_bibliography(ok)] == ["a-2013"]
