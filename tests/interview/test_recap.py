@@ -22,7 +22,7 @@ from construction_games.interview.harness import (
     reply_grades,
     wording_refused,
 )
-from construction_games.interview.log import Event, InputLog
+from construction_games.interview.log import Answer, Event, InputLog
 from construction_games.interview.policy import (
     CLOSING_LINE,
     FAILED_LINE,
@@ -215,7 +215,8 @@ class LaterHead(FakeReader):
         if text == SLUGGISH:
             sluggish = effect("hold", "decentralization", "sluggish", SLUGGISH)
             return [
-                *REPLIES[SLUGGISH][:2],
+                reply("no"),
+                unread("Nobody owns it is not it."),
                 read_of("Decentralization is sluggish.", sluggish),
             ]
         if text == MEANING:
@@ -250,11 +251,11 @@ def credits(s: Session) -> list[tuple[str | None, tuple[str, ...] | None]]:
     return [(e.grade, e.constructions) for e in graded_events(s)]
 
 
-def recap_records(s: Session) -> list[tuple[str | None, object]]:
+def recap_records(s: Session) -> list[tuple[str | None, tuple[Answer, ...]]]:
     """The reply word and answers of the record of each turn that answered a recap, in order."""
     answers, _ = paired(s.events())
     return [
-        (e.reply, e.answers)
+        (e.reply, e.answers or ())
         for e in s.events()
         if e.kind == "answered"
         and (move := answers.get(e.turn or 0)) is not None

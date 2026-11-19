@@ -59,7 +59,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Sequence
-from typing import Literal, NamedTuple
+from typing import Literal, NamedTuple, cast
 
 from construction_games.interview.grade import Grade, grade
 from construction_games.interview.log import Line
@@ -267,7 +267,8 @@ def recap_answers(
     keys = [_key(topic, line[0], line[1]) for line in listed]
     shared = Counter(keys)
     effects = [effect for read in reads for effect in read.effects]
-    quotes = {_bare(span) for span in _QUOTED.findall(text)} - {""}
+    spans = cast(list[str], _QUOTED.findall(text))  # one group: each match is its text
+    quotes = {_bare(span) for span in spans} - {""}
     named: list[tuple[int, Literal["yes", "no"]]] = []
     for at, (line, key) in enumerate(zip(listed, keys, strict=True)):
         if (

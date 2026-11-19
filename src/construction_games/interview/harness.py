@@ -954,7 +954,7 @@ class Harness:
             )
             self._log.append(record)
             appended.append(record)
-        found = [
+        found: list[tuple[tuple[str, ...], Grade]] = [
             (names, cast(Grade, given)) for _, given, names in record.answers or ()
         ]
         first = record.seq + 1
