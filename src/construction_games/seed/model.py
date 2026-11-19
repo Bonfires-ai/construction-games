@@ -29,7 +29,12 @@ from typing import Any, Literal, cast
 
 from memory_kernel.runtime.constructions import CompileError, CxnSpec, normalised_form
 
-from construction_games.interview.reader import ASKED_ABOUT
+from construction_games.interview.reader import (
+    ASKED_ABOUT,
+    SLOT,
+    UNKNOWN_SLOT_KIND,
+    unknown_slot_kind,
+)
 from construction_games.interview.schema import (
     STATES,
     TOOL_STATE,
@@ -46,8 +51,10 @@ from construction_games.seed.texts import (
     verify_quote,
 )
 
-#: a ``{Name}`` slot in a form's text, as the kernel's teach finds them
-_SLOT = re.compile(r"\{([^{}]*)\}")
+#: a slot in a form's text, ``{Name}`` or ``{Name:kind}``, as the kernel's teach finds them (``reader.SLOT``)
+_SLOT = SLOT
+#: a step's argument that names a slot: ``{Name}``, with no kind (the kernel's body writes none)
+_ARG_SLOT = re.compile(r"\{([^{}:]*)\}")
 #: one word: letters or digits, which a hyphen or an apostrophe may join ("cosmo-local")
 _WORD = re.compile(r"[^\W_]+(?:[-'’][^\W_]+)*")
 #: what the term lookup reads as one space: runs of whitespace, hyphens (ASCII, U+2010, U+2011) and en dashes
@@ -94,7 +101,7 @@ class Step:
 
 @dataclass(frozen=True)
 class Form:
-    text: str  # e.g. "{X} is a means, not an end"; slots written {Name}
+    text: str  # e.g. "{X} is a means, not an end"; slots written {Name}, {Name:np} or {Name:clause}
     steps: tuple[Step, ...]  # one or more, taught in order as the body
     answers: str | None = (
         None  # a state: an answer form for that state; exactly one step
@@ -135,7 +142,8 @@ def structural_problems(seed: Seed) -> list[str]:
 
 def form_problems(form: Form, categories: Mapping[str, Category]) -> list[str]:
     """Every problem of ``form`` taken on its own, structural or not, one plain sentence each: no steps or more than
-    ``MAX_STEPS``, a text longer than ``MAX_FORM_TEXT`` or a literal argument longer than ``MAX_LITERAL``, an unknown
+    ``MAX_STEPS``, a text longer than ``MAX_FORM_TEXT`` or a literal argument longer than ``MAX_LITERAL``, a slot of
+    another kind than ``np`` or ``clause`` (``reader.UNKNOWN_SLOT_KIND``: the kernel's teach refuses the form), an unknown
     tool, args not naming the tool's parameters, an unknown category or one of another state than its step's tool, a
     slot used but not written or written but not used, and the answer-form rules. ``categories`` maps the ids its
     steps may name. Whether it duplicates another form is not checked here."""
@@ -193,13 +201,15 @@ def skeleton(text: str) -> tuple[str, ...]:
 
 
 def slots(text: str) -> list[str]:
-    """The slot names of a form's text, in order, stripped."""
+    """The slot names of a form's text, in order, stripped, each without the kind it may write (``{Y:clause}`` gives
+    ``Y``)."""
     return [match.group(1).strip() for match in _SLOT.finditer(text)]
 
 
 def step_slot(value: str) -> str | None:
-    """The slot an argument names (``"{X}"`` gives ``X``), or None for a literal."""
-    match = _SLOT.fullmatch(value.strip())
+    """The slot an argument names (``"{X}"`` gives ``X``), or None for a literal (an argument writes no kind, so
+    ``"{X:clause}"`` is a literal)."""
+    match = _ARG_SLOT.fullmatch(value.strip())
     return match.group(1).strip() if match else None
 
 
@@ -292,6 +302,8 @@ def _form_checks(
         name = f"form {form.text!r}"
         if len(form.text) > MAX_FORM_TEXT:
             yield False, f"{name} is longer than {MAX_FORM_TEXT} characters"
+        if unknown_slot_kind(form.text):
+            yield False, f"{name}: {UNKNOWN_SLOT_KIND}"
         if len(form.steps) > MAX_STEPS:
             yield (
                 False,

@@ -917,6 +917,16 @@ def test_an_answer_form_has_one_slot(stub: StubRuntime):
     assert stub.store.all() == []
 
 
+def test_an_answer_form_slot_of_another_kind_is_refused(stub: StubRuntime):
+    """A slot is ``{Name}``, ``{Name:np}`` or ``{Name:clause}``; any other kind is refused with a fixed sentence before
+    anything is taught."""
+    for text in ("because of {Y:verb}", "because of {Y:}", "because of {Y:Clause}"):
+        with pytest.raises(ValueError, match="a slot is written"):
+            teach_answer_forms(stub, [AnswerForm(text, "ground", "reason")])  # pyright: ignore[reportArgumentType]
+    assert stub.engine.loads == 0
+    assert stub.store.all() == []
+
+
 def test_a_form_the_kernel_refuses_raises_with_its_problem(stub: StubRuntime):
     with pytest.raises(ValueError, match="no literal with a letter or digit"):
         teach_answer_forms(stub, [AnswerForm("{Y}", "ground", "reason")])  # pyright: ignore[reportArgumentType]
@@ -1421,5 +1431,30 @@ def test_after_an_answer_the_main_grammar_reads_the_next_turn(make_runtime: Any)
             [("hold", "onboarding"), ("ground", "onboarding")],
             [("ground", "pricing")],
         ]
+    finally:
+        reader.close()
+
+
+@pytest.mark.needs_fcg
+def test_an_answer_form_may_write_a_clause_slot(make_runtime: Any):
+    """``because {Y:clause}``: the reader reads the slot's name without its kind and teaches the body with ``{Y}``; the
+    kernel keeps the clause as written (2.0.2), its determiner and quantifier included."""
+    runtime = make_runtime(CATALOGUE)
+    form = AnswerForm("because {Y:clause}", "ground", "reason")
+    teach_answer_forms(runtime, [form])
+    specs = frozenset(
+        s.id for s in runtime.store.live() if s.provenance.get("form") == form.text
+    )
+    assert specs
+    reader = Reader(runtime, GRAMMAR, specs)
+    try:
+        for sentence, text in {
+            "because the team is small.": "the team is small",
+            "because no one owns it": "no one owns it",
+        }.items():
+            [read] = reader.read(sentence, ("reason", "onboarding"))
+            assert [(e.tool, e.about, e.text) for e in read.effects] == [
+                ("ground", "onboarding", text)
+            ], sentence
     finally:
         reader.close()

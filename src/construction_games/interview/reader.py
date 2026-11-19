@@ -121,8 +121,14 @@ _TRAILING_MARKS = re.compile(r"[.!\s]+$")
 ASKED_ABOUT = "asked"
 #: who teaches and confirms the answer forms (the kernel's teach names a teacher and a chat)
 ANSWER_TEACHER = "interviewer"
-#: a ``{Name}`` slot in a form, as the kernel's teach finds them
-_SLOT = re.compile(r"\{([^{}]*)\}")
+#: a slot in a form, ``{Name}`` or ``{Name:kind}``, as the kernel's teach finds them: the name, then the kind after the
+#: first ``:`` (None when the slot writes none)
+SLOT = re.compile(r"\{([^{}:]*)(?::([^{}]*))?\}")
+#: the kinds a slot may write after its name: ``np`` (what ``{Name}`` is) and ``clause`` (kernel 2.0.2: the clause as
+#: written)
+SLOT_KINDS = frozenset({"np", "clause"})
+#: why a form whose slot writes any other kind is refused (a fixed sentence)
+UNKNOWN_SLOT_KIND = "a slot is written {Name}, {Name:np} or {Name:clause}"
 #: a reader's default ``trial``: no construction is on trial
 NOTHING_ON_TRIAL: frozenset[str] = frozenset()
 #: a reader's default ``answer_specs``: the grammar has no answer form
@@ -199,6 +205,15 @@ def without_final_marks(text: str) -> str:
     blank when this is, ``analysis.category_grammar``) and what a proposed category phrasing is (``analysis.categories``:
     "takes forever." and "takes forever" are one phrasing, taught without the mark)."""
     return _TRAILING_MARKS.sub("", text)
+
+
+def unknown_slot_kind(text: str) -> bool:
+    """Whether a slot of the form ``text`` writes a kind outside ``SLOT_KINDS``, compared without surrounding spaces as
+    the kernel's teach compares it (which refuses such a form): an empty kind, ``Clause`` or ``verb`` is unknown."""
+    return any(
+        match.group(2) is not None and match.group(2).strip() not in SLOT_KINDS
+        for match in SLOT.finditer(text)
+    )
 
 
 def _kernel_reply(plan: TurnPlan) -> Literal["yes", "no"] | None:
@@ -313,16 +328,20 @@ def teach_answer_forms(runtime: Runtime, forms: Sequence[AnswerForm]) -> None:
     """Teach and confirm each form on ``runtime`` (the runtime that holds the whole grammar) with the kernel's ``teach``
     and ``confirm``, inside ``kernel_shims.claim_engine(runtime)`` (teaching loads the runtime's store into its engine):
     one form, a one-step body calling the form's tool with ``about`` the literal ``ASKED_ABOUT`` and ``text`` the form's
-    slot. Every form is checked before any is taught: ``ValueError`` when a form's tool does not answer its state
-    (``schema.TOOL_STATE``) or the form has other than one slot. A form ``teach`` refuses raises ``ValueError`` with the
-    kernel's problems (about the form, never about a person); the forms before it stay taught."""
+    slot, written ``{Name}`` (the form may write ``{Name:np}`` or ``{Name:clause}``; the body writes no kind). Every form
+    is checked before any is taught: ``ValueError`` when a form's tool does not answer its state
+    (``schema.TOOL_STATE``), a slot writes another kind (``UNKNOWN_SLOT_KIND``) or the form has other than one slot. A
+    form ``teach`` refuses raises ``ValueError`` with the kernel's problems (about the form, never about a person); the
+    forms before it stay taught."""
     slots: list[str] = []
     for form in forms:
         if TOOL_STATE.get(form.tool) != form.state:
             raise ValueError(
                 f"answer form {form.text!r}: the tool {form.tool!r} does not answer {form.state!r}"
             )
-        found = [match.group(1) for match in _SLOT.finditer(form.text)]
+        if unknown_slot_kind(form.text):
+            raise ValueError(f"answer form {form.text!r}: {UNKNOWN_SLOT_KIND}")
+        found = [match.group(1) for match in SLOT.finditer(form.text)]
         if len(found) != 1:
             raise ValueError(
                 f"answer form {form.text!r}: an answer form has one slot, not {len(found)}"

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from construction_games.interview.reader import ASKED_ABOUT
+from construction_games.interview.reader import ASKED_ABOUT, UNKNOWN_SLOT_KIND
 from construction_games.seed.model import (
     Category,
     Form,
@@ -20,6 +20,8 @@ from construction_games.seed.model import (
     Term,
     dump_seed,
     load_seed,
+    slots,
+    step_slot,
     structural_problems,
 )
 from construction_games.seed.texts import SeedError, squash
@@ -232,6 +234,16 @@ PROBLEMS: dict[str, tuple[Callable[[], Seed], str]] = {
         ),
         "no step uses",
     ),
+    "slot_of_an_unknown_kind": (
+        lambda: with_form(
+            1, replace(TWO_STEPS, text="{X} is too slow because of {Y:verb}")
+        ),
+        UNKNOWN_SLOT_KIND,
+    ),
+    "answer_form_slot_of_an_unknown_kind": (
+        lambda: with_form(2, replace(ANSWER, text="because of {Y:bogus}")),
+        UNKNOWN_SLOT_KIND,
+    ),
     "unknown_step_category": (
         lambda: with_step(category="c-nowhere"),
         "unknown category",
@@ -409,6 +421,34 @@ def test_forms_one_to_the_kernel_are_duplicates(variant: str):
     problems = seed.problems(TEXTS)
     assert len(problems) == 1 and "one form to the kernel" in problems[0], problems
     assert structural_problems(seed) == problems
+
+
+def test_a_slot_may_write_its_kind():
+    """A slot is ``{Name}`` or ``{Name:kind}``, the kind ``np`` or ``clause`` (kernel 2.0.2; spaces around either part
+    allowed): its name is read without the kind, and a step's argument names it ``{Name}`` (the kernel's body writes no
+    kind). A kind is no part of a form's skeleton, so a clause slot and its np twin are one form to the kernel."""
+    because = Step("ground", {"about": "{X}", "text": "{Y}"}, "c-passers-by")
+    clause = Form("{X} is too slow because {Y:clause}", (because,))
+    seed = replace(GOOD, forms=(*GOOD.forms, clause))
+    assert seed.problems(TEXTS) == []
+    assert slots(clause.text) == ["X", "Y"]
+    assert slots("{X:np} is { Y : clause }") == ["X", "Y"]
+    assert (step_slot("{Y}"), step_slot("{Y:clause}")) == ("Y", None)
+    twin = Form("{X} is too slow because {Y}", (because,))
+    problems = replace(seed, forms=(*seed.forms, twin)).problems(TEXTS)
+    assert len(problems) == 1 and "one form to the kernel" in problems[0], problems
+
+
+@pytest.mark.parametrize(
+    "slot", ["{Y:verb}", "{Y:}", "{Y:Clause}", "{Y:name}", "{Y:clause:np}"]
+)
+def test_a_slot_of_another_kind_is_refused(slot: str):
+    """Any kind but ``np`` and ``clause`` (an empty one, another case, the compiler's other kinds, a second colon) is
+    refused with one fixed sentence; the kernel's teach would refuse the form."""
+    form = replace(TWO_STEPS, text="{X} is too slow because of " + slot)
+    assert with_form(1, form).problems(TEXTS) == [
+        f"form {form.text!r}: {UNKNOWN_SLOT_KIND}"
+    ]
 
 
 def test_a_term_of_non_ascii_letters_and_hyphens_has_no_problem():
