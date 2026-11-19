@@ -97,7 +97,7 @@ from typing import Any, Literal, Protocol, cast
 import httpx
 from memory_kernel.runtime.engine import RuntimeEngine, RuntimeEngineError
 
-from construction_games.interview.reader import ASKED_ABOUT
+from construction_games.interview.reader import ASKED_ABOUT, UNKNOWN_SLOT_KIND
 from construction_games.interview.schema import (
     STATES,
     TOOL_STATE,
@@ -493,7 +493,9 @@ _FORM_SENTENCES: tuple[tuple[re.Pattern[str], str], ...] = (
         STEP_STATE,
     ),
     (re.compile(r"step \d+: the args use the slot "), SLOT),
+    (re.compile(r"step \d+: the args write a kind in the slot "), SLOT),
     (re.compile(r"no step uses the text's slot "), SLOT),
+    (re.compile(re.escape(UNKNOWN_SLOT_KIND) + r"\Z"), SLOT),
 )
 #: the same for ``model.term_problems``, read after ``term '<text>'``
 _TERM_SENTENCES: tuple[tuple[re.Pattern[str], str], ...] = (

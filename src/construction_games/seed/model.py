@@ -207,8 +207,8 @@ def slots(text: str) -> list[str]:
 
 
 def step_slot(value: str) -> str | None:
-    """The slot an argument names (``"{X}"`` gives ``X``), or None for a literal (an argument writes no kind, so
-    ``"{X:clause}"`` is a literal)."""
+    """The slot an argument names (``"{X}"`` gives ``X``), or None for a literal. An argument writes no kind, so
+    ``"{X:clause}"`` names no slot here; a main form's checks refuse it with its cause (``_slot_checks``)."""
     match = _ARG_SLOT.fullmatch(value.strip())
     return match.group(1).strip() if match else None
 
@@ -350,12 +350,24 @@ def _form_checks(
 
 
 def _slot_checks(form: Form) -> Iterator[tuple[bool, str]]:
-    """A main form's slots: every slot a step uses is in the text, and every slot of the text is used."""
+    """A main form's slots: every slot a step uses is in the text, every slot of the text is used, and no step writes a
+    kind in a slot (the kernel's body parser reads ``{Y:clause}`` as a slot named ``Y:clause``, in no form, and refuses
+    the form; the slot then counts as used, so only that problem is reported)."""
     name = f"form {form.text!r}"
     written = slots(form.text)
     used: set[str] = set()
     for number, step in enumerate(form.steps, start=1):
         for value in step.args.values():
+            kinded = _SLOT.fullmatch(value.strip())
+            if kinded is not None and kinded.group(2) is not None:
+                slot = kinded.group(1).strip()
+                used.add(slot)
+                yield (
+                    False,
+                    f"{name}, step {number}: the args write a kind in the slot {value.strip()}; a step writes the slot "
+                    + f"as {{{slot}}}",
+                )
+                continue
             slot = step_slot(value)
             if slot is None:
                 continue

@@ -244,6 +244,22 @@ PROBLEMS: dict[str, tuple[Callable[[], Seed], str]] = {
         lambda: with_form(2, replace(ANSWER, text="because of {Y:bogus}")),
         UNKNOWN_SLOT_KIND,
     ),
+    "step_writes_a_kind_in_a_slot": (
+        lambda: with_form(
+            1,
+            replace(
+                TWO_STEPS,
+                text="{X} is too slow because of {Y:clause}",
+                steps=(
+                    TWO_STEPS.steps[0],
+                    replace(
+                        TWO_STEPS.steps[1], args={"about": "{X}", "text": "{Y:clause}"}
+                    ),
+                ),
+            ),
+        ),
+        "step 2: the args write a kind in the slot {Y:clause}; a step writes the slot as {Y}",
+    ),
     "unknown_step_category": (
         lambda: with_step(category="c-nowhere"),
         "unknown category",

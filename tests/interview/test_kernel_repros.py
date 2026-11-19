@@ -171,7 +171,7 @@ def test_the_clause_filler_is_generated_at_load_never_shipped():
     (``clause-span``). A grammar with no clause slot loads none, and the demo carries no clause filler of its own."""
     kinds = {spec.fills for spec in base_specs() if spec.unit == "filler"}
     assert kinds == {"np", "time", "verb"}, (
-        f"the shipped filler kinds changed to {sorted(kinds)}: update K2's finding"
+        f"the shipped filler kinds changed to {sorted(map(str, kinds))}: update K2's finding"
     )
     assert generated_fillers(base_specs()) == []
     [filler] = generated_fillers([*base_specs(), CLAUSE_ROOT])
@@ -192,7 +192,8 @@ def test_a_clause_slot_completes_through_the_generated_filler(
     """K2, closed by kernel 2.0.2. Every probe turn reads completely through the mined row: x through ``np-the``, y
     through the generated ``clause`` filler, nothing left in the root. The plan's text is the reason as written, a
     leading "the" included. The one exception is a reason that ends in a written "?": the engine reads it, but a
-    question mark the speaker wrote never fills a slot, so the plan is unread with no step."""
+    question mark in the turn's final run of marks never fills a slot, so the plan is unread with no step (a "?" before
+    a closing bracket or quote is not in that run: ``test_a_typed_question_mark_after_the_reason_stays_unread``)."""
     runtime = make_runtime(CATALOGUE, CLAUSE_ROOT)
     assert _reading(runtime, OPENING + reason) == (
         True,
@@ -386,9 +387,13 @@ def test_the_rules_limits(make_runtime: Any, reader_for: Callable[..., Reader]):
 def test_a_typed_question_mark_after_the_reason_stays_unread(
     make_runtime: Any, reader_for: Callable[..., Reader]
 ):
-    """A limit the operator accepted (the agent reads the turn): a reason typed with a "?" stays unread. Kernel 2.0.2
-    never lets a question mark the speaker wrote fill a slot, so the plan is unread with no step and no frame; the
-    reader never plans a question in the first place."""
+    """A limit the operator accepted (the agent reads the turn): a reason typed with a final "?" stays unread. Kernel
+    2.0.2 never lets a question mark in the turn's final run of marks fill a slot, so the plan is unread with no step
+    and no frame; the reader never plans a sentence that ends in "?" in the first place.
+
+    Not covered (ledger K13, open): a "?" before a closing bracket or quote is not in that run, since the closer stays
+    with its opener. The sentence does not end in "?", so the reader plans it, and the question is read into the reason
+    with its closer."""
     runtime = _taught(make_runtime)
     reader = reader_for(runtime)
     for reason in ("nobody owns it?", "no one owns it?"):
@@ -400,6 +405,10 @@ def test_a_typed_question_mark_after_the_reason_stays_unread(
         ), reason
         assert reader.read(OPENING + reason) == [
             Read(OPENING + reason, (), None, True)
+        ], reason
+    for reason in ("nobody owns it?)", '"who owns it?"'):
+        assert _effects(reader, OPENING + reason) == [
+            ("ground", "onboarding", reason)
         ], reason
 
 

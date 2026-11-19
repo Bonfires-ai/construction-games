@@ -553,6 +553,14 @@ def test_a_form_citing_a_dropped_category_is_dropped():
             propose.SLOT,
         ),
         (
+            form("{X} is slow because {Y:verb}", step("ground", text="{Y}")),
+            propose.SLOT,
+        ),
+        (
+            form("{X} is slow because {Y:clause}", step("ground", text="{Y:clause}")),
+            propose.SLOT,
+        ),
+        (
             form("{X} is owned by nobody", step("hold", text="owned", category="r")),
             propose.STEP_STATE,
         ),

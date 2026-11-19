@@ -137,7 +137,9 @@ class Walk:
 
 
 #: the kernel's base reply rows (``reply.yes``, ``reply.yes.period``, …) as the stub's kernel reads them: the word alone
-#: or with one final "." or "!", any case, spaces dropped
+#: or with one final "." or "!", any case, spaces dropped. These are the rows as written, without kernel 2.0.2's re-read
+#: without final marks, so the stub reads "yes!!", "yes," or "No —" as no reply where 2.0.2 reads a reply (the engine
+#: tests pin 2.0.2's readings; the stub tests pin only that the reader defers to the plan's reply frame)
 BASE_REPLIES: dict[str, Literal["yes", "no"]] = {
     f"{word}{mark}": word for word in ("yes", "no") for mark in ("", ".", "!")
 }
@@ -167,8 +169,9 @@ def replying(turn: Turn) -> TurnPlan | None:
 
 
 class StubRuntime:
-    """A runtime whose ``plan`` records each call and answers a bare reply its base rows read as the kernel does
-    (``replying``; the base data is in every grammar) unless ``replies`` is False; any other text with ``walk`` when one
+    """A runtime whose ``plan`` records each call and answers a bare reply its base rows read, with the reply frame a
+    kernel plan carries (``replying``: the rows as written, 2.0.1's reading; ``BASE_REPLIES``) unless ``replies`` is
+    False; any other text with ``walk`` when one
     is given, else with ``answer(turn)``, unread by default, or it raises ``error``. Its ``resume`` records each call
     and moves the walk on, or raises ``resume_error``. Its store is real and empty; its engine is a ``FakeEngine``."""
 

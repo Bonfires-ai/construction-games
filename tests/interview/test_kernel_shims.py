@@ -55,9 +55,11 @@ def _args(runtime: Any, text: str) -> list[dict[str, Any]]:
 @pytest.mark.needs_fcg
 def test_the_kernel_reads_a_root_before_a_final_mark(make_runtime: Any):
     """K3, closed by kernel 2.0.2 (the reader's strip is gone): a taught root reads a sentence that ends in a run of
-    ``.`` and ``!`` as it reads the sentence unmarked, and a trailing slot never takes the mark."""
+    final marks as it reads the sentence unmarked, and a trailing slot never takes the mark. A final mark is any
+    trailing punctuation but a question mark, so a statement ending in "—", "," or ":(" reads too (on 2.0.1 a mark
+    before the right sentinel kept every root from reading)."""
     runtime = _with_ground(make_runtime(CATALOGUE), "{X} is late because of {Y}")
-    for mark in ("", ".", "!", "!!", "...", " ."):
+    for mark in ("", ".", "!", "!!", "...", " .", " —", ",", " :("):
         assert _args(runtime, "onboarding is too slow" + mark) == [
             {"about": "onboarding", "text": "too slow"}
         ], mark
