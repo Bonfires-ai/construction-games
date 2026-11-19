@@ -8,18 +8,21 @@ The lines (``lines``). Every placed entry of the session whose status is ``propo
 turn, text, to)`` (``log.Line``), grouped the way the tree reads: the topic's meaning, then each position key, in the
 order its first entry arrived, with what hangs under it (its reasons, then its objections, conditions and links), each
 key's entries in order of arrival. An example is keyed by its subject, which every reason on that subject shares, so
-the model ties it to no one reason: it is listed right after its own reason, taken to be the latest reason on its
-subject given in or before the example's turn (the first one when there is none). A provisional entry (a form on
-trial read it), an agent's and a reply entry are listed like any other.
+the model ties it to no one reason: its own reason is taken to be the latest reason on its subject (whatever that
+reason's status) given in or before the example's turn (the first one when there is none), and it is listed right
+after it. A line whose parent is not listed is an orphan: a subtree whose position or reason has no listed line (all
+rejected or withdrawn, the key still live) comes after every other line, and an example whose own reason is not listed
+comes last; each at the top level, so no other line's children follow it. A provisional entry (a form on trial read
+it), an agent's and a reply entry are listed like any other.
 
 The text (``recap_text``): ``RECAP_OPENING`` (``RECAP_WHICH`` for a recap given after a no that named no line), one row
 per line, ``RECAP_CLOSING``. A row is the line's words in curly quotes, indented two spaces under the line it hangs
-under, when that line is listed; a line whose parent is not listed (its position or reason was rejected or withdrawn,
-its key still live) is a row at the top level, never under another line. The words are the person's own (the bound
-span), with no label, no paraphrase and no link target (the agent gives a link's target without quoting the turn).
+under (``layout``: an example under its own reason alone), and at the top level when that line is not listed, never
+under another line. The words are the person's own (the bound span), with no label, no paraphrase and no link target
+(the agent gives a link's target without quoting the turn).
 
 The reply (``recap_answers``, graded by ``verdicts``). The reply turn is read like any other turn, with no asked state.
-Its reply word is its first sentence's (``state.reply_of``):
+Its reply word is that of its first sentence read as a reply, after only wholly unread ones (``state.reply_of``):
 
 * ``yes``: every line is confirmed. A line is ``elaborated_yes`` when a reading of the reply hangs under it (the
   reading's parent key is the line's key: a position under the meaning, a reason under a position, an example under a
@@ -39,9 +42,11 @@ matters because of the handoffs") can hang a reading under a line and make that 
 
 Not handled. Each of these answers less than the person meant: a line named by its place ("the second one") or by a
 paraphrase of its words; a correction of a key two lines share that quotes neither; a yes that takes part of a line
-back ("yes, but not the last part"); a first sentence the kernel does not read as a reply ("That's right."). And two
-answer a line the person did not mean: a no that quotes a line in order to keep it ("no, too slow is right, the rest is
-not") rejects that line, and a first sentence the reader opens with "No" ("No one asked me") is a no.
+back ("yes, but not the last part"); a yes the grammar does not read as one ("Yeah.", "Correct.": only "yes" and "no"
+are replies, and a sentence like "That's right." is skipped as unread). And two answer a line the person did not mean:
+a no that quotes a line in order to keep it ("no, too slow is right, the rest is not") rejects that line, and a
+sentence the reader opens with "No" ("No one asked me"), first or after unread ones ("That's right. No one asked me
+before."), is a no.
 """
 
 from __future__ import annotations
@@ -72,6 +77,7 @@ __all__ = [
     "RECAP_WHICH",
     "Verdict",
     "identity_of",
+    "layout",
     "line_of",
     "lines",
     "recap_answers",
@@ -84,9 +90,8 @@ MAX_RECAPS = 3
 RECAP_OPENING = (
     "Before we finish, here is what I took from what you said, in your own words:"
 )
-RECAP_CLOSING = (
-    "Is that right? If something is wrong, tell me which part and what you meant."
-)
+#: one sentence that invites the words the grammar reads: a yes, or which part is not right (and with what)
+RECAP_CLOSING = "If this is your view, say yes; if not, say which part is not right and what you meant."
 #: the opening of a recap given after a no that named no line: it asks which line is wrong
 RECAP_WHICH = "Which of these did I get wrong? Here is again what I took from what you said, in your own words:"
 
@@ -120,32 +125,43 @@ def identity_of(line: Line, topic: str) -> Identity:
     )
 
 
+def _listed(state: SessionState, key: Key) -> list[Fill]:
+    """The placed entries of ``key`` a recap lists: proposed or confirmed, in order of arrival."""
+    return [
+        fill
+        for fill in state.fills.get(key, [])
+        if fill.status in ("proposed", "confirmed")
+    ]
+
+
 def lines(state: SessionState) -> tuple[Line, ...]:
     """The lines of the recap of ``state`` (see the module docstring)."""
-    out: list[Line] = []
+    main: list[Line] = []
+    orphans: list[
+        Line
+    ] = []  # subtrees whose parent has no line listed: at the top level, after the rest
+    loose: list[
+        Line
+    ] = []  # examples whose own reason is not listed: at the top level, last
 
-    def listed(key: Key) -> list[Fill]:
-        return [
-            fill
-            for fill in state.fills.get(key, [])
-            if fill.status in ("proposed", "confirmed")
-        ]
-
-    def under(key: Key) -> None:
+    def walk(key: Key, sink: list[Line]) -> None:
         if key[0] == "reason":
-            reasons = listed(key)
-            examples = listed(("example", key[1]))
-            for reason in reasons:
-                out.append(line_of(reason))
-                out.extend(
-                    line_of(e) for e in examples if _own_reason(e, reasons) is reason
+            every = state.fills.get(key, [])
+            shown = _listed(state, key)
+            examples = _listed(state, ("example", key[1]))
+            for reason in shown:
+                sink.append(line_of(reason))
+                sink.extend(
+                    line_of(e) for e in examples if _own_reason(e, every) is reason
                 )
-            if (
-                not reasons
-            ):  # every reason on the subject was rejected: the examples stand alone
-                out.extend(line_of(e) for e in examples)
+            loose.extend(
+                line_of(e)
+                for e in examples
+                if all(_own_reason(e, every) is not reason for reason in shown)
+            )
             return
-        out.extend(line_of(fill) for fill in listed(key))
+        own = _listed(state, key)
+        sink.extend(line_of(fill) for fill in own)
         if key[0] == "meaning":
             children = [found for found in state.fills if found[0] == "position"]
         else:
@@ -155,26 +171,61 @@ def lines(state: SessionState) -> tuple[Line, ...]:
                 if PARENT[child] == key[0] and (child, key[1]) in state.fills
             ]
         for child in children:
-            under(child)
+            walk(child, sink if own else orphans)
 
     if state.topic:
-        under(("meaning", state.topic))
-    return tuple(out)
+        walk(("meaning", state.topic), main)
+    return (*main, *orphans, *loose)
 
 
-def _own_reason(example: Fill, reasons: Sequence[Fill]) -> Fill:
-    """The reason an example is listed under: the latest of ``reasons`` given in or before its turn, else the first."""
+def _own_reason(example: Fill, reasons: Sequence[Fill]) -> Fill | None:
+    """The reason an example belongs to, among every reason on its subject (``reasons``, whatever their status): the
+    latest given in or before its turn, else the first; None when there is none."""
     given = [reason for reason in reasons if reason.turn <= example.turn]
-    return given[-1] if given else reasons[0]
+    return given[-1] if given else (reasons[0] if reasons else None)
 
 
-def recap_text(listed: Sequence[Line], which: bool = False) -> str:
-    """What the interviewer says for the recap of ``listed`` (see the module docstring); ``which`` for a recap given
-    after a no that named no line."""
+def layout(state: SessionState, listed: Sequence[Line]) -> tuple[int, ...]:
+    """Each line's depth in the recap of ``listed`` (``lines``, or a logged recap's lines) of a session whose state is
+    ``state``: one more than the line it hangs under when that line is listed before it, else 0 (the top level). A
+    position hangs under a meaning line, a reason, objection, condition or link under a position line on its subject,
+    and an example under its own reason (``_own_reason``, among every reason on its subject in ``state``), never under
+    another reason."""
+    at_line: dict[Line, int] = {}
     depths: list[int] = []
-    for at in range(len(listed)):
-        parent = _parent_at(listed, at)
-        depths.append(0 if parent is None else depths[parent] + 1)
+    for at, line in enumerate(listed):
+        _ = at_line.setdefault(line, at)
+        parent: int | None
+        if line[0] == "example":
+            every = state.fills.get(("reason", squash(line[1])), [])
+            example = next(
+                (
+                    f
+                    for f in state.fills.get(("example", squash(line[1])), [])
+                    if line_of(f) == line
+                ),
+                None,
+            )
+            own = _own_reason(example, every) if example is not None else None
+            parent = at_line.get(line_of(own)) if own is not None else None
+        else:
+            parent = _parent_at(listed, at)
+        depths.append(0 if parent is None or parent >= at else depths[parent] + 1)
+    return tuple(depths)
+
+
+def recap_text(
+    listed: Sequence[Line], which: bool = False, depths: Sequence[int] | None = None
+) -> str:
+    """What the interviewer says for the recap of ``listed`` (see the module docstring); ``which`` for a recap given
+    after a no that named no line; ``depths`` each line's depth (``layout``). Without ``depths`` they are worked out
+    from the lines alone, an example hanging under the nearest reason line on its subject before it: right for lines
+    with no example whose own reason is not listed (the harness always passes ``layout``)."""
+    if depths is None:
+        depths = []
+        for at in range(len(listed)):
+            parent = _parent_at(listed, at)
+            depths.append(0 if parent is None else depths[parent] + 1)
     rows = [f"{'  ' * d}- “{line[3]}”" for d, line in zip(depths, listed, strict=True)]
     return "\n".join([RECAP_WHICH if which else RECAP_OPENING, *rows, RECAP_CLOSING])
 

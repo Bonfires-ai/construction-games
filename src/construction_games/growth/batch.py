@@ -676,7 +676,12 @@ def _ungraded(replays: Mapping[str, Replayed]) -> tuple[int, set[str]]:
     for replayed in replays.values():
         events = replayed.events
         graded = Counter(event.turn for event in events if event.kind == "graded")
-        records = {e.turn: e for e in events if e.kind == "answered"}
+        records: dict[int | None, Event] = {}
+        for event in events:
+            if event.kind == "answered":
+                _ = records.setdefault(
+                    event.turn, event
+                )  # a turn's first record is its record
         recapped = {
             seq: event
             for seq, event in paired(events)[0].items()

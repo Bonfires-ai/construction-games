@@ -32,8 +32,9 @@ The agent understands talk the grammar cannot read yet, but it never writes the 
    that asks which line is wrong (``recap.RECAP_WHICH``). After a turn that could not be read, it is the fixed failure
    line. The unavailable close (below) logs nothing: that session did not finish.
 
-What a reply answers and credits (``reply_grades``). A turn replies only when its first sentence is the reply
-(``state.reply_of``): a "No" the reader peels off a later sentence ("No one …") replies nothing. Uptake (a turn that
+What a reply answers and credits (``reply_grades``). A turn's reply is its first sentence read as a reply, after only
+wholly unread ones (``state.reply_of``): "Okay. Yes." is a yes, while in "Because of the handoffs. No one …" the reason
+ends the search and the "No" the reader peels off "No one" replies nothing. Uptake (a turn that
 answers a question, a "yes" included) changes no status and is not graded. A "no" to a question's carried reading, to
 a check or to a recap line debits the constructions that read those words (a correction or a rejection), when it is
 given. A yes to a check confirms the words for the table and credits no construction. Only a recap line the reply
@@ -131,9 +132,11 @@ from construction_games.interview.policy import (
     parent_key,
     reflection,
 )
+from construction_games.interview.kernel_shims import StaleGrammar
 from construction_games.interview.reader import EngineUnavailable, Reader
 from construction_games.interview.recap import (
     MAX_RECAPS,
+    layout,
     lines as recap_lines,
     recap_text,
     verdicts,
@@ -201,6 +204,16 @@ class Move:
 
 class HarnessError(RuntimeError):
     """The agent called the harness out of turn. The message names the call, never the person's words."""
+
+
+class SessionGrammarChanged(StaleGrammar):
+    """A resume would have to decide a reply to a move that another grammar put to the person: ``start()`` raises this
+    before logging anything. Resume the session with the grammar the move was put under. A fixed message."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "the session's last move was put under another grammar: resume it with that grammar"
+        )
 
 
 def _failed_context() -> TurnContext:
@@ -315,10 +328,12 @@ def _asks_which(events: Sequence[Event], recap: Event) -> bool:
     return record is not None and record.reply == "no" and not record.answers
 
 
-def _reissued(events: Sequence[Event]) -> Move | None:
-    """The move the log ``events`` (a session's, in ``seq`` order) ends in, unanswered, rebuilt from its event: the
-    close when the last event is ``closed``; else the question, check or recap still pending (``state.paired``: the
-    log ends in it, or only failed turns followed it); None when there is none."""
+def _reissued(events: Sequence[Event], state: SessionState) -> Move | None:
+    """The move the log ``events`` (a session's, in ``seq`` order, folded as ``state``) ends in, unanswered, rebuilt
+    from its event: the close when the last event is ``closed``; else the question, check or recap still pending
+    (``state.paired``: the log ends in it, or only failed turns followed it); None when there is none. A recap is laid
+    out as it was given (``recap.layout`` of its lines: what follows a pending recap answers nothing, so it changes no
+    line's place)."""
     if not events:
         return None
     if events[-1].kind == "closed":
@@ -330,10 +345,33 @@ def _reissued(events: Sequence[Event]) -> Move | None:
         quote = event.text if carried(event, event.topic) is not None else None
         return Move("ask", event.state, event.about, quote=quote)
     if event.kind == "recap":
-        listed = event.lines or ()
-        text = recap_text(listed, which=_asks_which(events, event))
-        return Move("recap", text=text, lines=listed)
+        return _recap_move(events, event, state)
     return Move("reflect", event.state, event.about, reflection(event.text or ""))
+
+
+def _recap_move(events: Sequence[Event], recap: Event, state: SessionState) -> Move:
+    """The move of the ``recap`` event, logged in ``events``: its text (asking which line is wrong after a no that
+    named none, laid out by ``recap.layout`` over ``state``) and its lines."""
+    listed = recap.lines or ()
+    text = recap_text(
+        listed, which=_asks_which(events, recap), depths=layout(state, listed)
+    )
+    return Move("recap", text=text, lines=listed)
+
+
+def _undecided(before: Sequence[Event], after: Sequence[Event]) -> Event | None:
+    """The move a trailing turn (logged after ``before``, followed only by ``after``, its own record and grades) still
+    needs a reader to decide its reply to, when that move logged the grammar it was put under: a recap with neither a
+    record nor a grade of the reply; a check, or a question that carried a reading, with no grade of it. None when
+    there is nothing left to decide, or the move logged no grammar (a log from before moves carried it)."""
+    pending = _pending(before)
+    if pending is None or pending.grammar is None or after:
+        return None
+    if pending.kind == "recap" or pending.kind == "reflected":
+        return pending
+    if pending.kind == "asked" and carried(pending, pending.topic) is not None:
+        return pending
+    return None
 
 
 def _key_in(topic_key: str, state: str, about: str) -> Key:
@@ -392,20 +430,17 @@ def reply_grades(
     * a check (``reflected``): one grade (``grade.grade`` against the checked words); a yes names no construction;
     * a question that carried a reading (``state.carried``): one grade for a "no" (a correction or a rejection of the
       carried words); none for anything else, a "yes" included (uptake);
-    * the recap: one grade per line the reply would be recorded as answering (``recap_answered``, computed afresh
-      here; the harness logs the record once and grades from it), in line order;
+    * the recap: none here. A recap reply's grades come from its ``answered`` record alone (``recap_answered``, logged
+      once by the harness when the reply is given), never from a fresh reading;
     * anything else, or a turn that holds no reply: none.
 
-    A no and a recap line name the constructions on the receipt of the answered entry, as the fold of ``before`` with
-    ``read`` holds it; none when the entry has no receipt (an agent-read entry, or words no reading gave) and when an
-    ``agent_fill`` event also produced it (``Fill.also_agent``): the person answered the agent's reading, so no
-    construction is credited or debited with it, not even the form a batch grew from that very fill."""
+    A no names the constructions on the receipt of the answered entry, as the fold of ``before`` with ``read`` holds
+    it; none when the entry has no receipt (an agent-read entry, or words no reading gave) and when an ``agent_fill``
+    event also produced it (``Fill.also_agent``): the person answered the agent's reading, so no construction is
+    credited or debited with it, not even the form a batch grew from that very fill."""
     pending = _pending(before)
-    if pending is None:
+    if pending is None or pending.kind == "recap":
         return []
-    if pending.kind == "recap":
-        _, answers = recap_answered(before, text, read, topic)
-        return [(names, cast(Grade, given)) for _, given, names in answers]
     topic_key = squash(topic)
     asked = _asked_in(topic_key, pending)
     reads = read(text, asked)
@@ -539,10 +574,16 @@ class Harness:
                 # the process stopped before this turn was read, or before its record or all its grades were logged:
                 # read it and log what it lacks now, before anything is issued
                 before, trailing, after = found
+                move = _undecided(before, after)
+                if move is not None and move.grammar != self._reader.grammar:
+                    raise SessionGrammarChanged  # nothing logged: only the move's grammar may decide the reply
                 _ = self._read(trailing.text or "", pending_asked(before, self._topic))
                 if self._grade(before, trailing, after):
                     events = self._events()
             self._state = self._fold(events)
+        except SessionGrammarChanged:
+            self._fail()  # no marker: the turn is left for a harness on the move's grammar
+            raise
         except EngineUnavailable:
             self._fail_turn(trailing)
             return _failed_context()
@@ -550,7 +591,7 @@ class Harness:
             self._fail_turn(trailing)
             raise
         self._failed, self._failures = False, 0
-        self._reissue = _reissued(events)
+        self._reissue = _reissued(events, self._state)
         fills = self._new_fills()
         return TurnContext(
             fills=fills,
@@ -907,6 +948,7 @@ class Harness:
                 text=entry.text,
                 to=entry.to,
                 turn=entry.turn,
+                grammar=self._reader.grammar,
             )
         )
         return Move("reflect", entry.state, entry.about, reflection(entry.text))
@@ -932,6 +974,7 @@ class Harness:
                 about=key[1],
                 text=words,
                 turn=turn,
+                grammar=self._reader.grammar,
             )
         )
         return Move("ask", key[0], key[1], quote=words)
@@ -955,10 +998,14 @@ class Harness:
         again = record is not None and len(recaps) < MAX_RECAPS and record.reply == "no"
         listed = recap_lines(self._state) if again or not recaps else ()
         if listed:
-            event = self._event("recap", seq=_next_seq(events), lines=listed)
+            event = self._event(
+                "recap",
+                seq=_next_seq(events),
+                lines=listed,
+                grammar=self._reader.grammar,
+            )
             self._log.append(event)
-            text = recap_text(listed, which=_asks_which([*events, event], event))
-            return Move("recap", text=text, lines=listed)
+            return _recap_move([*events, event], event, self._state)
         if not any(event.kind == "closed" for event in events):
             self._log.append(self._event("closed", seq=_next_seq(events)))
         return Move("close", text=CLOSING_LINE)

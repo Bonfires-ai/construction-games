@@ -5,7 +5,8 @@ what the person said, the agent's fills, and the person's replies. A reply is re
 answered and is never moved onto other words, whatever this fold's reader reads.
 
 What a reply answers. A turn answers the ``asked``, ``reflected`` or ``recap`` event before it (``paired``), and its
-reply word is its first sentence's (``reply_of``: a "No" the reader peels off a later sentence replies nothing):
+reply word is that of its first sentence read as a reply, after only wholly unread ones (``reply_of``: "Okay. Yes." is a
+yes; in "Because of the handoffs. No one …" the reason ends the search, so the "No" replies nothing):
 
 * a check (``reflected``): its "yes" confirms the checked words, its "no" withdraws or reopens them (below);
 * a question (``asked``) that carried a reading (``carried``): a "no" withdraws or reopens the carried words exactly
@@ -417,7 +418,9 @@ def _collect(ordered: list[Event], read: ReadFn, topic: str) -> _Collected:
         if event.kind == "answered":
             if event.turn is None:
                 raise ValueError(f"answered event {event.seq} carries no turn")
-            records[event.turn] = event
+            _ = records.setdefault(
+                event.turn, event
+            )  # the first record of a turn is its record
     last_said: Event | None = None
     for event in ordered:
         if event.kind in ("closed", "graded", "failed", "asked", "answered"):
@@ -592,9 +595,16 @@ def _collect_recap(
 
 
 def reply_of(reads: Sequence[Read]) -> Literal["yes", "no"] | None:
-    """The reply word a turn read as ``reads`` gives: its first sentence's (the first read), or None. A reply token
-    the reader peels off a later sentence ("No one …") replies nothing."""
-    return reads[0].reply if reads else None
+    """The reply word a turn read as ``reads`` gives: that of the first read that is a reply, skipping only leading
+    reads that are wholly unread (no reply, no effect: "Okay.", "Hmm."). A read that is anything else (a reading)
+    ends the search, so a reply token the reader peels off a sentence after it ("Because of the handoffs. No one …")
+    replies nothing. None when no read qualifies."""
+    for read in reads:
+        if read.reply is not None:
+            return read.reply
+        if not read.unread:
+            return None
+    return None
 
 
 def _collect_agent_fill(

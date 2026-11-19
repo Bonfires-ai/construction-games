@@ -6,6 +6,7 @@ Every test runs without the engine, on the harness tests' fake reader and invent
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import override
 
@@ -15,12 +16,14 @@ from construction_games.interview.grade import Standing
 from construction_games.interview.harness import (
     Harness,
     Move,
+    SessionGrammarChanged,
     reply_grades,
     wording_refused,
 )
 from construction_games.interview.log import Event, InputLog
 from construction_games.interview.policy import (
     CLOSING_LINE,
+    FAILED_LINE,
     UNAVAILABLE_LINE,
     reflection,
 )
@@ -29,6 +32,7 @@ from construction_games.interview.recap import (
     RECAP_CLOSING,
     RECAP_OPENING,
     RECAP_WHICH,
+    layout,
     lines,
     recap_text,
     verdicts,
@@ -79,6 +83,13 @@ YES_NO_ONE = "Yes. No one asked me before."
 #: (``LaterHead``) reads it as another position on decentralization
 SLUGGISH = "No. Nobody owns it is not it. Decentralization is sluggish."
 NO_SLUGGISH = "No. Decentralization is sluggish."
+#: a filler sentence the grammar reads as nothing, then the reply
+OKAY_NO = "Okay. No, decentralization is too costly."
+OKAY_YES = "Okay. Yes."
+#: a second reason, an example given after it, and a no that quotes the reason (``test_recap_layout_resumes_the_same``)
+FEES = "The fees matter."
+GAS = "Gas spikes, for example."
+NO_FEES = "No. The fees is not it."
 
 
 def _no_token() -> Read:
@@ -111,12 +122,27 @@ REPLIES: dict[str, list[Read]] = {
         unread("Decentralization is sluggish."),
     ],
     NO_SLUGGISH: [reply("no"), unread("Decentralization is sluggish.")],
+    OKAY_NO: [
+        unread("Okay."),
+        _no_token(),
+        read_of(
+            "decentralization is too costly.",
+            effect("hold", "decentralization", "too costly", OKAY_NO),
+        ),
+    ],
+    OKAY_YES: [unread("Okay."), reply("yes")],
+    FEES: [read_of(FEES, effect("ground", "decentralization", "the fees", FEES))],
+    GAS: [read_of(GAS, effect("exemplify", "decentralization", "gas spikes", GAS))],
+    NO_FEES: [reply("no"), unread("The fees is not it.")],
 }
 
 
 class LaterHead(FakeReader):
-    """The harness tests' reader with one more form: it reads the last sentence of ``SLUGGISH`` as a position on
-    decentralization, and the meaning under another construction name (so a name taken from it would differ)."""
+    """The harness tests' reader with one more form, under its own grammar hash: it reads the last sentence of
+    ``SLUGGISH`` as a position on decentralization, and the meaning under another construction name (so a name taken
+    from it would differ)."""
+
+    grammar: str = "g-later"
 
     @override
     def read(self, text: str, asked: tuple[str, str] | None = None) -> list[Read]:
@@ -255,24 +281,53 @@ def test_uptake_changes_no_status_and_logs_no_credit(s: Session):
     assert graded_events(s) == [] and not s.standing_path.exists()
 
 
-@pytest.mark.parametrize("answer", [NO_ONE_REASON, THATS_RIGHT])
-def test_a_no_after_the_first_sentence_is_not_a_reply(tmp_path: Path, answer: str):
-    """A turn replies to a carried reading, or a check, only when its first sentence is the reply: a later sentence the
-    reader opens with "No" ("No one …") rejects nothing."""
+def test_a_no_after_a_sentence_that_reads_as_something_else_is_not_a_reply(
+    tmp_path: Path,
+):
+    """The reply is the first sentence the reader reads as a reply, after only wholly unread ones: a leading sentence
+    that reads as anything else (here a reason) ends the search, so a later "No" ("No one …") rejects nothing."""
     s = Session(tmp_path / "carried")
     _ = s.opened()
     _ = s.exchange(MEANING, HOLD)  # the reason question carries "too slow"
-    _ = s.exchange(answer)
+    _ = s.exchange(NO_ONE_REASON)
     [slow] = s.harness.state().fills[("position", TOPIC)]
     assert (slow.text, slow.status, slow.replied) == ("too slow", "proposed", None)
     assert graded_events(s) == []
     checked = Session(tmp_path / "checked")
     _ = checked.opened()
     _ = checked.exchange(MEANING, FRAGILE)  # a check of the trial form's reading
-    _ = checked.exchange(answer)
+    _ = checked.exchange(NO_ONE_REASON)
     [fragile] = checked.harness.state().fills[("position", TOPIC)]
     assert (fragile.status, fragile.replied) == ("proposed", None)
     assert graded_events(checked) == [] and not checked.standing_path.exists()
+
+
+@pytest.mark.parametrize(
+    ("answer", "grade", "status"),
+    [
+        (OKAY_NO, "correction", "withdrawn"),
+        # "That's right." is no reply the grammar reads (the reply vocabulary is not built: NEEDS_CONTEXT), so it is
+        # skipped like a filler and the "No" the reader peels off "No one …" is the reply
+        (THATS_RIGHT, "rejection", "reopened"),
+    ],
+)
+def test_a_reply_after_a_wholly_unread_sentence_is_the_reply(
+    s: Session, answer: str, grade: str, status: str
+):
+    _ = s.opened()
+    _ = s.exchange(MEANING, HOLD)  # the reason question carries "too slow"
+    _ = s.exchange(answer)
+    [slow] = [
+        f for f in s.harness.state().fills[("position", TOPIC)] if f.text == "too slow"
+    ]
+    assert (slow.status, slow.replied) == (status, said_seq(s, answer))
+    assert credits(s) == [(grade, ("cxn.test.hold",))]
+
+
+def test_okay_then_yes_at_the_recap_is_a_yes(s: Session):
+    _ = to_the_recap(s)
+    assert s.exchange(OKAY_YES) == [Move("close", text=CLOSING_LINE)]
+    assert [grade for grade, _ in credits(s)] == ["bare_yes"] * 3
 
 
 @pytest.mark.parametrize(
@@ -496,11 +551,76 @@ def test_the_recap_puts_an_example_under_its_own_reason_and_an_orphan_at_the_top
     ]
 
 
+def test_an_example_whose_own_reason_is_not_listed_is_at_the_top_level_at_the_end():
+    """The own reason of "gas spikes" is "the fees" (the latest reason given in or before its turn), rejected by a
+    check's no; "handoffs", an earlier reason on the same subject, is listed. The example is never put under it: it is
+    a top-level row after every other line, so the next position's rows do not look like its children."""
+
+    def ev(seq: int, kind: str, **fields: object) -> Event:
+        return Event(kind, SESSION, PERSON, TOPIC, seq, **fields)  # pyright: ignore[reportArgumentType]
+
+    texts = ("t-meaning", "t-slow", "t-why1", "t-eg1", "t-why2", "t-eg2")
+    events = [ev(seq, "said", text=text) for seq, text in enumerate(texts, start=1)]
+    events += [
+        ev(7, "reflected", state="reason", about="decentralization", text="the fees", turn=5),
+        ev(8, "said", text="no"),
+        ev(9, "said", text="t-rollups"),
+    ]  # fmt: skip
+    state = fold(
+        events, lambda text, _asked: list(LAYOUT.get(text, [unread(text)])), TOPIC
+    )
+    listed = lines(state)
+    assert [line[3] for line in listed] == [
+        "nobody owns it",
+        "too slow",
+        "handoffs",
+        "the queue",
+        "the way forward",
+        "cheap",
+        "gas spikes",
+    ]
+    assert recap_text(listed, depths=layout(state, listed)).splitlines()[1:-1] == [
+        "- “nobody owns it”",
+        "  - “too slow”",
+        "    - “handoffs”",
+        "      - “the queue”",
+        "  - “the way forward”",
+        "    - “cheap”",
+        "- “gas spikes”",
+    ]
+
+
+def test_a_recap_with_an_orphaned_example_resumes_with_the_same_text(tmp_path: Path):
+    """The second recap, after the example's own reason was rejected at the first, lists the example at the top level;
+    a resumed harness gives that recap again with the same text."""
+    s = Session(tmp_path, budget=5)
+    moves = [s.opened(), *s.exchange(MEANING, HOLD, BECAUSE, FEES, GAS)]
+    first = moves[-1]
+    assert first.kind == "recap" and first.text is not None
+    assert (
+        "      - “gas spikes”" in first.text.splitlines()
+    )  # under its own reason, "the fees"
+    [second] = s.exchange(NO_FEES)
+    assert second.text is not None
+    assert second.text.splitlines()[1:-1] == [
+        "- “nobody owns it”",
+        "  - “too slow”",
+        "    - “handoffs”",
+        "- “gas spikes”",
+    ]
+    resumed = s.new_harness(budget=5)
+    _ = resumed.start()
+    assert resumed.next() == second
+
+
 def test_a_bare_yes_at_the_recap_credits_every_construction_read_line_once(s: Session):
     recap = to_the_recap(s)
     assert recap == Move("recap", text=recap_text(THREE), lines=THREE)
     [event] = [e for e in s.events() if e.kind == "recap"]
     assert event.lines == THREE and event.text is None
+    assert (
+        event.grammar == "g-fake"
+    )  # the grammar the recap was put under (a resume under another one stops)
     assert s.exchange("yes") == [Move("close", text=CLOSING_LINE)]
     yes = said_seq(s, "yes")
     # what the reply answered is recorded when it is given (line, grade, names), then one grade per line
@@ -644,7 +764,17 @@ def test_a_no_that_names_no_line_asks_which_one_until_the_bound(s: Session):
     ] * 3
 
 
-@pytest.mark.parametrize("answer", [UNREAD, THATS_RIGHT])
+def test_a_no_one_opener_at_the_recap_asks_which_line(s: Session):
+    """Without a reply vocabulary (NEEDS_CONTEXT), "That's right. No one asked me before." is read as a no that names
+    no line: the recap asks which line is wrong."""
+    _ = to_the_recap(s)
+    [again] = s.exchange(THATS_RIGHT)
+    assert again.kind == "recap" and again.text is not None
+    assert again.text.startswith(RECAP_WHICH)
+    assert graded_events(s) == []
+
+
+@pytest.mark.parametrize("answer", [UNREAD])
 def test_a_reply_that_names_no_line_closes_with_nothing_confirmed(
     s: Session, answer: str
 ):
@@ -799,6 +929,64 @@ def test_a_resume_adds_nothing_to_a_recap_reply_with_grades_but_no_record(s: Ses
     )
 
 
+def _cut_after_a_reply(s: Session, cut: str) -> str:
+    """A session whose process stopped right after the person's reply was logged: to a recap, a check, or a question
+    that carried a reading. Returns the reply."""
+    if cut == "recap":
+        _ = to_the_recap(s)
+    elif cut == "check":
+        _ = s.opened()
+        _ = s.exchange(MEANING, FRAGILE)
+    else:
+        _ = s.opened()
+        _ = s.exchange(MEANING)
+    pending = s.events()[-1]
+    assert (pending.kind, pending.grammar) == (
+        {"recap": "recap", "check": "reflected", "carried": "asked"}[cut],
+        "g-fake",
+    )
+    text = "no" if cut == "carried" else "yes"
+    seq = max(e.seq for e in s.events()) + 1
+    s.log.append(Event("said", SESSION, PERSON, TOPIC, seq, text=text))
+    return text
+
+
+@pytest.mark.parametrize("cut", ["recap", "check", "carried"])
+def test_a_resume_under_another_grammar_does_not_decide_a_reply(
+    tmp_path: Path, cut: str
+):
+    """A reply the process stopped before deciding, to a recap, a check or a carried reading, is decided only under the
+    grammar that put the move to the person: a resume under another grammar raises before logging anything (and gives
+    the failure line), and a resume under the same grammar completes it."""
+    s = Session(tmp_path)
+    _ = _cut_after_a_reply(s, cut)
+    logged = s.log.path.read_bytes()
+    later = _on(s, s.log, LaterHead())
+    with pytest.raises(SessionGrammarChanged) as raised:
+        _ = later.start()
+    assert str(raised.value) == str(
+        SessionGrammarChanged()
+    )  # a fixed message: no words of the session
+    assert s.log.path.read_bytes() == logged
+    assert later.next() == Move("failed", text=FAILED_LINE)
+    assert s.log.path.read_bytes() == logged
+    same = s.new_harness()
+    _ = same.start()
+    assert len(graded_events(s)) == {"recap": 3, "check": 1, "carried": 1}[cut]
+
+
+def test_a_move_logged_with_no_grammar_is_resumed_as_before(tmp_path: Path):
+    """A log written before moves carried their grammar: a resume under any grammar decides the reply as it did."""
+    s = Session(tmp_path)
+    _ = _cut_after_a_reply(s, "recap")
+    old = InputLog(tmp_path / "old.jsonl")
+    for event in s.events():
+        old.append(replace(event, grammar=None) if event.kind == "recap" else event)
+    resumed = _on(s, old, LaterHead())
+    _ = resumed.start()
+    assert [e.kind for e in old.events()].count("graded") == 3
+
+
 def test_a_record_with_no_grade_written_leaves_the_turn_failed(s: Session):
     """The record was written and its first grade could not be: the turn is marked failed, so it answers nothing (the
     record is ignored, live and on replay) and the person's reply sent again answers the recap."""
@@ -914,6 +1102,47 @@ def test_reply_grades_names_what_a_turn_answers(s: Session):
     assert reply_grades(before, "no", s.reader.read_fn, TOPIC) == [
         (("cxn.test.mean",), "rejection")
     ]
+
+
+def test_reply_grades_leaves_a_recap_reply_to_its_record(s: Session):
+    """A recap reply's grades come from its ``answered`` record (``Harness._grade``), never from a fresh reading."""
+    _ = to_the_recap(s)
+    assert reply_grades(s.events(), "yes", s.reader.read_fn, TOPIC) == []
+
+
+def test_the_first_of_two_records_for_one_turn_is_the_record(s: Session):
+    """A malformed log with two ``answered`` records for one recap reply: the first is the record for the fold, the
+    batch's count and a resume alike."""
+    _ = to_the_recap(s)
+    yes = max(e.seq for e in s.events()) + 1
+
+    def ev(seq: int, kind: str, **fields: object) -> Event:
+        return Event(kind, SESSION, PERSON, TOPIC, seq, **fields)  # pyright: ignore[reportArgumentType]
+
+    s.log.append(ev(yes, "said", text="yes"))
+    s.log.append(ev(yes + 1, "answered", turn=yes, reply="no", answers=((0, "rejection", ("cxn.test.mean",)),)))  # fmt: skip
+    bare = tuple((at, "bare_yes", ()) for at in range(3))
+    s.log.append(ev(yes + 2, "answered", turn=yes, reply="yes", answers=bare))
+    s.log.append(ev(yes + 3, "graded", turn=yes, grade="rejection", constructions=("cxn.test.mean",), grammar="g-fake"))  # fmt: skip
+    state = replayed(s)
+    assert [state.fills[key][0].status for key in state.fills] == [
+        "reopened",
+        "proposed",
+        "proposed",
+    ]
+    assert _ungraded({SESSION: replay(s.events(), s.reader.read_fn)}) == (0, set())
+    logged = s.events()
+    resumed = s.new_harness()
+    _ = resumed.start()
+    assert (
+        s.events() == logged
+    )  # the first record's one answer has its grade: nothing to add
+
+
+def test_the_recap_closing_line_invites_a_yes():
+    """One sentence that asks for the words the grammar reads: a yes, or which part is not right."""
+    assert RECAP_CLOSING.count(".") + RECAP_CLOSING.count("?") == 1
+    assert "say yes" in RECAP_CLOSING and "which part" in RECAP_CLOSING
 
 
 def test_verdicts_follow_the_reply():

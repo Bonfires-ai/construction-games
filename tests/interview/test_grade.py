@@ -263,10 +263,14 @@ def test_no_reply_is_no_grade():
 
 
 def test_the_first_reply_decides():
-    """A turn replies only when its first sentence is the reply (``state.reply_of``): a later one ("No one …", which
-    the reader peels as a "no") replies nothing."""
+    """The reply is the first read that is one, after only wholly unread reads (``state.reply_of``): a read that is
+    anything else (a reading) ends the search, so a later "No" ("No one …", which the reader peels as a "no") replies
+    nothing."""
     assert grade([reply("no"), reply("yes")], ASKED) == "rejection"
-    assert grade([UNREAD, reply("yes"), reply("no")]) is None
+    assert grade([UNREAD, reply("yes"), reply("no")]) == "bare_yes"
+    assert (
+        grade([said(("ground", "onboarding", "handoffs")), reply("no")], ASKED) is None
+    )
 
 
 # -- standing -------------------------------------------------------------------------------------------------------

@@ -43,8 +43,8 @@ def grade(
     to: str | None = None,
 ) -> Grade | None:
     """The grade of the answering turn ``reads`` to the reflection of ``words`` (and, for a link, its target ``to``)
-    under the key ``asked``. The turn's first sentence decides the answer (``state.reply_of``); when it holds no reply,
-    None, whatever a later sentence holds. "yes" with any effect anywhere in the turn is ``elaborated_yes``, without one
+    under the key ``asked``. The turn's reply word decides the answer (``state.reply_of``: the first read that is a
+    reply, after only wholly unread ones); with none, None, whatever a later sentence holds. "yes" with any effect anywhere in the turn is ``elaborated_yes``, without one
     ``bare_yes``. "no" with at least one effect on the asked key that differs from what was reflected is a
     ``correction``; any other "no" is a ``rejection``.
 
