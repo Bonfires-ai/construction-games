@@ -2022,10 +2022,10 @@ def test_the_command_line_writes_no_seed_when_the_kernel_raised_on_every_form(
 SOFT = work("w-soft")
 #: a work whose extracted text holds a soft hyphen inside a word and a zero-width space between words
 SOFT_TEXT = (
-    "The orchard co­operative keeps one ledger ​for every grower.\n\n"
+    "The orchard co\u00adoperative keeps one ledger \u200bfor every grower.\n\n"
     "Central depots make every repair slow."
 )
-SOFT_CLEAN = SOFT_TEXT.replace("­", "").replace("​", "")
+SOFT_CLEAN = SOFT_TEXT.replace("\u00ad", "").replace("\u200b", "")
 
 
 def test_the_chunk_a_proposer_is_given_holds_no_control_or_format_character(
@@ -2038,7 +2038,7 @@ def test_the_chunk_a_proposer_is_given_holds_no_control_or_format_character(
         [SOFT], proposer, None, texts={SOFT.id: SOFT_TEXT}, cache_dir=tmp_path
     )
     [(_, chunk, _)] = proposer.calls
-    assert chunk == SOFT_CLEAN and "­" not in chunk and "​" not in chunk
+    assert chunk == SOFT_CLEAN and "\u00ad" not in chunk and "\u200b" not in chunk
     assert [c.quote for c in seed.categories] == [quote] and dropped == []
     assert verify_quote(
         SOFT_TEXT, quote
@@ -2058,24 +2058,24 @@ def test_the_characters_a_chunk_is_cleaned_of_are_those_a_proposal_may_not_hold(
         " ",
         "a",
         "é",
-        " ",
+        "\u2028",
         "\x00",
         "\x07",
         "\x0c",
         "\x1b",
         "\x7f",
         "\x85",
-        "­",
-        "​",
-        "‮",
-        "﻿",
+        "\u00ad",
+        "\u200b",
+        "\u202e",
+        "\ufeff",
         "\ud83d",
         "\U000e0041",
     ]:
         assert propose.allowed_characters(char) == (propose.clean_text(char) == char), (
             repr(char)
         )
-    assert propose.clean_text("a\x00b‮c\td\ne\rf") == "abc\td\ne\rf"
+    assert propose.clean_text("a\x00b\u202ec\td\ne\rf\x0cg") == "a bc\td\ne\rf\ng"
 
 
 def test_the_dry_run_counts_the_cleaned_text(
@@ -2097,3 +2097,35 @@ def test_the_dry_run_counts_the_cleaned_text(
     assert capsys.readouterr().out.splitlines()[0] == counted(
         "w-soft", [sent(SOFT, SOFT_CLEAN)]
     )
+
+
+GLUE = work("w-glue")
+
+
+def test_a_removed_control_character_leaves_whitespace_not_a_glued_word():
+    text = (
+        "The ledger keeps every word\x0cnext season the growers read it aloud.\n\n"
+        "The left\x00right channel is shared by every grower, and they go\x1bon sharing it."
+    )
+    across_the_page = (
+        "keeps every word\nnext season the growers"  # copied from the chunk
+    )
+    across_the_nul = "The left right channel is shared"
+    across_the_escape = "they go on sharing it"
+    proposer = Scripted(
+        proposal(
+            cat("p", across_the_page, label="pages"),
+            cat("n", across_the_nul, label="nul"),
+            cat("e", across_the_escape, label="escape"),
+        )
+    )
+    seed, dropped = propose_seed([GLUE], proposer, None, texts={GLUE.id: text})
+    [(_, chunk, _)] = proposer.calls
+    assert "word\nnext" in chunk and "left right" in chunk and "go on" in chunk
+    assert verify_quote(text, across_the_page)  # a form feed is whitespace to squash
+    assert [c.label for c in seed.categories] == ["pages"]
+    # a quotation across a NUL or an ESC of the work's text does not verify: dropped, the safe direction
+    assert [(d.what, d.reason) for d in dropped] == [
+        ("nul", propose.NOT_FOUND),
+        ("escape", propose.NOT_FOUND),
+    ]

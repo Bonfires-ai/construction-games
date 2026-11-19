@@ -31,9 +31,11 @@ or a term's text) is cut to ``MAX_WHAT`` characters. Nothing here logs a work's 
 reply.
 
 Each work's text is cleaned (``clean_text``) of the characters a proposal may not hold before it is chunked, hashed for
-the cache and sent, so a model that copies faithfully cannot be made to emit one; quotations are still verified against
-the text as given (``squash`` drops format characters on both sides; a quotation across a control character that is not
-whitespace does not verify, which drops it). A proposal is first checked for its characters (``allowed_characters``:
+the cache and sent, so a model that copies faithfully cannot be made to emit one: a control character becomes
+whitespace (a form feed a line feed), so no two words are glued, and a format character is deleted. Quotations are
+still verified against the text as given (``squash`` reads a form feed as whitespace and drops format characters on
+both sides; a quotation across a NUL, an ESC or another control character that is not whitespace does not verify and is
+dropped: the safe direction). A proposal is first checked for its characters (``allowed_characters``:
 every string encodes to UTF-8 and holds no control character but tab and line breaks, and no format character), then
 for its shape; at most ``MAX_PER_CHUNK``
 categories, forms and terms of one chunk are looked at, the rest dropped. A category is dropped when its label,
@@ -346,22 +348,30 @@ def check_proposal(raw: object) -> dict[str, list[dict[str, Any]]]:
 
 
 @lru_cache(maxsize=1)
-def _forbidden() -> dict[int, None]:
-    """The characters a proposal may not hold and a chunk is cleaned of, defined once for both: every control
-    character but tab, line feed and carriage return (``Cc``), every format character (``Cf``: soft hyphens,
-    zero-width marks, bidirectional marks, the byte-order mark) and every surrogate (``Cs``, which no UTF-8 can
-    encode), as a ``str.translate`` table that removes them. Built once."""
-    return {
-        point: None
-        for point in range(sys.maxunicode + 1)
-        if unicodedata.category(chr(point)) in ("Cc", "Cf", "Cs")
-        and chr(point) not in "\t\n\r"
-    }
+def _forbidden() -> dict[int, str | None]:
+    """The characters a proposal may not hold and a chunk is cleaned of, defined once for both, as a ``str.translate``
+    table: every control character but tab, line feed and carriage return (``Cc``) becomes whitespace, a form feed a
+    line feed and any other a space, so that removing it never glues two words; every format character (``Cf``: soft
+    hyphens, zero-width marks, bidirectional marks, the byte-order mark) and every surrogate (``Cs``, which no UTF-8
+    can encode) is deleted, since it sits inside or between words. Built once."""
+    table: dict[int, str | None] = {}
+    for point in range(sys.maxunicode + 1):
+        char = chr(point)
+        kind = unicodedata.category(char)
+        if kind == "Cc" and char not in "\t\n\r":
+            table[point] = "\n" if char == "\x0c" else " "
+        elif kind in ("Cf", "Cs"):
+            table[point] = None
+    return table
 
 
 def clean_text(text: str) -> str:
-    """``text`` without the characters a proposal may not hold (``_forbidden``): what a work's text becomes before it
-    is chunked, hashed for the cache and sent, so that a model copying faithfully cannot emit one."""
+    """``text`` without the characters a proposal may not hold (``_forbidden``): a control character becomes
+    whitespace, a format character or a surrogate is deleted. It is what a work's text becomes before it is chunked,
+    hashed for the cache and sent, so that a model copying faithfully cannot emit one. A quotation copied across a
+    former form feed or a deleted format character still verifies against the work's text (``squash`` reads a form feed
+    as whitespace and drops format characters); one across a former NUL, ESC or other control character that is not
+    whitespace does not, and is dropped: the safe direction."""
     return text.translate(_forbidden())
 
 
