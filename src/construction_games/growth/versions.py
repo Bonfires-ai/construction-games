@@ -441,6 +441,10 @@ def _write(path: Path, text: str) -> None:
         os.close(directory)
 
 
+#: the same atomic write for the category store (``analysis.categories``), which keeps the disciplines of ``Versions``
+write_atomically = _write
+
+
 # -- reading a version file ----------------------------------------------------------------------------------------
 
 

@@ -192,6 +192,10 @@ def _strip_final_mark(sentence: str) -> str:
     return _FINAL_MARKS.sub("", sentence)
 
 
+#: the same K3 shim for the category reader (``analysis.category_grammar``), which plans a fill's text this way
+strip_final_mark = _strip_final_mark
+
+
 def _reply_final_marks(sentence: str, token: str) -> bool:
     """K3 (``SHIMS["reply_final_marks"]``): whether the bare reply ``sentence`` is its reply ``token`` followed only by
     a run of ``.``, ``!`` and whitespace that holds two or more marks. The kernel's base reply rows read the token with

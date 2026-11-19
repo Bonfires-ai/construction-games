@@ -5,7 +5,9 @@ and later tasks can build a table of who holds what and compare people.
 
 1. The category of the construction in the fill's receipt: of the categories the receipt's constructions carry in the
    interview grammar (``Grammar.categories_for``; a two-step form's reading carries both steps'), the first of the
-   fill's own state. A term's categories (``Grammar.cite``) are not the construction's and are not used.
+   fill's own topic and state. A seed form has no topic, so a form whose step cites a category of one topic reads
+   turns on every topic: in a session on another topic that category is not the fill's, which falls through. A term's
+   categories (``Grammar.cite``) are not the construction's and are not used.
 2. Else the category a category construction reads the fill's text as (``category_grammar``: path A, decided by the
    probe in that module's docstring), when it is of the fill's topic and state.
 3. Else None.
@@ -25,24 +27,43 @@ category is reached through the construction in a receipt) and ``since`` the see
 adds are ``source="batch"`` with ``since`` the grammar version the batch returned. ``dir`` belongs under the caller's
 private data directory: labels and phrasings come from people's words through a model.
 
-``add_categories``, called by ``growth.batch.run_batch`` after the child's replay, once every read under the interview
-grammar is done. It takes the current entry of each placed key (``SessionState.current``: never a withdrawn one) of
+Who saves, and in which order. Nothing here, and nothing in ``growth.batch.run_batch``, saves a store: the batch
+returns the child version and the category set grown under it, and the caller saves the version first
+(``Versions.save(child)``), then the categories (``Categories.save(categories)``). So every category's ``since`` names
+a saved version, and a caller that drops the child drops its categories with it: the next batch offers those fills
+again. A caller saves each store's root (``versions.root(seed)``, ``seed_categories(seed)``) before its first child.
+``Categories`` knows nothing of ``Versions``: the order is the caller's (``tests/analysis`` drives it).
+
+``category_base(store, seed)`` is the set a batch grows: the store's head, or the root when the store is empty.
+``add_categories``, called by ``run_batch`` after the child's replay, once every read under the interview grammar is
+done, grows it. It takes the current entry of each placed key (``SessionState.current``: never a withdrawn one) of
 every session, grouped by (topic, state) in order of first appearance, and keeps the uncategorised ones; for a group
 with stored phrasings it builds that group's category grammar to know which. A group of at least ``MIN_TEXTS`` such
 fills is offered to the ``CategoryProposer`` once, with one text per fill, in log order (so the identical words of two
-fills are two texts). Each proposed (label, phrasings) is checked, in order: a label with phrasings, within the
-length caps of a seed's (``MALFORMED``); a label new for its topic and state, ignoring case and spacing
-(``LABEL_KNOWN``); every phrasing taught by the group's category grammar built with the group's categories so far and
-this one last (the build's reason); and it must read at least ``MIN_TEXTS`` of the texts it was proposed from
-(``READS_TOO_FEW``). A phrasing's trailing marks are dropped first, as a text's are before it is read (K3). The
-categories accepted are saved as one child of the head (the root first when the store is empty), once every group
-is done; nothing is written when none is.
+fills are two texts). Each proposed (label, phrasings) is checked, in order:
+
+- a label with phrasings, within the length caps of a seed's (``MALFORMED``). A phrasing's trailing marks are dropped
+  first, as a text's are before it is read (K3), and of the phrasings one kernel skeleton holds (``model.skeleton``:
+  "takes forever", "took forever" and "Takes forever" are one) only the first is kept, since the kernel would refuse
+  the others as the same root;
+- a label new for its topic and state, ignoring case and spacing (``LABEL_KNOWN``);
+- no phrasing whose skeleton another category of the group holds (``COMPETES``: the kernel would refuse it, and the
+  text is that category's);
+- every phrasing taught by the group's category grammar built with the group's categories so far and this one last
+  (the build's reason);
+- and it must read at least ``MIN_TEXTS`` of the texts it was proposed from (``READS_TOO_FEW``).
+
+The categories accepted are one child of the set it grew from, in ``Added.categories`` (that set itself when none
+is).
 
 Faults. A proposer that raises, or gives something that is not a list, is logged (its type only) and counted, and the
-next group is offered. The kernel's ``RuntimeEngineError``, ``reader.EngineUnavailable`` or ``StaleGrammar`` while
-categorising, a stored category the kernel no longer teaches, or a store that does not start from the seed's
-categories (both a ``SeedError`` with a fixed sentence) is raised before anything is saved, so the category head is
-unchanged. Log lines and messages hold counts and hashes, never a text, label or phrasing.
+next group is offered. A head that does not load, or a store that does not start from the seed's categories, is a
+``SeedError`` from ``category_base`` (fixed sentences); the batch reads the head before any engine work. The kernel's
+``RuntimeEngineError``, ``reader.EngineUnavailable`` or ``StaleGrammar`` while categorising, and a stored category the
+kernel no longer teaches (``SeedError``, ``STORED_REFUSED``), are raised. Nothing is saved either way. A store whose
+phrasing the kernel no longer teaches (after a move of the kernel's pin) stops every batch: the way out is a new store
+from the seed's root beside the old one, which stays as history. Log lines and messages hold counts and hashes, never
+a text, label or phrasing.
 """
 
 from __future__ import annotations
@@ -64,14 +85,11 @@ from construction_games.analysis.category_grammar import (
     as_planned,
     build_categories,
 )
-from construction_games.growth.versions import (
-    _write,  # pyright: ignore[reportPrivateUsage]
-    root,
-)
+from construction_games.growth.versions import root, write_atomically
 from construction_games.interview.reader import KERNEL_MARKS
 from construction_games.interview.schema import STATES, TOPICS
 from construction_games.interview.state import Fill, squash
-from construction_games.seed.model import MAX_FORM_TEXT, MAX_LABEL, Seed
+from construction_games.seed.model import MAX_FORM_TEXT, MAX_LABEL, Seed, skeleton
 from construction_games.seed.texts import SeedError
 
 if TYPE_CHECKING:
@@ -90,6 +108,7 @@ __all__ = [
     "CategorySet",
     "add_categories",
     "categorise",
+    "category_base",
     "grown",
     "seed_categories",
     "set_hash",
@@ -104,9 +123,11 @@ HEAD = "HEAD"
 MALFORMED = "it is not a label with phrasings"
 LABEL_KNOWN = "its label is not new for its state"
 READS_TOO_FEW = "it reads fewer than two of the texts it was proposed from"
+COMPETES = "a phrasing of it is another category's: it would compete"
 #: why categorising stops: fixed sentences
 STORED_REFUSED = "a stored category is no longer taught by the kernel"
 OTHER_SEED = "the category store does not start from the seed's categories"
+BROKEN_STORE = "the category store's head does not load"
 _HASH = re.compile(r"[0-9a-f]{64}")
 _FIELDS = frozenset({"hash", "parent", "categories"})
 _CATEGORY_FIELDS = frozenset(
@@ -165,12 +186,13 @@ def grown(base: CategorySet, added: Sequence[Category]) -> CategorySet:
 def categorise(
     fill: Fill, topic: str, grammar: Grammar, reader: CategoryReader | None = None
 ) -> str | None:
-    """The id of ``fill``'s category (see the module docstring), ``topic`` being its session's. ``grammar`` is the
-    interview grammar that read it (only its citations are used: no engine); ``reader`` reads with the category grammar
-    of the fill's topic and state, or is None when that group has no phrasings."""
+    """The id of ``fill``'s category (see the module docstring), ``topic`` being its session's: always one of that topic
+    and the fill's state. ``grammar`` is the interview grammar that read it (only its citations are used: no engine);
+    ``reader`` reads with the category grammar of the fill's topic and state, or is None when that group has no
+    phrasings."""
     if fill.receipt is not None:
         for category in grammar.categories_for(fill.receipt):
-            if category.state == fill.state:
+            if (category.topic, category.state) == (topic, fill.state):
                 return category.id
     if reader is not None:
         found = reader.read(fill.text)
@@ -190,30 +212,47 @@ class CategoryProposer(Protocol):
 
 @dataclass(frozen=True)
 class Added:
-    """What ``add_categories`` did: the categories accepted, the groups offered to the proposer, the offers that
-    raised or gave no list, and the proposed categories refused, by fixed reason."""
+    """What ``add_categories`` did: the category set to save (a child of the set it grew from, or that set itself when
+    nothing was accepted; it holds labels, so it is never put in a report), the categories accepted, the groups offered
+    to the proposer, the offers that raised or gave no list, and the proposed categories refused, by fixed reason."""
 
+    categories: CategorySet
     new: int
     asked: int = 0
     errors: int = 0
     refused: dict[str, int] = field(default_factory=dict)
 
 
+def category_base(store: Categories, seed: Seed) -> CategorySet:
+    """The set a batch grows: ``store``'s head, or ``seed_categories(seed)`` when the store is empty. ``SeedError``
+    with a fixed sentence when the head does not load (``BROKEN_STORE``) or does not hold every category of ``seed`` as
+    the root holds it (``OTHER_SEED``)."""
+    broken = False
+    try:
+        head = store.head()
+    except (
+        ValueError
+    ):  # its message names the directory and a hash: replaced by a fixed sentence
+        head, broken = None, True
+    if broken:
+        raise SeedError(BROKEN_STORE)
+    base = seed_categories(seed) if head is None else head
+    _check_seed(seed, base)
+    return base
+
+
 def add_categories(
     replays: Mapping[str, Replayed],
     grammar: Grammar,
-    seed: Seed,
-    store: Categories,
+    base: CategorySet,
     proposer: CategoryProposer,
     engine: RuntimeEngine,
     since: str,
 ) -> Added:
-    """Add the categories ``proposer`` makes over the uncategorised fills of ``replays`` (every session replayed under
-    ``grammar``) to ``store``, each with ``since`` (see the module docstring). Every read under ``grammar`` must be
-    done: a category grammar built on ``engine`` makes it stale."""
-    head = store.head()
-    base = seed_categories(seed) if head is None else head
-    _check_seed(seed, base)
+    """Grow ``base`` (``category_base``) with the categories ``proposer`` makes over the uncategorised fills of
+    ``replays`` (every session replayed under ``grammar``), each with ``since`` (see the module docstring). It saves
+    nothing: the caller saves the version ``since`` names, then ``Added.categories``. Every read under ``grammar`` must
+    be done: a category grammar built on ``engine`` makes it stale."""
     accepted: list[Category] = []
     refused: Counter[str] = Counter()
     asked = errors = 0
@@ -237,6 +276,10 @@ def add_categories(
             if squash(candidate.label) in labels:
                 refused[LABEL_KNOWN] += 1
                 continue
+            held_shapes = {skeleton(form) for c in taught for form in c.forms}
+            if any(skeleton(form) in held_shapes for form in candidate.forms):
+                refused[COMPETES] += 1
+                continue
             reason = _tried(candidate, taught, texts, engine)
             if reason is not None:
                 refused[reason] += 1
@@ -244,10 +287,6 @@ def add_categories(
             taught.append(candidate)
             labels.add(squash(candidate.label))
             accepted.append(candidate)
-    if accepted:
-        if head is None:
-            store.save(base)
-        store.save(grown(base, accepted))
     logger.info(
         "categories: %d groups offered, %d proposer errors, %d new categories, %d refused",
         asked,
@@ -255,7 +294,13 @@ def add_categories(
         len(accepted),
         sum(refused.values()),
     )
-    return Added(len(accepted), asked, errors, {r: n for r, n in refused.items() if n})
+    return Added(
+        grown(base, accepted) if accepted else base,
+        len(accepted),
+        asked,
+        errors,
+        {r: n for r, n in refused.items() if n},
+    )
 
 
 def _check_seed(seed: Seed, base: CategorySet) -> None:
@@ -325,8 +370,8 @@ def _ask(
 def _candidate(proposal: object, topic: str, state: str, since: str) -> Category | None:
     """A proposed (label, phrasings) as a batch category of ``topic`` and ``state``, or None when it is not one: a
     non-blank label of at most ``MAX_LABEL`` characters and a non-empty list of phrasings, each non-blank once its
-    trailing marks are dropped, of at most ``MAX_FORM_TEXT`` characters and holding no kernel mark. A phrasing given
-    twice is kept once. Its id is a hash of what it is."""
+    trailing marks are dropped, of at most ``MAX_FORM_TEXT`` characters and holding no kernel mark. Of the phrasings one
+    kernel skeleton holds, the first is kept. Its id is a hash of what it is."""
     if not isinstance(proposal, (tuple, list)):
         return None
     pair = cast(Sequence[object], proposal)
@@ -340,12 +385,16 @@ def _candidate(proposal: object, topic: str, state: str, since: str) -> Category
     forms = cast(Sequence[object], given)
     if not forms or not all(isinstance(form, str) for form in forms):
         return None
-    phrasings = tuple(dict.fromkeys(as_planned(cast(str, f)).strip() for f in forms))
+    planned = [as_planned(cast(str, f)).strip() for f in forms]
     if any(
         not p or len(p) > MAX_FORM_TEXT or any(char in KERNEL_MARKS for char in p)
-        for p in phrasings
+        for p in planned
     ):
         return None
+    by_shape: dict[tuple[str, ...], str] = {}
+    for p in planned:
+        _ = by_shape.setdefault(skeleton(p), p)
+    phrasings = tuple(by_shape.values())
     label = label.strip()
     digest = hashlib.sha256(
         _canonical([topic, state, label, list(phrasings), since]).encode("utf-8")
@@ -410,7 +459,8 @@ def _keeps(parent: CategorySet, child: CategorySet) -> None:
 
 class Categories:
     """The category directory ``dir`` (see the module docstring). Reading never writes; a missing directory holds no
-    set."""
+    set. It knows nothing of ``Versions``: a caller saves the version a batch returned first, then the category set it
+    returned, so every ``since`` names a saved version."""
 
     def __init__(self, dir: Path) -> None:
         self._dir: Path = Path(dir)
@@ -435,8 +485,8 @@ class Categories:
         if path.exists():
             _ = self.load(s.hash)  # kept, never rewritten: it loads, so it holds ``s``
         else:
-            _write(path, _dump(s))
-        _write(self._dir / HEAD, f"{s.hash}\n")
+            write_atomically(path, _dump(s))
+        write_atomically(self._dir / HEAD, f"{s.hash}\n")
 
     def load(self, hash: str) -> CategorySet:
         """The set ``hash``. ``KeyError`` for a hash the directory does not hold; ``ValueError`` for a file that does

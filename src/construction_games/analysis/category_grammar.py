@@ -15,7 +15,8 @@ a slotless root teaches and reads      "takes forever" reads as its category
 two phrasings of one category          "takes forever" and "is too slow" both read as one category
 an unrelated text                      unread ("the release is fine")
 tense and number of a verb             read: "took forever", "taking forever", "are too slow" (verbs are lemmas)
-case and spacing                       read: "Takes Forever"
+case and spacing                       read: "Takes Forever"; but a capitalised "Took" at the start is tagged with
+                                       the lemma "took", so "Took forever" is a skeleton of its own (the tagger, K9)
 number of a noun                       unread: "the teams are small" against "the team is small"
 a final mark                           the kernel leaves "takes forever." unread (K3); the reader strips the mark first
 a determiner clause                    "the team is small" reads as itself; "team is small" does not
@@ -26,8 +27,10 @@ a one-slot root                        refused by ``teach``: with ``categorise(l
 =====================================  ===============================================================================
 
 So membership is by whole text, at the kernel's skeleton level (verbs as lemmas, case and spacing ignored), and two
-categories of one grammar never share a skeleton: the kernel refuses the second at teach time. A category taught
-later can therefore never take a text from one taught before; adding a category only adds. (A one-slot root would
+categories of one grammar never share a skeleton: the kernel refuses the second at teach time, and the first keeps the
+text (``test_the_first_category_taught_keeps_a_text_two_could_read``). A category taught later can therefore never take
+a text from one taught before; adding a category only adds. For the same reason two phrasings of one skeleton in one
+category cannot both be taught: ``categories`` keeps the first before a build. (A one-slot root would
 need a second argument for its slot, which a probe with ``categorise(label, about)`` showed to work; it is not built.)
 
 ``build_categories(categories, engine)`` teaches the categories in the order given inside one
@@ -82,7 +85,7 @@ from construction_games.interview.reader import (
     MAX_RESUMES,
     SPEAKER,
     EngineUnavailable,
-    _strip_final_mark,  # pyright: ignore[reportPrivateUsage]
+    strip_final_mark,
 )
 
 if TYPE_CHECKING:
@@ -140,7 +143,7 @@ KERNEL_RAISED = "the kernel raised while teaching a phrasing of it"
 
 def as_planned(text: str) -> str:
     """``text`` as a category grammar plans it: without its trailing run of ``.``, ``!`` and whitespace (K3)."""
-    return _strip_final_mark(text)
+    return strip_final_mark(text)
 
 
 @dataclass

@@ -3,8 +3,8 @@
 Every shim answers one row of ``docs/findings/07-kernel-ledger.md`` and has a ``*_still_needed`` test in
 ``tests/interview/test_kernel_shims.py`` that fails once the kernel no longer needs it; a shim is deleted in the commit
 that moves the pin past its fix. ``SHIMS`` names each one: some live here, and the others in ``reader.py``, the one
-place that needs them (``strip_final_mark``: ``reader._strip_final_mark``, which the category reader,
-``analysis.category_grammar``, also plans a fill's text through; ``reply_final_marks``:
+place that needs them (``strip_final_mark``: ``reader._strip_final_mark``, public as ``reader.strip_final_mark`` for
+the category reader, ``analysis.category_grammar``, which plans a fill's text through it too; ``reply_final_marks``:
 ``reader._reply_final_marks``; ``mark_only_effect``: ``reader._marks_only``). K1 has no shim: the demo cites terms by
 lookup (``seed.build.terms_in``) and builds no term fillers. K4 has none either: the reader walks a plan the kernel's
 own way, one tool step at a time (``reader._walk``). Nor do bare replies, beyond the K3 fallback: the kernel's base

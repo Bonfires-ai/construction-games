@@ -421,7 +421,7 @@ def categories_beside(log: InputLog) -> Categories:
 def batch_of(
     log: InputLog, head: GrammarVersion, proposer: FakeProposer, seed: Seed = SEED
 ) -> tuple[GrammarVersion, BatchReport]:
-    return run_batch(
+    child, report, _ = run_batch(  # the category set: ``tests/analysis`` tests it
         log,
         head,
         seed,
@@ -430,6 +430,7 @@ def batch_of(
         categories_beside(log),
         NoCategories(),
     )
+    return child, report
 
 
 def replayed(
@@ -1683,7 +1684,7 @@ def test_a_whole_batch_on_the_engine(interview_engine: Any, tmp_path: Path):
     log = a_log(tmp_path, *STANDS_SESSION)
     head = root(SEED)
     proposer = FakeProposer(lambda call: STANDS if call.example else None)
-    child, report = run_batch(
+    child, report, _ = run_batch(
         log,
         head,
         SEED,
@@ -1756,7 +1757,7 @@ def test_a_form_with_more_literal_words_takes_a_sentence_on_the_engine(
     assert (words, owner(taken, names)) == ("too slow", SLOW.text)
 
     log = a_log(tmp_path, *CONFIRMED_SLOW, *STANDS_SESSION)
-    child, report = run_batch(
+    child, report, _ = run_batch(
         log,
         head,
         SEED_GENERIC,

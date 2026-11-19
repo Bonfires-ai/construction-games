@@ -3,7 +3,8 @@ reads its text; the append-only category store; and the batch adding categories 
 fills.
 
 Engine-free tests read through a stub category kernel (``StubCategories``, patched in for ``build_categories``): each
-category's phrasings read the texts equal to them once squashed, on the interview tests' stub runtime. The batch tests
+category's phrasings read the texts of their kernel skeleton (``seed.model.skeleton``), and a second phrasing of one
+skeleton is refused as the kernel refuses it, on the interview tests' stub runtime. The batch tests
 build the interview grammar on ``tests.growth.test_batch``'s ``StubKernel``. The ``needs_fcg`` tests build category
 grammars on the engine; the first is the probe that decided the path (``category_grammar``'s module docstring). Fills,
 phrasings, labels and persons are invented."""
@@ -23,6 +24,7 @@ from memory_kernel.runtime.executor import Turn
 
 from construction_games.analysis import categories
 from construction_games.analysis.categories import (
+    COMPETES,
     LABEL_KNOWN,
     MALFORMED,
     READS_TOO_FEW,
@@ -39,21 +41,26 @@ from construction_games.analysis.categories import (
 from construction_games.analysis.category_grammar import (
     REFUSED_BY_KERNEL,
     CategoryGrammar,
+    CategoryReader,
     build_categories,
 )
 from construction_games.growth.batch import BatchError, run_batch
 from construction_games.growth.replay import Replayed, cached, replay, sessions
-from construction_games.growth.versions import build_version, root
+from construction_games.growth.versions import Versions, build_version, root
 from construction_games.interview.kernel_shims import StaleGrammar, engine_held
-from construction_games.interview.log import InputLog
-from construction_games.interview.reader import Reader
-from construction_games.interview.state import Fill, Receipt, identity, squash
+from construction_games.interview.log import Event, InputLog
+from construction_games.interview.reader import EngineUnavailable, Reader
+from construction_games.interview.state import Fill, Read, Receipt, identity
+from construction_games.seed.model import skeleton
 from tests.growth.test_batch import (
     FEE_TURN,
     MEANING,
     SEED,
     SEED_GENERIC,
+    SLOW,
     SLOW_TURN,
+    SPEC,
+    STANDS,
     STANDS_SESSION,
     TOPIC,
     FakeProposer,
@@ -110,16 +117,18 @@ def fill(state: str, text: str, receipt: Receipt | None = None) -> Fill:
 
 
 class ByWords(Walk):
-    """The stub's category kernel: each planned text, squashed, is read by its own walk; any other is unread."""
+    """The stub's category kernel: each planned text is read by the walk of its kernel skeleton
+    (``seed.model.skeleton``: verbs as lemmas, case and spacing ignored), as a slotless root reads it; any other is
+    unread."""
 
-    def __init__(self, walks: dict[str, Walk]) -> None:
+    def __init__(self, walks: dict[tuple[str, ...], Walk]) -> None:
         super().__init__()
-        self.walks: dict[str, Walk] = walks
+        self.walks: dict[tuple[str, ...], Walk] = walks
         self.by_plan: dict[str, Walk] = {}
 
     @override
     def plan(self, turn: Turn) -> TurnPlan:
-        walk = self.walks.get(squash(turn.text))
+        walk = self.walks.get(skeleton(turn.text))
         if walk is None:
             return unread_plan("stub", turn, ["no construction read the turn"])
         found = walk.plan(turn)
@@ -133,30 +142,37 @@ class ByWords(Walk):
 
 @dataclass
 class StubCategories:
-    """``build_categories`` on the stub runtime: each category's phrasings, in order, read the texts equal to them once
-    squashed, through a ``categorise`` step whose label is the category's id. ``refuses``: phrasings the kernel refuses
-    (their category is refused, as the real build refuses it); ``error``: what every build raises."""
+    """``build_categories`` on the stub runtime: each category's phrasings, in order, read the texts of their kernel
+    skeleton, through a ``categorise`` step whose label is the category's id. As the kernel does, a phrasing whose
+    skeleton is taught already (by an earlier phrasing of the build, its own category's included) is refused, and with
+    it its category, whose earlier phrasings stay taught but read as no category. ``refuses``: phrasings the kernel
+    refuses besides; ``error``: what a build raises (every build, or only the ``fail_at``-th when given)."""
 
     refuses: frozenset[str] = frozenset()
     error: Exception | None = None
+    fail_at: int | None = None
     builds: list[tuple[str, ...]] = field(default_factory=list)
 
     def build(self, given: Sequence[Category], _engine: object) -> CategoryGrammar:
-        if self.error is not None:
-            raise self.error
         self.builds.append(tuple(c.id for c in given))
-        walks: dict[str, Walk] = {}
+        if self.error is not None and self.fail_at in (None, len(self.builds)):
+            raise self.error
+        walks: dict[tuple[str, ...], Walk] = {}
         cited: dict[str, str] = {}
         refused: dict[str, str] = {}
         for n, made in enumerate(given):
-            if any(form in self.refuses for form in made.forms):
-                refused[made.id] = REFUSED_BY_KERNEL
-                continue
+            specs: list[str] = []
             for k, form in enumerate(made.forms):
+                shape = skeleton(form)
+                if form in self.refuses or shape in walks:
+                    refused[made.id] = REFUSED_BY_KERNEL
+                    break
                 spec = f"phrase{n}x{k}.t{n}x{k}.0"
                 step = ("categorise", {"label": made.id})
-                walks[squash(form)] = Walk(step, applied=(spec,))
-                cited[spec] = made.id
+                walks[shape] = Walk(step, applied=(spec,))
+                specs.append(spec)
+            if made.id not in refused:
+                cited.update(dict.fromkeys(specs, made.id))
         runtime = claimed(StubRuntime(walk=ByWords(walks)))
         given_by_id = {c.id: c for c in given}
         return CategoryGrammar(runtime, cited, given_by_id, refused)  # pyright: ignore[reportArgumentType]
@@ -203,6 +219,11 @@ def store_of(tmp_path: Path) -> Categories:
     return Categories(tmp_path / "interview" / "categories")
 
 
+def counts(added: Added) -> tuple[int, int, int, dict[str, int]]:
+    """``added`` but its category set: new, asked, errors, refused."""
+    return (added.new, added.asked, added.errors, added.refused)
+
+
 # -- categorise ---------------------------------------------------------------------------------------------------
 
 
@@ -239,6 +260,51 @@ def test_two_phrasings_one_category():
     assert found == ["cat-slow", "cat-slow", "cat-slow"]
 
 
+def test_a_reading_the_category_grammar_cannot_vouch_for_is_no_category():
+    slow = batch_category("cat-slow", "slow", ["takes forever"], state="position")
+    spec = "phrase0x0.t0x0.0"
+    mine = ("categorise", {"label": "cat-slow"})
+    cases = {
+        "the control": Walk(mine, applied=(spec,)),
+        "another category's label": Walk(
+            ("categorise", {"label": "cat-other"}), applied=(spec,)
+        ),
+        "another tool": Walk(
+            ("hold", {"about": "onboarding", "text": "slow"}), applied=(spec,)
+        ),
+        "a plan that does not end answered": Walk(mine, applied=(spec,), last="repair"),
+        "an incomplete reading": Walk(mine, applied=(spec,), complete=False),
+        "a root that is no category's": Walk(mine, applied=("other.t1.0",)),
+    }
+    found: dict[str, Category | None] = {}
+    for name, walk in cases.items():
+        runtime = claimed(StubRuntime(walk=walk))
+        reader = CategoryReader(runtime, {spec: "cat-slow"}, {"cat-slow": slow})  # pyright: ignore[reportArgumentType]
+        try:
+            found[name] = reader.read("takes forever")
+        finally:
+            reader.close()
+    assert found == {name: slow if name == "the control" else None for name in cases}
+
+
+def test_a_category_read_raises_engine_unavailable_when_the_engine_fails():
+    def diagnosed(turn: Turn) -> TurnPlan:
+        return unread_plan("stub", turn, ["runtime engine: the engine went away"])
+
+    for runtime in (
+        StubRuntime(error=RuntimeEngineError("the engine went away")),
+        StubRuntime(answer=diagnosed),
+    ):
+        reader = CategoryReader(claimed(runtime), {}, {})  # pyright: ignore[reportArgumentType]
+        try:
+            with pytest.raises(EngineUnavailable) as raised:
+                _ = reader.read("takes forever")
+        finally:
+            reader.close()
+        assert raised.value.__cause__ is None and raised.value.__context__ is None
+        assert "takes forever" not in str(raised.value)
+
+
 def test_uncategorised_fill_is_none():
     grammar = grammar_with({}, cited={"slow.t1.0": (SLOW_VIEW,)})
     reader = grammar_of(
@@ -265,6 +331,60 @@ def test_uncategorised_fill_is_none():
     assert categorise(fill("position", "takes forever"), TOPIC, grammar) is None
 
 
+def test_a_receipt_category_of_another_topic_leaves_the_fill_to_its_own_topic(
+    tmp_path: Path, stub_categories: StubCategories
+):
+    """A seed form has no topic: its step's category (here of ``TOPIC``) is cited wherever it reads. In a session on
+    another topic its fill falls through to that topic's category grammar, then to none, and is offered for its own
+    topic; in a ``TOPIC`` session the receipt's category is the fill's."""
+    grammar = grammar_with({}, cited={"slow.t1.0": (SLOW_VIEW,)})
+    slow = fill("position", "too slow", receipt("slow.t1.0"))
+    assert categorise(slow, TOPIC, grammar) == "c-slow"
+    assert categorise(slow, "ethereum", grammar) is None
+    reader = grammar_of(
+        batch_category("cat-eth", "sluggish", ["too slow"], "position", "ethereum")
+    ).reader()
+    try:
+        assert categorise(slow, "ethereum", grammar, reader) == "cat-eth"
+    finally:
+        reader.close()
+
+    def on(topic: str, sid: str, person: str) -> list[Event]:
+        """A session on ``topic`` whose turns the seed's forms read: a meaning, then "too slow" (``SLOW``, c-slow)."""
+        return [
+            Event("said", sid, person, topic, 1, text=MEANING),
+            Event("said", sid, person, topic, 2, text=SLOW_TURN),
+        ]
+
+    log = a_log(
+        tmp_path,
+        *on(TOPIC, "s-1", "p-1"),
+        *on("ethereum", "s-2", "p-2"),
+        *on("ethereum", "s-3", "p-3"),
+    )
+    interview = StubKernel()
+    head = root(SEED)
+    built = interview.build(SEED, head, None)
+    built = replace(built, cited={SPEC[SLOW.text]: (SLOW_VIEW,)})
+    proposer = proposing(("sluggish", ["too slow"]))
+    added = add_categories(
+        replayed(interview, head, log),
+        built,
+        seed_categories(SEED),
+        proposer,
+        NO_ENGINE,
+        head.hash,
+    )
+    by_group = [(call.topic, call.state, call.texts) for call in proposer.calls]
+    assert ("ethereum", "position", ("too slow", "too slow")) in by_group
+    assert all(
+        topic == "ethereum" for topic, state, _ in by_group if state == "position"
+    )
+    assert added.new == 1
+    [made] = [c for c in added.categories.categories if c.source == "batch"]
+    assert (made.topic, made.state) == ("ethereum", "position")
+
+
 # -- the engine holder --------------------------------------------------------------------------------------------
 
 
@@ -285,6 +405,12 @@ def test_a_category_grammar_never_reads_while_the_interview_grammar_is_held():
         reader = grammar.reader()
         assert reader.read("takes forever") == slow
         _ = claimed(interview)
+        # a category read while a read of the interview grammar holds the engine: the holder refuses it
+        with engine_held(interview):  # pyright: ignore[reportArgumentType]
+            with pytest.raises(
+                RuntimeError, match="holds the engine for another grammar"
+            ):
+                _ = reader.read("takes forever")
         with pytest.raises(StaleGrammar):
             _ = reader.read("takes forever")
         with pytest.raises(StaleGrammar):
@@ -349,6 +475,31 @@ def test_categories_are_additive_across_saves(tmp_path: Path):
 # -- the batch ----------------------------------------------------------------------------------------------------
 
 
+def nothing_reads(text: str, _asked: tuple[str, str] | None) -> list[Read]:
+    """A reader that reads nothing: no engine, no construction."""
+    return [Read(sentence=text, effects=(), reply=None, unread=True)]
+
+
+def agent_meaning(sid: str, words: str) -> Replayed:
+    """A session whose one turn the agent read, ``words`` as the topic's meaning (proposed); nothing else reads."""
+    turn = f"well, {words}"
+    events = [
+        Event("said", sid, f"p-{sid}", TOPIC, 1, text=turn),
+        Event(
+            "agent_fill",
+            sid,
+            f"p-{sid}",
+            TOPIC,
+            2,
+            state="meaning",
+            about=TOPIC,
+            span=(len("well, "), len(turn)),
+            model="m-test",
+        ),
+    ]
+    return replay(events, nothing_reads)
+
+
 def two_meanings(tmp_path: Path) -> InputLog:
     """Two sessions: the seed's form reads the first meaning ("nobody owns it"); the agent read the second ("shared
     control"), confirmed."""
@@ -361,7 +512,7 @@ def test_batch_category_is_marked(tmp_path: Path):
     store = store_of(tmp_path)
     proposer = proposing(("ownerless", ["nobody owns it", "shared control"]))
     head = root(SEED)
-    child, report = run_batch(
+    child, report, grown_set = run_batch(
         log,
         head,
         SEED,
@@ -374,11 +525,10 @@ def test_batch_category_is_marked(tmp_path: Path):
         CategoryCall(("nobody owns it", "shared control"), "meaning", TOPIC)
     ]
     assert (report.new_categories, report.category_errors) == (1, 0)
-    saved = store.head()
-    assert saved is not None and saved.parent is not None
-    assert store.load(saved.parent) == seed_categories(SEED)
-    assert [c.source for c in saved.categories] == ["seed", "seed", "batch"]
-    made = saved.categories[-1]
+    assert store.head() is None  # the batch saves nothing: saving is the caller's
+    assert grown_set.parent == seed_categories(SEED).hash
+    assert [c.source for c in grown_set.categories] == ["seed", "seed", "batch"]
+    made = grown_set.categories[-1]
     assert (made.label, made.state, made.topic, made.forms, made.since) == (
         "ownerless",
         "meaning",
@@ -397,33 +547,21 @@ def test_a_proposed_category_that_reads_fewer_than_two_of_its_texts_is_refused(
     head = root(SEED)
     replays = replayed(interview, head, log)
     grammar = interview.build(SEED, head, None)
-    store = store_of(tmp_path)
+    base = seed_categories(SEED)
     one = ("ownerless", ["nobody owns it"])
     unread = ("shared", ["shared control is good", "nobody controls it"])
     added = add_categories(
-        replays,
-        grammar,
-        SEED,
-        store,
-        proposing(one, unread),
-        NO_ENGINE,
-        head.hash,
+        replays, grammar, base, proposing(one, unread), NO_ENGINE, head.hash
     )
-    assert added == Added(new=0, asked=1, errors=0, refused={READS_TOO_FEW: 2})
-    assert store.head() is None  # nothing accepted, nothing written
+    assert counts(added) == (0, 1, 0, {READS_TOO_FEW: 2})
+    assert added.categories is base  # nothing accepted: the set it grew from
     both = ("both", ["nobody owns it", "shared control"])
     added = add_categories(
-        replays,
-        grammar,
-        SEED,
-        store,
-        proposing(one, both),
-        NO_ENGINE,
-        head.hash,
+        replays, grammar, base, proposing(one, both), NO_ENGINE, head.hash
     )
-    assert added == Added(new=1, asked=1, errors=0, refused={READS_TOO_FEW: 1})
-    saved = store.head()
-    assert saved is not None and saved.categories[-1].label == "both"
+    assert counts(added) == (1, 1, 0, {READS_TOO_FEW: 1})
+    assert added.categories.parent == base.hash
+    assert added.categories.categories[-1].label == "both"
     # one build per proposal, each beside the categories kept so far
     assert len(stub_categories.builds) == 4
 
@@ -444,42 +582,66 @@ def test_only_uncategorised_fills_are_offered_and_a_proposal_is_checked(
     head = root(SEED)
     replays = replayed(interview, head, log)
     grammar = interview.build(SEED, head, None)
-    store = store_of(tmp_path)
-    base = seed_categories(SEED)
-    stored = grown(base, [batch_category("cat-own", "Ownerless", ["nobody owns it"])])
-    store.save(base)
-    store.save(stored)
+    stored = grown(
+        seed_categories(SEED),
+        [batch_category("cat-own", "Ownerless", ["nobody owns it"])],
+    )
     stub_categories.refuses = frozenset({"refused phrase"})
     proposer = proposing(
         ("ownerless", ["shared control", "nobody runs it"]),
         ("", ["shared control"]),
         ("shared", []),
         ("shared", ["refused phrase", "shared control", "nobody runs it"]),
+        # a variant of the stored category's phrasing: it would compete
+        ("shared", ["shared control", "nobody owned it"]),
         ("shared", ["shared control", "nobody runs it."]),
     )
-    added = add_categories(
-        replays,
-        grammar,
-        SEED,
-        store,
-        proposer,
-        NO_ENGINE,
-        head.hash,
-    )
+    added = add_categories(replays, grammar, stored, proposer, NO_ENGINE, head.hash)
     # "nobody owns it" (the seed's form read it) is in the stored category
     assert proposer.calls == [
         CategoryCall(("shared control", "nobody runs it"), "meaning", TOPIC)
     ]
-    assert added == Added(
-        new=1,
-        asked=1,
-        errors=0,
-        refused={LABEL_KNOWN: 1, MALFORMED: 2, REFUSED_BY_KERNEL: 1},
+    assert counts(added) == (
+        1,
+        1,
+        0,
+        {LABEL_KNOWN: 1, MALFORMED: 2, REFUSED_BY_KERNEL: 1, COMPETES: 1},
     )
-    saved = store.head()
-    assert saved is not None and saved.parent == stored.hash
+    assert added.categories.parent == stored.hash
     # a phrasing's final mark is dropped, as a text's is before it is read (K3)
-    assert saved.categories[-1].forms == ("shared control", "nobody runs it")
+    assert added.categories.categories[-1].forms == ("shared control", "nobody runs it")
+
+
+def test_variants_of_one_phrasing_make_one_category(stub_categories: StubCategories):
+    """Phrasings copied from people's words: those one kernel skeleton holds ("takes forever", "took forever", "Takes
+    forever"; "is too slow", "was too slow") are taught once, as the first of them, and the category reads them all.
+    (On ``en_core_web_sm`` a capitalised "Took" at the start is tagged with the lemma "took": "Took forever" is a
+    skeleton of its own, the tagger's limit, as in K9.)"""
+    texts = ["takes forever", "was too slow", "took forever."]
+    replays = {f"s-{n}": agent_meaning(f"s-{n}", text) for n, text in enumerate(texts)}
+    variants = [
+        "takes forever",
+        "took forever",
+        "Takes forever",
+        "is too slow",
+        "was too slow",
+    ]
+    added = add_categories(
+        replays,
+        grammar_with({}),
+        seed_categories(SEED),
+        proposing(("slow", variants)),
+        NO_ENGINE,
+        SINCE,
+    )
+    assert counts(added) == (1, 1, 0, {})
+    made = added.categories.categories[-1]
+    assert made.forms == ("takes forever", "is too slow")
+    reader = StubCategories().build([made], None).reader()
+    try:
+        assert [getattr(reader.read(t), "id", None) for t in texts] == [made.id] * 3
+    finally:
+        reader.close()
 
 
 @pytest.mark.usefixtures("kernel", "stub_categories")
@@ -504,7 +666,7 @@ def test_a_category_proposer_that_raises_is_counted_and_the_batch_continues(
     proposer = FakeCategoryProposer(answer)
     store = store_of(tmp_path)
     caplog.set_level(logging.INFO)
-    child, report = run_batch(
+    child, report, grown_set = run_batch(
         log,
         root(SEED_GENERIC),
         SEED_GENERIC,
@@ -519,22 +681,85 @@ def test_a_category_proposer_that_raises_is_counted_and_the_batch_continues(
     ]
     assert (report.category_errors, report.new_categories) == (1, 1)
     assert child == root(SEED_GENERIC)
-    saved = store.head()
-    assert saved is not None and saved.categories[-1].label == "too much"
+    assert grown_set.categories[-1].label == "too much"
     assert "ValueError" in caplog.text
     for words in ("nobody owns it", "too much", "high"):
         assert words not in caplog.text
 
 
 @pytest.mark.usefixtures("kernel")
+@pytest.mark.parametrize("fail_at", [1, 2])
 def test_an_engine_fault_while_categorising_ends_the_batch_with_both_heads_unchanged(
-    tmp_path: Path, stub_categories: StubCategories
+    tmp_path: Path, stub_categories: StubCategories, fail_at: int
 ):
+    """The first build of the first group; or the second group's, after the first group's category was accepted."""
     stub_categories.error = RuntimeEngineError("the engine went away")
+    stub_categories.fail_at = fail_at
     store = store_of(tmp_path)
+    store.save(seed_categories(SEED_GENERIC))
+    log = a_log(
+        tmp_path,
+        said("s-1", "p-1", 1, MEANING),
+        said("s-1", "p-1", 2, FEE_TURN),
+        said("s-2", "p-2", 1, MEANING),
+        said("s-2", "p-2", 2, SLOW_TURN),
+    )
+    proposer = FakeCategoryProposer(
+        lambda call: [("ownerless", ["nobody owns it"])]
+        if call.state == "meaning"
+        else [("too much", ["high", "slow"])]
+    )
+    with pytest.raises(BatchError, match="RuntimeEngineError"):
+        _ = run_batch(
+            log,
+            root(SEED_GENERIC),
+            SEED_GENERIC,
+            FakeProposer(),
+            NO_ENGINE,
+            store,
+            proposer,
+        )
+    assert len(stub_categories.builds) == fail_at
+    assert store.head() == seed_categories(SEED_GENERIC)
+
+
+@pytest.mark.usefixtures("kernel", "stub_categories")
+def test_the_caller_saves_the_version_then_the_categories(tmp_path: Path):
+    """``run_batch`` saves nothing. A caller that drops the child drops its categories with it: run again from the same
+    head, the proposer is asked again and the batch counts the same new category. A caller that keeps it saves the
+    version, then the categories, and every category's ``since`` names a saved version."""
+    log = two_meanings(tmp_path)
+    versions = Versions(tmp_path / "interview" / "versions")
+    store = store_of(tmp_path)
+    head = root(SEED)
+    versions.save(head)
     store.save(seed_categories(SEED))
     proposer = proposing(("ownerless", ["nobody owns it", "shared control"]))
-    with pytest.raises(BatchError, match="RuntimeEngineError"):
+    gaps = FakeProposer(lambda call: STANDS if call.example else None)
+
+    first, report, _ = run_batch(log, head, SEED, gaps, NO_ENGINE, store, proposer)
+    assert (first.trial, report.new_categories) == ((STANDS,), 1)
+    assert (versions.head(), store.head()) == (head, seed_categories(SEED))
+    # the caller drops the child and runs the batch again
+    child, again, grown_set = run_batch(
+        log, head, SEED, gaps, NO_ENGINE, store, proposer
+    )
+    assert (again.new_categories, len(proposer.calls)) == (1, 2)
+    versions.save(child)
+    store.save(grown_set)
+    assert store.head() == grown_set
+    for made in grown_set.categories:
+        assert versions.load(made.since).hash == made.since
+
+
+@pytest.mark.usefixtures("stub_categories")
+def test_a_broken_category_store_ends_the_batch_before_the_engine(
+    tmp_path: Path, kernel: StubKernel
+):
+    store = store_of(tmp_path)
+    store.save(seed_categories(SEED))
+    _ = (tmp_path / "interview" / "categories" / "HEAD").write_text("not a hash\n")
+    with pytest.raises(BatchError, match="SeedError"):
         _ = run_batch(
             two_meanings(tmp_path),
             root(SEED),
@@ -542,9 +767,9 @@ def test_an_engine_fault_while_categorising_ends_the_batch_with_both_heads_uncha
             FakeProposer(),
             NO_ENGINE,
             store,
-            proposer,
+            proposing(),
         )
-    assert store.head() == seed_categories(SEED)
+    assert kernel.builds == []  # no interview grammar was built
 
 
 # -- on the engine ------------------------------------------------------------------------------------------------
@@ -635,10 +860,14 @@ def test_adding_a_category_changes_no_turn_reading(
     head = root(SEED)
     grammar = build_version(SEED, head, interview_engine)
     before = replays_under(grammar, log)
-    store = store_of(tmp_path)
     proposer = proposing(("ownerless", ["nobody owns it", "nobody controls it"]))
     added = add_categories(
-        before, grammar, SEED, store, proposer, interview_engine, head.hash
+        before,
+        grammar,
+        seed_categories(SEED),
+        proposer,
+        interview_engine,
+        head.hash,
     )
     assert added.new == 1
     with pytest.raises(StaleGrammar):
@@ -661,16 +890,14 @@ def test_two_phrasings_from_two_sessions_end_in_one_batch_category(
     )
     store = store_of(tmp_path)
     proposer = proposing(("ownerless", ["nobody owns it", "nobody controls it"]))
-    child, report = run_batch(
+    child, report, grown_set = run_batch(
         log, root(SEED), SEED, FakeProposer(), interview_engine, store, proposer
     )
     assert (report.new_categories, report.category_errors) == (1, 0)
     assert proposer.calls == [
         CategoryCall(("nobody owns it", "nobody controls it"), "meaning", TOPIC)
     ]
-    saved = store.head()
-    assert saved is not None
-    [made] = [c for c in saved.categories if c.source == "batch"]
+    [made] = [c for c in grown_set.categories if c.source == "batch"]
     assert (made.since, made.state, made.topic) == (child.hash, "meaning", TOPIC)
     grammar = build_version(SEED, child, interview_engine)
     fills = [
@@ -686,3 +913,55 @@ def test_two_phrasings_from_two_sessions_end_in_one_batch_category(
         ]
     finally:
         reader.close()
+
+
+@pytest.mark.needs_fcg
+def test_variants_of_one_phrasing_make_one_category_on_the_engine(
+    interview_engine: Any,
+):
+    """The kernel takes the variants of one skeleton as one phrasing: the proposal is accepted with the first of each,
+    and reads every variant."""
+    texts = ["takes forever", "was too slow", "took forever."]
+    replays = {f"s-{n}": agent_meaning(f"s-{n}", text) for n, text in enumerate(texts)}
+    variants = [
+        "takes forever",
+        "took forever",
+        "Takes forever",
+        "is too slow",
+        "was too slow",
+    ]
+    added = add_categories(
+        replays,
+        grammar_with({}),
+        seed_categories(SEED),
+        proposing(("slow", variants)),
+        interview_engine,
+        SINCE,
+    )
+    assert counts(added) == (1, 1, 0, {})
+    made = added.categories.categories[-1]
+    assert made.forms == ("takes forever", "is too slow")
+    reader = build_categories([made], interview_engine).reader()
+    try:
+        assert [getattr(reader.read(t), "id", None) for t in texts] == [made.id] * 3
+    finally:
+        reader.close()
+
+
+@pytest.mark.needs_fcg
+def test_the_first_category_taught_keeps_a_text_two_could_read(interview_engine: Any):
+    """Two categories of one group whose phrasings share a skeleton: the kernel refuses the one taught second, so the
+    first keeps the text, whichever it is ("a batch only adds" for categories)."""
+    slow = batch_category("cat-slow", "slow", ["takes forever"], state="position")
+    late = batch_category("cat-late", "late", ["took forever"], state="position")
+    for first, second in ((slow, late), (late, slow)):
+        grammar = build_categories([first, second], interview_engine)
+        assert grammar.refused == {second.id: REFUSED_BY_KERNEL}
+        reader = grammar.reader()
+        try:
+            assert [reader.read(t) for t in ("takes forever", "took forever")] == [
+                first,
+                first,
+            ]
+        finally:
+            reader.close()

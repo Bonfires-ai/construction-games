@@ -1,7 +1,7 @@
 """The batch: after every three sessions, with no human in the loop, the grammar grows from what it did not read.
 
-``run_batch(log, head, seed, proposer, engine, categories, category_proposer)`` gives the child version and a report,
-in this order:
+``run_batch(log, head, seed, proposer, engine, categories, category_proposer)`` gives the child version, a report and
+the category set grown under it, in this order:
 
 1. The head is built (``versions.build_version``) and checked (``versions.drop_refused``; see "Builds" below). Every
    session of ``log`` is replayed under it (``replay.replay``), standing is the fold of the grades the harness logged
@@ -37,10 +37,15 @@ in this order:
    ``BatchReport``).
 6. Categories (``analysis.categories.add_categories``), from the child's replay, once every read under the interview
    grammar is done: the ``category_proposer`` is offered the uncategorised fills of each topic and state, and the
-   categories it makes that pass the checks are saved to ``categories`` (``source="batch"``, ``since`` the child's
-   hash). A category grammar is built on ``engine`` for that, so the child's grammar is stale when ``run_batch``
-   returns: nothing reads the interview grammar again without building it again. Categories read fills, not turns:
-   no turn reads otherwise for them, and the guard below does not see them.
+   categories it makes that pass the checks grow the head of ``categories`` (read before anything else, so a broken
+   store ends the batch before any engine work) into the category set returned beside the child (``source="batch"``,
+   ``since`` the child's hash). A category grammar may be built on ``engine`` for that, so the child's grammar may be
+   stale when ``run_batch`` returns: build it again before reading. Categories read fills, not turns: no turn reads
+   otherwise for them, and the guard below does not see them.
+
+The caller saves, in this order: the child (``Versions.save``), then the category set (``Categories.save``), so every
+category's ``since`` names a saved version. A caller that drops the child drops its categories with it, and the next
+batch offers those fills again.
 
 Guard: a form this batch adds may read only what no construction read before (a batch only adds). On the pinned kernel
 a form with more literal words takes a sentence from any form that reads it, a seed or a live one included; and a form
@@ -63,11 +68,11 @@ before the next grammar is built on ``engine``.
 Faults. An engine fault (``reader.EngineUnavailable``, ``kernel_shims.StaleGrammar``, the kernel's
 ``RuntimeEngineError``, a ``SeedError`` from a build), or a changed reading the guard could not undo
 (``EarlierReadingChanged``), ends the batch with ``BatchError``, whose message names the fault's type alone; nothing is
-returned and nothing written, so the head is unchanged. So does such a fault while categorising: the categories are
-saved last, so the category head is unchanged too. A category proposer that raises is counted
-(``category_errors``) and the batch goes on. ``run_batch`` never writes a versions directory (saving the child is the
-caller's); it writes the fresh standing ledger, a scratch file beside the log (under the caller's private data
-directory), removed before it returns or raises, and the categories it adds to ``categories``.
+returned and nothing written, so the head is unchanged. So does such a fault while categorising, and a category store
+whose head does not load (``SeedError``). A category proposer that raises is counted (``category_errors``) and the
+batch goes on. ``run_batch`` writes neither a versions directory nor a category store (saving both is the caller's);
+its only write is the fresh standing ledger, a scratch file beside the log (under the caller's private data
+directory), removed before it returns or raises.
 
 Privacy. Log lines and exception messages hold no interview text and no form; ``BatchReport`` holds hashes, counts,
 state names, session ids and turn numbers, and names a flagged form by its place (``seed:<n>``, ``live:<n>``), because
@@ -100,7 +105,9 @@ from memory_kernel.runtime.engine import RuntimeEngine, RuntimeEngineError
 from construction_games.analysis.categories import (
     Categories,
     CategoryProposer,
+    CategorySet,
     add_categories,
+    category_base,
 )
 from construction_games.growth.replay import (
     Replayed,
@@ -253,10 +260,13 @@ def run_batch(
     engine: RuntimeEngine,
     categories: Categories,
     category_proposer: CategoryProposer,
-) -> tuple[GrammarVersion, BatchReport]:
-    """One batch over every session of ``log``, grown from ``head`` (see the module docstring), adding the categories
-    ``category_proposer`` makes to ``categories``. ``SeedError``, before the engine is touched, when ``seed`` is not the
-    seed ``head`` grows from; ``BatchError`` on an engine fault. The child's grammar is stale when it returns."""
+) -> tuple[GrammarVersion, BatchReport, CategorySet]:
+    """One batch over every session of ``log``, grown from ``head`` (see the module docstring): the child, the report,
+    and the head of ``categories`` grown with the categories ``category_proposer`` makes (that head itself, or the
+    seed's root when the store is empty, if it makes none). It saves neither: the caller saves the child, then the
+    category set. ``SeedError``, before the engine is touched, when ``seed`` is not the seed ``head`` grows from;
+    ``BatchError`` on an engine fault or a broken category store. The child's grammar may be stale when it returns:
+    build it again before reading."""
     if grammar_hash(seed) != head.seed_hash:
         raise SeedError(
             f"version {head.hash} grows from another seed than the one given"
@@ -292,10 +302,12 @@ def _run(
     standing: Standing,
     categories: Categories,
     category_proposer: CategoryProposer,
-) -> tuple[GrammarVersion, BatchReport]:
+) -> tuple[GrammarVersion, BatchReport, CategorySet]:
+    # a broken store ends the batch before any engine work
+    grown_from = category_base(categories, seed)
     logged = sessions(log)
     if not logged:  # nothing to read: no grammar is built
-        return head, BatchReport(head.hash, 0.0, 0.0, 0.0, 0, 0, [], [])
+        return head, BatchReport(head.hash, 0.0, 0.0, 0.0, 0, 0, [], []), grown_from
     fold_grades((event for events in logged.values() for event in events), standing)
     base, grammar = _built(seed, head, engine)
     head_forms = grammar.forms
@@ -358,7 +370,7 @@ def _run(
     refused[KERNEL_REFUSED] += len(added) - len(new) - len(taken)
     # every read under the interview grammar is done: a category grammar may now be built on the engine
     categorised = add_categories(
-        after, built, seed, categories, category_proposer, engine, child.hash
+        after, built, grown_from, category_proposer, engine, child.hash
     )
     report = replace(
         _report(child, before, after, flagged, refused),
@@ -386,7 +398,7 @@ def _run(
         report.proposer_errors,
         sum(report.refused.values()),
     )
-    return child, report
+    return child, report, categorised.categories
 
 
 # -- builds ------------------------------------------------------------------------------------------------------------
