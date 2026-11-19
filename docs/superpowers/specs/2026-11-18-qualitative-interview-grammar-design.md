@@ -97,14 +97,15 @@ There are two ways a state gets filled:
 | Allowed when | always | only for a state the grammar has open, and only with a span copied verbatim from the person's turn |
 | Recorded as | a receipt: constructions, grammar hash, span | a ledger entry: the agent's model, the state, the span |
 | Replay | recomputed from the turn and the grammar | not recomputed; it is an input, like a person's "yes" |
-| Counts in the table | on reading (confirmed when the person agrees) | only once the person confirms the reflection |
+| Counts in the table | on reading (confirmed when the person agrees, at a check or at the recap) | only once the person confirms it, at its check or at the recap |
 | Feeds growth | its reply moves the construction's standing | a confirmed one is a labelled example: this text made this state change |
 
 This is the rule of the protocol paper applied here: "Where a model settled a choice the grammar left open, the
 choice is recorded in the receipt, or the use is not counted."
 
 What the harness gives the agent on every turn: the fills constructions made; the cited meaning of the constructions
-that fired; the open states; the state to ask about next; and the exact reflection to say. What the harness refuses:
+that fired; the open states; the state to ask about next; the person's own words to carry into that question; when
+an explicit check is due; and, at the end, the lines of the recap. What the harness refuses:
 a fill for a state that is not open; a span that is not in the person's turn; a question about a state that is not
 open. What the agent adds: understanding of talk the grammar cannot read yet, natural wording, and judgement about
 tone and when to stop.
@@ -180,11 +181,27 @@ follows both.
   to a position category, whether they hold that position or not.
 - **Catalogue**: one tool per state change (`mean`, `hold`, `ground`, `object`, `exemplify`, `qualify`, `link`), each
   taking the topic or target and the filling text.
-- **From the bibliography**, proposed by a model reading each work and then checked: per topic, the positions the
-  literature takes, its reasons, objections and conditions, how it defines the terms, and the phrasings it uses.
-  These become the seed's categories and first forms.
-- Every seed category cites a passage, and the quotation is verified against the text by exact match.
-- Every seed construction records the work it came from as its origin.
+- **From the bibliography, by synthesis and not by extraction** (amended 2026-11-19). A first run asked a model for
+  constructions chunk by chunk; it returned accurate summaries of each chunk ("Stage 2 means {X}"), which no
+  interviewee would say and which no two works share. The method is now top-down, as Q methodology builds a
+  structured sample from a concourse:
+  1. *Read whole.* A reader takes a whole work (or a large part) and answers one question per cell of the grid,
+     topic × state: what does this work hold here? At most three per cell; an empty cell is an answer. Each entry is
+     a view people could hold or reject in conversation, in the reader's words, with one verbatim quotation and two
+     or three ways a person might say it aloud.
+  2. *Verify.* Every quotation is checked against the text by exact match; an entry whose quotation fails is dropped.
+  3. *Merge across works.* The same view in several works becomes one category citing each; the set is cut to a
+     comparable size per topic; every reason, objection, condition and link hangs under a position kept; thin cells
+     are reported as gaps in the literature, never filled by invention.
+  Carlos, 2026-11-19: "why don't we do it ourselves, let's send out a fleet of readers and come up with the grammar
+  in this session" — the readers and the merge were run in the working session, not through an outside model.
+- **The bibliography supplies what can be held; people supply how it is said.** Sentence forms are not mined from
+  books. The forms that read a turn are a small generic set tied to the states (`{X} means {Y}`,
+  `{X} matters because {Y}`), and a category carries spoken phrasings that the category grammar matches against a
+  fill's words. Both grow from the interviews.
+- Every seed category cites at least one passage, and each quotation is verified against the text by exact match. A
+  category may cite several works.
+- Every seed construction records the work or works it came from as its origin.
 - The seed declares which position categories oppose each other, each pair citing where the literature sets them
   against one another.
 - The bibliography is a research decision. The list is recorded as part of the Bonfire's purpose.
@@ -259,12 +276,25 @@ Rules for using it:
 3. The interviewer picks the open state nearest the current focus (the state last filled), within a probe budget per
    topic. When the budget is spent or the person declines, it moves on.
 4. The agent words the question. It may only ask for the state picked.
-5. When a state is filled, the interviewer reflects it back in the person's own words (the bound span), never a
-   paraphrase.
-6. The reply is graded by the grammar, with no model: a bare yes is the kernel's yes reply alone; an elaborated yes
+5. A fill is not echoed back as a turn of its own (amended 2026-11-19: Carlos found the repeat-back awkward). The
+   reading reaches the person three ways, always in their own words (the bound span), never a paraphrase:
+   - **Carried in the next question.** "When you say the people who use something should run it, what makes you hold
+     that?" A person who answers has let the reading stand; a person who says "no, I meant…" has corrected it. This
+     is uptake: it moves the conversation and a correction is acted on at once, but uptake alone confirms nothing.
+   - **An explicit check, only when the reading most needs one**: an agent-read fill, or a fill read by a form still
+     on trial. Seed and live forms do not ask.
+   - **The recap at the end of the session.** The interviewer lists what it took from the session, one line per
+     fill, and the person confirms or fixes each. This is the session's one confirmation moment and it is also the
+     contributor's check on their own view.
+6. Replies are graded by the grammar, with no model: a bare yes is the kernel's yes reply alone; an elaborated yes
    is a yes with a further fill read in the same turn; a correction is a no with a new fill for the same state; a
    rejection is a no alone. The grades are kept in a ledger of their own, beside the kernel's use counters, and that
-   ledger is what "standing" means in this design. A correction or rejection counts against the constructions used.
+   ledger is what "standing" means in this design. A correction or rejection counts against the constructions used
+   wherever it happens (in the flow, at a check or at the recap). **Only the recap counts in a construction's
+   favour** (Carlos, 2026-11-19: "recap only counts"): a line confirmed at the recap is a yes for the constructions
+   that read it, elaborated when the person adds to it there. Uptake in the flow and a yes to a mid-session check
+   confirm the fill for the table but credit no construction. A session that ends without its recap confirms
+   nothing in any construction's favour.
 7. A turn no construction reads is logged as a gap, whether or not the agent then fills a state from it. The
    interviewer continues; it does not ask about the grammar.
 
@@ -277,7 +307,8 @@ with no human in the loop:
   known. A model proposes a form that would have read it. The kernel's `teach` accepts or refuses it.
 - For each remaining gap, a model answers one question: which existing state change was this person making? It
   proposes a new form for that effect, accepted or refused the same way.
-- An accepted form is on trial: it reads and its fill may be reflected back, but its fills do not count in the table.
+- An accepted form is on trial: it reads, and its fill gets an explicit check in the session, but its fills do not
+  count in the table. Its standing moves in its favour only on lines confirmed at a recap.
   It goes live after confirmations from two different people, at least one of them elaborated, with no correction or
   rejection. A trial form with more failures than successes is withdrawn. Live and seed constructions are never
   withdrawn in the demo; one that keeps failing is flagged in the batch record.
@@ -372,7 +403,9 @@ number of independent branches; both are reported as description.
 
 Internal audience; fluid and simple; fully automatic growth, judged on the final output; group intent parsing with
 one agent; grounding in Beuls and Van Eecke (arXiv 2309.00135) and Q methodology; the purpose as seed; the
-interviewer asks follow-ups, driven by constructions; reflect back and use the reply as the success signal; the
+interviewer asks follow-ups, driven by constructions; reflect back and use the reply as the success signal (amended
+2026-11-19: no stand-alone echo; the reading is carried in the next question, checked outright only for agent-read
+and trial-form fills, and confirmed at a recap at the end, and only the recap counts in a construction's favour); the
 form, meaning, effect unit and the protocol's terms; approach A with the state model, spike first; a seed written
 beforehand; the subject; open-ended findings, principled method; the interview run by an agent like Hermes with the grammar as its symbolic harness, not by the grammar alone;
 success as an agent that feels deeper than surface
