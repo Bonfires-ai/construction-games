@@ -8,8 +8,6 @@
   ``asked`` the fold gives it (``harness.pending_asked``).
 * ``open_states(events, turn, read)``: the states open just after the turn ``turn`` was read, before any agent fill of
   it: the fold of the session's events up to that ``said`` event.
-* ``recompute_standing(sessions, read, standing)``: every reply to a reflection graded with the harness's own rule
-  (``harness.reply_grade``) and recorded in ``standing``, so standing is recomputed from the logs alone.
 * ``changed_readings(before, after, skip)``: the units one replay read (a construction's reading or a reply) that
   another replay reads otherwise, unit by unit (session, turn, place among the turn's reads; the reader's split does
   not depend on the grammar), with the construction names the other replay gives each.
@@ -18,19 +16,20 @@
   equal construction readings keeps its receipt) and repeat rule (a later turn's equal words are dropped) can change
   though no unit read before changed, with the construction names of the entry that took its place.
 
-Nothing here writes but ``recompute_standing``, into the ledger it is given, and nothing logs.
+Nothing here writes, grades or logs: standing is not a replay's (it is the fold of the logged grades,
+``grade.fold_grades``).
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 
 from memory_kernel.runtime.constructions import spec_id
 
-from construction_games.interview.grade import Standing
-from construction_games.interview.harness import pending_asked, reply_grade
+from construction_games.interview.harness import pending_asked
+from construction_games.interview.schema import TOOL_STATE
 from construction_games.interview.log import Event, InputLog
 from construction_games.interview.state import (
     Effect,
@@ -40,6 +39,7 @@ from construction_games.interview.state import (
     SessionState,
     fold,
     identity,
+    squash,
 )
 
 Key = tuple[str, str]
@@ -115,23 +115,6 @@ def open_states(events: Sequence[Event], turn: int, read: ReadFn) -> tuple[str, 
         return ()
     state = fold(upto, read, upto[0].topic)
     return tuple(dict.fromkeys(key[0] for key in state.open()))
-
-
-def recompute_standing(
-    replays: Iterable[Sequence[Event]], read: ReadFn, standing: Standing
-) -> None:
-    """Grade every turn that answers a reflection in each session of ``replays`` (each a session's events) with
-    ``harness.reply_grade``, as the harness grades it live, and record the grade in ``standing`` for the turn's
-    person."""
-    for events in replays:
-        ordered = sorted(events, key=lambda event: event.seq)
-        for index, event in enumerate(ordered):
-            if event.kind != "said":
-                continue
-            found = reply_grade(ordered[:index], event.text or "", read, event.topic)
-            if found is not None:
-                constructions, verdict = found
-                standing.record(constructions, verdict, event.person)
 
 
 #: a unit's reading as ``changed_readings`` compares it: its effects (tool, about, text, to) and the construction
@@ -218,10 +201,13 @@ def changed_entries(
     """For each entry a construction read in ``before`` (a receipt on it) that ``after`` does not hold alike, the
     construction names of what took its place, in log order. Alike: an entry of the same identity (``state.identity``)
     with the same status, the same construction names on its receipt and the same provisional flag, except that the flag
-    may fall with the names unchanged (only a promotion, trial to live, does that). What took its place: the entry of
-    that identity, when it has a receipt; else the earlier turn's entry with its key and words, which made it a repeat;
-    else ``after``'s reading of its sentence (by the receipt's span, in its turn); else nothing. An entry whose receipt
-    names a construction whose spec id is in ``skip`` is exempt. A session ``after`` does not hold is not compared."""
+    may fall with the names unchanged (only a promotion, trial to live, does that), and the status may move from
+    reopened to withdrawn when the turn that replied to it gained, under ``after``, a reading on its key (the person's
+    "no" with words nothing read before: ``after`` reads it as the correction the person made). What took its place:
+    the entry of that identity, when it has a receipt; else the earlier turn's entry with its key and words, not
+    withdrawn, which made it a repeat (the fold's repeat rule); else ``after``'s reading of its sentence (by the
+    receipt's span, in its turn); else nothing. An entry whose receipt names a construction whose spec id is in
+    ``skip`` is exempt. A session ``after`` does not hold is not compared."""
     out: list[tuple[str, ...]] = []
     for sid, was in before.items():
         now = after.get(sid)
@@ -230,6 +216,7 @@ def changed_entries(
         entries = now.entries()
         held = {identity(fill): fill for fill in entries}
         turns = {turn.said.seq: turn for turn in now.turns}
+        earlier = {turn.said.seq: turn for turn in was.turns}
         for fill in was.entries():
             receipt = fill.receipt
             if receipt is None or any(
@@ -238,11 +225,12 @@ def changed_entries(
                 continue
             other = held.get(identity(fill))
             if other is not None and other.receipt is not None:
-                same = (other.status, other.receipt.constructions) == (
-                    fill.status,
-                    receipt.constructions,
+                status = other.status == fill.status or _corrected(
+                    fill, other, earlier, turns
                 )
-                if same and (other.provisional == fill.provisional or fill.provisional):
+                names = other.receipt.constructions == receipt.constructions
+                flag = other.provisional == fill.provisional or fill.provisional
+                if status and names and flag:
                     continue
                 out.append(tuple(dict.fromkeys(other.receipt.constructions)))
                 continue
@@ -252,6 +240,7 @@ def changed_entries(
                     e
                     for e in entries
                     if e.receipt is not None
+                    and e.status != "withdrawn"
                     and e.turn < fill.turn
                     and (identity(e)[:2], identity(e)[3:]) == (key, words)
                 ),
@@ -271,3 +260,30 @@ def changed_entries(
             )
             out.append(_names(read))
     return out
+
+
+def _corrected(
+    fill: Fill,
+    other: Fill,
+    was: Mapping[int, TurnRead],
+    now: Mapping[int, TurnRead],
+) -> bool:
+    """Whether ``fill`` (reopened under one replay) is withdrawn as ``other`` because the turn that replied to both
+    gained a reading on its key under the other replay: a unit of that turn unread before now has an effect whose
+    state is the entry's and whose ``about`` is its about key (any, for a meaning)."""
+    moved = (fill.status, other.status) == ("reopened", "withdrawn")
+    if not moved or other.replied is None or fill.replied != other.replied:
+        return False
+    before, after = was.get(other.replied), now.get(other.replied)
+    if before is None or after is None:
+        return False
+    key = squash(fill.about)
+    for unit, then in zip(before.reads, after.reads):
+        if not unit.unread:
+            continue
+        for effect in then.effects:
+            if TOOL_STATE.get(effect.tool) != fill.state:
+                continue
+            if fill.state == "meaning" or squash(effect.about) == key:
+                return True
+    return False

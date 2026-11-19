@@ -3,9 +3,10 @@
 ``run_batch(log, head, seed, proposer, engine)`` gives the child version and a report, in this order:
 
 1. The head is built (``versions.build_version``) and checked (``versions.drop_refused``; see "Builds" below). Every
-   session of ``log`` is replayed under it (``replay.replay``), standing is recomputed from the logs alone
-   (``replay.recompute_standing``, into a fresh ledger: no stored tally is read; a reply to a reading the agent made
-   counts for no construction, ``harness.reply_grade``) and each trial form is judged
+   session of ``log`` is replayed under it (``replay.replay``), standing is the fold of the grades the harness logged
+   when they were given (``grade.fold_grades``, into a fresh ledger: no stored tally is read, nothing is read or graded
+   again, and no replay credits or debits a construction; a log from before grades were logged gives no standing) and
+   each trial form is judged
    (``versions.promote``: trial to live, trial to withdrawn). Live and seed forms whose recomputed standing is failing
    are ``flagged``, never withdrawn.
 2. Requests, from the head's replay. First, for each confirmed agent-read fill no construction also read (an entry
@@ -87,7 +88,6 @@ from construction_games.growth.replay import (
     changed_entries,
     changed_readings,
     open_states,
-    recompute_standing,
     replay,
     sessions,
 )
@@ -101,7 +101,13 @@ from construction_games.growth.versions import (
     standing_names,
     version_hash,
 )
-from construction_games.interview.grade import GRADES, Grade, Standing, failing_counts
+from construction_games.interview.grade import (
+    GRADES,
+    Grade,
+    Standing,
+    failing_counts,
+    fold_grades,
+)
 from construction_games.interview.kernel_shims import StaleGrammar
 from construction_games.interview.log import Event, InputLog
 from construction_games.interview.reader import EngineUnavailable, split_sentences
@@ -270,13 +276,13 @@ def _run(
     logged = sessions(log)
     if not logged:  # nothing to read: no grammar is built
         return head, BatchReport(head.hash, 0.0, 0.0, 0.0, 0, 0, [], [])
+    fold_grades((event for events in logged.values() for event in events), standing)
     base, grammar = _built(seed, head, engine)
     head_forms = grammar.forms
     reader = grammar.reader()
     try:
         read = cached(reader.read)
         before = {sid: replay(events, read) for sid, events in logged.items()}
-        recompute_standing(logged.values(), read, standing)
         requests, skipped = _requests(logged, before, read)
     finally:
         reader.close()

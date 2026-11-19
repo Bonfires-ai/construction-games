@@ -100,6 +100,8 @@ SEED_MEANS = Seed(categories=SEED.categories, forms=(MEANS,), terms=())
 BLURRY = Form("{X} is way too slow", (step("hold", "{X}", "way too slow"),))
 #: a form that reads a gap sentence into the same words ``SLOW`` gives another sentence
 WAY = Form("{X} is way {Y}", (step("hold", "{X}", "{Y}"),))
+#: a form that reads a correction's sentence ("no. onboarding is way too fast.")
+FAST = Form("{X} is way too {Y}", (step("hold", "{X}", "{Y}"),))
 ANSWER = Form("because of {Y}", (step("ground", ASKED_ABOUT, "{Y}"),), answers="reason")
 #: a form with a problem of its own: its step uses a slot its text does not have
 BROKEN = Form("{X} is fine", (step("hold", "{X}", "{Y}"),))
@@ -137,7 +139,11 @@ READS: dict[str, dict[str, tuple[StepAndArgs, ...]]] = {
     COSTLY.text: {"the bridge is too costly": (hold("the bridge", "too costly"),)},
     DULL.text: {"the forum is too dull": (hold("the forum", "too dull"),)},
     BLURRY.text: {"onboarding is too slow": (hold("onboarding", "?"),)},
-    WAY.text: {"onboarding is way too slow": (hold("onboarding", "too slow"),)},
+    WAY.text: {
+        "onboarding is way too slow": (hold("onboarding", "too slow"),),
+        "the release is way too quick": (hold("the release", "too quick"),),
+    },
+    FAST.text: {"onboarding is way too fast": (hold("onboarding", "fast"),)},
     CLUNKY.text: {
         "onboarding is too clunky": (hold("onboarding", "too clunky"),),
         "the forum is too clunky": (hold("the forum", "too clunky"),),
@@ -304,6 +310,24 @@ def closed(session: str, person: str, seq: int) -> Event:
     return Event("closed", session, person, TOPIC, seq)
 
 
+def graded(
+    session: str, person: str, seq: int, grade: str, turn: int, *forms: Form
+) -> Event:
+    """The grade the live harness logs for the reply at ``turn``, crediting ``forms`` (their constructions)."""
+    names = tuple(SPEC[form.text] for form in forms)
+    return Event(
+        "graded",
+        session,
+        person,
+        TOPIC,
+        seq,
+        grade=grade,
+        constructions=names,
+        grammar="g-live",
+        turn=turn,
+    )
+
+
 def agent(
     session: str,
     person: str,
@@ -331,13 +355,15 @@ def confirmed_agent(
     session: str, person: str, turn_text: str, state: str, about: str, words: str
 ) -> list[Event]:
     """A session in which the agent read ``words`` of the only turn as ``state`` about ``about``, the interviewer
-    reflected them, the person said yes and the session closed."""
+    reflected them, the person said yes (graded crediting no construction: the agent's reading) and the session
+    closed."""
     return [
         said(session, person, 1, turn_text),
         agent(session, person, 2, state, about, turn_text, words),
         reflected(session, person, 3, state, about, words, 1),
         said(session, person, 4, "yes"),
-        closed(session, person, 5),
+        graded(session, person, 5, "bare_yes", 4),
+        closed(session, person, 6),
     ]
 
 
@@ -640,27 +666,126 @@ def test_a_confirmed_agent_fill_across_two_sentences_is_skipped(tmp_path: Path):
 
 
 @pytest.mark.usefixtures("kernel")
-def test_standing_is_recomputed_from_the_log(tmp_path: Path):
-    """Two persons confirmed the trial form's readings, one with more said: it goes live, whatever a stored tally says
-    (here, a ledger beside the log in which it was rejected three times)."""
-    log = a_log(
-        tmp_path,
+def test_standing_is_the_fold_of_logged_grades(tmp_path: Path):
+    """Standing is the fold of the logged grades: two persons confirmed the trial form's readings, one elaborated, so
+    it goes live, whatever a stored tally says (a ledger beside the log in which it was rejected three times). The same
+    replies with no ``graded`` event (a log from before grades were logged) count for nothing."""
+    replies = [
         said("s-1", "p-1", 1, QUICK_TURN),
         reflected("s-1", "p-1", 2, "position", "the release", "too quick", 1),
         said("s-1", "p-1", 3, "yes. onboarding is too slow."),
         said("s-2", "p-2", 1, QUICK_TURN),
         reflected("s-2", "p-2", 2, "position", "the release", "too quick", 1),
         said("s-2", "p-2", 3, "yes"),
+    ]
+    head = head_with(trial=(QUICK,))
+    unlogged, _ = batch_of(a_log(tmp_path / "old", *replies), head, FakeProposer())
+    assert unlogged is head
+    log = a_log(
+        tmp_path / "new",
+        *replies,
+        graded("s-1", "p-1", 4, "elaborated_yes", 3, QUICK),
+        graded("s-2", "p-2", 4, "bare_yes", 3, QUICK),
     )
     stored = Standing(log.path.parent.parent / "standing.json")
     for _ in range(3):
         stored.record([SPEC[QUICK.text]], "rejection", "p-9")
     kept = (log.path.parent.parent / "standing.json").read_bytes()
-    head = head_with(trial=(QUICK,))
     child, _ = batch_of(log, head, FakeProposer())
     assert (child.parent, child.trial, child.live) == (head.hash, (), (QUICK,))
     assert (log.path.parent.parent / "standing.json").read_bytes() == kept
     assert sorted(p.name for p in log.path.parent.iterdir()) == [log.path.name]
+
+
+@pytest.mark.parametrize("shape", ["rejection-kept", "bare-stays-bare"])
+@pytest.mark.usefixtures("kernel")
+def test_replay_under_a_new_grammar_moves_no_standing(tmp_path: Path, shape: str):
+    """D: ``WAY`` reads a gap turn into the words of a later ``QUICK`` reading that p-3 rejected; the rejection was
+    logged when it was given, so it stays, and with p-2's bare yes added ``QUICK`` does not go live. E: ``WAY`` reads
+    the rest of p-1's "yes. <gap>", which would make that yes elaborated if replies were graded again; the logged grade
+    stays bare, so two bare yeses do not make ``QUICK`` live."""
+    head = head_with(trial=(QUICK,))
+    if shape == "rejection-kept":
+        events = [
+            said("s-1", "p-1", 1, QUICK_TURN),
+            reflected("s-1", "p-1", 2, "position", "the release", "too quick", 1),
+            said("s-1", "p-1", 3, "yes. onboarding is too slow."),
+            graded("s-1", "p-1", 4, "elaborated_yes", 3, QUICK),
+            said("s-3", "p-3", 1, MEANING),
+            asked("s-3", "p-3", 2, "position", "the release"),
+            said("s-3", "p-3", 3, "the release is way too quick."),
+            said("s-3", "p-3", 4, QUICK_TURN),
+            reflected("s-3", "p-3", 5, "position", "the release", "too quick", 4),
+            said("s-3", "p-3", 6, "no"),
+            graded("s-3", "p-3", 7, "rejection", 6, QUICK),
+        ]
+    else:
+        events = [
+            said("s-1", "p-1", 1, QUICK_TURN),
+            reflected("s-1", "p-1", 2, "position", "the release", "too quick", 1),
+            said("s-1", "p-1", 3, "yes. the release is way too quick."),
+            graded("s-1", "p-1", 4, "bare_yes", 3, QUICK),
+        ]
+    log = a_log(tmp_path, *events)
+    first, report = batch_of(log, head, FakeProposer(lambda _call: WAY))
+    assert (first.trial, report.refused) == ((QUICK, WAY), {})
+    for event in (
+        said("s-2", "p-2", 1, QUICK_TURN),
+        reflected("s-2", "p-2", 2, "position", "the release", "too quick", 1),
+        said("s-2", "p-2", 3, "yes"),
+        graded("s-2", "p-2", 4, "bare_yes", 3, QUICK),
+    ):
+        log.append(event)
+    second, _ = batch_of(log, first, FakeProposer())
+    assert QUICK in second.trial and QUICK not in second.live
+
+
+@pytest.mark.parametrize("read_by", ["construction", "agent"])
+@pytest.mark.usefixtures("kernel")
+def test_a_correction_a_new_form_reads_is_not_a_changed_reading(
+    tmp_path: Path, read_by: str
+):
+    """Under the head "no. onboarding is way too fast." is a bare no that reopens the reflected entry; under the child
+    ``FAST`` reads the rest, the no becomes a correction and the entry is withdrawn beside the new fill. That is what
+    the person did: ``FAST`` and the unrelated ``COSTLY`` both stay on trial, nothing refused. The same for an entry
+    the agent read."""
+    if read_by == "construction":
+        first = [
+            said("s-1", "p-1", 1, MEANING),
+            said("s-1", "p-1", 2, SLOW_TURN),
+            reflected("s-1", "p-1", 3, "position", "onboarding", "too slow", 2),
+        ]
+    else:
+        turn = "onboarding feels slow."
+        first = [
+            said("s-1", "p-1", 1, MEANING),
+            said("s-1", "p-1", 2, turn),
+            agent("s-1", "p-1", 3, "position", "onboarding", turn, "feels slow"),
+            reflected("s-1", "p-1", 4, "position", "onboarding", "feels slow", 2),
+        ]
+    reply = len(first) + 1
+    log = a_log(
+        tmp_path,
+        *first,
+        said("s-1", "p-1", reply, "no. onboarding is way too fast."),
+        *confirmed_agent(
+            "s-2",
+            "p-2",
+            "the bridge is too costly.",
+            "position",
+            "the bridge",
+            "too costly",
+        ),
+    )
+    proposer = FakeProposer(
+        lambda call: COSTLY
+        if call.example
+        else FAST
+        if call.asked == "position"
+        else None
+    )
+    child, report = batch_of(log, root(SEED), proposer)
+    assert (child.trial, report.refused) == ((COSTLY, FAST), {})
 
 
 @pytest.mark.usefixtures("kernel")
@@ -674,6 +799,7 @@ def test_batch_is_additive(tmp_path: Path):
         said("s-3", "p-3", 2, QUICK_TURN),
         reflected("s-3", "p-3", 3, "position", "the release", "too quick", 2),
         said("s-3", "p-3", 4, "no"),
+        graded("s-3", "p-3", 5, "rejection", 4, QUICK),
     )
     head = head_with(trial=(QUICK,), live=(COSTLY,))
     child, report = batch_of(log, head, always(STANDS))
@@ -897,6 +1023,7 @@ SURVIVING: dict[
     "merges-into-confirmed": lambda: (SEED, root(SEED), R2_LOG, gap_way()),
     "makes-a-repeat": lambda: (SEED, root(SEED), R1_LOG, gap_way()),
     "promotes": lambda: (SEED, head_with(trial=(QUICK,)), PROMOTING, FakeProposer()),
+    "withdraws": lambda: (SEED, head_with(trial=(QUICK,)), WITHDRAWING, always(STANDS)),
     "fewer-literal-words": lambda: (
         SEED,
         root(SEED),
@@ -915,22 +1042,36 @@ def test_every_head_reading_survives_a_batch(
 ):
     """Each unit the head read (a construction's reading or a reply) reads the same under the child: the same effects
     and receipt names, the same reply. And each entry a construction read under the head is under the child with the
-    same identity, status, receipt names and provisional flag (which only a promotion may lower, the names unchanged)."""
+    same identity, status, receipt names and provisional flag (which only a promotion may lower, the names unchanged).
+    What the head read through a trial form the batch withdrew is exempt, that reading or entry alone."""
     seed, head, events, proposer = SURVIVING[name]()
     log = a_log(tmp_path, *events)
     child, _ = batch_of(log, head, proposer, seed)
+    gone = {f.text for f in child.withdrawn} - {f.text for f in head.withdrawn}
+    exempt = {SPEC[text] for text in gone}
+
+    def through_gone(names: tuple[str, ...]) -> bool:
+        return any(name.split("#")[0] in exempt for name in names)
+
     old, new = replayed(kernel, head, log, seed), replayed(kernel, child, log, seed)
-    units = entries = 0
+    units = entries = skipped = 0
     for sid, was in old.items():
         for turn_was, turn_now in zip(was.turns, new[sid].turns, strict=True):
             for unit_was, unit_now in zip(turn_was.reads, turn_now.reads, strict=True):
-                if not unit_was.unread:
-                    units += 1
-                    assert reading(unit_now) == reading(unit_was), (name, sid)
-                    assert unit_now.reply == unit_was.reply, (name, sid)
+                if unit_was.unread:
+                    continue
+                if any(through_gone(e.receipt.constructions) for e in unit_was.effects):
+                    skipped += 1
+                    continue
+                units += 1
+                assert reading(unit_now) == reading(unit_was), (name, sid)
+                assert unit_now.reply == unit_was.reply, (name, sid)
         held = {identity(f): f for f in new[sid].entries()}
         for fill in was.entries():
             if fill.receipt is None:
+                continue
+            if through_gone(fill.receipt.constructions):
+                skipped += 1
                 continue
             entries += 1
             now = held.get(identity(fill))
@@ -943,6 +1084,7 @@ def test_every_head_reading_survives_a_batch(
                 fill.provisional and not now.provisional
             ), (name, sid, fill.text)
     assert units > 0 and entries > 0
+    assert (skipped > 0) == (name == "withdraws")
 
 
 @pytest.mark.usefixtures("kernel")
@@ -979,6 +1121,7 @@ def test_flagged_names_a_failing_seed_form_without_withdrawing_it(tmp_path: Path
         said("s-1", "p-1", 1, SLOW_TURN),
         reflected("s-1", "p-1", 2, "position", "onboarding", "too slow", 1),
         said("s-1", "p-1", 3, "no"),
+        graded("s-1", "p-1", 4, "rejection", 3, SLOW),
     )
     head = head_with()
     child, report = batch_of(log, head, FakeProposer())
@@ -993,15 +1136,18 @@ def test_flagged_names_a_failing_seed_form_without_withdrawing_it(tmp_path: Path
 def test_a_trial_form_is_not_credited_with_the_fill_it_was_grown_from(
     tmp_path: Path, others: int, goes_live: bool
 ):
-    """p-2's yes answered the agent's reading that ``STANDS`` was grown from, so it counts for no construction: with
-    one more person (elaborated) ``STANDS`` stays on trial; with two more, one elaborated, it goes live."""
+    """p-2's yes answered the agent's reading that ``STANDS`` was grown from, so it was logged crediting no
+    construction: with one more person (elaborated) ``STANDS`` stays on trial; with two more, one elaborated, it goes
+    live."""
     events = [*STANDS_SESSION]
-    for n, reply in enumerate(["yes. onboarding is too slow.", "yes"][:others]):
+    replies = [("yes. onboarding is too slow.", "elaborated_yes"), ("yes", "bare_yes")]
+    for n, (reply, grade) in enumerate(replies[:others]):
         sid, person = f"s-{n + 3}", f"p-{n + 3}"
         events += [
             said(sid, person, 1, STANDS_TURN),
             reflected(sid, person, 2, "meaning", TOPIC, "shared control", 1),
             said(sid, person, 3, reply),
+            graded(sid, person, 4, grade, 3, STANDS),
         ]
     head = head_with(trial=(STANDS,))
     child, _ = batch_of(a_log(tmp_path, *events), head, FakeProposer())
@@ -1129,9 +1275,20 @@ PROMOTING = [
     said("s-1", "p-1", 1, QUICK_TURN),
     reflected("s-1", "p-1", 2, "position", "the release", "too quick", 1),
     said("s-1", "p-1", 3, "yes. onboarding is too slow."),
+    graded("s-1", "p-1", 4, "elaborated_yes", 3, QUICK),
     said("s-2", "p-2", 1, QUICK_TURN),
     reflected("s-2", "p-2", 2, "position", "the release", "too quick", 1),
     said("s-2", "p-2", 3, "yes"),
+    graded("s-2", "p-2", 4, "bare_yes", 3, QUICK),
+]
+#: p-3 rejects ``QUICK``'s reading: a head trial ``QUICK`` is withdrawn in the batch
+WITHDRAWING = [
+    said("s-3", "p-3", 1, MEANING),
+    said("s-3", "p-3", 2, QUICK_TURN),
+    reflected("s-3", "p-3", 3, "position", "the release", "too quick", 2),
+    said("s-3", "p-3", 4, "no"),
+    graded("s-3", "p-3", 5, "rejection", 4, QUICK),
+    *STANDS_SESSION,
 ]
 
 
