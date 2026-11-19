@@ -3,18 +3,21 @@
 ``build_grammar(seed, engine, trial)`` builds two runtimes on ``engine`` over the project catalogue, each over an
 in-memory store (``interview.memory_store``: nothing is written to disk):
 
-* the main runtime. Each term becomes a one-word noun-phrase filler ``concept.<slug>`` (``model.concept_id``). A term
-  whose bare compiled pattern is a marked verb never applies on kernel 2.0.1 (ledger K1), so its compiled filler is
-  rewritten by ``kernel_shims.unmark_term_filler`` and registered with ``kernel_shims.register_extras`` (added after
-  every load by ``reading_with``); any other term is stored as an ordinary row. Then each form without ``answers``
+* the main runtime. Each term becomes a one-word noun-phrase filler ``concept.<slug>`` (``model.concept_id``). On
+  kernel 2.0.1 a filler compiled from the term alone may never match the term in a sentence (ledger K1), so
+  ``kernel_shims.decide_term_filler`` checks its pattern against the term's token run in a sentence: a filler that
+  matches is stored as an ordinary row, one that does not gets the run as its pattern and is registered with
+  ``kernel_shims.register_extras`` (added after every load by ``reading_with``), and a term whose run cannot be read
+  is refused naming K1 (never cited). Then each form without ``answers``
   (the seed's, then the trial's, in the order given) is taught and confirmed with the kernel's ``teach`` and
   ``confirm``, its steps in order as a structured body;
 * the answers runtime, only when an answer form is given: each answer form taught by
   ``reader.teach_answer_forms``, one form per call, after the main runtime's block has ended (never nested).
 
-What the kernel refuses (a term filler that does not compile, a form ``teach`` refuses, an answer form
-``teach_answer_forms`` refuses) is recorded in ``Grammar.refused`` with the kernel's reason (for an answer form, the
-message of ``teach_answer_forms``'s ``ValueError``, which carries the kernel's problems) and the build goes on. A seed
+What the kernel refuses (a term filler that does not compile or could never apply, a form ``teach`` refuses, an answer
+form ``teach_answer_forms`` refuses) is recorded in ``Grammar.refused`` with the reason (the kernel's; K1's for a
+filler that could never apply; for an answer form, the message of ``teach_answer_forms``'s ``ValueError``, which
+carries the kernel's problems) and the build goes on. A seed
 with structural problems (``model.structural_problems``, over the seed's and the trial's forms) raises ``SeedError``
 before the engine is touched. Quotations are not checked here: callers run ``Seed.problems(texts)``.
 
@@ -34,22 +37,16 @@ from typing import Any
 
 import pyfcg
 from memory_kernel.runtime.api import Runtime, default_registry
-from memory_kernel.runtime.constructions import (
-    CompileError,
-    CxnSpec,
-    compile_spec,
-    spec_id,
-)
+from memory_kernel.runtime.constructions import CxnSpec, spec_id
 from memory_kernel.runtime.engine import RuntimeEngine
 from memory_kernel.runtime.lexicon import Lexicon, QuestionMap
-from memory_kernel.runtime.normalise import VERB_CLOSE, VERB_OPEN
 from memory_kernel.runtime.store import ConstructionStore
 from memory_kernel.runtime.teach import TeachRequest, confirm, teach
 
 from construction_games.interview.kernel_shims import (
+    decide_term_filler,
     reading_with,
     register_extras,
-    unmark_term_filler,
 )
 from construction_games.interview.memory_store import InProcessWriter, NoGraph
 from construction_games.interview.reader import (
@@ -154,22 +151,6 @@ def _term_spec(term: Term) -> CxnSpec:
     )
 
 
-def _verb_marked(cxn: pyfcg.Construction) -> bool:
-    """Whether a compiled filler's ``#form`` pattern holds a verb mark (ledger K1)."""
-    for unit in cxn.conditional_pole:
-        for element in unit:
-            sequences = element.get("#form") if isinstance(element, dict) else None
-            for sequence in sequences or []:
-                if (
-                    sequence
-                    and sequence[0] == "sequence"
-                    and isinstance(sequence[1], str)
-                ):
-                    if VERB_OPEN in sequence[1] or VERB_CLOSE in sequence[1]:
-                        return True
-    return False
-
-
 def _categories(
     refs: Iterable[str | None], known: Mapping[str, Category]
 ) -> tuple[Category, ...]:
@@ -188,18 +169,17 @@ def _add_terms(
     cited: dict[str, tuple[Category, ...]],
     refused: list[tuple[str, str]],
 ) -> list[pyfcg.Construction]:
-    """Store each term's filler, or shim it (K1); returns the shimmed constructions, to be registered."""
+    """Store each term's filler, shim it, or record it refused (``kernel_shims.decide_term_filler``, K1); returns the
+    shimmed constructions, to be registered."""
     extras: list[pyfcg.Construction] = []
     for term in terms:
         spec = _term_spec(term)
-        try:
-            # compile_spec, never the store's cached ``compiled``: the shim changes the construction in place
-            cxns = compile_spec(spec).cxns
-        except CompileError as exc:
-            refused.append((term.text, str(exc)))
+        decided = decide_term_filler(spec)
+        if decided.kind == "refused":
+            refused.append((term.text, decided.reason or "K1"))
             continue
-        if len(cxns) == 1 and _verb_marked(cxns[0]):
-            extras.append(unmark_term_filler(cxns[0], term.text))
+        if decided.kind == "extra" and decided.cxn is not None:
+            extras.append(decided.cxn)
         else:
             runtime.store.put(spec)
         categories = _categories(term.categories, known)

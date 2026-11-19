@@ -105,8 +105,11 @@ class Seed:
 def structural_problems(seed: Seed) -> list[str]:
     """The problems that make building ``seed`` meaningless: a form with no steps, an unknown tool, a step's args not
     naming the tool's parameters, an unknown topic or state, a duplicate category id, a step or term naming an unknown
-    category, an answer form ``teach_answer_forms`` would refuse (not one step, its tool not answering ``answers``,
-    not one slot), and terms whose construction ids collide or are empty. Quotations are never checked here."""
+    category, an answer form that is not what ``teach_answer_forms`` teaches (not one step or one slot, its tool not
+    answering ``answers`` or taking more than ``about`` and ``text``, its ``about`` not ``ASKED_ABOUT``, its ``text``
+    not the form's slot), forms of one runtime whose texts are equal once their slots are renamed (the kernel would keep
+    whichever is taught first), a main form and an answer form with one text, and terms whose construction ids collide
+    or are empty. Quotations are never checked here."""
     return [sentence for structural, sentence in _checks(seed, None) if structural]
 
 
@@ -213,8 +216,6 @@ def _form_checks(
         if not form.steps:
             yield True, f"{name} has no steps"
             continue
-        written = slots(form.text)
-        used: set[str] = set()
         for number, step in enumerate(form.steps, start=1):
             where = f"{name}, step {number}"
             tool_params = params.get(step.tool)
@@ -226,16 +227,6 @@ def _form_checks(
                     f"{where}: the args name {sorted(step.args)}, but the tool {step.tool!r} takes "
                     f"{sorted(tool_params)}",
                 )
-            for value in step.args.values():
-                slot = step_slot(value)
-                if slot is None:
-                    continue
-                used.add(slot)
-                if slot not in written:
-                    yield (
-                        False,
-                        f"{where}: the args use the slot {{{slot}}}, which the text does not have",
-                    )
             if step.category is not None:
                 category = known.get(step.category)
                 tool_state = TOOL_STATE.get(step.tool)
@@ -247,34 +238,91 @@ def _form_checks(
                         f"{where}: {step.category!r} is a {category.state} category, but the tool "
                         f"{step.tool!r} fills {tool_state}",
                     )
-        for slot in written:
-            if slot not in used:
-                yield False, f"{name}: no step uses the text's slot {{{slot}}}"
-        if form.answers is not None:
-            yield from _answer_checks(form, written)
-    for value, n in _duplicates([form.text for form in forms]):
-        yield False, f"form text {value!r} is declared {n} times"
+        if form.answers is None:
+            yield from _slot_checks(form)
+        else:
+            yield from _answer_checks(form)
+    yield from _duplicate_form_checks(forms)
 
 
-def _answer_checks(form: Form, written: Sequence[str]) -> Iterator[tuple[bool, str]]:
+def _slot_checks(form: Form) -> Iterator[tuple[bool, str]]:
+    """A main form's slots: every slot a step uses is in the text, and every slot of the text is used."""
+    name = f"form {form.text!r}"
+    written = slots(form.text)
+    used: set[str] = set()
+    for number, step in enumerate(form.steps, start=1):
+        for value in step.args.values():
+            slot = step_slot(value)
+            if slot is None:
+                continue
+            used.add(slot)
+            if slot not in written:
+                yield (
+                    False,
+                    f"{name}, step {number}: the args use the slot {{{slot}}}, which the text does not have",
+                )
+    for slot in written:
+        if slot not in used:
+            yield False, f"{name}: no step uses the text's slot {{{slot}}}"
+
+
+def _answer_checks(form: Form) -> Iterator[tuple[bool, str]]:
+    """An answer form is what ``teach_answer_forms`` teaches: one step of a tool answering ``answers`` that takes only
+    ``about`` (the ``ASKED_ABOUT`` literal) and ``text`` (the form's one slot)."""
     name = f"answer form {form.text!r}"
-    if len(form.steps) != 1:
-        yield True, f"{name} has {len(form.steps)} steps, not exactly one step"
-    else:
-        step = form.steps[0]
-        tool_state = TOOL_STATE.get(step.tool)
-        if step.tool in _tool_params() and tool_state != form.answers:
-            yield (
-                True,
-                f"{name}: the tool {step.tool!r} fills {tool_state}, so it does not answer {form.answers!r}",
-            )
-        if step.args.get("about") != ASKED_ABOUT:
-            yield (
-                False,
-                f"{name}: its about argument must be the literal {ASKED_ABOUT!r}",
-            )
+    written = slots(form.text)
     if len(written) != 1:
         yield True, f"{name} has {len(written)} slots; an answer form has one slot"
+    if len(form.steps) != 1:
+        yield True, f"{name} has {len(form.steps)} steps, not exactly one step"
+        return
+    step = form.steps[0]
+    tool_params = _tool_params().get(step.tool)
+    if tool_params is None:
+        return  # reported as an unknown tool
+    tool_state = TOOL_STATE.get(step.tool)
+    if tool_state != form.answers:
+        yield (
+            True,
+            f"{name}: the tool {step.tool!r} fills {tool_state}, so it does not answer {form.answers!r}",
+        )
+    if set(tool_params) != {"about", "text"}:
+        yield (
+            True,
+            f"{name}: the tool {step.tool!r} takes {sorted(tool_params)}, but an answer form gives only about and "
+            + "text",
+        )
+    if step.args.get("about") != ASKED_ABOUT:
+        yield True, f"{name}: its about argument must be the literal {ASKED_ABOUT!r}"
+    if len(written) == 1 and step_slot(step.args.get("text", "")) != written[0]:
+        yield (
+            True,
+            f"{name}: its step's text argument must be the form's slot {{{written[0]}}}",
+        )
+
+
+def _duplicate_form_checks(forms: Sequence[Form]) -> Iterator[tuple[bool, str]]:
+    """Forms taught on one runtime (the main forms; the answer forms) whose texts are equal once their slots are
+    renamed: the kernel keeps whichever is taught first. And a main form and an answer form with one text: their
+    constructions could share an id in the citation map."""
+    main = [form.text for form in forms if form.answers is None]
+    answers = [form.text for form in forms if form.answers is not None]
+    for texts in (main, answers):
+        by_skeleton: dict[str, list[str]] = {}
+        for text in texts:
+            by_skeleton.setdefault(_SLOT.sub("{}", text), []).append(text)
+        for same in by_skeleton.values():
+            if len(same) == 1:
+                continue
+            if len(set(same)) == 1:
+                yield True, f"form text {same[0]!r} is declared {len(same)} times"
+            else:
+                yield (
+                    True,
+                    f"the forms {sorted(set(same))} have the same text once their slots are renamed",
+                )
+    for text in sorted(set(main) & set(answers)):
+        yield True, f"a main form and an answer form share the text {text!r}"
 
 
 def _term_checks(

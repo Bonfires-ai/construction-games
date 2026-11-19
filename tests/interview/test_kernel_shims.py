@@ -11,14 +11,18 @@ from typing import Any
 import pytest
 from memory_kernel.runtime.constructions import compile_spec
 from memory_kernel.runtime.executor import Turn
-from memory_kernel.runtime.normalise import normalise
+from memory_kernel.runtime.normalise import Normalised, TokenSpans, normalise
 from memory_kernel.runtime.store import ConstructionStore, compiled
 from memory_kernel.runtime.teach import TeachRequest, confirm, teach
 
 from construction_games.interview.kernel_shims import (
     SHIMS,
+    decide_term_filler,
+    filler_pattern,
     reading_with,
     register_extras,
+    sentence_run,
+    token_run,
     unmark_term_filler,
 )
 from tests.interview.conftest import CATALOGUE, CHAT, TEACHER, term_filler
@@ -51,6 +55,81 @@ def test_term_filler_applies_with_shim(make_runtime, interview_engine):
     interview_engine.add(cxn)
     reading = interview_engine.comprehend(normalise("stigmergy is too slow").text)
     assert "concept.stigmergy" in reading.applied and reading.complete
+
+
+#: term -> (how its filler is built, the token run the term occupies in "<term> is too slow"), on en_core_web_sm
+TERM_RUNS: dict[str, tuple[str, str]] = {
+    "stigmergy": ("extra", "stigmergy"),  # compiled "⟪stigmergy⟫": shimmed
+    "ethereum": ("row", "ethereum"),
+    "co-create": ("row", "⟪co⟫ ⟪-⟫ ⟪create⟫"),  # compiled as it occurs: no shim
+    "cross-pollinate": ("extra", "cross - pollinate"),  # compiled "cross - ⟪pollinate⟫"
+    "re-use": ("extra", "⟪re⟫ - use"),  # compiled "⟪re⟫ ⟪-⟫ use"
+}
+
+
+@pytest.mark.parametrize("term", sorted(TERM_RUNS))
+def test_a_terms_pattern_is_its_run_in_a_sentence(term: str):
+    kind, run = TERM_RUNS[term]
+    assert sentence_run(term) == run
+    spec = term_filler(term)
+    decided = decide_term_filler(spec)
+    assert (decided.kind, decided.pattern) == (
+        kind,
+        json.dumps(run, ensure_ascii=False),
+    )
+    if kind == "row":
+        assert filler_pattern(compile_spec(spec).cxn) == decided.pattern
+        assert decided.cxn is None
+    else:
+        assert (
+            decided.cxn is not None and filler_pattern(decided.cxn) == decided.pattern
+        )
+    # the store's cached compilation is never the one the shim rewrites
+    assert {filler_pattern(c) for c in compiled(spec)} == {
+        filler_pattern(compile_spec(spec).cxn)
+    }
+
+
+def _normalised(original: str, written: list[tuple[str, int, int]]) -> Normalised:
+    """A hand-made normalisation of ``original``: each token's written form and its original ``[start, end)``."""
+    pieces, tokens, at = ["⟦"], [], 1
+    for text, start, end in written:
+        at += 1
+        pieces.append(text)
+        tokens.append((at, at + len(text), start, end))
+        at += len(text)
+    joined = " ".join([*pieces, "⟧"])
+    return Normalised(joined, TokenSpans(original, joined, tuple(tokens)))
+
+
+def test_the_token_run_is_read_from_the_offsets_not_the_tail():
+    # an invented tail the normaliser would never write: only the tokens over [0, 9) count
+    found = _normalised(
+        "co-create ##",
+        [
+            ("⟪co⟫", 0, 2),
+            ("⟪-⟫", 2, 3),
+            ("⟪create⟫", 3, 9),
+            ("odd", 10, 11),
+            ("tail", 11, 12),
+        ],
+    )
+    assert token_run(found, 0, 9) == "⟪co⟫ ⟪-⟫ ⟪create⟫"
+    assert token_run(found, 0, 5) is None  # a token straddles the end
+    assert token_run(found, 0, 0) is None  # nothing covers it
+    assert token_run(normalise("re-use is too slow"), 0, len("re-use")) == "⟪re⟫ - use"
+
+
+def test_a_term_whose_run_cannot_be_read_is_refused_naming_k1(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from construction_games.interview import kernel_shims
+
+    straddling = _normalised("stigmergyx is too slow", [("stigmergyx", 0, 10)])
+    monkeypatch.setattr(kernel_shims, "normalise", lambda _text: straddling)
+    decided = decide_term_filler(term_filler("stigmergy"))
+    assert decided.kind == "refused" and decided.cxn is None
+    assert decided.reason is not None and "K1" in decided.reason
 
 
 def test_filler_shim_still_needed():

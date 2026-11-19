@@ -4,7 +4,7 @@ Every shim answers one row of ``docs/findings/07-kernel-ledger.md`` and has a ``
 ``tests/interview/test_kernel_shims.py`` that fails once the kernel no longer has the defect; a shim is deleted in the
 commit that moves the pin past its fix. ``SHIMS`` names each one: most live here, and two live in ``reader.py``, the
 one place that needs them (``strip_final_mark``: ``reader._strip_final_mark``; ``later_step_arguments``:
-``Reader._calls`` and ``Reader._tool_order``). ``seed.build.build_grammar`` is the one caller of ``unmark_term_filler``
+``Reader._calls`` and ``Reader._tool_order``). ``seed.build.build_grammar`` is the one caller of ``decide_term_filler``
 and ``register_extras``.
 """
 
@@ -15,9 +15,17 @@ import threading
 import weakref
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
-from typing import TYPE_CHECKING
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Literal
 
 import pyfcg
+from memory_kernel.runtime.constructions import CompileError, CxnSpec, compile_spec
+from memory_kernel.runtime.normalise import (
+    SENTINEL_END,
+    SENTINEL_START,
+    Normalised,
+    normalise,
+)
 from memory_kernel.runtime.store import load_store
 
 if TYPE_CHECKING:
@@ -25,6 +33,7 @@ if TYPE_CHECKING:
 
 #: shim name -> the ledger row it works around
 SHIMS: dict[str, str] = {
+    "decide_term_filler": "K1",
     "unmark_term_filler": "K1",
     # a shimmed K1 filler is no store row, so it is added again after every load (K5 loads on every read)
     "register_extras": "K1",
@@ -32,6 +41,11 @@ SHIMS: dict[str, str] = {
     "later_step_arguments": "K4",
     "reading_with": "K5",
 }
+
+#: K1: the characters the kernel's compiler writes as a one-character class in a sequence pattern (``.`` as ``[.]``)
+_ESCAPED = frozenset(".?|*[]{}$")
+#: K1: characters no sequence pattern may hold (the compiler refuses them in a literal)
+_UNSUPPORTED = frozenset('+()\\^"') | {SENTINEL_START, SENTINEL_END}
 
 #: one lock per engine object, for every project use of ``reading_with`` in this process
 _ENGINE_LOCKS: weakref.WeakKeyDictionary[object, threading.RLock] = (
@@ -46,11 +60,97 @@ _EXTRAS: weakref.WeakKeyDictionary[object, tuple[pyfcg.Construction, ...]] = (
 )
 
 
-def unmark_term_filler(cxn: pyfcg.Construction, term: str) -> pyfcg.Construction:
-    """K1: the kernel compiles a one-word filler as the verb-marked form ``⟪term⟫``, which never matches a word in a
-    sentence. Rewrite the filler's one ``#form`` sequence pattern to the lowercased term, quoted, and return the
-    construction (changed in place; its name is kept)."""
-    pattern = json.dumps(term.lower(), ensure_ascii=False)
+@dataclass(frozen=True)
+class TermFiller:
+    """How a term's filler goes into a grammar (``decide_term_filler``): as the store row it is (``row``), as the
+    registered extra ``cxn`` with its pattern rewritten (``extra``), or not at all (``refused``, with ``reason``).
+    ``pattern`` is the sequence pattern the filler matches (None when refused)."""
+
+    kind: Literal["row", "extra", "refused"]
+    pattern: str | None = None
+    cxn: pyfcg.Construction | None = None
+    reason: str | None = None
+
+
+def sequence_pattern(run: str) -> str:
+    """K1: ``run`` written as the kernel's compiler writes a sequence pattern: each of ``.?|*[]{}$`` as a one-character
+    class, the whole quoted, non-ASCII kept (``constructions._escape`` and ``_pattern``, which are private)."""
+    escaped = "".join(f"[{ch}]" if ch in _ESCAPED else ch for ch in run)
+    return json.dumps(escaped, ensure_ascii=False)
+
+
+def token_run(found: Normalised, start: int, end: int) -> str | None:
+    """K1: the normalised text of the tokens that cover the original characters ``[start, end)`` of ``found``, from the
+    first one's start to the last one's end; None when no token covers them or a token crosses either edge. It reads
+    the token alignment only, never the text around the run."""
+    covering = [t for t in found.spans.tokens if t[2] < end and t[3] > start]
+    if not covering or covering[0][2] < start or covering[-1][3] > end:
+        return None
+    return found.text[covering[0][0] : covering[-1][1]]
+
+
+def sentence_run(term: str) -> str | None:
+    """K1: the token run ``term`` occupies, normalised by the kernel's ``normalise``, as the subject of the sentence
+    "<term> is too slow"; None when it cannot be read (``token_run``)."""
+    return token_run(normalise(f"{term} is too slow"), 0, len(term))
+
+
+def filler_pattern(cxn: pyfcg.Construction) -> str | None:
+    """The sequence pattern of a compiled filler's one ``#form`` sequence, as written; None unless it has one."""
+    found: list[str] = []
+    for unit in cxn.conditional_pole:
+        for element in unit:
+            sequences = element.get("#form") if isinstance(element, dict) else None
+            for sequence in sequences or []:
+                if (
+                    sequence
+                    and sequence[0] == "sequence"
+                    and isinstance(sequence[1], str)
+                ):
+                    found.append(sequence[1])
+    return found[0] if len(found) == 1 else None
+
+
+def decide_term_filler(spec: CxnSpec) -> TermFiller:
+    """K1: how the one-word filler ``spec`` (a filler whose form is the term) goes into a grammar. The kernel compiles a
+    filler from the term alone, which the tagger may read otherwise than in a sentence ("stigmergy" alone is the verb
+    "⟪stigmergy⟫"; "cross-pollinate" alone ends in "⟪pollinate⟫"), and such a pattern never matches. So the compiled
+    pattern is checked against the term's token run in a sentence (``sentence_run``): equal, the spec is stored as it
+    is (``row``); different, a fresh compilation (never the store's cached one) gets the run as its pattern
+    (``unmark_term_filler``) and is registered (``extra``). Refused when the spec does not compile (the kernel's
+    reason), or when the run cannot be read or cannot be a pattern (a reason naming K1): such a filler would never
+    apply. The check reads the term as a subject, so a term the tagger reads otherwise in another position may still
+    not fire there."""
+    term = spec.form[0] if len(spec.form) == 1 else None
+    if not isinstance(term, str):
+        return TermFiller("refused", reason="K1: a term filler's form is one literal")
+    try:
+        cxns = compile_spec(spec).cxns
+    except CompileError as exc:
+        return TermFiller("refused", reason=str(exc))
+    compiled = filler_pattern(cxns[0]) if len(cxns) == 1 else None
+    run = sentence_run(term)
+    if not run:
+        return TermFiller(
+            "refused",
+            reason=f"K1: the token run of {term!r} in a sentence could not be read, so its filler would never apply",
+        )
+    pattern = sequence_pattern(run)
+    if compiled == pattern:
+        return TermFiller("row", pattern)
+    if compiled is None or set(run) & _UNSUPPORTED:
+        return TermFiller(
+            "refused",
+            reason=f"K1: the filler of {term!r} cannot be given its token run in a sentence ({run!r}) as its pattern",
+        )
+    return TermFiller("extra", pattern, unmark_term_filler(cxns[0], run))
+
+
+def unmark_term_filler(cxn: pyfcg.Construction, run: str) -> pyfcg.Construction:
+    """K1: rewrite a compiled filler's one ``#form`` sequence pattern to ``run`` (a normalised token run, as
+    ``sentence_run`` reads it; for a one-word term the word, lowercased), written as the compiler writes a pattern
+    (``sequence_pattern``), and return the construction (changed in place; its name is kept)."""
+    pattern = sequence_pattern(run)
     rewritten = 0
     for unit in cxn.conditional_pole:
         for element in unit:
@@ -61,7 +161,7 @@ def unmark_term_filler(cxn: pyfcg.Construction, term: str) -> pyfcg.Construction
                     rewritten += 1
     if rewritten != 1:
         raise ValueError(
-            f"expected one #form sequence in the filler for {term!r}, found {rewritten}"
+            f"expected one #form sequence in the filler for {run!r}, found {rewritten}"
         )
     return cxn
 

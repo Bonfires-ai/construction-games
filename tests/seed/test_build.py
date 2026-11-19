@@ -141,6 +141,41 @@ class UntouchableEngine:
                 SLOW_CITED, steps=(replace(SLOW_CITED.steps[0], category="c-nowhere"),)
             )
         ),
+        seed(SLOW, replace(SLOW_CITED, text="{Y} is too slow")),
+        seed(SLOW, SLOW),
+        seed(
+            SLOW,
+            replace(
+                ANSWER,
+                steps=(replace(ANSWER.steps[0], args={"about": "it", "text": "{Y}"}),),
+            ),
+        ),
+        seed(
+            SLOW,
+            replace(
+                ANSWER,
+                steps=(
+                    replace(ANSWER.steps[0], args={"about": ASKED_ABOUT, "text": "x"}),
+                ),
+            ),
+        ),
+        seed(
+            SLOW,
+            Form(
+                "towards {Y}",
+                (
+                    Step(
+                        "link", {"about": ASKED_ABOUT, "text": "{Y}", "to": "the goal"}
+                    ),
+                ),
+                answers="link",
+            ),
+        ),
+        seed(
+            SLOW,
+            Form("because of {Y}", (Step("ground", {"about": "x", "text": "{Y}"}),)),
+            ANSWER,
+        ),
     ],
     ids=[
         "unknown-tool",
@@ -151,6 +186,12 @@ class UntouchableEngine:
         "term-topic",
         "term-id-collision",
         "unknown-category",
+        "texts-equal-once-slots-renamed",
+        "same-text-twice",
+        "answer-about-not-asked",
+        "answer-step-not-using-its-slot",
+        "answer-tool-with-more-parameters",
+        "main-and-answer-form-share-a-text",
     ],
 )
 def test_a_structurally_broken_seed_raises_before_the_engine(broken: Seed):
@@ -248,6 +289,29 @@ def test_term_filler_fires_through_the_shim(interview_engine: Any):
         assert grammar.categories_for(effect.receipt) == (SWARM_A,)
 
 
+#: hyphenated terms: compiled as they occur ("co-create"), or shimmed to their run in a sentence (the other two)
+HYPHENATED = ("co-create", "cross-pollinate", "re-use")
+
+
+@pytest.mark.needs_fcg
+def test_hyphenated_terms_fire(interview_engine: Any):
+    terms = tuple(Term(text, "cosmolocalism", ("c-swarm-a",)) for text in HYPHENATED)
+    grammar = build_grammar(seed(SLOW, terms=terms), interview_engine)
+    refused = {text for text, _ in grammar.refused}
+    for text in HYPHENATED:
+        if (
+            text in refused
+        ):  # a term that cannot fire must be refused, never built silently
+            assert f"concept.{text}" not in grammar.cited
+            continue
+        [found] = read(grammar, f"{text} is too slow")
+        [effect] = found.effects
+        assert f"concept.{text}" in effect.receipt.constructions, text
+        assert grammar.categories_for(effect.receipt) == (SWARM_A,)
+    # on en_core_web_sm every one of them fires
+    assert refused == set()
+
+
 @pytest.mark.needs_fcg
 def test_a_term_that_compiles_plain_needs_no_shim(interview_engine: Any):
     grammar = build_grammar(seed(SLOW, terms=(ETHEREUM,)), interview_engine)
@@ -262,16 +326,15 @@ def test_a_term_that_compiles_plain_needs_no_shim(interview_engine: Any):
 @pytest.mark.needs_fcg
 def test_refused_form_is_reported_not_raised(interview_engine: Any):
     no_word = Form("{X}!", (Step("hold", {"about": "{X}", "text": "fine"}, "c-slow"),))
-    # an answer form for link: the answer step gives no "to", which link needs
-    towards = Form(
-        "towards {Y}",
-        (Step("link", {"about": ASKED_ABOUT, "text": "{Y}", "to": "the goal"}),),
-        answers="link",
+    # an answer form with no literal word either: the kernel refuses it through teach_answer_forms
+    no_word_answer = Form(
+        "{Y}!",
+        (Step("ground", {"about": ASKED_ABOUT, "text": "{Y}"}, "c-handoffs"),),
+        answers="reason",
     )
-    grammar = build_grammar(seed(no_word, SLOW, towards), interview_engine)
-    assert [text for text, _ in grammar.refused] == ["{X}!", "towards {Y}"]
-    assert "no literal" in grammar.refused[0][1]
-    assert "'to'" in grammar.refused[1][1]
+    grammar = build_grammar(seed(no_word, SLOW, no_word_answer), interview_engine)
+    assert [text for text, _ in grammar.refused] == ["{X}!", "{Y}!"]
+    assert all("no literal" in reason for _, reason in grammar.refused)
     assert grammar.cited == {}  # the refused form's category is attached to nothing
     [found] = read(grammar, "onboarding is too slow")
     assert [e.tool for e in found.effects] == ["hold"]

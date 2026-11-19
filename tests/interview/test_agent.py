@@ -498,3 +498,51 @@ def test_chat_refuses_a_malformed_seed_before_the_engine(
     _ = path.write_text("{", encoding="utf-8")
     assert chat.main(["--topic", TOPIC, "--seed", str(path)]) == 2
     assert "seed" in capsys.readouterr().err
+
+
+def test_the_model_sees_the_categories_the_persons_words_echoed(tmp_path: Path):
+    import hashlib
+
+    from construction_games.interview.grade import Standing
+    from construction_games.interview.harness import Harness
+    from construction_games.seed.model import Category
+
+    quote = "an invented passage about many hands"
+    echoed = Category(
+        id="c-many-hands",
+        topic=TOPIC,
+        state="position",
+        label="Many hands are slow",
+        claim="Work shared by many hands moves slowly.",
+        work="w-invented-work",
+        passage="chapter two",
+        quote=quote,
+        quote_sha256=hashlib.sha256(quote.encode("utf-8")).hexdigest(),
+    )
+    s = Session(tmp_path)
+    harness = Harness(
+        "p-00000000",
+        TOPIC,
+        s.reader,  # pyright: ignore[reportArgumentType]
+        s.log,
+        Standing(s.standing_path),
+        session=s.session,
+        cited=lambda _receipt: [echoed],
+    )
+    model = ScriptedModel(
+        says("What does it mean to you?"), *[says(None)] * 2, *[says("Why?")] * 2
+    )
+    agent = model.agent()
+    _ = agent.reply(harness, None)
+    assert agent.reply(harness, HOLD) == reflection(
+        "too slow"
+    )  # read by a construction
+    system = model.requests[1]["messages"][0]["content"]
+    for part in (echoed.label, echoed.work, echoed.passage, echoed.claim):
+        assert part in system
+    assert "reflection" in system and "attribute" in system
+    assert echoed.quote not in system
+    # a turn no construction read cites nothing
+    _ = agent.reply(harness, UNREAD)
+    quiet = model.requests[2]["messages"][0]["content"]
+    assert echoed.label not in quiet and echoed.work not in quiet

@@ -211,6 +211,60 @@ PROBLEMS: dict[str, tuple[Callable[[], Seed], str]] = {
         lambda: replace(GOOD, forms=(*GOOD.forms, TENDED)),
         "declared 2 times",
     ),
+    "form_texts_equal_once_slots_renamed": (
+        lambda: replace(
+            GOOD,
+            forms=(
+                *GOOD.forms,
+                Form(
+                    "{Y} is tended by many",
+                    (Step("hold", {"about": "{Y}", "text": "tended by many"}),),
+                ),
+            ),
+        ),
+        "once their slots are renamed",
+    ),
+    "answer_step_text_not_its_slot": (
+        lambda: with_answer_step(args={"about": ASKED_ABOUT, "text": "the docs"}),
+        "text argument",
+    ),
+    "answer_tool_with_more_parameters": (
+        lambda: with_form(
+            2,
+            Form(
+                "towards {Y}",
+                (Step("link", {"about": ASKED_ABOUT, "text": "{Y}", "to": "a goal"}),),
+                answers="link",
+            ),
+        ),
+        "only about and text",
+    ),
+    "main_and_answer_form_share_a_text": (
+        lambda: replace(
+            GOOD,
+            forms=(
+                *GOOD.forms,
+                Form(
+                    "because of {Y}",
+                    (Step("ground", {"about": "the docs", "text": "{Y}"}),),
+                ),
+            ),
+        ),
+        "share the text",
+    ),
+    "a_problem_in_the_second_step": (
+        lambda: with_form(
+            1,
+            replace(
+                TWO_STEPS,
+                steps=(
+                    TWO_STEPS.steps[0],
+                    replace(TWO_STEPS.steps[1], category="c-many-feet"),
+                ),
+            ),
+        ),
+        "step 2",
+    ),
     # terms
     "term_not_one_word": (
         lambda: with_term(replace(TERM, text="stig mergy")),
@@ -263,6 +317,12 @@ STRUCTURAL = (
     "answer_form_with_two_steps",
     "answer_form_whose_tool_does_not_answer",
     "answer_form_without_one_slot",
+    "answer_form_about_not_asked",
+    "answer_step_text_not_its_slot",
+    "answer_tool_with_more_parameters",
+    "duplicate_form_text",
+    "form_texts_equal_once_slots_renamed",
+    "main_and_answer_form_share_a_text",
     "term_unknown_topic",
     "term_unknown_category",
     "duplicate_term_text",

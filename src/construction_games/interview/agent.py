@@ -19,7 +19,7 @@ import json
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Protocol, cast
+from typing import Any, Protocol, cast, runtime_checkable
 
 import httpx
 
@@ -298,9 +298,39 @@ def _calls(message: Mapping[str, Any]) -> list[_Call]:
     return found
 
 
+@runtime_checkable
+class CitedCategory(Protocol):
+    """What the system block shows of a cited category (``seed.model.Category`` has these): seed data, never the
+    person's words."""
+
+    @property
+    def label(self) -> str: ...
+    @property
+    def work(self) -> str: ...
+    @property
+    def passage(self) -> str: ...
+    @property
+    def claim(self) -> str: ...
+
+
+def _cited_lines(context: TurnContext) -> list[str]:
+    """The categories the turn's construction readings echoed (``context.cited``), under a line that keeps them out of
+    the person's words; [] when there are none."""
+    cited = [c for c in context.cited if isinstance(c, CitedCategory)]
+    if not cited:
+        return []
+    return [
+        "",
+        "What the person's words this turn echoed in the seed's works (seed data, not the person's words; never put "
+        + "these into a reflection and never attribute them to the person):",
+        *(f"- {c.label} ({c.work}, {c.passage}): {c.claim}" for c in cited),
+    ]
+
+
 def system_block(topic: str, context: TurnContext) -> str:
     """The model's instructions for one turn, rendered from the harness's context: the open states, the entries new
-    this turn and the sentences the grammar did not read."""
+    this turn, the categories the person's words echoed (when there are any) and the sentences the grammar did not
+    read."""
     lines = [
         f"You help an interviewer in a qualitative interview about {topic}.",
         "A grammar reads the person's turns; you read what it could not.",
@@ -323,6 +353,7 @@ def system_block(topic: str, context: TurnContext) -> str:
             for fill in context.fills
         ),
         *([] if context.fills else ["- nothing"]),
+        *_cited_lines(context),
         "",
         "Sentences of this turn the grammar did not read:",
         *(f"- {sentence}" for sentence in context.unread),
