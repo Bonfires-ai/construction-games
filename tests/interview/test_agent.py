@@ -388,13 +388,25 @@ class ReaderThatFailsToClose(FakeReader):
         raise OSError("the reader did not close")
 
 
+class GrammarWithAFailingReader:
+    """What the chat's ``build_grammar`` returns here: a grammar whose reader fails to close, citing nothing."""
+
+    refused: list[tuple[str, str]] = []
+
+    def reader(self) -> ReaderThatFailsToClose:
+        return ReaderThatFailsToClose()
+
+    def categories_for(self, receipt: object) -> tuple[()]:
+        return ()
+
+
 def test_chat_stops_the_engine_when_closing_the_reader_fails(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
     StoppedEngine.stopped = 0
     monkeypatch.setattr(chat, "RuntimeEngine", StoppedEngine)
     monkeypatch.setattr(
-        chat, "demonstration_reader", lambda _engine: ReaderThatFailsToClose()
+        chat, "build_grammar", lambda _seed, _engine: GrammarWithAFailingReader()
     )
     monkeypatch.setattr(chat, "INTERVIEW_DIR", tmp_path / "interview")
     script = tmp_path / "script.txt"
@@ -404,3 +416,85 @@ def test_chat_stops_the_engine_when_closing_the_reader_fails(
     assert StoppedEngine.stopped == 1
     # the session was logged where the chat was told to log it
     assert list((tmp_path / "interview" / "logs").glob("*.jsonl"))
+
+
+class ClosingReader(FakeReader):
+    def close(self) -> None:
+        pass
+
+
+class RecordingGrammar:
+    """A grammar that records the seed the chat built it from."""
+
+    refused: list[tuple[str, str]] = []
+
+    def __init__(self, seed: object) -> None:
+        self.seed: object = seed
+
+    def reader(self) -> ClosingReader:
+        return ClosingReader()
+
+    def categories_for(self, receipt: object) -> tuple[()]:
+        return ()
+
+
+def _chat_with_seed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *extra: str
+) -> list[object]:
+    built: list[object] = []
+
+    def build(seed: object, _engine: object) -> RecordingGrammar:
+        built.append(seed)
+        return RecordingGrammar(seed)
+
+    monkeypatch.setattr(chat, "RuntimeEngine", StoppedEngine)
+    monkeypatch.setattr(chat, "build_grammar", build)
+    monkeypatch.setattr(chat, "INTERVIEW_DIR", tmp_path / "interview")
+    script = tmp_path / "script.txt"
+    _ = script.write_text("yes\n", encoding="utf-8")
+    assert chat.main(["--topic", TOPIC, "--script", str(script), *extra]) == 0
+    return built
+
+
+def test_chat_builds_the_demonstration_seed_without_a_seed_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    assert _chat_with_seed(monkeypatch, tmp_path) == [chat.DEMO_SEED]
+    # the demonstration seed holds today's four forms, the reason one in two steps
+    forms = {form.text: form for form in chat.DEMO_SEED.forms}
+    assert sorted(forms) == [
+        "because of {Y}",
+        "{X} is too slow",
+        "{X} is too slow because of {Y}",
+        "{X} means {Y}",
+    ]
+    assert [s.tool for s in forms["{X} is too slow because of {Y}"].steps] == [
+        "hold",
+        "ground",
+    ]
+    assert forms["because of {Y}"].answers == "reason"
+    assert chat.DEMO_SEED.categories == () and chat.DEMO_SEED.terms == ()
+
+
+def test_chat_builds_from_a_seed_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    from construction_games.seed.model import Seed, dump_seed
+
+    path = tmp_path / "seed.json"
+    small = Seed((), chat.DEMO_SEED.forms[:1], ())
+    dump_seed(small, path)
+    assert _chat_with_seed(monkeypatch, tmp_path, "--seed", str(path)) == [small]
+
+
+def test_chat_refuses_a_malformed_seed_before_the_engine(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+):
+    def no_engine(*_: object, **__: object) -> None:
+        raise AssertionError("the chat started an engine for a malformed seed")
+
+    monkeypatch.setattr(chat, "RuntimeEngine", no_engine)
+    path = tmp_path / "seed.json"
+    _ = path.write_text("{", encoding="utf-8")
+    assert chat.main(["--topic", TOPIC, "--seed", str(path)]) == 2
+    assert "seed" in capsys.readouterr().err

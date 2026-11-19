@@ -894,6 +894,68 @@ def test_resuming_after_an_unanswered_question_reissues_it(tmp_path: Path):
     assert [e.kind for e in s.events()].count("asked") == 1
 
 
+# -- cited categories ------------------------------------------------------------------------------------------------
+
+
+def cite(receipt: Receipt) -> list[str]:
+    """Stands in for ``Grammar.categories_for``: one category per construction, and one every reading shares."""
+    return [f"category of {receipt.constructions[0]}", "shared category"]
+
+
+def cited_harness(s: Session) -> Harness:
+    return Harness(
+        PERSON,
+        TOPIC,
+        s.reader,  # pyright: ignore[reportArgumentType]
+        s.log,
+        Standing(s.standing_path),
+        session=SESSION,
+        cited=cite,
+    )
+
+
+def test_cited_lists_the_categories_of_the_turns_new_construction_fills(s: Session):
+    harness = cited_harness(s)
+    assert harness.start().cited == []
+    _ = harness.next()
+    context = harness.turn(TWO_STEPS)
+    assert {fill.source for fill in context.fills} == {"construction"}
+    assert context.cited == [
+        "category of cxn.test.hold",
+        "shared category",
+        "category of cxn.test.ground",
+    ]
+    _ = harness.next()
+    # a reply adds no entry, and the entries already listed are not cited again
+    assert harness.turn("yes").cited == []
+
+
+def test_an_agent_fill_is_never_cited(s: Session):
+    _ = s.opened()
+    _ = s.harness.turn(UNREAD)
+    fill = s.harness.propose_fill("meaning", TOPIC, "mostly about trust", "a-model")
+    assert isinstance(fill, Fill) and fill.source == "agent"
+    _ = s.harness.next()
+    context = cited_harness(s).start()  # a resumed start lists the agent's entry as new
+    assert [f.source for f in context.fills] == ["agent"]
+    assert context.cited == []
+
+
+def test_start_cites_the_entries_a_resumed_log_holds(s: Session):
+    _ = s.opened()
+    _ = s.harness.turn(HOLD)
+    _ = s.harness.next()
+    assert cited_harness(s).start().cited == [
+        "category of cxn.test.hold",
+        "shared category",
+    ]
+
+
+def test_without_cited_the_context_cites_nothing(s: Session):
+    _ = s.opened()
+    assert s.harness.turn(TWO_STEPS).cited == []
+
+
 # -- on the engine ---------------------------------------------------------------------------------------------------
 
 
@@ -901,9 +963,10 @@ def test_resuming_after_an_unanswered_question_reissues_it(tmp_path: Path):
 def test_the_demonstration_grammar_reads_a_meaning_and_an_asked_reason(
     interview_engine: Any, tmp_path: Path
 ):
-    from construction_games.interview.chat import demonstration_reader
+    from construction_games.interview.chat import DEMO_SEED
+    from construction_games.seed.build import build_grammar
 
-    reader = demonstration_reader(interview_engine)
+    reader = build_grammar(DEMO_SEED, interview_engine).reader()
     try:
         log = InputLog(tmp_path / "log.jsonl")
         harness = Harness(

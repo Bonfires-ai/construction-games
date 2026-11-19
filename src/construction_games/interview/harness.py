@@ -59,7 +59,7 @@ import logging
 import unicodedata
 import uuid
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -78,6 +78,7 @@ from construction_games.interview.state import (
     Fill,
     Identity,
     Read,
+    Receipt,
     Refused,
     SessionState,
     admit_agent_fill,
@@ -101,9 +102,10 @@ REPLY_WORDS = frozenset({"yes", "no"})
 @dataclass(frozen=True)
 class TurnContext:
     """What the agent learns from a turn (or the start). ``fills``: the entries new since the previous context, placed
-    or unattached. ``cited``: empty until the seed supplies cited categories. ``open``: ``state.open()``. ``unread``:
-    this turn's sentences no construction read, for the agent only. ``failed``: the turn was logged but could not be
-    read; every list is then empty."""
+    or unattached. ``cited``: the categories the harness's ``cited`` callable gives for the receipts of the new
+    entries a construction read, in order, without duplicates (empty without the callable). ``open``:
+    ``state.open()``. ``unread``: this turn's sentences no construction read, for the agent only. ``failed``: the turn
+    was logged but could not be read; every list is then empty."""
 
     fills: list[Fill]
     cited: list[Any]
@@ -180,7 +182,8 @@ def _reissued(event: Event) -> Move | None:
 class Harness:
     """One person's session on one topic (see the module docstring). ``session`` names the session in ``log`` (a new
     id when None); ``budget`` is the number of questions asked on the topic, and ``reflections`` the number of
-    reflections in the session, before the interviewer stops asking or reflecting."""
+    reflections in the session, before the interviewer stops asking or reflecting. ``cited`` (the grammar's
+    ``categories_for``) gives the categories a receipt leads to; each context's ``cited`` comes from it."""
 
     def __init__(
         self,
@@ -192,6 +195,7 @@ class Harness:
         session: str | None = None,
         budget: int = 4,
         reflections: int = 12,
+        cited: Callable[[Receipt], Sequence[Any]] | None = None,
     ) -> None:
         self._person: str = person
         self._topic: str = topic
@@ -204,6 +208,7 @@ class Harness:
         )
         self._budget: int = budget
         self._reflections: int = reflections
+        self._cite: Callable[[Receipt], Sequence[Any]] | None = cited
         self._cache: dict[tuple[str, Key | None], list[Read]] = {}
         self._state: SessionState = fold([], self._read, topic)
         self._known: set[Identity] = set()
@@ -234,9 +239,10 @@ class Harness:
             raise
         self._failed, self._failures = False, 0
         self._reissue = _reissued(events[-1]) if events else None
+        fills = self._new_fills()
         return TurnContext(
-            fills=self._new_fills(),
-            cited=[],
+            fills=fills,
+            cited=self._cited(fills),
             open=self._state.open(),
             unread=[],
             failed=False,
@@ -268,9 +274,10 @@ class Harness:
             raise
         self._failed, self._fillable, self._state = False, True, state
         self._failures = 0
+        fills = self._new_fills()
         return TurnContext(
-            fills=self._new_fills(),
-            cited=[],
+            fills=fills,
+            cited=self._cited(fills),
             open=state.open(),
             unread=[read.sentence for read in reads if read.unread],
             failed=False,
@@ -476,6 +483,20 @@ class Harness:
         new = [fill for fill in entries if identity(fill) not in self._known]
         self._known.update(identity(fill) for fill in entries)
         return new
+
+    def _cited(self, fills: list[Fill]) -> list[Any]:
+        """The categories ``cited`` gives for the receipts of ``fills`` a construction read, in order, without
+        duplicates; [] without ``cited``."""
+        out: list[Any] = []
+        if self._cite is None:
+            return out
+        for fill in fills:
+            if fill.source != "construction" or fill.receipt is None:
+                continue
+            for category in self._cite(fill.receipt):
+                if category not in out:
+                    out.append(category)
+        return out
 
     def _resolve(self, same: Identity) -> Fill:
         """The entry an admitted fill became: the one with its identity or, when the fold dropped it as a repeat, the
