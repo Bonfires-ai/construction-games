@@ -1,0 +1,472 @@
+"""The seed as data: categories compressed from the bibliography, the forms that express them and the terms they
+define, with its JSON form and the checks that keep each citation attached to the construction that carries it.
+
+A ``Category`` is one thing one work says, with a verbatim quotation (checked against the work's text by
+``Seed.problems``). A ``Form`` is a sentence pattern taught as one construction whose body runs its ``Step``s in order;
+a step may express a category. A form with ``answers`` is an answer form (read only when that state was asked), with
+one step whose ``about`` is the reader's ``ASKED_ABOUT`` literal. A ``Term`` is a one-word filler for a noun-phrase
+slot, built as the construction ``concept.<slug>`` (``concept_id``), defined by meaning categories (two works that
+define it differently give two).
+
+``Seed.problems(texts)`` lists every problem in a plain sentence each; ``structural_problems`` is the part of them that
+makes a build meaningless (``seed.build.build_grammar`` raises for those). The JSON is
+``{"categories": [...], "forms": [...], "terms": [...]}``, a form being ``{"text", "steps": [{"tool", "args",
+"category"}], "answers"}``. ``load_seed`` refuses a missing, mistyped or unknown field; ``dump_seed`` writes canonical
+JSON (sorted keys, 2-space indent, trailing newline).
+"""
+
+from __future__ import annotations
+
+import functools
+import hashlib
+import json
+import re
+import unicodedata
+from collections import Counter
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Literal, cast
+
+from construction_games.interview.reader import ASKED_ABOUT
+from construction_games.interview.schema import (
+    STATES,
+    TOOL_STATE,
+    TOPICS,
+    load_catalogue,
+)
+from construction_games.seed.texts import MAX_QUOTE, SeedError, squash, verify_quote
+
+#: a ``{Name}`` slot in a form's text, as the kernel's teach finds them
+_SLOT = re.compile(r"\{([^{}]*)\}")
+#: one word: letters or digits, which a hyphen or an apostrophe may join ("cosmo-local")
+_WORD = re.compile(r"[^\W_]+(?:[-'’][^\W_]+)*")
+#: what a construction id's slug keeps
+_SLUG_DROP = re.compile(r"[^a-z0-9]+")
+OPPOSITIONS = ("cited", "inferred")
+
+
+@dataclass(frozen=True)
+class Category:
+    id: str  # slug, unique
+    topic: str  # one of TOPICS
+    state: str  # one of STATES
+    label: str  # short name, written by a model or a person
+    claim: str  # the compressed statement of what the work says
+    work: str  # a Work id from the bibliography
+    passage: str  # where in the work (page, chapter or post title), free text
+    quote: str  # verbatim, at most 300 characters
+    quote_sha256: str  # sha256 of squash(quote), hex
+    opposes: tuple[str, ...] = ()  # category ids
+    opposition: Literal["cited", "inferred"] | None = (
+        None  # required when opposes is not empty
+    )
+
+
+@dataclass(frozen=True)
+class Step:
+    tool: str  # a catalogue tool
+    args: dict[
+        str, str
+    ]  # every parameter of the tool: "{Name}" for a slot, anything else a literal
+    category: str | None = None  # the category this step expresses, if any
+
+
+@dataclass(frozen=True)
+class Form:
+    text: str  # e.g. "{X} is a means, not an end"; slots written {Name}
+    steps: tuple[Step, ...]  # one or more, taught in order as the body
+    answers: str | None = (
+        None  # a state: an answer form for that state; exactly one step
+    )
+
+
+@dataclass(frozen=True)
+class Term:
+    text: str  # one word, e.g. "stigmergy"
+    topic: str
+    categories: tuple[
+        str, ...
+    ]  # the meaning categories that define it (two works defining it differently = two)
+
+
+@dataclass(frozen=True)
+class Seed:
+    categories: tuple[Category, ...]
+    forms: tuple[Form, ...]
+    terms: tuple[Term, ...]
+
+    def problems(self, texts: Mapping[str, str]) -> list[str]:
+        """Every problem of the seed, one plain sentence each, in the order categories, forms, terms; ``texts`` maps a
+        work id to that work's text. Never raises."""
+        return [sentence for _, sentence in _checks(self, texts)]
+
+
+def structural_problems(seed: Seed) -> list[str]:
+    """The problems that make building ``seed`` meaningless: a form with no steps, an unknown tool, a step's args not
+    naming the tool's parameters, an unknown topic or state, a duplicate category id, a step or term naming an unknown
+    category, an answer form ``teach_answer_forms`` would refuse (not one step, its tool not answering ``answers``,
+    not one slot), and terms whose construction ids collide or are empty. Quotations are never checked here."""
+    return [sentence for structural, sentence in _checks(seed, None) if structural]
+
+
+def term_slug(text: str) -> str:
+    """The ASCII slug of a term: NFKD, ASCII only, lowercased, every run of other characters one ``-``, ends trimmed;
+    "" when nothing is left."""
+    ascii_text = (
+        unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+    )
+    return _SLUG_DROP.sub("-", ascii_text.lower()).strip("-")
+
+
+def concept_id(text: str) -> str:
+    """The id of a term's filler construction: ``concept.<slug>``."""
+    return f"concept.{term_slug(text)}"
+
+
+def slots(text: str) -> list[str]:
+    """The slot names of a form's text, in order, stripped."""
+    return [match.group(1).strip() for match in _SLOT.finditer(text)]
+
+
+def step_slot(value: str) -> str | None:
+    """The slot an argument names (``"{X}"`` gives ``X``), or None for a literal."""
+    match = _SLOT.fullmatch(value.strip())
+    return match.group(1).strip() if match else None
+
+
+@functools.cache
+def _tool_params() -> dict[str, tuple[str, ...]]:
+    return {tool.name: tool.args for tool in load_catalogue().tools}
+
+
+def _sha256(quote: str) -> str:
+    return hashlib.sha256(squash(quote).encode("utf-8")).hexdigest()
+
+
+# -- the checks: (structural, sentence) ------------------------------------------------------------------------------
+
+
+def _checks(seed: Seed, texts: Mapping[str, str] | None) -> Iterator[tuple[bool, str]]:
+    """Every problem as ``(structural, sentence)``; the quotation checks only when ``texts`` is given."""
+    known = {category.id: category for category in seed.categories}
+    yield from _category_checks(seed.categories, known, texts)
+    yield from _form_checks(seed.forms, known)
+    yield from _term_checks(seed.terms, known)
+
+
+def _duplicates(values: Sequence[str]) -> list[tuple[str, int]]:
+    return [(value, n) for value, n in Counter(values).items() if n > 1]
+
+
+def _category_checks(
+    categories: Sequence[Category],
+    known: Mapping[str, Category],
+    texts: Mapping[str, str] | None,
+) -> Iterator[tuple[bool, str]]:
+    for value, n in _duplicates([c.id for c in categories]):
+        yield True, f"category id {value!r} is declared {n} times"
+    for c in categories:
+        name = f"category {c.id!r}"
+        if c.topic not in TOPICS:
+            yield True, f"{name}: unknown topic {c.topic!r}"
+        if c.state not in STATES:
+            yield True, f"{name}: unknown state {c.state!r}"
+        if texts is not None:
+            if c.work not in texts:
+                yield False, f"{name}: the work {c.work!r} is not among the texts"
+            elif len(c.quote) > MAX_QUOTE:
+                yield (
+                    False,
+                    f"{name}: the quotation is longer than {MAX_QUOTE} characters",
+                )
+            elif not verify_quote(texts[c.work], c.quote):
+                yield (
+                    False,
+                    f"{name}: the quotation is not found in the work {c.work!r}",
+                )
+            if c.quote_sha256 != _sha256(c.quote):
+                yield (
+                    False,
+                    f"{name}: quote_sha256 is not the sha256 of the squashed quotation",
+                )
+        for other in c.opposes:
+            if other == c.id:
+                yield False, f"{name} opposes itself"
+            elif other not in known:
+                yield False, f"{name} opposes {other!r}, which is not a category"
+        if c.opposes and c.opposition is None:
+            yield (
+                False,
+                f"{name} opposes other categories but gives no opposition (cited or inferred)",
+            )
+        if c.opposition is not None and not c.opposes:
+            yield False, f"{name} gives an opposition but opposes nothing"
+
+
+def _form_checks(
+    forms: Sequence[Form], known: Mapping[str, Category]
+) -> Iterator[tuple[bool, str]]:
+    params = _tool_params()
+    for form in forms:
+        name = f"form {form.text!r}"
+        if not form.steps:
+            yield True, f"{name} has no steps"
+            continue
+        written = slots(form.text)
+        used: set[str] = set()
+        for number, step in enumerate(form.steps, start=1):
+            where = f"{name}, step {number}"
+            tool_params = params.get(step.tool)
+            if tool_params is None:
+                yield True, f"{where}: unknown tool {step.tool!r}"
+            elif set(step.args) != set(tool_params):
+                yield (
+                    True,
+                    f"{where}: the args name {sorted(step.args)}, but the tool {step.tool!r} takes "
+                    f"{sorted(tool_params)}",
+                )
+            for value in step.args.values():
+                slot = step_slot(value)
+                if slot is None:
+                    continue
+                used.add(slot)
+                if slot not in written:
+                    yield (
+                        False,
+                        f"{where}: the args use the slot {{{slot}}}, which the text does not have",
+                    )
+            if step.category is not None:
+                category = known.get(step.category)
+                tool_state = TOOL_STATE.get(step.tool)
+                if category is None:
+                    yield True, f"{where}: unknown category {step.category!r}"
+                elif tool_state is not None and category.state != tool_state:
+                    yield (
+                        False,
+                        f"{where}: {step.category!r} is a {category.state} category, but the tool "
+                        f"{step.tool!r} fills {tool_state}",
+                    )
+        for slot in written:
+            if slot not in used:
+                yield False, f"{name}: no step uses the text's slot {{{slot}}}"
+        if form.answers is not None:
+            yield from _answer_checks(form, written)
+    for value, n in _duplicates([form.text for form in forms]):
+        yield False, f"form text {value!r} is declared {n} times"
+
+
+def _answer_checks(form: Form, written: Sequence[str]) -> Iterator[tuple[bool, str]]:
+    name = f"answer form {form.text!r}"
+    if len(form.steps) != 1:
+        yield True, f"{name} has {len(form.steps)} steps, not exactly one step"
+    else:
+        step = form.steps[0]
+        tool_state = TOOL_STATE.get(step.tool)
+        if step.tool in _tool_params() and tool_state != form.answers:
+            yield (
+                True,
+                f"{name}: the tool {step.tool!r} fills {tool_state}, so it does not answer {form.answers!r}",
+            )
+        if step.args.get("about") != ASKED_ABOUT:
+            yield (
+                False,
+                f"{name}: its about argument must be the literal {ASKED_ABOUT!r}",
+            )
+    if len(written) != 1:
+        yield True, f"{name} has {len(written)} slots; an answer form has one slot"
+
+
+def _term_checks(
+    terms: Sequence[Term], known: Mapping[str, Category]
+) -> Iterator[tuple[bool, str]]:
+    for term in terms:
+        name = f"term {term.text!r}"
+        if not _WORD.fullmatch(term.text):
+            yield False, f"{name} is not one word"
+        if not term_slug(term.text):
+            yield (
+                True,
+                f"{name} gives no construction id: it has no ASCII letter or digit",
+            )
+        if term.topic not in TOPICS:
+            yield True, f"{name}: unknown topic {term.topic!r}"
+        for ref in term.categories:
+            category = known.get(ref)
+            if category is None:
+                yield True, f"{name}: unknown category {ref!r}"
+            elif category.state != "meaning":
+                yield (
+                    False,
+                    f"{name}: {ref!r} is a {category.state} category, not a meaning",
+                )
+    for value, n in _duplicates([term.text for term in terms]):
+        yield True, f"term {value!r} is declared {n} times"
+    by_id: dict[str, list[str]] = {}
+    for term in terms:
+        if term_slug(term.text) and term.text not in by_id.setdefault(
+            concept_id(term.text), []
+        ):
+            by_id[concept_id(term.text)].append(term.text)
+    for cxn_id, texts in by_id.items():
+        if len(texts) > 1:
+            yield True, f"the terms {texts} share the construction id {cxn_id}"
+
+
+# -- JSON ------------------------------------------------------------------------------------------------------------
+
+
+def _fields(
+    row: object,
+    where: str,
+    required: Mapping[str, type],
+    optional: Sequence[str] = (),
+) -> dict[str, Any]:
+    """``row`` as a dict after checking it is an object with every ``required`` field of its type and no unknown key."""
+    if not isinstance(row, dict):
+        raise SeedError(f"{where} is not a JSON object")
+    data = cast(dict[str, Any], row)
+    unknown = sorted(set(data) - set(required) - set(optional))
+    if unknown:
+        raise SeedError(f"{where}: unknown fields {unknown}")
+    for field, kind in required.items():
+        if field not in data:
+            raise SeedError(f"{where}: missing field {field!r}")
+        if not isinstance(data[field], kind):
+            raise SeedError(f"{where}: {field!r} is not a {kind.__name__}")
+    return data
+
+
+def _strings(value: object, where: str) -> tuple[str, ...]:
+    if not isinstance(value, list) or not all(
+        isinstance(v, str) for v in cast(list[object], value)
+    ):
+        raise SeedError(f"{where} is not a list of strings")
+    return tuple(cast(list[str], value))
+
+
+def _optional_string(value: object, where: str) -> str | None:
+    if value is not None and not isinstance(value, str):
+        raise SeedError(f"{where} is not a string or null")
+    return value
+
+
+_CATEGORY_TEXT = (
+    "id",
+    "topic",
+    "state",
+    "label",
+    "claim",
+    "work",
+    "passage",
+    "quote",
+    "quote_sha256",
+)
+
+
+def _category(row: object, where: str) -> Category:
+    data = _fields(
+        row, where, dict.fromkeys(_CATEGORY_TEXT, str), ("opposes", "opposition")
+    )
+    opposition = data.get("opposition")
+    if opposition is not None and opposition not in OPPOSITIONS:
+        raise SeedError(
+            f"{where}: opposition is not one of {list(OPPOSITIONS)} or null"
+        )
+    return Category(
+        **{field: data[field] for field in _CATEGORY_TEXT},
+        opposes=_strings(data.get("opposes", []), f"{where}: opposes"),
+        opposition=cast(Literal["cited", "inferred"] | None, opposition),
+    )
+
+
+def _step(row: object, where: str) -> Step:
+    data = _fields(row, where, {"tool": str, "args": dict}, ("category",))
+    args = cast(dict[object, object], data["args"])
+    if not all(isinstance(k, str) and isinstance(v, str) for k, v in args.items()):
+        raise SeedError(f"{where}: args do not map names to strings")
+    return Step(
+        tool=data["tool"],
+        args=cast(dict[str, str], dict(args)),
+        category=_optional_string(data.get("category"), f"{where}: category"),
+    )
+
+
+def _form(row: object, where: str) -> Form:
+    data = _fields(row, where, {"text": str, "steps": list}, ("answers",))
+    steps = cast(list[object], data["steps"])
+    return Form(
+        text=data["text"],
+        steps=tuple(
+            _step(step, f"{where}, step {n}") for n, step in enumerate(steps, start=1)
+        ),
+        answers=_optional_string(data.get("answers"), f"{where}: answers"),
+    )
+
+
+def _term(row: object, where: str) -> Term:
+    data = _fields(row, where, {"text": str, "topic": str, "categories": list})
+    return Term(
+        text=data["text"],
+        topic=data["topic"],
+        categories=_strings(data["categories"], f"{where}: categories"),
+    )
+
+
+def load_seed(path: Path) -> Seed:
+    """The seed in the JSON file ``path``. ``SeedError`` for a file that cannot be read, malformed JSON, or a missing,
+    mistyped or unknown field (fields with a default may be absent)."""
+    try:
+        raw: object = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as err:
+        raise SeedError(f"cannot read the seed {path}: {err}") from err
+    except (json.JSONDecodeError, UnicodeDecodeError) as err:
+        raise SeedError(f"the seed {path} is not valid JSON: {err}") from err
+    data = _fields(raw, "the seed", {"categories": list, "forms": list, "terms": list})
+    return Seed(
+        categories=tuple(
+            _category(row, f"categories[{n}]")
+            for n, row in enumerate(cast(list[object], data["categories"]))
+        ),
+        forms=tuple(
+            _form(row, f"forms[{n}]")
+            for n, row in enumerate(cast(list[object], data["forms"]))
+        ),
+        terms=tuple(
+            _term(row, f"terms[{n}]")
+            for n, row in enumerate(cast(list[object], data["terms"]))
+        ),
+    )
+
+
+def _category_json(c: Category) -> dict[str, Any]:
+    return {
+        **{field: getattr(c, field) for field in _CATEGORY_TEXT},
+        "opposes": list(c.opposes),
+        "opposition": c.opposition,
+    }
+
+
+def _form_json(form: Form) -> dict[str, Any]:
+    return {
+        "text": form.text,
+        "steps": [
+            {"tool": step.tool, "args": dict(step.args), "category": step.category}
+            for step in form.steps
+        ],
+        "answers": form.answers,
+    }
+
+
+def dump_seed(seed: Seed, path: Path) -> None:
+    """Write ``seed`` to ``path`` as canonical JSON: sorted keys, 2-space indent, UTF-8, a trailing newline."""
+    data = {
+        "categories": [_category_json(c) for c in seed.categories],
+        "forms": [_form_json(form) for form in seed.forms],
+        "terms": [
+            {"text": t.text, "topic": t.topic, "categories": list(t.categories)}
+            for t in seed.terms
+        ],
+    }
+    text = json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+    _ = path.write_text(text, encoding="utf-8")

@@ -1,0 +1,398 @@
+"""The seed as data: its problems, its JSON and which problems stop a build. Works, quotations and sentences are
+invented; ``TEXTS`` stands in for the bibliography's texts."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from construction_games.interview.reader import ASKED_ABOUT
+from construction_games.seed.model import (
+    Category,
+    Form,
+    Seed,
+    Step,
+    Term,
+    dump_seed,
+    load_seed,
+    structural_problems,
+)
+from construction_games.seed.texts import SeedError, squash
+
+WORK = "w-garden"
+TEXT = (
+    "The gardeners agreed that every bed should be tended by whoever passed it.\n"
+    "A path, they said, is a promise kept by many feet."
+)
+TEXTS = {WORK: TEXT}
+QUOTE = "every bed should be tended by whoever passed it"
+OTHER_QUOTE = "a promise kept by many feet"
+
+
+def sha(quote: str) -> str:
+    return hashlib.sha256(squash(quote).encode("utf-8")).hexdigest()
+
+
+def category(
+    id: str, state: str, quote: str = QUOTE, topic: str = "decentralization"
+) -> Category:
+    return Category(
+        id=id,
+        topic=topic,
+        state=state,
+        label=f"label of {id}",
+        claim=f"the claim of {id}",
+        work=WORK,
+        passage="the first page",
+        quote=quote,
+        quote_sha256=sha(quote),
+    )
+
+
+MEANING = category("c-tended", "meaning")
+POSITION = category("c-many-feet", "position", OTHER_QUOTE)
+REASON = category("c-passers-by", "reason")
+OPPOSED = replace(
+    category("c-one-gardener", "position"),
+    opposes=("c-many-feet",),
+    opposition="inferred",
+)
+
+HOLD = Step("hold", {"about": "{X}", "text": "tended by many"}, "c-many-feet")
+TENDED = Form("{X} is tended by many", (HOLD,))
+TWO_STEPS = Form(
+    "{X} is too slow because of {Y}",
+    (
+        Step("hold", {"about": "{X}", "text": "too slow"}, "c-many-feet"),
+        Step("ground", {"about": "{X}", "text": "{Y}"}, "c-passers-by"),
+    ),
+)
+ANSWER = Form(
+    "because of {Y}",
+    (Step("ground", {"about": ASKED_ABOUT, "text": "{Y}"}),),
+    answers="reason",
+)
+TERM = Term("stigmergy", "decentralization", ("c-tended",))
+
+GOOD = Seed(
+    categories=(MEANING, POSITION, REASON, OPPOSED),
+    forms=(TENDED, TWO_STEPS, ANSWER),
+    terms=(TERM,),
+)
+
+
+def with_category(index: int, **changes: object) -> Seed:
+    categories = list(GOOD.categories)
+    categories[index] = replace(categories[index], **changes)
+    return replace(GOOD, categories=tuple(categories))
+
+
+def with_form(index: int, form: Form) -> Seed:
+    forms = list(GOOD.forms)
+    forms[index] = form
+    return replace(GOOD, forms=tuple(forms))
+
+
+def with_step(**changes: object) -> Seed:
+    """``GOOD`` with the first form's one step changed."""
+    return with_form(0, replace(TENDED, steps=(replace(HOLD, **changes),)))
+
+
+def with_answer_step(**changes: object) -> Seed:
+    step = replace(ANSWER.steps[0], **changes)
+    return with_form(2, replace(ANSWER, steps=(step,)))
+
+
+def with_term(term: Term) -> Seed:
+    return replace(GOOD, terms=(term,))
+
+
+def test_a_correct_seed_has_no_problems():
+    assert GOOD.problems(TEXTS) == []
+    assert structural_problems(GOOD) == []
+
+
+#: (a seed with one problem, a fragment of the one sentence that reports it)
+PROBLEMS: dict[str, tuple[Callable[[], Seed], str]] = {
+    # categories
+    "work_not_in_texts": (lambda: with_category(0, work="w-elsewhere"), "not among"),
+    "quote_not_found": (
+        lambda: with_category(
+            0,
+            quote="every bed must be tended",
+            quote_sha256=sha("every bed must be tended"),
+        ),
+        "not found",
+    ),
+    "quote_too_long": (
+        lambda: with_category(0, quote="x" * 301, quote_sha256=sha("x" * 301)),
+        "longer than 300",
+    ),
+    "quote_sha256_mismatch": (
+        lambda: with_category(0, quote_sha256="0" * 64),
+        "quote_sha256",
+    ),
+    "unknown_category_topic": (
+        lambda: with_category(3, topic="gardening"),
+        "unknown topic",
+    ),
+    "unknown_category_state": (lambda: with_category(3, state="mood"), "unknown state"),
+    "duplicate_category_id": (
+        lambda: replace(GOOD, categories=(*GOOD.categories, MEANING)),
+        "declared 2 times",
+    ),
+    "opposes_an_unknown_id": (
+        lambda: with_category(3, opposes=("c-nowhere",)),
+        "not a category",
+    ),
+    "opposes_itself": (lambda: with_category(3, opposes=("c-one-gardener",)), "itself"),
+    "opposes_without_opposition": (
+        lambda: with_category(3, opposition=None),
+        "no opposition",
+    ),
+    "opposition_without_opposes": (
+        lambda: with_category(0, opposition="cited"),
+        "opposes nothing",
+    ),
+    # forms and their steps
+    "form_without_steps": (lambda: with_form(0, replace(TENDED, steps=())), "no steps"),
+    "unknown_tool": (lambda: with_step(tool="plant"), "unknown tool"),
+    "args_not_the_tools_parameters": (
+        lambda: with_step(args={"about": "{X}"}),
+        "takes",
+    ),
+    "step_uses_a_slot_the_text_lacks": (
+        lambda: with_step(args={"about": "{X}", "text": "{Z}"}),
+        "does not have",
+    ),
+    "text_slot_used_by_no_step": (
+        lambda: with_form(
+            0, replace(TENDED, text="{X} is tended by {Y}", steps=(HOLD,))
+        ),
+        "no step uses",
+    ),
+    "unknown_step_category": (
+        lambda: with_step(category="c-nowhere"),
+        "unknown category",
+    ),
+    "step_category_of_another_state": (
+        lambda: with_step(category="c-passers-by"),
+        "a reason category",
+    ),
+    "answer_form_with_two_steps": (
+        lambda: with_form(2, replace(ANSWER, steps=ANSWER.steps * 2)),
+        "exactly one step",
+    ),
+    "answer_form_whose_tool_does_not_answer": (
+        lambda: with_answer_step(tool="hold"),
+        "does not answer",
+    ),
+    "answer_form_without_one_slot": (
+        lambda: with_form(
+            2,
+            replace(
+                ANSWER,
+                text="because of the docs",
+                steps=(Step("ground", {"about": ASKED_ABOUT, "text": "docs"}),),
+            ),
+        ),
+        "one slot",
+    ),
+    "answer_form_about_not_asked": (
+        lambda: with_answer_step(args={"about": "the docs", "text": "{Y}"}),
+        repr(ASKED_ABOUT),
+    ),
+    "duplicate_form_text": (
+        lambda: replace(GOOD, forms=(*GOOD.forms, TENDED)),
+        "declared 2 times",
+    ),
+    # terms
+    "term_not_one_word": (
+        lambda: with_term(replace(TERM, text="stig mergy")),
+        "one word",
+    ),
+    "term_unknown_topic": (
+        lambda: with_term(replace(TERM, topic="gardening")),
+        "unknown topic",
+    ),
+    "term_unknown_category": (
+        lambda: with_term(replace(TERM, categories=("c-nowhere",))),
+        "unknown category",
+    ),
+    "term_category_not_a_meaning": (
+        lambda: with_term(replace(TERM, categories=("c-many-feet",))),
+        "not a meaning",
+    ),
+    "duplicate_term_text": (
+        lambda: replace(GOOD, terms=(TERM, TERM)),
+        "declared 2 times",
+    ),
+    "two_terms_share_a_construction_id": (
+        lambda: replace(GOOD, terms=(TERM, replace(TERM, text="Stigmergy"))),
+        "concept.stigmergy",
+    ),
+    "term_without_a_construction_id": (
+        lambda: with_term(replace(TERM, text="λόγος")),
+        "construction id",
+    ),
+}
+
+
+@pytest.mark.parametrize("kind", sorted(PROBLEMS))
+def test_each_problem_is_reported_in_one_sentence(kind: str):
+    make, fragment = PROBLEMS[kind]
+    problems = make().problems(TEXTS)
+    assert len(problems) == 1, problems
+    assert fragment in problems[0], problems
+
+
+#: the problems that make a build meaningless (``build_grammar`` raises for them)
+STRUCTURAL = (
+    "form_without_steps",
+    "unknown_tool",
+    "args_not_the_tools_parameters",
+    "unknown_category_topic",
+    "unknown_category_state",
+    "duplicate_category_id",
+    "unknown_step_category",
+    "answer_form_with_two_steps",
+    "answer_form_whose_tool_does_not_answer",
+    "answer_form_without_one_slot",
+    "term_unknown_topic",
+    "term_unknown_category",
+    "duplicate_term_text",
+    "two_terms_share_a_construction_id",
+    "term_without_a_construction_id",
+)
+
+
+@pytest.mark.parametrize("kind", sorted(PROBLEMS))
+def test_only_the_structural_problems_stop_a_build(kind: str):
+    make, fragment = PROBLEMS[kind]
+    found = structural_problems(make())
+    if kind in STRUCTURAL:
+        assert len(found) == 1 and fragment in found[0], found
+    else:
+        assert found == []
+
+
+def test_problems_never_raise_on_an_empty_texts_mapping():
+    problems = GOOD.problems({})
+    assert len(problems) == len(GOOD.categories)
+    assert all("not among" in p for p in problems)
+
+
+# -- the JSON -------------------------------------------------------------------------------------------------------
+
+
+def test_dump_and_load_round_trip(tmp_path: Path):
+    path = tmp_path / "seed.json"
+    dump_seed(GOOD, path)
+    assert load_seed(path) == GOOD
+    raw = path.read_text(encoding="utf-8")
+    assert raw.endswith("}\n")
+    assert (
+        raw
+        == json.dumps(json.loads(raw), indent=2, sort_keys=True, ensure_ascii=False)
+        + "\n"
+    )
+    form = json.loads(raw)["forms"][1]
+    assert form == {
+        "text": "{X} is too slow because of {Y}",
+        "steps": [
+            {
+                "tool": "hold",
+                "args": {"about": "{X}", "text": "too slow"},
+                "category": "c-many-feet",
+            },
+            {
+                "tool": "ground",
+                "args": {"about": "{X}", "text": "{Y}"},
+                "category": "c-passers-by",
+            },
+        ],
+        "answers": None,
+    }
+
+
+def _raw(tmp_path: Path) -> dict[str, list[dict[str, object]]]:
+    path = tmp_path / "seed.json"
+    dump_seed(GOOD, path)
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _write(tmp_path: Path, data: object) -> Path:
+    path = tmp_path / "edited.json"
+    _ = path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+def test_fields_with_a_default_may_be_absent(tmp_path: Path):
+    data = _raw(tmp_path)
+    for row in data["categories"]:
+        del row["opposes"], row["opposition"]
+    for row in data["forms"]:
+        del row["answers"]
+        for step in row["steps"]:  # pyright: ignore[reportGeneralTypeIssues]
+            del step["category"]
+    seed = load_seed(_write(tmp_path, data))
+    assert all(c.opposes == () and c.opposition is None for c in seed.categories)
+    assert all(f.answers is None for f in seed.forms)
+    assert all(s.category is None for f in seed.forms for s in f.steps)
+
+
+def test_malformed_json_raises(tmp_path: Path):
+    path = tmp_path / "seed.json"
+    _ = path.write_text('{"categories": [', encoding="utf-8")
+    with pytest.raises(SeedError, match="JSON"):
+        _ = load_seed(path)
+
+
+def test_a_missing_file_raises(tmp_path: Path):
+    with pytest.raises(SeedError):
+        _ = load_seed(tmp_path / "absent.json")
+
+
+def test_a_missing_field_raises(tmp_path: Path):
+    data = _raw(tmp_path)
+    del data["categories"][0]["quote"]
+    with pytest.raises(SeedError, match="quote"):
+        _ = load_seed(_write(tmp_path, data))
+    data = _raw(tmp_path)
+    del data["terms"]
+    with pytest.raises(SeedError, match="terms"):
+        _ = load_seed(_write(tmp_path, data))
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda d: d["categories"][0].update(opposes="c-many-feet"),
+        lambda d: d["categories"][0].update(opposition="maybe"),
+        lambda d: d["forms"][0].update(steps={"tool": "hold"}),
+        lambda d: d["forms"][0]["steps"][0].update(args={"about": 3, "text": "x"}),
+        lambda d: d["terms"][0].update(categories=[1]),
+        lambda d: d.update(forms={}),
+    ],
+    ids=["opposes", "opposition", "steps", "args", "term-categories", "forms"],
+)
+def test_a_mistyped_field_raises(
+    tmp_path: Path, edit: Callable[[dict[str, object]], None]
+):
+    data = _raw(tmp_path)
+    edit(data)  # pyright: ignore[reportArgumentType]
+    with pytest.raises(SeedError):
+        _ = load_seed(_write(tmp_path, data))
+
+
+def test_an_unknown_key_raises(tmp_path: Path):
+    data = _raw(tmp_path)
+    step = data["forms"][0]["steps"][0]  # pyright: ignore[reportIndexIssue]
+    step["categroy"] = step.pop("category")
+    with pytest.raises(SeedError, match="categroy"):
+        _ = load_seed(_write(tmp_path, data))
