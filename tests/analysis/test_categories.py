@@ -21,9 +21,11 @@ import pytest
 from memory_kernel.runtime.api import TurnPlan, unread_plan
 from memory_kernel.runtime.engine import RuntimeEngine, RuntimeEngineError
 from memory_kernel.runtime.executor import Turn
+from memory_kernel.runtime.teach import TeachRequest, confirm, teach
 
 from construction_games.analysis import categories
 from construction_games.analysis.categories import (
+    _candidate,  # pyright: ignore[reportPrivateUsage]
     COMPETES,
     COPIES_TEXT,
     LABEL_KNOWN,
@@ -75,6 +77,7 @@ from tests.growth.test_batch import (
     said,
 )
 from tests.growth.test_versions import UntouchableEngine, category, grammar_with
+from tests.interview.conftest import CATALOGUE as INTERVIEW_CATALOGUE
 from tests.interview.test_reader import HOLD_STEP, StubRuntime, Walk, claimed
 
 __all__ = ["kernel"]  # the fixture that patches the interview grammar's build
@@ -122,7 +125,8 @@ def fill(state: str, text: str, receipt: Receipt | None = None) -> Fill:
 class ByWords(Walk):
     """The stub's category kernel: each planned text is read by the walk of its kernel skeleton
     (``seed.model.skeleton``: verbs as lemmas, case and spacing ignored), as a slotless root reads it; any other is
-    unread."""
+    unread. Like the kernel it reads a text again without its final "." and "!", but by character: it does not model a
+    dot the tagger keeps in its word ("etc."), which the kernel never drops (an engine test pins that)."""
 
     def __init__(self, walks: dict[tuple[str, ...], Walk]) -> None:
         super().__init__()
@@ -282,6 +286,38 @@ def test_a_text_is_planned_as_written():
         reader.close()
     assert isinstance(grammar.runtime, StubRuntime)
     assert [turn.text for turn, _ in grammar.runtime.calls] == ["takes forever!."]
+
+
+def test_a_phrasing_keeps_what_the_kernel_keeps_of_its_final_marks():
+    """A proposed phrasing drops exactly the final marks the kernel drops when it reads the text (its tokens, kernel
+    2.0.2): so the root taught from a phrasing reads the text it was copied from. An ordinary final "." or "!" is
+    dropped as before, and the id is the unmarked phrasing's (``test_only_uncategorised_fills_…`` pins "nobody runs
+    it."). Ids change only where the kernel's rule and the old character strip of "." and "!" differ: a dot the tagger
+    keeps in its word stays ("etc.", "a.m."), other final punctuation goes (",", ";", "—", ":("), and a final run that
+    holds a question mark stays whole ("?.", "?!")."""
+
+    def made(text: str) -> Category:
+        found = _candidate(("label", [text]), TOPIC, "reason", SINCE)
+        assert found is not None, text
+        return found
+
+    assert made("nobody runs it.").forms == ("nobody runs it",)
+    assert made("nobody runs it.").id == made("nobody runs it").id
+    assert made("takes forever!!").forms == ("takes forever",)
+    assert made("who owns it?").forms == ("who owns it?",)
+    for text in ("of meetings, emails, etc.", "it starts at 9 a.m."):
+        assert made(text).forms == (text,), text
+    for text in (
+        "nobody runs it,",
+        "nobody runs it;",
+        "nobody runs it —",
+        "nobody runs it :(",
+    ):
+        assert made(text).forms == ("nobody runs it",), text
+    for text in ("who owns it?.", "who owns it?!"):
+        assert made(text).forms == (text,), text
+    # a phrasing of marks alone is no phrasing
+    assert _candidate(("label", ["..."]), TOPIC, "reason", SINCE) is None
 
 
 def test_a_reading_the_category_grammar_cannot_vouch_for_is_no_category():
@@ -1052,6 +1088,64 @@ def test_variants_of_one_phrasing_make_one_category_on_the_engine(
         assert [getattr(reader.read(t), "id", None) for t in texts] == [made.id] * 3
     finally:
         reader.close()
+
+
+@pytest.mark.needs_fcg
+def test_a_category_reads_the_fill_texts_it_was_proposed_from(
+    make_runtime: Any, interview_engine: Any
+):
+    """A fill that ends in a dot the tagger keeps in its word ("etc.", "a.m.") keeps it (the interview reads the reason
+    as the kernel gives it, 2.0.2). A category proposed from such fills keeps the dot in its phrasings too, so it reads
+    the very texts it came from; the fills come from the interview reader under the clause rule, with the control
+    "nobody runs it." (fill "nobody runs it")."""
+    runtime = make_runtime(INTERVIEW_CATALOGUE)
+    body: list[str | dict[str, Any]] = [
+        {"call": "ground", "args": {"about": "{X}", "text": "{Y}"}}
+    ]
+    request = TeachRequest(
+        ["{X} is too slow because {Y:clause}"], body, {}, "interviewer", "c-interview"
+    )
+    draft = teach(runtime.store, runtime.engine, request, registry=runtime.registry)
+    assert not draft.problems, draft.problems
+    _ = confirm(runtime.store, runtime.engine, draft.draft_id, by="interviewer")
+    reader = Reader(runtime, SINCE)
+    try:
+        fills = [
+            effect.text
+            for sentence in (
+                "onboarding is too slow because of meetings, emails, etc.",
+                "onboarding is too slow because it starts at 9 a.m.",
+                "onboarding is too slow because nobody runs it.",
+            )
+            for read in reader.read(sentence)
+            for effect in read.effects
+        ]
+    finally:
+        reader.close()
+    assert fills == [
+        "of meetings, emails, etc.",
+        "it starts at 9 a.m.",
+        "nobody runs it",
+    ]
+    replays = {f"s-{n}": agent_meaning(f"s-{n}", text) for n, text in enumerate(fills)}
+    added = add_categories(
+        replays,
+        grammar_with({}),
+        seed_categories(SEED),
+        proposing(("glued", fills)),
+        interview_engine,
+        SINCE,
+    )
+    assert counts(added) == (1, 1, 0, {})
+    made = added.categories.categories[-1]
+    assert made.forms == tuple(fills)
+    category_reader = build_categories([made], interview_engine).reader()
+    try:
+        assert [getattr(category_reader.read(t), "id", None) for t in fills] == [
+            made.id
+        ] * 3
+    finally:
+        category_reader.close()
 
 
 @pytest.mark.needs_fcg

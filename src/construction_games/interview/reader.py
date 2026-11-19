@@ -200,10 +200,10 @@ def _rest(sentence: str, after: int) -> int | None:
 
 def without_final_marks(text: str) -> str:
     """``text`` without its trailing run of ``.``, ``!`` and whitespace (a ``?`` stays). This is the project's own rule,
-    not a kernel workaround: the kernel is always handed a text as written. The rule decides what is sent at all (a
-    sentence is a question when this ends in ``?`` and is marks alone when this is empty, ``Reader``; a category text is
-    blank when this is, ``analysis.category_grammar``) and what a proposed category phrasing is (``analysis.categories``:
-    "takes forever." and "takes forever" are one phrasing, taught without the mark)."""
+    not a kernel workaround: the kernel is always handed a text as written. The rule decides only what is sent at all
+    (a sentence is a question when this ends in ``?`` and is marks alone when this is empty, ``Reader``; a category text
+    is blank when this is, ``analysis.category_grammar``), never a reading or a phrasing (a proposed category phrasing
+    drops what the kernel drops, ``analysis.categories._phrasing``)."""
     return _TRAILING_MARKS.sub("", text)
 
 

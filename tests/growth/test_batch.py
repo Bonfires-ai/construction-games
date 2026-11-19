@@ -170,7 +170,8 @@ SPEC = {text: f"form{n}.t{n}.0" for n, text in enumerate(READS)}
 
 class ByText(Walk):
     """The stub's kernel over several forms: each planned sentence is read by its own ``Walk``, as written or, as
-    kernel 2.0.2 reads one, without its final run of "." and "!"; any other is unread."""
+    kernel 2.0.2 reads one, without its final run of "." and "!"; any other is unread. It strips by character, so it
+    does not model a dot the tagger keeps in its word ("etc."), which the kernel never drops."""
 
     def __init__(self, walks: dict[str, Walk]) -> None:
         super().__init__()

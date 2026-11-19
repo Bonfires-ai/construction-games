@@ -44,9 +44,9 @@ offered. For a group with stored phrasings it builds that group's category gramm
 ``MIN_TEXTS`` such fills is offered to the ``CategoryProposer`` once, with one text per fill, in session, key and turn
 order (so the identical words of two fills are two texts). Each proposed (label, phrasings) is checked, in order:
 
-- a label with phrasings, within the length caps of a seed's (``MALFORMED``). A phrasing's trailing run of ``.``,
-  ``!`` and whitespace is dropped first (``reader.without_final_marks``: the project's rule for a phrasing's identity,
-  not a kernel workaround; the kernel reads a marked text through the unmarked root), and of the phrasings one kernel
+- a label with phrasings, within the length caps of a seed's (``MALFORMED``). A phrasing drops the final marks the
+  kernel drops when it reads the text, by the kernel's own rule (``_phrasing``: a dot the tagger keeps in its word,
+  "etc.", stays), so the root taught from it reads the text it was copied from; and of the phrasings one kernel
   skeleton holds (``model.skeleton``: "takes forever", "took forever" and "Takes forever" are one) only the first is
   kept, since the kernel would refuse the others as the same root;
 - a label that shares no run of ``LABEL_RUN`` (four) consecutive words with a text it was proposed from, words being
@@ -84,6 +84,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast
 
+from memory_kernel.runtime import api as kernel_api
+from memory_kernel.runtime.normalise import normalise
+
 from construction_games.analysis.category_grammar import (
     Category,
     CategoryReader,
@@ -93,7 +96,7 @@ from construction_games.analysis.category_grammar import (
 from construction_games.analysis.statements import standing
 from construction_games.analysis.words import shares_run, words
 from construction_games.growth.versions import root, write_atomically
-from construction_games.interview.reader import KERNEL_MARKS, without_final_marks
+from construction_games.interview.reader import KERNEL_MARKS
 from construction_games.interview.schema import STATES, TOPICS
 from construction_games.interview.state import Fill, squash
 from construction_games.seed.model import MAX_FORM_TEXT, MAX_LABEL, Seed, skeleton
@@ -389,11 +392,27 @@ def _copies(label: str, texts: Sequence[str]) -> bool:
     return any(shares_run(held, words(text), LABEL_RUN) for text in texts)
 
 
+def _phrasing(text: str) -> str:
+    """The phrasing a proposed ``text`` is taught as: ``text`` without the final marks the kernel drops when it reads
+    it, by the kernel's own rule (``normalise``, then its private ``_final_marks``, ``_asks`` and
+    ``_without_final_mark``, which ``Runtime`` reads a turn with; kernel 2.0.2 has no public name for them). The final
+    marks are the trailing punctuation tokens, a closing quote or bracket kept, and none is dropped when they hold a
+    question mark; a dot the tagger keeps in its word ("etc.", "a.m.") is no final mark. So the root taught from a
+    phrasing reads the text it was copied from, marked or not; '' for marks alone. The kernel's tokenisation is the
+    authority, so this is no project rule of its own."""
+    norm = normalise(text)
+    marks = kernel_api._final_marks(norm)  # pyright: ignore[reportPrivateUsage]
+    if marks and not kernel_api._asks(norm, marks):  # pyright: ignore[reportPrivateUsage]
+        return kernel_api._without_final_mark(norm)  # pyright: ignore[reportPrivateUsage]
+    return text.strip()
+
+
 def _candidate(proposal: object, topic: str, state: str, since: str) -> Category | None:
     """A proposed (label, phrasings) as a batch category of ``topic`` and ``state``, or None when it is not one: a
-    non-blank label of at most ``MAX_LABEL`` characters and a non-empty list of phrasings, each non-blank once its
-    trailing marks are dropped, of at most ``MAX_FORM_TEXT`` characters and holding no kernel mark. Of the phrasings one
-    kernel skeleton holds, the first is kept. Its id is a hash of what it is."""
+    non-blank label of at most ``MAX_LABEL`` characters and a non-empty list of phrasings, each non-blank, of at most
+    ``MAX_FORM_TEXT`` characters as proposed (the cap runs before the kernel's normaliser) and holding no kernel mark,
+    and not final marks alone; each is taught as ``_phrasing`` gives it. Of the phrasings one kernel skeleton holds, the
+    first is kept. Its id is a hash of what it is."""
     if not isinstance(proposal, (tuple, list)):
         return None
     pair = cast(Sequence[object], proposal)
@@ -407,11 +426,14 @@ def _candidate(proposal: object, topic: str, state: str, since: str) -> Category
     forms = cast(Sequence[object], given)
     if not forms or not all(isinstance(form, str) for form in forms):
         return None
-    planned = [without_final_marks(cast(str, f)).strip() for f in forms]
+    texts = [cast(str, f).strip() for f in forms]
     if any(
-        not p or len(p) > MAX_FORM_TEXT or any(char in KERNEL_MARKS for char in p)
-        for p in planned
+        not t or len(t) > MAX_FORM_TEXT or any(char in KERNEL_MARKS for char in t)
+        for t in texts
     ):
+        return None
+    planned = [_phrasing(t) for t in texts]
+    if not all(planned):
         return None
     by_shape: dict[tuple[str, ...], str] = {}
     for p in planned:
