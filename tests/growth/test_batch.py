@@ -55,6 +55,7 @@ from construction_games.growth.versions import (
     version_hash,
 )
 from construction_games.interview.grade import Standing, fold_grades
+from construction_games.interview.harness import Harness
 from construction_games.interview.log import Event, InputLog
 from construction_games.interview.state import (
     Effect,
@@ -106,6 +107,9 @@ FAST = Form("{X} is way too {Y}", (step("hold", "{X}", "{Y}"),))
 ANSWER = Form("because of {Y}", (step("ground", ASKED_ABOUT, "{Y}"),), answers="reason")
 #: a form with a problem of its own: its step uses a slot its text does not have
 BROKEN = Form("{X} is fine", (step("hold", "{X}", "{Y}"),))
+#: a reason form: at a recap, "yes. the release matters because of the handoffs." adds a reason under "the release"
+REASONED = Form("{X} matters because of {Y}", (step("ground", "{X}", "{Y}"),))
+SEED_REASONED = Seed(categories=SEED.categories, forms=(MEANS, REASONED), terms=())
 
 MEANING = "decentralization means nobody owns it."
 SLOW_TURN = "onboarding is too slow."
@@ -152,6 +156,11 @@ READS: dict[str, dict[str, tuple[StepAndArgs, ...]]] = {
     ANSWER.text: {
         "because of the handoffs": (
             ("ground", {"about": ASKED_ABOUT, "text": "handoffs"}),
+        )
+    },
+    REASONED.text: {
+        "the release matters because of the handoffs": (
+            ("ground", {"about": "the release", "text": "the handoffs"}),
         )
     },
 }
@@ -725,6 +734,120 @@ def test_standing_is_the_fold_of_logged_grades(tmp_path: Path):
     assert (child.parent, child.trial, child.live) == (head.hash, (), (QUICK,))
     assert (log.path.parent.parent / "standing.json").read_bytes() == kept
     assert sorted(p.name for p in log.path.parent.iterdir()) == [log.path.name]
+
+
+def interviewed(
+    kernel: StubKernel,
+    v: GrammarVersion,
+    seed: Seed,
+    log: InputLog,
+    person: str,
+    *turns: str,
+) -> list[str]:
+    """One live session of ``person`` (its id is ``s-<person>``) on ``log``, read by ``v`` built on the stub's kernel,
+    two questions long: the kinds of the moves the harness gave, the start's first."""
+    grammar = kernel.build(seed, v, None)
+    reader = grammar.reader()
+    try:
+        harness = Harness(
+            person,
+            TOPIC,
+            reader,
+            log,
+            Standing(log.path.parent.parent / f"live-{person}.json"),
+            session=f"s-{person}",
+            budget=2,
+        )
+        _ = harness.start()
+        kinds = [harness.next().kind]
+        for text in turns:
+            _ = harness.turn(text)
+            kinds.append(harness.next().kind)
+    finally:
+        reader.close()
+    return kinds
+
+
+#: a session up to its recap: the meaning (a seed form's), then the trial ``QUICK``'s reading, checked and confirmed
+TO_THE_RECAP = (MEANING, QUICK_TURN, "yes")
+ELABORATED = "yes. the release matters because of the handoffs."
+
+
+def test_a_trial_form_goes_live_only_on_recap_confirmations_from_two_people(
+    kernel: StubKernel, tmp_path: Path
+):
+    """Live sessions, read through the head with ``QUICK`` on trial: its reading gets a check, and the yes to it
+    credits nothing, so two persons' checks alone leave it on trial (and so does an abandoned recap). Their recaps
+    credit it: p-1 adds a reason under its line (elaborated), p-2 says a bare yes; then it goes live."""
+    head = head_with(trial=(QUICK,), seed=SEED_REASONED)
+    checked = a_log(tmp_path / "checked")
+    for person in ("p-1", "p-2"):
+        kinds = interviewed(kernel, head, SEED_REASONED, checked, person, *TO_THE_RECAP)
+        assert kinds == ["ask", "ask", "reflect", "recap"]
+    child, report = batch_of(checked, head, FakeProposer(), seed=SEED_REASONED)
+    assert child is head and child.trial == (QUICK,)
+    assert (report.ungraded_replies, report.held_back) == (0, 0)
+
+    recapped = a_log(tmp_path / "recapped")
+    for person, last in (("p-1", ELABORATED), ("p-2", "yes")):
+        kinds = interviewed(
+            kernel, head, SEED_REASONED, recapped, person, *TO_THE_RECAP, last
+        )
+        assert kinds == ["ask", "ask", "reflect", "recap", "close"]
+    quick = SPEC[QUICK.text]
+    found = [
+        (e.person, e.grade, e.constructions)
+        for e in recapped.events()
+        if e.kind == "graded"
+    ]
+    assert [row for row in found if row[2] == (quick,)] == [
+        ("p-1", "elaborated_yes", (quick,)),
+        ("p-2", "bare_yes", (quick,)),
+    ]
+    assert [row for row in found if row[2] == ()] == [
+        ("p-1", "bare_yes", ()),
+        ("p-2", "bare_yes", ()),
+    ]  # the checks
+    child, report = batch_of(recapped, head, FakeProposer(), seed=SEED_REASONED)
+    assert (child.parent, child.trial, child.live) == (head.hash, (), (QUICK,))
+    assert (report.ungraded_replies, report.held_back) == (0, 0)
+
+
+def test_a_recap_reply_missing_one_of_its_grades_is_counted(
+    kernel: StubKernel, tmp_path: Path
+):
+    """The fold applied p-3's recap yes to both lines, but only the first line's grade is on the log (the process
+    stopped between them): the reply is ungraded, and ``QUICK``, whose line it confirmed, is held back."""
+    head = head_with(trial=(QUICK,))
+    lines = (
+        ("meaning", TOPIC, 1, "nobody owns it", None),
+        ("position", "the release", 2, "too quick", None),
+    )
+    log = a_log(
+        tmp_path,
+        *TWO_YESES,
+        said("s-3", "p-3", 1, MEANING),
+        said("s-3", "p-3", 2, QUICK_TURN),
+        Event("recap", "s-3", "p-3", TOPIC, 3, lines=lines),
+        said("s-3", "p-3", 4, "yes"),
+        graded("s-3", "p-3", 5, "bare_yes", 4, MEANS),
+    )
+    states = replayed(kernel, head, log)["s-3"].entries()
+    assert [(f.text, f.status, f.replied) for f in states] == [
+        ("nobody owns it", "confirmed", 4),
+        ("too quick", "confirmed", 4),
+    ]
+    child, report = batch_of(log, head, FakeProposer())
+    assert child is head and child.trial == (QUICK,)
+    assert (report.ungraded_replies, report.held_back) == (1, 1)
+    whole = a_log(
+        tmp_path / "whole",
+        *[e for e in log.events()],
+        graded("s-3", "p-3", 6, "bare_yes", 4, QUICK),
+    )
+    child, report = batch_of(whole, head, FakeProposer())
+    assert (child.trial, child.live) == ((), (QUICK,))
+    assert (report.ungraded_replies, report.held_back) == (0, 0)
 
 
 @pytest.mark.parametrize("shape", ["rejection-kept", "bare-stays-bare"])

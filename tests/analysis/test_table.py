@@ -708,6 +708,40 @@ def test_an_unconfirmed_agent_fill_is_not_a_cell():
     assert table.silent == {}
 
 
+def test_an_agent_reading_counts_once_confirmed_at_the_recap():
+    """An agent-read fill counts once the person confirmed it, at its check or, here, at the recap. Carried in the
+    next question and let stand (uptake), it is confirmed by nothing: no cell, the place pending."""
+    words = "honestly the fees are too high"
+    opening = [
+        said("s-1", 1, "a shared computer"),
+        said("s-1", 2, "it is fair"),
+        said("s-1", 3, words),
+        agent_fill(4, words, "fees are too high"),
+    ]
+    carried = Event("asked", "s-1", "p1", E, 5, state="example", about="fees",
+                    text="fees are too high", turn=3)  # fmt: skip
+    let_stand = folded([*opening, carried, said("s-1", 6, "it is just so")], OPENING)
+    lines = (
+        ("meaning", E, 1, "a shared computer", None),
+        ("position", "fees", 2, "it is fair", None),
+        ("reason", "fees", 3, "fees are too high", None),
+    )
+    recap = Event("recap", "s-1", "p1", E, 5, lines=lines)
+    confirmed = folded([*opening, recap, said("s-1", 6, "yes")], OPENING)
+    found = {
+        "a shared computer": "m1",
+        "it is fair": "p-fair",
+        "fees are too high": "r-fees",
+    }
+    fees = (E, "reason", "r-fees")
+    table = table_of({"s-1": let_stand}, found)
+    assert table.cell("p1", fees) is None
+    assert table.pending == {(E, "reason"): ("p1",)}
+    table = table_of({"s-1": confirmed}, found)
+    assert table.cells[("p1", fees)] == "confirmed"
+    assert table.pending == {}
+
+
 def test_an_uncategorised_fill_makes_no_column_and_is_tallied():
     """A fill no category reads counts the row among those who filled its place, makes no column, and is tallied per
     place and row. In another category's column of that place the row has no cell: it spoke there, but not that."""
