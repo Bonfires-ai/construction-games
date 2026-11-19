@@ -14,6 +14,7 @@ import pytest
 
 from construction_games.analysis.table import (
     Edge,
+    RowKind,
     Session,
     Shape,
     Table,
@@ -101,6 +102,11 @@ def state(
     )
 
 
+def built(row: str, graph: SessionState, kind: RowKind = "person") -> Session:
+    """A session of a state built by hand: it has no events, so no turn text (``Session`` asks for them by name)."""
+    return Session(row, graph, kind, events=())
+
+
 def by_words(found: Mapping[str, str]) -> Callable[[Fill, str], str | None]:
     """A categorise callable: a fill's category is the one its words map to, else none."""
 
@@ -131,7 +137,7 @@ def test_a_confirmed_entry_with_a_proposed_sibling_is_confirmed():
     assert graph.current("position", E) == held
 
     table = table_of(
-        {"s-1": Session("p1", graph)},
+        {"s-1": built("p1", graph)},
         {"a shared computer": "m1", "it is a fair base": "p1", "a fair base": "p2"},
     )
 
@@ -142,7 +148,7 @@ def test_a_confirmed_entry_with_a_proposed_sibling_is_confirmed():
 def test_two_reasons_in_one_answer_are_two_cells():
     """One multi-sentence answer gives two reasons under one position: they read different words (their sentences'
     spans do not overlap), so each is a cell and keeps its edge. Confirming one of them later leaves the other
-    standing: one cell confirmed, one holds. An agent's entry (no span) of other words in that turn stands on its own."""
+    standing: one cell confirmed, one holds."""
     # the answer: "nobody owns it. The fees are high." (two sentences, one turn)
     owners = entry("reason", "nobody owns it", turn=7, span=(0, 15))
     fees = entry("reason", "the fees are high", turn=7, span=(16, 34))
@@ -151,28 +157,22 @@ def test_two_reasons_in_one_answer_are_two_cells():
         "it is fair": "p-fair",
         "nobody owns it": "r-owner",
         "the fees are high": "r-fees",
-        "it is cheap to fork": "r-fork",
     }
-    p, owner, fee, fork = (
+    p, owner, fee = (
         (E, "position", "p-fair"),
         (E, "reason", "r-owner"),
         (E, "reason", "r-fees"),
-        (E, "reason", "r-fork"),
     )
-    table = table_of({"s-1": Session("p1", graph)}, found)
+    table = table_of({"s-1": built("p1", graph)}, found)
     assert (table.cells[("p1", owner)], table.cells[("p1", fee)]) == ("holds", "holds")
     assert table.edges == (Edge("p1", p, fee), Edge("p1", p, owner))
 
     confirmed = replace(owners, status="confirmed", replied=8)
-    agent = entry(
-        "reason", "it is cheap to fork", turn=7, agent=True, status="confirmed"
-    )
-    later = state(E, entry("position", "it is fair"), confirmed, fees, agent)
-    table = table_of({"s-1": Session("p1", later)}, found)
+    later = state(E, entry("position", "it is fair"), confirmed, fees)
+    table = table_of({"s-1": built("p1", later)}, found)
     assert table.cells[("p1", owner)] == "confirmed"
     assert table.cells[("p1", fee)] == "holds"
-    assert table.cells[("p1", fork)] == "confirmed"
-    assert len(table.edges) == 3
+    assert len(table.edges) == 2
 
 
 #: one sentence of a scripted turn: its span in the turn and the effects (tool, about, words) read from it
@@ -419,30 +419,43 @@ CHEAP_FOUND = {
     "It is cheap": "r-cheap",
     "it is cheap": "r-cheap",
     "nobody says it is cheap to run": "r-run",
+    "nobody says the fees are low to run": "r-run",
 }
 
 
 def test_two_sentences_of_one_answer_are_two_cells_when_one_is_the_agents_or_a_reply():
-    """One answer, two sentences: the agent read the first ("It is cheap"), confirmed, and a form the second. In
-    another session a reply entry holds the first sentence's confirmed words, which the current grammar no longer
-    reads. Their words do not overlap the form's: two cells and two edges each."""
-    opening = [
-        said("s-1", 1, "a shared computer"),
-        said("s-1", 2, "it is fair"),
-        said("s-1", 3, CHEAP),
-    ]
+    """One answer, two sentences: the agent read the first ("It is cheap"), confirmed, and a form the second, which
+    holds those words again: the agent's span says which were read. In another session a reply entry holds the first
+    sentence's confirmed words, which the current grammar no longer reads and the second sentence does not repeat.
+    Their words do not overlap the form's: two cells and two edges each. (A reply entry whose words the other sentence
+    repeats is one statement with it: ``test_statements``.)"""
+    opening = [said("s-1", 1, "a shared computer"), said("s-1", 2, "it is fair")]
     by_agent = folded(
         [
             *opening,
+            said("s-1", 3, CHEAP),
             agent_fill(4, CHEAP, "It is cheap"),
             reflected(5, "It is cheap", 3),
             said("s-1", 6, "yes"),
         ],
         CHEAP_READ,
     )
+    plain = "It is cheap. Nobody says the fees are low to run."
     by_reply = folded(
-        [*opening, reflected(4, "it is cheap", 3), said("s-1", 5, "yes")], CHEAP_READ
-    )
+        [
+            *opening,
+            said("s-1", 3, plain),
+            reflected(4, "it is cheap", 3),
+            said("s-1", 5, "yes"),
+        ],
+        {
+            **OPENING,
+            plain: [
+                ((0, 12), []),
+                ((13, len(plain)), [("ground", "fees", "nobody says the fees are low to run")]),
+            ],
+        },
+    )  # fmt: skip
     assert [f.source for f in by_reply.state.entries("reason", "fees")] == [
         "construction",
         "reply",
@@ -522,26 +535,29 @@ def test_an_unconfirmed_agent_reading_never_removes_a_counted_cell():
     assert table.pending == {}
 
 
-def test_an_entry_with_no_span_is_a_rival_only_of_the_same_words():
-    """With no events beside the state, an agent entry has no span: it is the rival of a reading of the same words
-    (case and marks aside), never of one of other words."""
+def test_an_agent_entry_with_no_turn_text_is_one_statement_with_its_turns_readings():
+    """With no events beside the state there is no turn text, and an agent entry cannot be placed in its turn: it is
+    one statement with every reading of its place and turn, whatever their words (an undercount, never a double
+    count). A reading of another turn stays apart."""
     same = entry("reason", "It is cheap.", turn=5, agent=True, status="confirmed")
     reading = entry("reason", "it is cheap", turn=5, span=(0, 12))
     other = entry(
         "reason", "it is cheap to fork", turn=5, agent=True, status="confirmed"
     )
-    graph = state(E, entry("position", "it is fair"), reading, same, other)
+    apart = entry("reason", "nobody owns it", turn=6, span=(0, 14))
+    graph = state(E, entry("position", "it is fair"), reading, same, other, apart)
     table = table_of(
-        {"s-1": Session("p1", graph)},
+        {"s-1": built("p1", graph)},
         {
             "it is fair": "p-fair",
             "it is cheap": "r-read",
             "It is cheap.": "r-same",
             "it is cheap to fork": "r-fork",
+            "nobody owns it": "r-owner",
         },
     )
     reasons = {c[2]: v for (_, c), v in table.cells.items() if c[1] == "reason"}
-    assert reasons == {"r-same": "confirmed", "r-fork": "confirmed"}
+    assert reasons == {"r-fork": "confirmed", "r-owner": "holds"}
 
 
 def test_two_sessions_of_one_row_on_one_topic_give_one_cell():
@@ -549,7 +565,7 @@ def test_two_sessions_of_one_row_on_one_topic_give_one_cell():
     first = state(E, entry("position", "it is fair"))
     second = state(E, entry("position", "it is fair, yes", status="confirmed"))
     table = table_of(
-        {"s-1": Session("p1", first), "s-2": Session("p1", second)},
+        {"s-1": built("p1", first), "s-2": built("p1", second)},
         {"it is fair": "p1", "it is fair, yes": "p1"},
     )
     assert table.rows == ["p1"]
@@ -603,9 +619,7 @@ def test_provisional_withdrawn_and_unattached_fills_are_not_cells():
         seen.append(fill.text)
         return categorise(fill, topic)
 
-    table = build_table(
-        {"s-1": Session("p1", one), "s-2": Session("p2", other)}, watched
-    )
+    table = build_table({"s-1": built("p1", one), "s-2": built("p2", other)}, watched)
 
     assert sorted(seen) == sorted(
         [
@@ -652,10 +666,10 @@ def test_a_rejected_reading_is_pending_and_never_a_silence():
     silent = state(E, entry("position", "it is fair, sure"), asked=(("reason", E),))
     table = table_of(
         {
-            "s-1": Session("p1", one),
-            "s-2": Session("p2", other),
-            "s-3": Session("p3", asked),
-            "s-4": Session("p4", silent),
+            "s-1": built("p1", one),
+            "s-2": built("p2", other),
+            "s-3": built("p3", asked),
+            "s-4": built("p4", silent),
         },
         {
             "it is fair": "p-fair",
@@ -698,9 +712,7 @@ def test_an_unconfirmed_agent_fill_is_not_a_cell():
         seen.append(fill.text)
         return by_words(found)(fill, topic)
 
-    table = build_table(
-        {"s-1": Session("p1", one), "s-2": Session("p2", other)}, watched
-    )
+    table = build_table({"s-1": built("p1", one), "s-2": built("p2", other)}, watched)
     assert "fees are too high" not in seen
     assert table.cell("p1", (E, "position", "p-fees")) is None
     assert table.cells[("p2", (E, "position", "p-fees"))] == "confirmed"
@@ -722,7 +734,7 @@ def test_an_uncategorised_fill_makes_no_column_and_is_tallied():
         E, entry("position", "it is fair, too"), entry("reason", "it is open")
     )
     table = table_of(
-        {"s-1": Session("p1", one), "s-2": Session("p2", other)},
+        {"s-1": built("p1", one), "s-2": built("p2", other)},
         {"it is fair": "p-fair", "it is fair, too": "p-fair", "it is open": "r-open"},
     )
 
@@ -743,9 +755,9 @@ def test_a_cell_is_asked_empty_or_not_asked_where_the_row_filled_nothing():
     elsewhere = state(D, entry("meaning", "nobody is in charge"))
     table = table_of(
         {
-            "s-1": Session("p1", asked),
-            "s-2": Session("p2", other),
-            "s-3": Session("p3", elsewhere),
+            "s-1": built("p1", asked),
+            "s-2": built("p2", other),
+            "s-3": built("p3", elsewhere),
         },
         {
             "it is fair": "p-fair",
@@ -775,7 +787,7 @@ def test_an_objection_is_an_objects_cell_in_its_own_column():
         entry("objection", "fees are high, they say"),
     )
     table = table_of(
-        {"s-1": Session("p1", one), "s-2": Session("p2", other)},
+        {"s-1": built("p1", one), "s-2": built("p2", other)},
         {
             "it is fair": "p-fair",
             "it is fair, too": "p-fair",
@@ -793,9 +805,9 @@ def test_an_objection_is_an_objects_cell_in_its_own_column():
 def test_the_rows_kinds_and_the_people():
     table = table_of(
         {
-            "s-2": Session("p2", state(E, entry("meaning", "a computer"))),
-            "s-1": Session("w1", state(E, entry("meaning", "a ledger")), "work"),
-            "s-3": Session("p1", state(E, entry("meaning", "a computer, yes"))),
+            "s-2": built("p2", state(E, entry("meaning", "a computer"))),
+            "s-1": built("w1", state(E, entry("meaning", "a ledger")), "work"),
+            "s-3": built("p1", state(E, entry("meaning", "a computer, yes"))),
         },
         {"a computer": "m1", "a ledger": "m1", "a computer, yes": "m1"},
     )
@@ -811,8 +823,8 @@ def test_a_row_given_two_kinds_is_refused():
     with pytest.raises(ValueError, match="two kinds"):
         _ = table_of(
             {
-                "s-1": Session("r1", state(E, entry("meaning", "a computer"))),
-                "s-2": Session("r1", state(D, entry("meaning", "a ledger")), "work"),
+                "s-1": built("r1", state(E, entry("meaning", "a computer"))),
+                "s-2": built("r1", state(D, entry("meaning", "a ledger")), "work"),
             },
             {},
         )
@@ -876,10 +888,10 @@ def test_no_edge_is_dropped_in_the_group_graph():
     }
     table = table_of(
         {
-            "s-1": Session("a", one),
-            "s-2": Session("b", other),
-            "s-3": Session("c", third),
-            "s-4": Session("d", fourth),
+            "s-1": built("a", one),
+            "s-2": built("b", other),
+            "s-3": built("c", third),
+            "s-4": built("d", fourth),
         },
         found,
     )
@@ -924,7 +936,7 @@ def test_a_position_cell_has_its_depth_and_breadth():
         entry("position", "it is fair, too", about="the fees"),
     )
     table = table_of(
-        {"s-1": Session("p1", graph)},
+        {"s-1": built("p1", graph)},
         {
             "it is fair": "p-fair",
             "it is fair, too": "p-other",
@@ -947,7 +959,7 @@ def test_a_link_cell_keeps_the_topics_it_links_to():
         entry("position", "it is fair, too", about="the fees"),
     )
     table = table_of(
-        {"s-1": Session("p1", graph)},
+        {"s-1": built("p1", graph)},
         {
             "it is fair": "p-fair",
             "it is fair, too": "p-fair",
@@ -984,7 +996,7 @@ def test_the_cell_entries_are_what_the_table_categorises():
         entry("reason", "it is open", trial=True),
         asked=(("condition", E),),
     )
-    sessions = {"s-1": Session("p1", graph)}
+    sessions = {"s-1": built("p1", graph)}
     found = cell_entries(sessions)
     assert sorted(found) == [(E, "meaning"), (E, "position")]
     assert found[(E, "position")] == [held, later]

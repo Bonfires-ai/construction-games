@@ -7,11 +7,8 @@ words), an apostrophe ("agent's" is "agent" and "s"; so a contraction counts as 
 holding one can be refused as four, which errs on the side of privacy). Words are compared whole, so "his" never
 matches inside "this".
 
-Uses:
-
-* ``categories`` refuses a batch label that shares ``LABEL_RUN`` consecutive words with a text it was proposed from
-  (``shares_run``);
-* ``table`` takes two entries of one turn that have no word span as rivals only when their words are equal.
+Use: ``categories`` refuses a batch label that shares ``LABEL_RUN`` consecutive words with a text it was proposed
+from (``shares_run``).
 """
 
 from __future__ import annotations
@@ -20,7 +17,7 @@ import re
 import unicodedata
 from collections.abc import Sequence
 
-__all__ = ["shares_run", "within", "words"]
+__all__ = ["shares_run", "words"]
 
 _WORD = re.compile(r"[^\W_]+")
 
@@ -39,9 +36,3 @@ def shares_run(a: Sequence[str], b: Sequence[str], n: int) -> bool:
     if n < 1 or len(a) < n or len(b) < n:
         return False
     return not _windows(a, n).isdisjoint(_windows(b, n))
-
-
-def within(a: Sequence[str], b: Sequence[str]) -> bool:
-    """Whether the shorter of two word sequences (not empty) is a run of the longer, whole words in order."""
-    short, long = (a, b) if len(a) <= len(b) else (b, a)
-    return bool(short) and tuple(short) in _windows(long, len(short))

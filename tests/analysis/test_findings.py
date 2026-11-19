@@ -62,7 +62,16 @@ from construction_games.interview.schema import Status
 from construction_games.interview.state import Fill, fold, squash
 from construction_games.seed.model import Category as SeedCategory
 from construction_games.seed.model import Seed
-from tests.analysis.test_table import D, E, by_words, entry, reader, said, state
+from tests.analysis.test_table import (
+    D,
+    E,
+    built,
+    by_words,
+    entry,
+    reader,
+    said,
+    state,
+)
 from tests.analysis.test_table import one as one_sentence
 
 SINCE = "v-test"
@@ -212,7 +221,7 @@ def six(
                 )
             )
         keys = tuple((st, squash(under)) for st in asked)
-        sessions[f"s-{n}"] = Session(row, state(topic, *fills, asked=keys), kind)
+        sessions[f"s-{n}"] = built(row, state(topic, *fills, asked=keys), kind)
     return Fixture(sessions, found, tuple(texts))
 
 
@@ -265,9 +274,9 @@ def test_a_consensus_says_how_many_readings_wait_there():
     """Two people hold p-neutral and a third's position is an unconfirmed agent reading: a consensus of the two who
     spoke, with one pending beside it."""
     sessions = {
-        "s-1": Session("p1", state(E, entry("position", "p1 holds"))),
-        "s-2": Session("p2", state(E, entry("position", "p2 holds"))),
-        "s-3": Session("p3", state(E, entry("position", "p3 waits", agent=True))),
+        "s-1": built("p1", state(E, entry("position", "p1 holds"))),
+        "s-2": built("p2", state(E, entry("position", "p2 holds"))),
+        "s-3": built("p3", state(E, entry("position", "p3 waits", agent=True))),
     }
     table = build_table(
         sessions, by_words({"p1 holds": "p-neutral", "p2 holds": "p-neutral"})
@@ -385,7 +394,7 @@ def test_a_holder_under_two_meanings_is_no_difference_by_itself():
 
     def person(row: str, *meanings: str) -> Session:
         fills = [entry("meaning", f"{row} means {m}") for m in meanings]
-        return Session(row, state(E, *fills, entry("position", f"{row} holds")))
+        return built(row, state(E, *fills, entry("position", f"{row} holds")))
 
     def found(*rows: Session) -> list[str]:
         words = {f"{s.row} holds": "p-neutral" for s in rows}
@@ -446,8 +455,8 @@ def test_one_confirmed_statement_never_puts_a_person_on_both_sides(
     )  # the confirmed reading and the form's reread
     sessions = {
         "s-1": Session("p1", graph, events=tuple(events)),
-        "s-2": Session("p2", state(E, entry("position", "it is neutral, plain"))),
-        "s-3": Session("p3", state(E, entry("position", "it is captured, plain"))),
+        "s-2": built("p2", state(E, entry("position", "it is neutral, plain"))),
+        "s-3": built("p3", state(E, entry("position", "it is captured, plain"))),
     }
     found = {
         "a shared computer": "m-tool",
@@ -543,7 +552,7 @@ def test_lone_dissent_is_never_an_omission():
     the consensus on b-x. A seventh who holds b-z alone, where six hold b-x, is one."""
 
     def person(row: str, *held: str) -> Session:
-        return Session(
+        return built(
             row,
             state(E, *(entry("position", f"{row} {c}", about=c) for c in held)),
         )
@@ -589,7 +598,7 @@ def test_uptake_counts_the_people_who_spoke_where_the_work_sits():
     more = dict(SIX.sessions)
     found = dict(SIX.found)
     for row in ("p7", "p8"):
-        more[f"s-{row}"] = Session(row, state(E, entry("meaning", f"{row} means")))
+        more[f"s-{row}"] = built(row, state(E, entry("meaning", f"{row} means")))
         found[f"{row} means"] = "m-commons"
     table = build_table(more, by_words(found))
     by_id = {f.id: f for f in uptake_per_work(table, SEED, CATEGORIES)}
@@ -650,7 +659,7 @@ def test_work_rows_are_not_counted_as_people():
 def test_sparse_table_reports_not_separable():
     """Three people who each filled two places: every pair shares fewer than five places."""
     rows = [
-        Session(
+        built(
             row,
             state(
                 E, entry("meaning", f"{row} means"), entry("position", f"{row} holds")
@@ -806,7 +815,7 @@ def test_two_names_with_one_id_are_refused(monkeypatch: pytest.MonkeyPatch):
 
 def test_one_person_cannot_be_separated_into_viewpoints():
     table = build_table(
-        {"s-1": Session("p1", state(E, entry("meaning", "p1 means")))},
+        {"s-1": built("p1", state(E, entry("meaning", "p1 means")))},
         by_words({"p1 means": "m-tool"}),
     )
     result = viewpoints(table, SEED, CATEGORIES)
@@ -831,9 +840,7 @@ def test_viewpoint_ties_break_by_row_id():
             for n, p in enumerate(places)
         }
         sessions = {
-            f"s-{row}": Session(
-                row, state(E, *(entry(p, f"{row} {p}") for p in places))
-            )
+            f"s-{row}": built(row, state(E, *(entry(p, f"{row} {p}") for p in places)))
             for row in held
         }
         return build_table(sessions, by_words(found))

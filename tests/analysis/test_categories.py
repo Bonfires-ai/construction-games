@@ -657,7 +657,7 @@ def test_a_label_that_copies_four_words_of_its_texts_is_refused(
 def test_every_fill_the_table_counts_is_offered_to_the_proposer(
     stub_categories: StubCategories,
 ):
-    """The proposer is offered the entries that stand, as the table takes them (one definition, ``table.standing``):
+    """The proposer is offered the entries that stand, as the table takes them (one definition, ``statements.standing``):
     under one key, two reasons of two turns and two reasons from two sentences of one answer are four texts, all of
     which the table tallies as uncategorised. An unconfirmed agent reading stands too: Task 11 offers every fill not
     withdrawn, though the table does not count it yet (it is pending there)."""
@@ -687,7 +687,9 @@ def test_every_fill_the_table_counts_is_offered_to_the_proposer(
         "the agent's own reading",
     )
     assert proposer.calls == [CategoryCall(reasons, "reason", E)]
-    table = build_table({"s-1": Session("p1", graph)}, lambda fill, topic: None)
+    table = build_table(
+        {"s-1": Session("p1", graph, events=())}, lambda fill, topic: None
+    )
     assert table.uncategorised[(E, "reason")] == {"p1": 4}
     assert (
         table.pending == {}
