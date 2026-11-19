@@ -7,9 +7,9 @@ punctuation other than a joiner (``-``, ``‐``, ``‑``, ``'``, ``’``) follow
 reply. What follows the token goes through the same path again (a second reply token is a second reply). A sentence
 that is only a reply (its token followed by punctuation and whitespace alone) is the kernel's to read: it is planned
 as written, and its reply is the one the plan's reply frame names (the kernel's base reply rows read "yes", "no",
-alone, with one final ``.`` or ``!``, or with a run of them: "yes!!", "Yes...", kernel 2.0.2). A bare reply the
-kernel leaves unread (an unread plan with no reply frame: "yes,", "No —") is unread. A reply's ``sentence`` is its
-token as written.
+alone, with one final ``.`` or ``!``, or, since kernel 2.0.2, with any trailing run of punctuation but a question mark:
+"yes!!", "Yes...", "yes,", "No —"). A bare reply the kernel leaves unread (an unread plan with no reply frame) is
+unread. A reply's ``sentence`` is its token as written.
 
 This project has statement forms only. A sentence that ends in ``?`` once its trailing run of ``.``, ``!`` and
 whitespace is dropped (``without_final_marks``: the project's rule for what it sends, never applied to the text sent)

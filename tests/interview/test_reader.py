@@ -1099,8 +1099,9 @@ def test_a_reply_with_more_words_gives_two_reads(reader: Reader):
 @pytest.mark.needs_fcg
 def test_a_bare_reply_is_read_by_the_kernel(reader: Reader):
     """A sentence that is only a reply is read by the kernel's base reply rows, alone, with one final mark or with a
-    run of them (kernel 2.0.2, K3). A reply word followed by other punctuation alone is what the kernel makes of it,
-    here nothing; a question is never planned."""
+    run of them (kernel 2.0.2, K3). A reply word followed by other punctuation alone is what the kernel makes of it:
+    since 2.0.2 any trailing punctuation but a question mark is a final mark to it, so "no —" and "yes," are replies
+    too. A question is never planned."""
     cases: tuple[tuple[str, Literal["yes", "no"]], ...] = (
         ("yes", "yes"),
         ("No.", "no"),
@@ -1108,13 +1109,14 @@ def test_a_bare_reply_is_read_by_the_kernel(reader: Reader):
         ("no!", "no"),
         ("yes!!", "yes"),
         ("Yes...", "yes"),
+        ("no —", "no"),
+        ("yes,", "yes"),
     )
     for text, reply in cases:
         # a base reply row is a root: rooted
         expected = Read(text[: len(reply)], (), reply, False, True)
         assert reader.read(text) == [expected], text
-    for text in ("no —", "yes,", "No?"):
-        assert reader.read(text) == [Read(text, (), None, True)], text
+    assert reader.read("No?") == [Read("No?", (), None, True)]
 
 
 @pytest.mark.needs_fcg
