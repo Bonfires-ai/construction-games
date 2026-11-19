@@ -1,15 +1,16 @@
-"""Kernel behaviour the interview's grammar depends on, pinned as it is on the pinned kernel (2.0.1); each test's
+"""Kernel behaviour the interview's grammar depends on, pinned as it is on the pinned kernel (2.0.2); each test's
 docstring states the finding (``docs/findings/07-kernel-ledger.md``).
 
-K2, the clause slot that does not complete. The mined row ``CLAUSE_ROOT`` (``{X} is too slow because {Y}`` with Y a
-clause slot, meaning one ``ground(?x, ?y)`` step) never reads completely: the kernel ships no filler of the clause kind,
-and a slot is filled only by a filler of its own kind, so the clause's text stays in the root. Given a clause filler of
-its own (``CLAUSE_FILLER``) the row reads. The rule the seed follows instead (the ledger's "Reasons that are sentences"):
-a taught form whose last slot is the reason, and the answer form ``because {Y}`` for a short answer. Its limits, and
-which form wins a sentence two forms read, are pinned here too.
+K2, the clause slot. On 2.0.1 a clause slot never completed: the kernel shipped no filler of the clause kind, and a slot
+is filled only by a filler of its own kind. Kernel 2.0.2 generates one when it loads a grammar with a clause slot, which
+keeps the clause as written, so the mined row ``CLAUSE_ROOT`` (``{X} is too slow because {Y}`` with Y a clause slot,
+meaning one ``ground(?x, ?y)`` step) reads completely. The rule the seed follows (the ledger's "Reasons that are
+sentences"): the taught form ``{X} is too slow because {Y:clause}``, whose last slot is the reason, taught with
+``replace`` over the np rule ``{X} is too slow because {Y}``; and the answer form ``because {Y}`` for a short answer.
+Its limits, and which form wins a sentence two forms read, are pinned here too.
 
-K1, the one-word filler that does not apply: a filler whose word alone is tagged a verb compiles to the verb-marked
-pattern and never applies in a sentence (``test_a_filler_whose_word_alone_is_a_verb_never_applies``)."""
+K1, the one-word filler: a filler whose word alone is tagged a verb applies since 2.0.2
+(``test_a_filler_whose_word_alone_is_a_verb_applies``)."""
 
 from __future__ import annotations
 
@@ -32,6 +33,7 @@ from memory_kernel.runtime.constructions import (
 )
 from memory_kernel.runtime.executor import Turn
 from memory_kernel.runtime.normalise import normalise
+from memory_kernel.runtime.store import generated_fillers
 from memory_kernel.runtime.teach import TeachRequest, confirm, teach
 
 from construction_games.interview.kernel_shims import engine_held
@@ -41,30 +43,23 @@ from tests.interview.conftest import CATALOGUE, CHAT, TEACHER, term_filler
 
 GRAMMAR = "grammar-hash-for-tests"
 X_SLOT = {"slot": "x", "fills": "np"}
+Y_CLAUSE = {"slot": "y", "fills": "clause"}
 #: the spike's mined row: a clause slot after "because", meaning one ``ground`` step about X with Y as its text
 CLAUSE_ROOT = CxnSpec(
     id="mined.too-slow-because",
     kind="mined",
     unit="root",
     status="live",
-    form=[X_SLOT, "is too slow because", {"slot": "y", "fills": "clause"}],
+    form=[X_SLOT, "is too slow because", Y_CLAUSE],
     meaning=[
         ["procedure", "?p", "too-slow-because"],
         ["seq", "?p", "1", "?s1"],
         ["ground", "?s1", "?x", "?y"],
     ],
 )
-#: a filler of the clause kind (none ships): it consumes its whole span and names it, as ``np-bare`` does for an np
-CLAUSE_FILLER = CxnSpec(
-    id="hand.clause",
-    kind="hand",
-    unit="filler",
-    fills="clause",
-    status="live",
-    form=[CONSUME],
-    meaning=[["name-span", "?x", "?l", "?r"]],
-)
-#: the rule's form: a taught form whose last slot is the reason
+#: the rule's form: a taught form whose last slot is the reason, a clause slot (kernel 2.0.2)
+BECAUSE_CLAUSE = "{X} is too slow because {Y:clause}"
+#: the np rule it replaces (the rule's form until 2.0.2): the same, with an np slot
 BECAUSE = "{X} is too slow because {Y}"
 BECAUSE_BODY: list[str | dict[str, Any]] = [
     {"call": "ground", "args": {"about": "{X}", "text": "{Y}"}}
@@ -79,7 +74,7 @@ PROBES = {
     "it breaks": "it ⟪break⟫",  # a pronoun subject
     "politics": "politics",  # one word
 }
-#: a reason whose normalised text is longer than ``CONSUME`` takes (200 characters)
+#: a reason whose normalised text is longer than the clause filler's ``CONSUME`` takes (200 characters)
 LONG_REASON = " ".join(["nobody owns it and the docs are old"] * 6)
 _SLOT_UNIT = re.compile(r"slot-(.+)-\d+")
 
@@ -120,13 +115,28 @@ def _effects(
     ]
 
 
-def _taught(make_runtime: Any) -> Any:
-    """A runtime taught ``{X} is too slow`` (``make_runtime``) and then the rule's form."""
-    runtime = make_runtime(CATALOGUE)
-    request = TeachRequest([BECAUSE], BECAUSE_BODY, {}, TEACHER, CHAT)
+def _teach(runtime: Any, form: str, replace: bool = False) -> list[str]:
+    """Teach ``form`` with the rule's body on ``runtime`` and confirm it; the kernel's problems when it refuses."""
+    request = TeachRequest([form], BECAUSE_BODY, {}, TEACHER, CHAT, replace=replace)
     draft = teach(runtime.store, runtime.engine, request, registry=runtime.registry)
-    assert not draft.problems, draft.problems
+    if draft.problems:
+        return draft.problems
     _ = confirm(runtime.store, runtime.engine, draft.draft_id, by=TEACHER)
+    return []
+
+
+def _rules(runtime: Any) -> list[list[object]]:
+    """The forms of the live rows whose literal is "is too slow because"."""
+    return [s.form for s in runtime.store.live() if "is too slow because" in s.form]
+
+
+def _taught(make_runtime: Any) -> Any:
+    """A runtime taught ``{X} is too slow`` (``make_runtime``), then the np rule, then the rule's form with
+    ``replace`` over it: only the clause form is live."""
+    runtime = make_runtime(CATALOGUE)
+    assert _teach(runtime, BECAUSE) == []
+    assert _teach(runtime, BECAUSE_CLAUSE, replace=True) == []
+    assert _rules(runtime) == [[X_SLOT, "is too slow because", Y_CLAUSE]]
     return runtime
 
 
@@ -150,55 +160,62 @@ def reader_for() -> Iterator[Callable[..., Reader]]:
         reader.close()
 
 
-# -- K2: why the clause slot does not complete ------------------------------------------------------------------------
+# -- K2: the clause slot completes through the generated filler -------------------------------------------------------
 
 
-def test_no_filler_of_the_clause_kind_ships():
-    """K2's cause. The compiler accepts five slot kinds (``constructions.Fills``: np, name, clause, time, verb), but
-    the base grammar ships fillers of three (np, time, verb); and a filler matches only a slot of its own kind (its
-    lock is ``slot <fills>``, ``constructions._filler_poles``). So nothing the kernel ships fills a clause slot. When
-    the first assert fails a kernel release ships a clause filler: run K2 again."""
+def test_the_clause_filler_is_generated_at_load_never_shipped():
+    """K2's cause on 2.0.1, and what 2.0.2 does instead. The base grammar ships fillers of three kinds (np, time,
+    verb), and a filler matches only a slot of its own kind (its lock is ``slot <fills>``), so nothing shipped fills a
+    clause slot. Kernel 2.0.2 generates one clause filler when it loads a grammar with a clause slot
+    (``store.generated_fillers``): it takes up to 200 normalised characters and keeps them as written
+    (``clause-span``). A grammar with no clause slot loads none, and the demo carries no clause filler of its own."""
     kinds = {spec.fills for spec in base_specs() if spec.unit == "filler"}
-    assert "clause" not in kinds, "the kernel now ships a clause filler: run K2 again"
     assert kinds == {"np", "time", "verb"}, (
         f"the shipped filler kinds changed to {sorted(kinds)}: update K2's finding"
+    )
+    assert generated_fillers(base_specs()) == []
+    [filler] = generated_fillers([*base_specs(), CLAUSE_ROOT])
+    assert (filler.id, filler.unit, filler.fills, filler.form, filler.meaning) == (
+        "clause",
+        "filler",
+        "clause",
+        [CONSUME],
+        [["clause-span", "?x", "?l", "?r"]],
     )
 
 
 @pytest.mark.needs_fcg
 @pytest.mark.parametrize("reason", PROBES)
-def test_a_clause_slot_without_a_clause_filler_never_completes(
+def test_a_clause_slot_completes_through_the_generated_filler(
     make_runtime: Any, reason: str
 ):
-    """Every probe turn returns the same shape. ``Reading.slots`` lists both slots, x and y, because the root
-    contributes both slot units with their boundaries whether or not a filler fills them: that is what the spike took
-    for "both roles bound". Only x is filled (``np-the``, with its ``name-span``). Nothing applies to y, whose text is
-    the one piece left in the root, so the reading is incomplete and the plan is a repair. The clause's words make no
-    difference: with "it" or without, a name, one word, or a clause the base grammar reads on its own (the next test).
-    So no filler reads that text because no clause filler exists. A filler does not leave text behind (none applied
-    to y), and "it" is not short of a window (np-it fills np slots only)."""
+    """K2, closed by kernel 2.0.2. Every probe turn reads completely through the mined row: x through ``np-the``, y
+    through the generated ``clause`` filler, nothing left in the root. The plan's text is the reason as written, a
+    leading "the" included. The one exception is a reason that ends in a written "?": the engine reads it, but a
+    question mark the speaker wrote never fills a slot, so the plan is unread with no step."""
     runtime = make_runtime(CATALOGUE, CLAUSE_ROOT)
-    norm = PROBES[reason]
     assert _reading(runtime, OPENING + reason) == (
-        False,
-        ("mined.too-slow-because", "np-the"),
-        {"x": "the onboarding", "y": norm},
-        (norm,),
+        True,
+        ("mined.too-slow-because", "np-the", "clause"),
+        {"x": "the onboarding", "y": PROBES[reason]},
+        (),
     )
     plan = _plan(runtime, OPENING + reason)
-    assert (plan.status, list(plan.diagnostics)) == (
-        "repair",
-        [
-            "no construction read the whole turn (mined.too-slow-because read part of it)"
-        ],
-    )
+    steps = [step["args"] for step in plan.tool_steps]
+    if reason.endswith("?"):
+        assert (plan.status, steps) == ("unread", [])
+    else:
+        assert (plan.status, steps) == (
+            "needs_tools",
+            [{"about": "onboarding", "text": reason}],
+        )
 
 
 @pytest.mark.needs_fcg
 def test_the_base_grammar_reads_the_question_clause_on_its_own(make_runtime: Any):
     """The control for the probe "who owns it?": alone it reads completely through the base grammar. Inside the clause
-    slot it does not, because a base root spans the whole text, sentinel to sentinel, and only a filler can read a
-    slot's text."""
+    slot only a filler can read its text (a base root spans the whole text, sentinel to sentinel): the generated
+    clause filler reads it, and its written "?" keeps the plan unread (the previous test)."""
     runtime = make_runtime(CATALOGUE, CLAUSE_ROOT)
     assert _reading(runtime, "who owns it?") == (
         True,
@@ -209,51 +226,44 @@ def test_the_base_grammar_reads_the_question_clause_on_its_own(make_runtime: Any
 
 
 @pytest.mark.needs_fcg
-def test_a_clause_filler_completes_the_clause_slot(
+def test_the_generated_filler_reads_each_reason_whole_and_as_written(
     make_runtime: Any, reader_for: Callable[..., Reader]
 ):
-    """Candidate (b) works. With a clause filler of the project's own (``CLAUSE_FILLER``), the mined row reads
-    completely. Its text goes through the kernel's noun-phrase cut, as every slot's does, so a leading "the" is
-    dropped. The clause filler is the only filler of its kind, so a reason that starts with "my", holds a possessive
-    or is one pronoun reads whole, which the taught form (a) repairs. Pinned limit: a quantified reason (next test)."""
-    runtime = make_runtime(CATALOGUE, CLAUSE_ROOT, CLAUSE_FILLER)
-    complete, applied, slots, left = _reading(runtime, OPENING + "nobody owns it")
-    assert (complete, applied, left) == (
-        True,
-        ("mined.too-slow-because", "hand.clause", "np-the"),
-        (),
-    )
-    assert slots == {"x": "the onboarding", "y": "nobody ⟪own⟫ it"}
-    reader = reader_for(runtime)
-    for reason, text in {
-        "nobody owns it": "nobody owns it",
-        "the team is small": "team is small",
-        "Ana left": "Ana left",
-        "it breaks": "it breaks",
-        "politics": "politics",
-        "my manager left": "my manager left",
-        "Ana's team left": "Ana's team left",
-        "it": "it",
-    }.items():
-        assert _effects(reader, OPENING + reason) == [("ground", "onboarding", text)], (
-            reason
-        )
+    """The generated clause filler is the only filler of its kind, so no np filler competes for the clause slot: a
+    reason that starts with "my", holds a possessive or is one pronoun reads whole, and the text is the reason as
+    written (``clause-span``), a leading "the" kept."""
+    reader = reader_for(make_runtime(CATALOGUE, CLAUSE_ROOT))
+    for reason in (
+        "nobody owns it",
+        "the team is small",
+        "Ana left",
+        "it breaks",
+        "politics",
+        "my manager left",
+        "Ana's team left",
+        "it",
+    ):
+        assert _effects(reader, OPENING + reason) == [
+            ("ground", "onboarding", reason)
+        ], reason
 
 
 @pytest.mark.needs_fcg
-def test_a_quantified_reason_is_a_repair_whatever_fills_it(make_runtime: Any):
-    """Every slot's text is read by ``name-span``, the kernel's noun-phrase cut: a leading determiner is dropped, and
-    a quantifying one ("no", "every") is refused at planning. A clause filler cannot avoid this. A text that keeps the
-    clause as written would need another span operation in the kernel."""
-    runtime = make_runtime(CATALOGUE, CLAUSE_ROOT, CLAUSE_FILLER)
-    for reason, norm in {
-        "no one owns it": "no one ⟪own⟫ it",
-        "every team is busy": "every team be busy",
-    }.items():
+def test_a_quantified_reason_reads_through_a_clause_slot(make_runtime: Any):
+    """K8, closed by kernel 2.0.2. An np slot's text is read by ``name-span``, the noun-phrase cut, which refuses a
+    quantifying determiner ("no", "every") at planning. A clause slot's is read by ``clause-span``, which keeps the
+    clause as written, so a quantified reason is no repair."""
+    runtime = make_runtime(CATALOGUE, CLAUSE_ROOT)
+    for reason in ("no one owns it", "every team is busy"):
         plan = _plan(runtime, OPENING + reason)
-        assert (plan.status, list(plan.diagnostics)) == (
-            "repair",
-            [f"'{norm}' is quantified: no keyword applies the quantifier yet"],
+        assert (
+            plan.status,
+            list(plan.diagnostics),
+            [step["args"] for step in plan.tool_steps],
+        ) == (
+            "needs_tools",
+            [],
+            [{"about": "onboarding", "text": reason}],
         ), reason
 
 
@@ -264,19 +274,19 @@ def test_a_quantified_reason_is_a_repair_whatever_fills_it(make_runtime: Any):
 def test_a_taught_form_ending_in_the_reason_reads_a_sentence(
     make_runtime: Any, reader_for: Callable[..., Reader]
 ):
-    """Candidate (a), the seed's rule. ``{X} is too slow because {Y}`` is taught with the body ``ground(about={X},
-    text={Y})``. ``{Y}`` is an np slot at the form's end, so a noun-phrase filler takes the rest of the sentence,
-    verbs and all: ``np-bare`` for most reasons, ``np-the`` for one that starts with "the". The text is the reason as
-    written, without a leading determiner ("team is small"). A final "." or "!" never reaches it: the kernel reads the
-    sentence without it (K3, kernel 2.0.2)."""
+    """The seed's rule. ``{X} is too slow because {Y:clause}`` is taught with the body ``ground(about={X},
+    text={Y})``, with ``replace`` over the np rule (``_taught``). ``{Y}`` is a clause slot at the form's end, so the
+    generated clause filler takes the rest of the sentence, verbs and all, and the text is the reason as written, a
+    leading determiner kept ("the team is small"). A final "." or "!" never reaches it: the kernel reads the sentence
+    without it (K3, kernel 2.0.2)."""
     runtime = _taught(make_runtime)
     complete, applied, slots, left = _reading(runtime, OPENING + "nobody owns it")
-    assert (complete, applied[1:], left) == (True, ("np-the", "np-bare"), ())
+    assert (complete, applied[1:], left) == (True, ("np-the", "clause"), ())
     assert slots == {"x": "the onboarding", "y": "nobody ⟪own⟫ it"}
     reader = reader_for(runtime)
     for reason, text in {
         "nobody owns it": "nobody owns it",
-        "the team is small": "team is small",
+        "the team is small": "the team is small",
         "Ana left": "Ana left",
         "it breaks": "it breaks",
         "it's broken": "it's broken",
@@ -312,31 +322,49 @@ def test_a_reason_of_marks_alone_is_unread(
 
 
 @pytest.mark.needs_fcg
-def test_the_rules_limits(make_runtime: Any, reader_for: Callable[..., Reader]):
-    """The rule's known limits, each as the kernel and the reader behave on 2.0.1.
+def test_the_rules_form_replaces_the_np_rule(make_runtime: Any):
+    """A clause slot and an np slot with the same literals and body are one form to the kernel's teach: taught over
+    the live np rule, the clause form is refused as competing, and with ``replace`` it takes the np rule's place."""
+    runtime = make_runtime(CATALOGUE)
+    assert _teach(runtime, BECAUSE) == []
+    problems = _teach(runtime, BECAUSE_CLAUSE)
+    assert len(problems) == 1 and "teach it with replace" in problems[0], problems
+    assert _rules(runtime) == [
+        [X_SLOT, "is too slow because", {"slot": "y", "fills": "np"}]
+    ]
+    assert _teach(runtime, BECAUSE_CLAUSE, replace=True) == []
+    assert _rules(runtime) == [[X_SLOT, "is too slow because", Y_CLAUSE]]
 
-    - A more specific np filler loads after ``np-bare`` and wins the reason slot when it matches the whole reason, and
-      the turn is a repair: a reason that starts with "my" (``np-my``: its owner op is never applied), one that holds
-      a possessive (``np-possessive``: the same), one that is a bare "it" (``np-it``: no turn window), and one that
-      starts with a quantifier (the noun-phrase cut refuses it).
+
+@pytest.mark.needs_fcg
+def test_the_rules_limits(make_runtime: Any, reader_for: Callable[..., Reader]):
+    """The rule's known limits, each as the kernel and the reader behave on 2.0.2.
+
+    - Gone with the clause slot (on 2.0.1 a more specific np filler won the reason slot, or the noun-phrase cut
+      refused it, and the turn was a repair): a reason that starts with "my", holds a possessive, is a bare "it" or
+      starts with a quantifier reads whole, as written, and is no repair; nor is a leading "the" dropped.
     - The trailing slot is greedy: a second clause or an afterthought goes into the reason.
-    - A reason longer than ``CONSUME`` takes (200 normalised characters) is unread.
+    - A reason longer than the clause filler takes (200 normalised characters) is unread: the plan is a repair.
     - The reader splits a sentence after any ".", "!" or "?" followed by whitespace, so an abbreviation splits the
-      reason ("Mr. Smith left" gives the reason "Mr")."""
+      reason ("Mr. Smith left" gives the reason "Mr.": the kernel keeps the dot the tagger reads as part of the word).
+    - A typed "?" after the reason: ``test_a_typed_question_mark_after_the_reason_stays_unread``."""
     runtime = _taught(make_runtime)
     reader = reader_for(runtime)
-    for reason, filler, diagnostic in (
-        ("my manager left", "np-my", "?owner (deixis) is never applied"),
-        ("Ana's team left", "np-possessive", "?owner (find-entity) is never applied"),
-        ("it", "np-it", "the chat's turn window holds 0"),
-        ("no one owns it", "np-bare", "'no one ⟪own⟫ it' is quantified"),
+    for reason in (
+        "my manager left",
+        "Ana's team left",
+        "it",
+        "no one owns it",
+        "every team is busy",
+        "the team is small",
     ):
         complete, applied, _, _ = _reading(runtime, OPENING + reason)
-        assert complete and filler in applied, (reason, applied)
+        assert complete and applied[1:] == ("np-the", "clause"), (reason, applied)
         plan = _plan(runtime, OPENING + reason)
-        assert plan.status == "repair", reason
-        assert any(diagnostic in d for d in plan.diagnostics), plan.diagnostics
-        assert _effects(reader, OPENING + reason) == [], reason
+        assert (plan.status, list(plan.diagnostics)) == ("needs_tools", []), reason
+        assert _effects(reader, OPENING + reason) == [
+            ("ground", "onboarding", reason)
+        ], reason
     for reason in (
         "nobody owns it and the docs are old",
         "nobody owns it, honestly",
@@ -345,23 +373,44 @@ def test_the_rules_limits(make_runtime: Any, reader_for: Callable[..., Reader]):
     assert len(normalise(LONG_REASON).text) > 200
     complete, _, _, left = _reading(runtime, OPENING + LONG_REASON)
     assert not complete and left, left
+    assert _plan(runtime, OPENING + LONG_REASON).status == "repair"
     assert _effects(reader, OPENING + LONG_REASON) == []
     reads = reader.read(OPENING + "Mr. Smith left")
     assert [r.sentence for r in reads] == [OPENING + "Mr.", "Smith left"]
-    # the slot's text is the kernel's: the abbreviation keeps its "." (one token with it, so no final mark)
     assert _effects(reader, OPENING + "Mr. Smith left") == [
         ("ground", "onboarding", "Mr.")
     ]
 
 
 @pytest.mark.needs_fcg
+def test_a_typed_question_mark_after_the_reason_stays_unread(
+    make_runtime: Any, reader_for: Callable[..., Reader]
+):
+    """A limit the operator accepted (the agent reads the turn): a reason typed with a "?" stays unread. Kernel 2.0.2
+    never lets a question mark the speaker wrote fill a slot, so the plan is unread with no step and no frame; the
+    reader never plans a question in the first place."""
+    runtime = _taught(make_runtime)
+    reader = reader_for(runtime)
+    for reason in ("nobody owns it?", "no one owns it?"):
+        plan = _plan(runtime, OPENING + reason)
+        assert (plan.status, list(plan.tool_steps), list(plan.frames)) == (
+            "unread",
+            [],
+            [],
+        ), reason
+        assert reader.read(OPENING + reason) == [
+            Read(OPENING + reason, (), None, True)
+        ], reason
+
+
+@pytest.mark.needs_fcg
 def test_a_short_reason_reads_through_the_answer_form(
     make_runtime: Any, reader_for: Callable[..., Reader]
 ):
-    """Candidate (c) works for the short-answer path. The answer form ``because {Y}`` (a ``ground`` answer for
-    ``reason``) reads a reason sentence that names no topic when ``reason`` was asked. The topic comes from the asked
-    state, and the text is cut as in (a). Not asked, the same sentence is unread. The answer form is taught in the
-    same runtime as ``{X} is too slow`` and the reader knows it by its spec id."""
+    """The short-answer path. The answer form ``because {Y}`` (a ``ground`` answer for ``reason``) reads a reason
+    sentence that names no topic when ``reason`` was asked. The topic comes from the asked state; ``{Y}`` is an np
+    slot, so the text is the noun-phrase cut ("team is small"). Not asked, the same sentence is unread. The answer form
+    is taught in the same runtime as ``{X} is too slow`` and the reader knows it by its spec id."""
     runtime = make_runtime(CATALOGUE)
     form = AnswerForm("because {Y}", "ground", "reason")
     teach_answer_forms(runtime, [form])
@@ -404,7 +453,7 @@ def test_precedence_puts_the_longer_taught_form_last_whatever_its_standing():
         id="because",
         kind="taught",
         unit="root",
-        form=[X_SLOT, "is too slow because", {"slot": "y", "fills": "np"}],
+        form=[X_SLOT, "is too slow because", Y_CLAUSE],
         meaning=[["ground", "?s", "?x", "?y"]],
         standing=Standing(uses_failed=50),
     )
@@ -420,20 +469,18 @@ def test_the_longer_taught_form_wins_a_sentence_both_forms_read(
 ):
     """A sentence both forms read completely: "… is too slow because the handoffs are too slow". The rule's form wins:
     one ``ground`` about "onboarding". The outcome is deterministic. It is the same when the rule's form is stored
-    before ``{X} is too slow`` is taught and carries 20 failed uses. Candidate (b) loses the same sentence: its mined
-    root loads below the taught ``{X} is too slow``, whose greedy slot then takes "onboarding is too slow because the
-    handoffs" as the topic."""
+    before ``{X} is too slow`` is taught and carries 20 failed uses. The mined clause row loses the same sentence,
+    though it completes on 2.0.2: it loads below the taught ``{X} is too slow``, whose greedy slot then takes
+    "onboarding is too slow because the handoffs" as the topic."""
     text = OPENING + "the handoffs are too slow"
-    expected = [("ground", "onboarding", "handoffs are too slow")]
+    expected = [("ground", "onboarding", "the handoffs are too slow")]
     runtime = _taught(make_runtime)
     assert _effects(reader_for(runtime), text) == expected
-    because = _live(
-        runtime, [X_SLOT, "is too slow because", {"slot": "y", "fills": "np"}]
-    )
+    because = _live(runtime, [X_SLOT, "is too slow because", Y_CLAUSE])
     worse = replace(because, standing=Standing(confirmed=1, uses_failed=20))
     stored_first = make_runtime(CATALOGUE, worse)
     assert _effects(reader_for(stored_first), text) == expected
-    mined = make_runtime(CATALOGUE, CLAUSE_ROOT, CLAUSE_FILLER)
+    mined = make_runtime(CATALOGUE, CLAUSE_ROOT)
     assert _effects(reader_for(mined), text) == [
         ("hold", "onboarding is too slow because the handoffs", "too slow")
     ]
