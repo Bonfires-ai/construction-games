@@ -310,6 +310,11 @@ def closed(session: str, person: str, seq: int) -> Event:
     return Event("closed", session, person, TOPIC, seq)
 
 
+def failed(session: str, person: str, seq: int, turn: int) -> Event:
+    """The marker the live harness logs for the turn ``turn`` it could not read."""
+    return Event("failed", session, person, TOPIC, seq, turn=turn)
+
+
 def graded(
     session: str, person: str, seq: int, grade: str, turn: int, *forms: Form
 ) -> Event:
@@ -738,6 +743,128 @@ def test_replay_under_a_new_grammar_moves_no_standing(tmp_path: Path, shape: str
         log.append(event)
     second, _ = batch_of(log, first, FakeProposer())
     assert QUICK in second.trial and QUICK not in second.live
+
+
+#: two persons confirmed ``QUICK``'s reading, one elaborated: enough for it to go live, unless someone rejected it
+TWO_YESES = (
+    said("s-1", "p-1", 1, QUICK_TURN),
+    reflected("s-1", "p-1", 2, "position", "the release", "too quick", 1),
+    said("s-1", "p-1", 3, "yes. onboarding is too slow."),
+    graded("s-1", "p-1", 4, "elaborated_yes", 3, QUICK),
+    said("s-2", "p-2", 1, QUICK_TURN),
+    reflected("s-2", "p-2", 2, "position", "the release", "too quick", 1),
+    said("s-2", "p-2", 3, "yes"),
+    graded("s-2", "p-2", 4, "bare_yes", 3, QUICK),
+)
+
+
+def quick_entry(found: dict[str, Replayed], session: str) -> Fill:
+    [entry] = [f for f in found[session].entries() if f.text == "too quick"]
+    return entry
+
+
+def test_a_rejection_given_again_after_a_failed_turn_keeps_the_form_on_trial(
+    kernel: StubKernel, tmp_path: Path
+):
+    """F: p-3's "no" to ``QUICK``'s reading came in a turn the harness could not read (marked ``failed``), and p-3 gave
+    it again: the second "no" was graded, so the rejection is in standing and ``QUICK`` stays on trial. Every reply the
+    fold applied has its grade."""
+    head = head_with(trial=(QUICK,))
+    log = a_log(
+        tmp_path,
+        *TWO_YESES,
+        said("s-3", "p-3", 1, QUICK_TURN),
+        reflected("s-3", "p-3", 2, "position", "the release", "too quick", 1),
+        said("s-3", "p-3", 3, "no"),
+        failed("s-3", "p-3", 4, 3),
+        said("s-3", "p-3", 5, "no"),
+        graded("s-3", "p-3", 6, "rejection", 5, QUICK),
+    )
+    child, report = batch_of(log, head, FakeProposer())
+    assert QUICK in child.trial and QUICK not in child.live
+    assert report.ungraded_replies == 0
+    entry = quick_entry(replayed(kernel, head, log), "s-3")
+    assert (entry.status, entry.replied) == ("reopened", 5)
+
+
+def test_a_reply_given_only_in_a_failed_turn_counts_for_nothing(
+    kernel: StubKernel, tmp_path: Path
+):
+    """F, the person never answers again. A "no" given only in a failed turn: the entry is not reopened and standing
+    shows no rejection (the two yeses stand as they are). A "yes" given only in a failed turn: the entry is not
+    confirmed and, with one other person's yes, the form stays on trial: nothing is promoted on that person's account.
+    No reply was applied, so none is ungraded."""
+    head = head_with(trial=(QUICK,))
+    lost = [
+        said("s-3", "p-3", 1, QUICK_TURN),
+        reflected("s-3", "p-3", 2, "position", "the release", "too quick", 1),
+    ]
+    refused = a_log(
+        tmp_path / "no",
+        *TWO_YESES,
+        *lost,
+        said("s-3", "p-3", 3, "no"),
+        failed("s-3", "p-3", 4, 3),
+    )
+    entry = quick_entry(replayed(kernel, head, refused), "s-3")
+    assert (entry.status, entry.replied) == ("proposed", None)
+    child, report = batch_of(refused, head, FakeProposer())
+    assert child.live == (QUICK,) and report.ungraded_replies == 0
+    agreed = a_log(
+        tmp_path / "yes",
+        *TWO_YESES[:4],
+        *lost,
+        said("s-3", "p-3", 3, "yes"),
+        failed("s-3", "p-3", 4, 3),
+    )
+    entry = quick_entry(replayed(kernel, head, agreed), "s-3")
+    assert (entry.status, entry.replied) == ("proposed", None)
+    child, report = batch_of(agreed, head, FakeProposer())
+    assert child is head and report.ungraded_replies == 0
+
+
+@pytest.mark.usefixtures("kernel")
+def test_an_applied_reply_without_a_grade_is_counted(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+):
+    """A hand-made log in which p-3's "no" was applied by the fold (no ``failed`` marker) but has no ``graded`` event,
+    which the live harness never writes: the batch counts it in ``ungraded_replies`` and logs the count (no text); it
+    does not block the promotion the logged grades earn."""
+    head = head_with(trial=(QUICK,))
+    log = a_log(
+        tmp_path,
+        *TWO_YESES,
+        said("s-3", "p-3", 1, QUICK_TURN),
+        reflected("s-3", "p-3", 2, "position", "the release", "too quick", 1),
+        said("s-3", "p-3", 3, "no"),
+    )
+    caplog.set_level(logging.WARNING)
+    child, report = batch_of(log, head, FakeProposer())
+    assert report.ungraded_replies == 1
+    assert child.live == (QUICK,)
+    [line] = [r.getMessage() for r in caplog.records if "no grade" in r.getMessage()]
+    assert line.startswith("batch: 1 ") and "too quick" not in line
+
+
+def test_a_failed_turn_is_replayed_with_no_asked_and_makes_no_gap_request(
+    kernel: StubKernel, tmp_path: Path
+):
+    """A failed turn after a question is read with no ``asked`` on replay and leaves the question for the next turn;
+    its unread sentence is no gap with an asked state, so the proposer is not asked about it."""
+    log = a_log(
+        tmp_path,
+        said("s-1", "p-1", 1, MEANING),
+        asked("s-1", "p-1", 2, "position", "the fee"),
+        said("s-1", "p-1", 3, FEE_TURN),
+        failed("s-1", "p-1", 4, 3),
+        said("s-1", "p-1", 5, SLOW_TURN),
+    )
+    [lost, answer] = replayed(kernel, root(SEED), log)["s-1"].turns[1:]
+    assert (lost.said.seq, lost.asked) == (3, None)
+    assert (answer.said.seq, answer.asked) == (5, ("position", "the fee"))
+    proposer = FakeProposer()
+    _, report = batch_of(log, root(SEED), proposer)
+    assert proposer.calls == [] and report.proposed == 0
 
 
 @pytest.mark.parametrize("read_by", ["construction", "agent"])

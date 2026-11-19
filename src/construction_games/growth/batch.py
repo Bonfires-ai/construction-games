@@ -8,7 +8,9 @@
    again, and no replay credits or debits a construction; a log from before grades were logged gives no standing) and
    each trial form is judged
    (``versions.promote``: trial to live, trial to withdrawn). Live and seed forms whose recomputed standing is failing
-   are ``flagged``, never withdrawn.
+   are ``flagged``, never withdrawn. A reply the fold applied under the head with no ``graded`` event for its turn
+   (none in a log the harness wrote: it marks a turn it could not read ``failed``, and such a turn answers nothing) is
+   counted in ``ungraded_replies`` and the count logged; it blocks no promotion.
 2. Requests, from the head's replay. First, for each confirmed agent-read fill no construction also read (an entry
    whose source is the agent, placed or unattached), the proposer gets the sentence that holds the fill's span (the
    turn split by ``reader.split_sentences``), the state asked before its turn, the states open once that turn was read
@@ -179,7 +181,9 @@ class BatchReport:
     ``CHANGES_READING``), by fixed reason. ``sessions``: the
     ids of the sessions this batch replayed (every session of the log, closed or not), in log order;
     ``closed_sessions``: of them, those that had a ``closed`` event when it ran, which is what the caller keeps as
-    ``due``'s ``batched``."""
+    ``due``'s ``batched``. ``ungraded_replies``: the replies the fold applied under the head (a turn that set an
+    entry's status) with no ``graded`` event for their turn; 0 for a log the harness wrote, counted and logged, never
+    silently accepted, and it blocks nothing."""
 
     version: str
     construction_read_share: float
@@ -197,6 +201,7 @@ class BatchReport:
     live_read: int = 0
     sessions: tuple[str, ...] = ()
     closed_sessions: tuple[str, ...] = ()
+    ungraded_replies: int = 0
 
 
 class BatchError(RuntimeError):
@@ -286,6 +291,12 @@ def _run(
         requests, skipped = _requests(logged, before, read)
     finally:
         reader.close()
+    ungraded = _ungraded(before)
+    if ungraded:
+        logger.warning(
+            "batch: %d replies the fold applied have no grade on the log; standing does not hold them",
+            ungraded,
+        )
     names = standing_names(grammar, standing)
     flagged = _flagged(seed, base, standing, names)
     promoted = promote(base, standing, names)
@@ -332,6 +343,7 @@ def _run(
         proposed=len(requests),
         proposer_errors=errors,
         skipped=skipped,
+        ungraded_replies=ungraded,
         sessions=tuple(logged),
         closed_sessions=tuple(
             sid
@@ -592,6 +604,20 @@ def _flagged(
             if failing_counts(counts):
                 out.append(f"{place}:{index}")
     return out
+
+
+def _ungraded(replays: Mapping[str, Replayed]) -> int:
+    """How many replies the fold applied (a turn that set an entry's status: ``Fill.replied``) have no ``graded``
+    event for their turn in their session's log, over ``replays``. The harness grades every reply it applies when it is
+    given, and a turn it could not read is marked ``failed`` and applies none, so a log it wrote gives 0."""
+    count = 0
+    for replayed in replays.values():
+        applied = {
+            fill.replied for fill in replayed.entries() if fill.replied is not None
+        }
+        graded = {event.turn for event in replayed.events if event.kind == "graded"}
+        count += len(applied - graded)
+    return count
 
 
 def _bare_reply(found: Read) -> bool:
