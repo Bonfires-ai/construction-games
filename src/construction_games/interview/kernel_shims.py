@@ -2,8 +2,9 @@
 
 Every shim answers one row of ``docs/findings/07-kernel-ledger.md`` and has a ``*_still_needed`` test in
 ``tests/interview/test_kernel_shims.py`` that fails once the kernel no longer needs it; a shim is deleted in the commit
-that moves the pin past its fix. ``SHIMS`` names each one: most live here, and one lives in ``reader.py``, the one place
-that needs it (``strip_final_mark``: ``reader._strip_final_mark``). K1 has no shim: the demo cites terms by lookup
+that moves the pin past its fix. ``SHIMS`` names each one: some live here, and the others in ``reader.py``, the one
+place that needs them (``strip_final_mark``: ``reader._strip_final_mark``; ``mark_only_effect``:
+``reader._marks_only``). K1 has no shim: the demo cites terms by lookup
 (``seed.build.terms_in``) and builds no term fillers. K4 has none either: the reader walks a plan the kernel's own way,
 one tool step at a time (``reader._walk``).
 
@@ -36,6 +37,7 @@ if TYPE_CHECKING:
 #: shim name -> the ledger row it works around
 SHIMS: dict[str, str] = {
     "strip_final_mark": "K3",
+    "mark_only_effect": "K3b",
     "engine_holder": "K5",
 }
 

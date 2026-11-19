@@ -290,6 +290,26 @@ def test_a_taught_form_ending_in_the_reason_reads_a_sentence(
 
 
 @pytest.mark.needs_fcg
+def test_a_reason_of_marks_alone_is_unread(
+    make_runtime: Any, reader_for: Callable[..., Reader]
+):
+    """K3b. A sentence that stops at "because" draws no root, so the kernel reads it again with " ?" appended, and the
+    trailing slot takes the "?" as its whole text (``test_kernel_shims.test_mark_only_effect_still_needed``). With a
+    final "." the reader plans the same text. The reader refuses an effect whose about, text or target is marks alone,
+    so neither records the reason "?"."""
+    reader = reader_for(_taught(make_runtime))
+    for sentence in (
+        "onboarding is too slow because",
+        "onboarding is too slow because.",
+    ):
+        assert reader.read(sentence) == [Read(sentence, (), None, True)], sentence
+    # the control: with a reason the same form reads
+    assert _effects(reader, "onboarding is too slow because nobody owns it") == [
+        ("ground", "onboarding", "nobody owns it")
+    ]
+
+
+@pytest.mark.needs_fcg
 def test_the_rules_limits(make_runtime: Any, reader_for: Callable[..., Reader]):
     """The rule's known limits, each as the kernel and the reader behave on 2.0.1.
 

@@ -34,9 +34,10 @@ A sentence is read the kernel's own way, one tool step at a time: when its plan 
 complete, the reader records the pending step's tool and arguments and resumes it (``Runtime.resume``) as committed
 with the value None, until the plan ends. It is read when the plan ends ``answered``; a plan that ends in any other
 status, or still waits after ``MAX_RESUMES`` resumes, leaves it unread. Every argument of every step must be a
-non-blank string, and every step must have an ``about`` and a ``text``: a step the reader refuses (an argument the
-kernel left None because it is an earlier tool's result, which the reader never has, or a blank one) leaves the
-sentence unread, and nothing after it is resumed. The effects are the steps, in the order the kernel pended them. A
+non-blank string, every step must have an ``about`` and a ``text``, and none of its ``about``, ``text`` and ``to`` may
+be punctuation and whitespace alone (K3b: the kernel's own " ?" retry can be all a trailing slot takes): a step the
+reader refuses (an argument the kernel left None because it is an earlier tool's result, which the reader never has, a
+blank one, or one of marks alone) leaves the sentence unread, and nothing after it is resumed. The effects are the steps, in the order the kernel pended them. A
 read never writes to a store: the reader turns the runtime's standing writes off, never loads the engine, and a resume
 touches neither the engine nor, with this project's forms (no memory ops), the memory reader.
 
@@ -185,9 +186,17 @@ def _unread(sentence: str) -> Read:
 _Call = tuple[str, dict[str, str]]
 
 
+def _marks_only(value: str) -> bool:
+    """K3b (``SHIMS["mark_only_effect"]``): whether ``value`` is punctuation and whitespace alone. The kernel reads a
+    turn that draws no root again with " ?" appended, and a trailing slot can take that "?" (or a final mark) as its
+    whole text ("onboarding is too slow because" binds the reason "?")."""
+    return all(char.isspace() or _is_punctuation(char) for char in value)
+
+
 def _call(step: Mapping[str, object]) -> _Call | None:
     """A pending tool step's tool and arguments, or None when the reader refuses the step: a tool that is not a string,
-    arguments that are not a mapping of names to non-blank strings, or no ``about`` or ``text`` among them."""
+    arguments that are not a mapping of names to non-blank strings, no ``about`` or ``text`` among them, or an
+    ``about``, ``text`` or ``to`` of marks alone (``_marks_only``)."""
     tool, args = step.get("tool"), step.get("args")
     if not isinstance(tool, str) or not isinstance(args, Mapping):
         return None
@@ -197,6 +206,10 @@ def _call(step: Mapping[str, object]) -> _Call | None:
             return None
         given[name] = value
     if "about" not in given or "text" not in given:
+        return None
+    if any(
+        _marks_only(given[name]) for name in ("about", "text", "to") if name in given
+    ):
         return None
     return tool, given
 

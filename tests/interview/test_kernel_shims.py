@@ -46,6 +46,24 @@ def test_final_mark_strip_still_needed(make_runtime: Any):
 
 
 @pytest.mark.needs_fcg
+def test_mark_only_effect_still_needed(make_runtime: Any):
+    runtime = make_runtime(CATALOGUE)
+    body: list[str | dict[str, Any]] = [
+        {"call": "ground", "args": {"about": "{X}", "text": "{Y}"}}
+    ]
+    request = TeachRequest(["{X} is too slow because {Y}"], body, {}, TEACHER, CHAT)
+    draft = teach(runtime.store, runtime.engine, request, registry=runtime.registry)
+    assert not draft.problems, draft.problems
+    _ = confirm(runtime.store, runtime.engine, draft.draft_id, by=TEACHER)
+    plan = _plan(runtime, "onboarding is too slow because")
+    assert [step["args"] for step in plan.tool_steps] == [
+        {"about": "onboarding", "text": "?"}
+    ], (
+        "the kernel's ' ?' retry no longer lands in a slot: delete the refusal of an effect of marks alone (K3b)"
+    )
+
+
+@pytest.mark.needs_fcg
 def test_engine_holder_still_needed(make_runtime: Any):
     first = _with_because(make_runtime(CATALOGUE))
     make_runtime(CATALOGUE)  # a second runtime on the same engine loads its own grammar
@@ -58,7 +76,9 @@ def test_engine_holder_still_needed(make_runtime: Any):
 
 def test_every_shim_names_a_ledger_row():
     rows = set(
-        re.findall(r"^\| (K\d+) \|", LEDGER.read_text(encoding="utf-8"), re.MULTILINE)
+        re.findall(
+            r"^\| (K\d+[a-z]?) \|", LEDGER.read_text(encoding="utf-8"), re.MULTILINE
+        )
     )
     assert set(SHIMS.values()) <= rows
 
@@ -67,6 +87,7 @@ def test_no_term_filler_shim_is_left():
     # K1 has no shim: the demo cites terms by lookup (``seed.build.terms_in``) and builds no term fillers
     assert SHIMS == {
         "strip_final_mark": "K3",
+        "mark_only_effect": "K3b",
         "engine_holder": "K5",
     }
     from construction_games.interview import kernel_shims

@@ -625,6 +625,13 @@ UNREAD_WALKS: dict[str, Walk] = {
         HOLD_STEP, ("ground", {"about": "onboarding", "text": "  "})
     ),
     "an empty target": Walk(("link", {**HOLD_ARGS, "to": " "})),
+    # K3b: the kernel's own " ?" retry (or a final mark) can be all a trailing slot takes
+    "a text of marks alone": Walk(("ground", {"about": "onboarding", "text": "?"})),
+    "a text of a final mark alone": Walk(
+        ("ground", {"about": "onboarding", "text": " . "})
+    ),
+    "an about of marks alone": Walk(("hold", {"about": "?!", "text": "too slow"})),
+    "a target of marks alone": Walk(("link", {**HOLD_ARGS, "to": "…"})),
     "a step without an about": Walk(HOLD_STEP, ("note", {"text": "docs"})),
     "a step without a text": Walk(HOLD_STEP, ("tag", {"about": "onboarding"})),
     "an incomplete reading": Walk(HOLD_STEP, GROUND_STEP, complete=False),
@@ -638,6 +645,15 @@ UNREAD_WALKS: dict[str, Walk] = {
 def test_a_plan_the_reader_cannot_vouch_for_is_unread(branch: str):
     runtime = StubRuntime(walk=UNREAD_WALKS[branch])
     assert read_with(runtime, TWO_STEPS) == [Read(TWO_STEPS, (), None, True)]
+
+
+def test_a_value_with_a_word_among_its_marks_is_read():
+    """The control for K3b: only a value of punctuation and whitespace alone is refused."""
+    step = ("link", {"about": "(onboarding)", "text": "it's broken!", "to": "-x-"})
+    [read] = read_with(StubRuntime(walk=Walk(step)), TWO_STEPS)
+    assert [(e.about, e.text, e.to) for e in read.effects] == [
+        ("(onboarding)", "it's broken!", "-x-")
+    ]
 
 
 # -- answer forms, without the engine -------------------------------------------------------------------------------
