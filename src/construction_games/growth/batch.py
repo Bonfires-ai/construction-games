@@ -4,7 +4,8 @@
 
 1. The head is built (``versions.build_version``) and checked (``versions.drop_refused``; see "Builds" below). Every
    session of ``log`` is replayed under it (``replay.replay``), standing is recomputed from the logs alone
-   (``replay.recompute_standing``, into a fresh ledger: no stored tally is read) and each trial form is judged
+   (``replay.recompute_standing``, into a fresh ledger: no stored tally is read; a reply to a reading the agent made
+   counts for no construction, ``harness.reply_grade``) and each trial form is judged
    (``versions.promote``: trial to live, trial to withdrawn). Live and seed forms whose recomputed standing is failing
    are ``flagged``, never withdrawn.
 2. Requests, from the head's replay. First, for each confirmed agent-read fill no construction also read (an entry
@@ -17,7 +18,8 @@
    fill is never an example. Requests go out in log order, examples first, each distinct request once. A proposer that
    raises, or gives something that is not a ``Form``, is logged (its type only) and counted in ``proposer_errors``,
    and the batch goes on.
-3. Each proposed form is checked on its own (``model.form_problems``) and only then offered to ``versions.extend``. A
+3. Each proposed form is checked on its own (``model.form_problems``; a form the check raises on has problems, logged
+   by the error's type only) and only then offered to ``versions.extend``. A
    refused form changes nothing and is counted in ``refused`` by its fixed reason: ``FORM_PROBLEMS``, ``extend``'s
    (``ALREADY_KNOWN``, ``WITHDRAWN_EARLIER``, ``MALFORMED``) or, at build time, ``KERNEL_REFUSED``.
 4. The child is one version whose parent is the head, holding the forms ``promote`` and ``extend`` left (``head``
@@ -42,8 +44,10 @@ a grown form's text, and the construction names the kernel derives from it, can 
 
 When. ``due(log, batched)``: a batch is due once at least ``DUE_AFTER`` sessions of the log have a ``closed`` event
 (the harness logs one when it gives the closing line) and are not in ``batched``. A batch replays every session, closed
-or not (an open session's turns are data too), and names them in ``BatchReport.sessions``, from which the caller keeps
-``batched``. A session a person abandons never closes and never counts.
+or not (an open session's turns are data too: ``BatchReport.sessions``), and names those that were closed when it ran
+in ``BatchReport.closed_sessions``, from which the caller keeps ``batched``: so a session open at one batch counts
+toward the next once it closes. A session a person abandons never closes and never counts. An empty log builds no
+grammar: the head comes back with a report of zeros.
 
 ``should_stop(reports)``: growth stops when the last two batches added no new category. ``count_new_categories`` is the
 seam Task 11 replaces with categories over fills.
@@ -83,7 +87,7 @@ from construction_games.interview.grade import GRADES, Grade, Standing, failing_
 from construction_games.interview.kernel_shims import StaleGrammar
 from construction_games.interview.log import Event, InputLog
 from construction_games.interview.reader import EngineUnavailable, split_sentences
-from construction_games.interview.state import Fill, ReadFn, identity, squash
+from construction_games.interview.state import Fill, Read, ReadFn, identity, squash
 from construction_games.seed.build import Grammar, grammar_hash
 from construction_games.seed.model import Form, Seed, form_problems
 from construction_games.seed.texts import SeedError
@@ -120,16 +124,21 @@ class BatchReport:
     """One batch, from the replay of every session under the child (``version``). ``construction_read_share``: of the
     entries not withdrawn (placed or unattached, any source: construction, agent, reply), the share a construction read,
     by a trial or a live form alike (``trial_read`` and ``live_read`` count them apart; ``live_read`` includes the seed's
-    forms). ``turns_read``: of the turns, the share with at least one sentence and none unread. ``sentences_read``: of
-    the units the reader returned (a sentence, or a reply token peeled off its start), the share not unread. Each share
+    forms); it can fall as the grammar grows, when a reread turns a construction entry into a reply entry beside a
+    proposed sibling. ``turns_read`` and ``sentences_read`` count what people said on the topic, never a bare reply: a
+    unit is a sentence the reader returned, not a reply token alone (``yes``, ``no``); ``turns_read`` is, of the turns
+    with at least one unit, the share with none unread, and ``sentences_read`` the share of units not unread. Each share
     is 0.0 when there is nothing to count. ``new_forms``: forms this batch put on trial that are on trial in the child.
-    ``new_categories``: ``count_new_categories``. ``rereads``: ``(session, turn, state)`` of each new construction
-    reading, proposed, of a turn whose confirmed version under the same key the child no longer reads (it stays, and
-    stays current: a sibling). ``flagged``: live and seed forms whose recomputed standing is failing, by place
+    ``new_categories``: ``count_new_categories``. ``rereads``: ``(session, turn, state)`` of each construction reading
+    under the child, proposed, that was not an entry under the head and sits under a key holding a confirmed entry (the
+    confirmed version stays, and stays current for its turn: ``SessionState.current``). ``flagged``: live and seed
+    forms whose recomputed standing is failing, by place
     (``seed:<n>`` in the seed's forms, ``live:<n>`` in the head's live forms). ``proposed``: requests made;
     ``proposer_errors``: of them, the ones that raised or gave no form; ``skipped``: confirmed agent fills whose span is
     not within one sentence; ``refused``: proposed forms that did not go on trial, by fixed reason. ``sessions``: the
-    ids of the sessions this batch replayed (every session of the log, closed or not), in log order."""
+    ids of the sessions this batch replayed (every session of the log, closed or not), in log order;
+    ``closed_sessions``: of them, those that had a ``closed`` event when it ran, which is what the caller keeps as
+    ``due``'s ``batched``."""
 
     version: str
     construction_read_share: float
@@ -146,6 +155,7 @@ class BatchReport:
     trial_read: int = 0
     live_read: int = 0
     sessions: tuple[str, ...] = ()
+    closed_sessions: tuple[str, ...] = ()
 
 
 class BatchError(RuntimeError):
@@ -154,7 +164,8 @@ class BatchError(RuntimeError):
 
 def due(log: InputLog, batched: AbstractSet[str]) -> bool:
     """Whether a batch is due: at least ``DUE_AFTER`` sessions of ``log`` have a ``closed`` event and are not in
-    ``batched`` (the ``sessions`` of the earlier batches' reports)."""
+    ``batched``: the ``closed_sessions`` of the earlier batches' reports (not their ``sessions``, which hold sessions
+    still open then, whose close must still count)."""
     closed = {event.session for event in log.events() if event.kind == "closed"}
     return len(closed - set(batched)) >= DUE_AFTER
 
@@ -225,6 +236,8 @@ def _run(
     standing: Standing,
 ) -> tuple[GrammarVersion, BatchReport]:
     logged = sessions(log)
+    if not logged:  # nothing to read: no grammar is built
+        return head, BatchReport(head.hash, 0.0, 0.0, 0.0, 0, 0, [], [])
     base, grammar = _built(seed, head, engine)
     reader = grammar.reader()
     try:
@@ -243,7 +256,15 @@ def _run(
     known = {category.id: category for category in seed.categories}
     candidates: list[Form] = []
     for form in forms:
-        if form_problems(form, known):
+        try:
+            problems = bool(form_problems(form, known))
+        except Exception as exc:  # a malformed form: its error can quote it, so its type alone is logged
+            logger.warning(
+                "batch: a proposed form could not be checked (%s); it is refused",
+                type(exc).__name__,
+            )
+            problems = True
+        if problems:
             refused[FORM_PROBLEMS] += 1
         else:
             candidates.append(form)
@@ -274,6 +295,11 @@ def _run(
         proposer_errors=errors,
         skipped=skipped,
         sessions=tuple(logged),
+        closed_sessions=tuple(
+            sid
+            for sid, events in logged.items()
+            if any(event.kind == "closed" for event in events)
+        ),
     )
     logger.info(
         "batch: version %s, %d new forms, %d requests, %d proposer errors, %d refused",
@@ -464,6 +490,11 @@ def _flagged(
     return out
 
 
+def _bare_reply(found: Read) -> bool:
+    """Whether a unit the reader returned is a reply token alone (``yes``, ``no``), with no effect."""
+    return found.reply is not None and not found.effects
+
+
 def _share(part: int, whole: int) -> float:
     return part / whole if whole else 0.0
 
@@ -471,24 +502,23 @@ def _share(part: int, whole: int) -> float:
 def _rereads(
     before: Mapping[str, Replayed], after: Mapping[str, Replayed]
 ) -> list[tuple[str, int, str]]:
-    """``(session, turn, state)`` of each construction reading under the child, proposed and not an entry under the
-    head, beside a confirmed entry with its key from its turn that the child does not read (a reply's or the agent's)."""
+    """``(session, turn, state)`` of each construction reading under the child, proposed, that was not an entry under
+    the head and sits under a key holding a confirmed entry, in order, each once."""
     out: list[tuple[str, int, str]] = []
     for sid, replayed in after.items():
         earlier = {identity(fill) for fill in before[sid].entries()}
         entries = replayed.entries()
+        confirmed = {
+            (fill.state, squash(fill.about))
+            for fill in entries
+            if fill.status == "confirmed"
+        }
         for fill in entries:
-            if fill.source != "construction" or fill.status != "proposed":
-                continue
-            if identity(fill) in earlier:
-                continue
-            key = (fill.state, squash(fill.about))
-            if any(
-                other.status == "confirmed"
-                and other.source != "construction"
-                and other.turn == fill.turn
-                and (other.state, squash(other.about)) == key
-                for other in entries
+            if (
+                fill.source == "construction"
+                and fill.status == "proposed"
+                and identity(fill) not in earlier
+                and (fill.state, squash(fill.about)) in confirmed
             ):
                 out.append((sid, fill.turn, fill.state))
     return list(dict.fromkeys(out))
@@ -513,12 +543,15 @@ def _report(
         1 for fill in read if fill.receipt is not None and fill.receipt.trial
     )
     turns = [turn for replayed in after.values() for turn in replayed.turns]
-    units = [found for turn in turns for found in turn.reads]
-    whole = sum(1 for t in turns if t.reads and not any(r.unread for r in t.reads))
+    # what people said on the topic: a bare reply token is no unit, and a turn of replies alone no turn
+    said = [[r for r in turn.reads if not _bare_reply(r)] for turn in turns]
+    said = [units for units in said if units]
+    units = [unit for units in said for unit in units]
+    whole = sum(1 for units in said if not any(unit.unread for unit in units))
     return BatchReport(
         version=child.hash,
         construction_read_share=_share(len(read), len(fills)),
-        turns_read=_share(whole, len(turns)),
+        turns_read=_share(whole, len(said)),
         sentences_read=_share(sum(1 for u in units if not u.unread), len(units)),
         new_forms=0,
         new_categories=0,
