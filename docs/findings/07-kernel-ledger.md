@@ -4,7 +4,8 @@ The interview runs on the memory-kernel runtime pinned at 2.0.1. This note recor
 the interview, how each case was reproduced, and what the demo does about it. A diagnosis traced each workaround to
 the kernel's code (`09-kernel-diagnosis.md`, 2026-11-19); where the kernel was right, the workaround is gone (K4, the
 second runtime of K5, the fixed reply rule). The shims left live in `src/construction_games/interview/kernel_shims.py`
-(K5's engine holder), except those for K3 and K3b, which live in `reader.py`, the one module that needs them.
+(K5's engine holder), except those for K3 and K3b, which live in `reader.py`, the one module that needs them (the
+category reader, `analysis/category_grammar.py`, plans a fill's text through K3's `strip_final_mark` too).
 `kernel_shims.SHIMS` maps each shim to its row here, and each has a `*_still_needed` test. Every other row has no shim:
 among them, the demo builds no term fillers and cites terms by lookup (`seed.build.terms_in`; K1, K9), walks a plan the
 kernel's own way (K4), and takes a bare reply from the kernel (K10).

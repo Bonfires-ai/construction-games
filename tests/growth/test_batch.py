@@ -22,6 +22,7 @@ from memory_kernel.runtime.api import TurnPlan, unread_plan
 from memory_kernel.runtime.engine import RuntimeEngineError
 from memory_kernel.runtime.executor import Turn
 
+from construction_games.analysis.categories import Categories
 from construction_games.growth import batch
 from construction_games.growth.batch import (
     CHANGES_READING,
@@ -402,10 +403,33 @@ def head_with(
     )
 
 
+class NoCategories:
+    """A ``CategoryProposer`` that proposes nothing: with an empty category store, a batch builds no category grammar
+    (``tests/analysis/test_categories.py`` tests the categories)."""
+
+    def propose(
+        self, texts: Sequence[str], state: str, topic: str
+    ) -> list[tuple[str, list[str]]]:
+        return []
+
+
+def categories_beside(log: InputLog) -> Categories:
+    """An empty category store beside ``log``."""
+    return Categories(log.path.parent / "categories")
+
+
 def batch_of(
     log: InputLog, head: GrammarVersion, proposer: FakeProposer, seed: Seed = SEED
 ) -> tuple[GrammarVersion, BatchReport]:
-    return run_batch(log, head, seed, proposer, UntouchableEngine())  # pyright: ignore[reportArgumentType]
+    return run_batch(
+        log,
+        head,
+        seed,
+        proposer,
+        UntouchableEngine(),  # pyright: ignore[reportArgumentType]
+        categories_beside(log),
+        NoCategories(),
+    )
 
 
 def replayed(
@@ -1299,33 +1323,6 @@ def test_every_head_reading_survives_a_batch(
 
 
 @pytest.mark.usefixtures("kernel")
-def test_new_categories_counts_what_no_earlier_form_carries(tmp_path: Path):
-    """``c-cost`` is carried by no seed form, ``c-slow`` by the seed's ``SLOW``."""
-    log = a_log(
-        tmp_path,
-        *confirmed_agent(
-            "s-1",
-            "p-1",
-            "the bridge is too costly.",
-            "position",
-            "the bridge",
-            "too costly",
-        ),
-        *confirmed_agent(
-            "s-2", "p-2", "the forum is too dull.", "position", "the forum", "too dull"
-        ),
-    )
-    proposer = FakeProposer(
-        lambda call: COSTLY
-        if call.example and call.example[1] == "the bridge"
-        else DULL
-    )
-    child, report = batch_of(log, root(SEED), proposer)
-    assert child.trial == (COSTLY, DULL)
-    assert (report.new_forms, report.new_categories) == (2, 1)
-
-
-@pytest.mark.usefixtures("kernel")
 def test_flagged_names_a_failing_seed_form_without_withdrawing_it(tmp_path: Path):
     log = a_log(
         tmp_path,
@@ -1686,7 +1683,15 @@ def test_a_whole_batch_on_the_engine(interview_engine: Any, tmp_path: Path):
     log = a_log(tmp_path, *STANDS_SESSION)
     head = root(SEED)
     proposer = FakeProposer(lambda call: STANDS if call.example else None)
-    child, report = run_batch(log, head, SEED, proposer, interview_engine)
+    child, report = run_batch(
+        log,
+        head,
+        SEED,
+        proposer,
+        interview_engine,
+        categories_beside(log),
+        NoCategories(),
+    )
     assert [call.example for call in proposer.calls] == [
         ("meaning", TOPIC, "shared control")
     ]
@@ -1751,7 +1756,15 @@ def test_a_form_with_more_literal_words_takes_a_sentence_on_the_engine(
     assert (words, owner(taken, names)) == ("too slow", SLOW.text)
 
     log = a_log(tmp_path, *CONFIRMED_SLOW, *STANDS_SESSION)
-    child, report = run_batch(log, head, SEED_GENERIC, always(SLOW), interview_engine)
+    child, report = run_batch(
+        log,
+        head,
+        SEED_GENERIC,
+        always(SLOW),
+        interview_engine,
+        categories_beside(log),
+        NoCategories(),
+    )
     assert (child.parent, child.trial, child.withdrawn) == (head.hash, (), (SLOW,))
     assert (report.refused, report.rereads) == ({CHANGES_READING: 1}, [])
     grammar = build_version(SEED_GENERIC, child, interview_engine)

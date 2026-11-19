@@ -1,6 +1,7 @@
 """The batch: after every three sessions, with no human in the loop, the grammar grows from what it did not read.
 
-``run_batch(log, head, seed, proposer, engine)`` gives the child version and a report, in this order:
+``run_batch(log, head, seed, proposer, engine, categories, category_proposer)`` gives the child version and a report,
+in this order:
 
 1. The head is built (``versions.build_version``) and checked (``versions.drop_refused``; see "Builds" below). Every
    session of ``log`` is replayed under it (``replay.replay``), standing is the fold of the grades the harness logged
@@ -34,6 +35,12 @@
    again, so every receipt names the version returned.
 5. Every session is replayed under the child and guarded (below); the report is computed from the last replay (see
    ``BatchReport``).
+6. Categories (``analysis.categories.add_categories``), from the child's replay, once every read under the interview
+   grammar is done: the ``category_proposer`` is offered the uncategorised fills of each topic and state, and the
+   categories it makes that pass the checks are saved to ``categories`` (``source="batch"``, ``since`` the child's
+   hash). A category grammar is built on ``engine`` for that, so the child's grammar is stale when ``run_batch``
+   returns: nothing reads the interview grammar again without building it again. Categories read fills, not turns:
+   no turn reads otherwise for them, and the guard below does not see them.
 
 Guard: a form this batch adds may read only what no construction read before (a batch only adds). On the pinned kernel
 a form with more literal words takes a sentence from any form that reads it, a seed or a live one included; and a form
@@ -55,9 +62,12 @@ before the next grammar is built on ``engine``.
 
 Faults. An engine fault (``reader.EngineUnavailable``, ``kernel_shims.StaleGrammar``, the kernel's
 ``RuntimeEngineError``, a ``SeedError`` from a build), or a changed reading the guard could not undo
-(``EarlierReadingChanged``), ends the batch with ``BatchError``, whose message names the fault's type alone; nothing is returned and nothing written, so the head is unchanged. ``run_batch`` never writes a
-versions directory (saving the child is the caller's); its only write is the fresh standing ledger, a scratch file
-beside the log (under the caller's private data directory), removed before it returns or raises.
+(``EarlierReadingChanged``), ends the batch with ``BatchError``, whose message names the fault's type alone; nothing is
+returned and nothing written, so the head is unchanged. So does such a fault while categorising: the categories are
+saved last, so the category head is unchanged too. A category proposer that raises is counted
+(``category_errors``) and the batch goes on. ``run_batch`` never writes a versions directory (saving the child is the
+caller's); it writes the fresh standing ledger, a scratch file beside the log (under the caller's private data
+directory), removed before it returns or raises, and the categories it adds to ``categories``.
 
 Privacy. Log lines and exception messages hold no interview text and no form; ``BatchReport`` holds hashes, counts,
 state names, session ids and turn numbers, and names a flagged form by its place (``seed:<n>``, ``live:<n>``), because
@@ -70,8 +80,8 @@ in ``BatchReport.closed_sessions``, from which the caller keeps ``batched``: so 
 toward the next once it closes. A session a person abandons never closes and never counts. An empty log builds no
 grammar: the head comes back with a report of zeros.
 
-``should_stop(reports)``: growth stops when the last two batches added no new category. ``count_new_categories`` is the
-seam Task 11 replaces with categories over fills.
+``should_stop(reports)``: growth stops when the last two batches added no new category (``new_categories``: the
+categories over fills step 6 added).
 """
 
 from __future__ import annotations
@@ -87,6 +97,11 @@ from typing import Protocol, cast
 from memory_kernel.runtime.constructions import spec_id
 from memory_kernel.runtime.engine import RuntimeEngine, RuntimeEngineError
 
+from construction_games.analysis.categories import (
+    Categories,
+    CategoryProposer,
+    add_categories,
+)
 from construction_games.growth.replay import (
     Replayed,
     cached,
@@ -174,8 +189,9 @@ class BatchReport:
     unit is a sentence the reader returned, not a reply token alone (``yes``, ``no``); ``turns_read`` is, of the turns
     with at least one unit, the share with none unread, and ``sentences_read`` the share of units not unread. Each share
     is 0.0 when there is nothing to count. ``new_forms``: forms this batch put on trial that are on trial in the child.
-    ``new_categories``: ``count_new_categories``. ``rereads``: ``(session, turn, state)`` of each construction reading
-    under the child, proposed, that was not an entry under the head and sits under a key holding a confirmed entry (the
+    ``new_categories``: the categories over fills this batch added (``add_categories``); ``category_errors``: the
+    offers to the category proposer that raised or gave no list. ``rereads``: ``(session, turn, state)`` of each
+    construction reading under the child, proposed, that was not an entry under the head and sits under a key holding a confirmed entry (the
     confirmed version stays, and stays current for its turn: ``SessionState.current``). ``flagged``: live and seed
     forms whose recomputed standing is failing, by place
     (``seed:<n>`` in the seed's forms, ``live:<n>`` in the head's live forms). ``proposed``: requests made;
@@ -208,6 +224,7 @@ class BatchReport:
     closed_sessions: tuple[str, ...] = ()
     ungraded_replies: int = 0
     held_back: int = 0
+    category_errors: int = 0
 
 
 class BatchError(RuntimeError):
@@ -228,37 +245,18 @@ def should_stop(reports: Sequence[BatchReport]) -> bool:
     return len(reports) >= 2 and all(r.new_categories == 0 for r in reports[-2:])
 
 
-def count_new_categories(
-    added: Sequence[Form], seed: Seed, parent: GrammarVersion
-) -> int:
-    """The seam for Task 11, which builds category constructions over fills and replaces this count: until then, the
-    category ids carried by the steps of ``added`` (the forms a batch put on trial, kept by the kernel) that no seed
-    form and no form of ``parent`` (trial, live or withdrawn: every earlier trial form) carries."""
-    earlier = {
-        step.category
-        for form in (*seed.forms, *parent.trial, *parent.live, *parent.withdrawn)
-        for step in form.steps
-        if step.category is not None
-    }
-    return len(
-        {
-            step.category
-            for form in added
-            for step in form.steps
-            if step.category is not None and step.category not in earlier
-        }
-    )
-
-
 def run_batch(
     log: InputLog,
     head: GrammarVersion,
     seed: Seed,
     proposer: GapProposer,
     engine: RuntimeEngine,
+    categories: Categories,
+    category_proposer: CategoryProposer,
 ) -> tuple[GrammarVersion, BatchReport]:
-    """One batch over every session of ``log``, grown from ``head`` (see the module docstring). ``SeedError``, before
-    the engine is touched, when ``seed`` is not the seed ``head`` grows from; ``BatchError`` on an engine fault."""
+    """One batch over every session of ``log``, grown from ``head`` (see the module docstring), adding the categories
+    ``category_proposer`` makes to ``categories``. ``SeedError``, before the engine is touched, when ``seed`` is not the
+    seed ``head`` grows from; ``BatchError`` on an engine fault. The child's grammar is stale when it returns."""
     if grammar_hash(seed) != head.seed_hash:
         raise SeedError(
             f"version {head.hash} grows from another seed than the one given"
@@ -266,7 +264,16 @@ def run_batch(
     scratch = log.path.with_name(f".{log.path.name}.batch-{uuid.uuid4().hex}.json")
     fault: str | None = None
     try:
-        return _run(log, head, seed, proposer, engine, Standing(scratch))
+        return _run(
+            log,
+            head,
+            seed,
+            proposer,
+            engine,
+            Standing(scratch),
+            categories,
+            category_proposer,
+        )
     except _FAULTS as exc:
         fault = type(exc).__name__
     finally:
@@ -283,6 +290,8 @@ def _run(
     proposer: GapProposer,
     engine: RuntimeEngine,
     standing: Standing,
+    categories: Categories,
+    category_proposer: CategoryProposer,
 ) -> tuple[GrammarVersion, BatchReport]:
     logged = sessions(log)
     if not logged:  # nothing to read: no grammar is built
@@ -337,19 +346,25 @@ def _run(
 
     child = _child_of(head, extended)
     after = before  # the head's forms: the head's reads
+    built = grammar
     taken: list[str] = []
     if child is not head:
-        child, after, taken = _guarded(
+        child, built, after, taken = _guarded(
             seed, head, child, engine, logged, before, head_forms, added
         )
     kept = {form.text for form in child.trial}
     new = [form for form in added if form.text in kept]
     refused[CHANGES_READING] += len(taken)
     refused[KERNEL_REFUSED] += len(added) - len(new) - len(taken)
+    # every read under the interview grammar is done: a category grammar may now be built on the engine
+    categorised = add_categories(
+        after, built, seed, categories, category_proposer, engine, child.hash
+    )
     report = replace(
         _report(child, before, after, flagged, refused),
         new_forms=len(new),
-        new_categories=count_new_categories(new, seed, head),
+        new_categories=categorised.new,
+        category_errors=categorised.errors,
         proposed=len(requests),
         proposer_errors=errors,
         skipped=skipped,
@@ -363,9 +378,10 @@ def _run(
         ),
     )
     logger.info(
-        "batch: version %s, %d new forms, %d requests, %d proposer errors, %d refused",
+        "batch: version %s, %d new forms, %d new categories, %d requests, %d proposer errors, %d refused",
         child.hash,
         report.new_forms,
+        report.new_categories,
         report.proposed,
         report.proposer_errors,
         sum(report.refused.values()),
@@ -413,9 +429,9 @@ def _guarded(
     before: Mapping[str, Replayed],
     head_forms: Mapping[str, tuple[str, ...]],
     added: Sequence[Form],
-) -> tuple[GrammarVersion, dict[str, Replayed], list[str]]:
-    """``v`` (a child of ``head``) built (``_settled``), every session replayed under it, and the texts of the forms
-    of ``added`` the guard took out, in trial order, once no reading of the head (``before``; ``head_forms``: the
+) -> tuple[GrammarVersion, Grammar, dict[str, Replayed], list[str]]:
+    """``v`` (a child of ``head``) and its build (``_settled``), every session replayed under it, and the texts of the
+    forms of ``added`` the guard took out, in trial order, once no reading of the head (``before``; ``head_forms``: the
     head's build's forms) changed (module docstring, "Guard")."""
     texts = {form.text for form in added}
     taken: list[str] = []
@@ -430,7 +446,7 @@ def _guarded(
             *changed_entries(before, after, skip),
         ]
         if not changed:
-            return v, after, taken
+            return v, grammar, after, taken
         on_trial = {f.text for f in v.trial if f.text in texts}
         culprits: set[str] = set()
         for names in changed:
