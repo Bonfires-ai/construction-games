@@ -24,6 +24,7 @@ from memory_kernel.runtime.executor import Turn
 
 from construction_games.growth import batch
 from construction_games.growth.batch import (
+    CHANGES_READING,
     FORM_PROBLEMS,
     KERNEL_REFUSED,
     BatchError,
@@ -78,6 +79,10 @@ DULL = Form("{X} is too dull", (step("hold", "{X}", "too dull", "c-slow"),))
 CLUNKY = Form("{X} is too clunky", (step("hold", "{X}", "too clunky"),))
 #: a seed whose position form is the generic one: ``SLOW``, with more literal characters, takes its sentences
 SEED_GENERIC = Seed(categories=SEED.categories, forms=(MEANS, WORDS), terms=())
+#: a seed with no position form: ``WORDS`` comes live in the head
+SEED_MEANS = Seed(categories=SEED.categories, forms=(MEANS,), terms=())
+#: a form that would take "onboarding is too slow" from ``SLOW`` and leave it unread (its step is refused)
+BLURRY = Form("{X} is way too slow", (step("hold", "{X}", "way too slow"),))
 ANSWER = Form("because of {Y}", (step("ground", ASKED_ABOUT, "{Y}"),), answers="reason")
 #: a form with a problem of its own: its step uses a slot its text does not have
 BROKEN = Form("{X} is fine", (step("hold", "{X}", "{Y}"),))
@@ -114,6 +119,7 @@ READS: dict[str, dict[str, tuple[StepAndArgs, ...]]] = {
     QUICK.text: {"the release is too quick": (hold("the release", "too quick"),)},
     COSTLY.text: {"the bridge is too costly": (hold("the bridge", "too costly"),)},
     DULL.text: {"the forum is too dull": (hold("the forum", "too dull"),)},
+    BLURRY.text: {"onboarding is too slow": (hold("onboarding", "?"),)},
     CLUNKY.text: {
         "onboarding is too clunky": (hold("onboarding", "too clunky"),),
         "the forum is too clunky": (hold("the forum", "too clunky"),),
@@ -159,12 +165,14 @@ def literal_characters(text: str) -> int:
 class StubKernel:
     """``build_version`` on the stub runtime. ``refuses``: form texts the kernel examines and refuses; ``faulty``:
     form texts it raises on while teaching, on every build; ``error``: what every plan raises (an engine failure), in
-    every build, or only in a build holding the form ``error_with`` when that is given."""
+    every build, or only in a build holding the form ``error_with`` when that is given; ``drift``: sentences every build
+    after the first leaves unread, whatever its forms (a reading that changes for no form's sake)."""
 
     refuses: frozenset[str] = frozenset()
     faulty: frozenset[str] = frozenset()
     error: Exception | None = None
     error_with: str | None = None
+    drift: frozenset[str] = frozenset()
     builds: list[str] = field(default_factory=list)
 
     def build(self, seed: Seed, v: GrammarVersion, _engine: object) -> Grammar:
@@ -190,6 +198,9 @@ class StubKernel:
             for f in given
             if f.text in self.faulty
         ]
+        if len(self.builds) > 1:
+            for sentence in self.drift:
+                _ = walks.pop(sentence, None)
         failing = self.error_with is None or any(
             f.text == self.error_with for f in taught
         )
@@ -328,9 +339,10 @@ def head_with(
     trial: tuple[Form, ...] = (),
     live: tuple[Form, ...] = (),
     withdrawn: tuple[Form, ...] = (),
+    seed: Seed = SEED,
 ) -> GrammarVersion:
-    """A child of SEED's root with these forms."""
-    parent, seed_hash = root(SEED).hash, grammar_hash(SEED)
+    """A child of ``seed``'s root with these forms."""
+    parent, seed_hash = root(seed).hash, grammar_hash(seed)
     return GrammarVersion(
         version_hash(parent, seed_hash, trial, live, withdrawn),
         parent,
@@ -686,31 +698,10 @@ CONFIRMED_SLOW = [
 def test_confirmed_fill_survives_a_different_reading(
     kernel: StubKernel, tmp_path: Path
 ):
-    """The child reads a confirmed turn differently (``SLOW`` takes the sentence from the seed's generic ``WORDS``, as
-    the pinned kernel does): the confirmed version stays current, and the new reading is a proposed sibling listed in
-    ``rereads`` by session, turn and state."""
-    log = a_log(tmp_path, *CONFIRMED_SLOW, *STANDS_SESSION)
-    child, report = batch_of(log, root(SEED_GENERIC), always(SLOW), SEED_GENERIC)
-    assert child.trial == (SLOW,)
-    assert report.rereads == [("s-1", 2, "position")]
-    state = replayed(kernel, child, log, SEED_GENERIC)["s-1"].state
-    current = state.current("position", "onboarding")
-    assert current is not None and (current.text, current.status) == (
-        "slow",
-        "confirmed",
-    )
-    assert [(f.text, f.status) for f in state.entries("position", "onboarding")] == [
-        ("too slow", "proposed"),
-        ("slow", "confirmed"),
-    ]
-
-
-def test_a_new_reading_beside_a_confirmed_one_keeps_it_current(
-    kernel: StubKernel, tmp_path: Path
-):
     """A confirmed turn of two sentences: the head reads the first ("too slow", confirmed), the child also reads the
-    second, a gap before, under the same key. The confirmed entry stays current (the table takes its status from it)
-    and the new reading is listed in ``rereads``. No form takes a sentence from another here."""
+    second, a gap before, under the same key (the one way a child may read a confirmed turn differently: a new form
+    reads only what nothing read before). The confirmed entry stays current, the table takes its status from it, and
+    the new reading is a proposed sibling listed in ``rereads`` by session, turn and state."""
     turn = "onboarding is too slow. onboarding is too clunky."
     log = a_log(
         tmp_path,
@@ -742,6 +733,178 @@ def test_a_new_reading_beside_a_confirmed_one_keeps_it_current(
         "too slow",
         "confirmed",
     )
+
+
+# -- a new form reads only what nothing read before -----------------------------------------------------------------
+
+
+def taking(where: str) -> tuple[Seed, GrammarVersion]:
+    """The seed and head in which ``WORDS`` reads "onboarding is too slow": a seed form, or a live one."""
+    if where == "seed":
+        return SEED_GENERIC, root(SEED_GENERIC)
+    return SEED_MEANS, head_with(live=(WORDS,), seed=SEED_MEANS)
+
+
+@pytest.mark.parametrize("where", ["seed", "live"])
+def test_a_new_form_that_takes_a_sentence_from_a_live_form_is_withdrawn(
+    kernel: StubKernel, tmp_path: Path, where: str
+):
+    """``SLOW``, with more literal characters, would take "onboarding is too slow" from ``WORDS`` (a seed or a live
+    form) and change a confirmed reading: it is withdrawn, the child built again, and the reading stays."""
+    seed, head = taking(where)
+    log = a_log(tmp_path, *CONFIRMED_SLOW, *STANDS_SESSION)
+    child, report = batch_of(log, head, always(SLOW), seed)
+    assert (child.parent, child.trial, child.live, child.withdrawn) == (
+        head.hash,
+        (),
+        head.live,
+        (SLOW,),
+    )
+    assert (report.new_forms, report.refused, report.rereads) == (
+        0,
+        {CHANGES_READING: 1},
+        [],
+    )
+    # the head, the child with SLOW, the child without it (the one returned)
+    assert len(kernel.builds) == 3 and kernel.builds[-1] == child.hash
+    state = replayed(kernel, child, log, seed)["s-1"].state
+    assert [
+        (f.text, f.status, f.source) for f in state.entries("position", "onboarding")
+    ] == [("slow", "confirmed", "construction")]
+
+
+@pytest.mark.usefixtures("kernel")
+def test_a_reading_lost_to_no_named_form_withdraws_every_new_form(tmp_path: Path):
+    """``BLURRY`` takes "onboarding is too slow" and leaves it unread, so the changed reading names no form: every form
+    this batch added is taken out, ``STANDS`` too, in trial order."""
+    log = a_log(
+        tmp_path,
+        said("s-1", "p-1", 1, MEANING),
+        said("s-1", "p-1", 2, SLOW_TURN),
+        *STANDS_SESSION,
+        *confirmed_agent("s-fee", "p-3", FEE_TURN, "position", "the fee", "high"),
+    )
+    proposer = FakeProposer(
+        lambda call: STANDS if call.example and call.example[0] == "meaning" else BLURRY
+    )
+    child, report = batch_of(log, root(SEED), proposer)
+    assert (child.trial, child.withdrawn) == ((), (STANDS, BLURRY))
+    assert report.refused == {CHANGES_READING: 2}
+
+
+def test_a_reading_that_keeps_changing_stops_the_batch(
+    kernel: StubKernel, tmp_path: Path
+):
+    """A reading that changes with every new build, whatever forms it holds: once every new form is out and it still
+    differs, the batch stops with the head unchanged and nothing written."""
+    kernel.drift = frozenset({"onboarding is too slow"})
+    log = a_log(
+        tmp_path,
+        said("s-1", "p-1", 1, MEANING),
+        said("s-1", "p-1", 2, SLOW_TURN),
+        *STANDS_SESSION,
+    )
+    before = files_under(tmp_path)
+    with pytest.raises(BatchError) as raised:
+        _ = batch_of(log, root(SEED), always(STANDS))
+    assert "EarlierReadingChanged" in str(raised.value)
+    assert (raised.value.__cause__, raised.value.__context__) == (None, None)
+    assert files_under(tmp_path) == before
+
+
+@pytest.mark.usefixtures("kernel")
+def test_a_form_taken_out_is_not_proposed_again(tmp_path: Path):
+    seed, head = taking("seed")
+    log = a_log(tmp_path, *CONFIRMED_SLOW, *STANDS_SESSION)
+    first, _ = batch_of(log, head, always(SLOW), seed)
+    assert first.withdrawn == (SLOW,)
+    second, report = batch_of(log, first, always(SLOW), seed)
+    assert second is first and report.refused == {WITHDRAWN_EARLIER: 1}
+
+
+Reading = tuple[
+    tuple[tuple[str, str, str, str | None], ...], tuple[tuple[str, ...], ...]
+]
+
+
+def reading(found: Any) -> Reading:
+    """A unit's effects and the construction names on their receipts."""
+    effects = tuple((e.tool, e.about, e.text, e.to) for e in found.effects)
+    return effects, tuple(e.receipt.constructions for e in found.effects)
+
+
+def lost_proposer() -> FakeProposer:
+    return FakeProposer(
+        lambda call: STANDS if call.example and call.example[0] == "meaning" else BLURRY
+    )
+
+
+#: batches over the fixtures above: (seed, head, log events, proposer)
+SURVIVING: dict[
+    str, Callable[[], tuple[Seed, GrammarVersion, list[Event], FakeProposer]]
+] = {
+    "example": lambda: (
+        SEED,
+        root(SEED),
+        [*REASON_ASKED, *STANDS_SESSION],
+        always(STANDS),
+    ),
+    "gap": lambda: (
+        SEED,
+        root(SEED),
+        REASON_ASKED,
+        FakeProposer(lambda c: ANSWER if c.asked == "reason" else None),
+    ),
+    "takes-from-seed": lambda: (
+        *taking("seed"),
+        [*CONFIRMED_SLOW, *STANDS_SESSION],
+        always(SLOW),
+    ),
+    "takes-from-live": lambda: (
+        *taking("live"),
+        [*CONFIRMED_SLOW, *STANDS_SESSION],
+        always(SLOW),
+    ),
+    "leaves-unread": lambda: (
+        SEED,
+        root(SEED),
+        [
+            said("s-1", "p-1", 1, MEANING),
+            said("s-1", "p-1", 2, SLOW_TURN),
+            *STANDS_SESSION,
+            *confirmed_agent("s-fee", "p-3", FEE_TURN, "position", "the fee", "high"),
+        ],
+        lost_proposer(),
+    ),
+    "fewer-literal-words": lambda: (
+        SEED,
+        root(SEED),
+        [
+            *CONFIRMED_SLOW,
+            *confirmed_agent("s-fee", "p-3", FEE_TURN, "position", "the fee", "high"),
+        ],
+        always(WORDS),
+    ),
+}
+
+
+@pytest.mark.parametrize("name", list(SURVIVING))
+def test_every_head_reading_survives_a_batch(
+    kernel: StubKernel, tmp_path: Path, name: str
+):
+    """Each unit a construction read under the head has the same effects and receipt names under the child."""
+    seed, head, events, proposer = SURVIVING[name]()
+    log = a_log(tmp_path, *events)
+    child, _ = batch_of(log, head, proposer, seed)
+    old, new = replayed(kernel, head, log, seed), replayed(kernel, child, log, seed)
+    compared = 0
+    for sid, was in old.items():
+        for turn_was, turn_now in zip(was.turns, new[sid].turns, strict=True):
+            for unit_was, unit_now in zip(turn_was.reads, turn_now.reads, strict=True):
+                if unit_was.effects:
+                    compared += 1
+                    assert reading(unit_now) == reading(unit_was), (name, sid)
+    assert compared > 0
 
 
 @pytest.mark.usefixtures("kernel")
@@ -1038,8 +1201,8 @@ def test_a_form_with_more_literal_words_takes_a_sentence_on_the_engine(
 ):
     """The pinned kernel's precedence, whatever a form's status: of two forms that read one sentence, the one with
     more literal words takes it. A trial ``{X} is too {Y}`` does not take "onboarding is too slow" from the seed's
-    ``{X} is too slow``; a trial ``{X} is too slow`` takes it from the seed's ``{X} is too {Y}``. So a batch can change
-    the reading of a confirmed turn: the confirmed version stays current and the new reading is a reread."""
+    ``{X} is too slow``; a trial ``{X} is too slow`` takes it from the seed's ``{X} is too {Y}``. So the batch guards:
+    the new form that takes a confirmed turn's sentence is withdrawn, and the turn reads as before."""
 
     def owner(grammar: Grammar, names: tuple[str, ...]) -> str:
         [text] = [
@@ -1052,14 +1215,20 @@ def test_a_form_with_more_literal_words_takes_a_sentence_on_the_engine(
     kept = build_version(SEED, extend(root(SEED), SEED, [WORDS])[0], interview_engine)
     words, names = receipt_of(kept, "onboarding is too slow")
     assert (words, owner(kept, names)) == ("too slow", SLOW.text)
+    head = root(SEED_GENERIC)
+    taken = build_version(
+        SEED_GENERIC, extend(head, SEED_GENERIC, [SLOW])[0], interview_engine
+    )
+    words, names = receipt_of(taken, "onboarding is too slow")
+    assert (words, owner(taken, names)) == ("too slow", SLOW.text)
 
     log = a_log(tmp_path, *CONFIRMED_SLOW, *STANDS_SESSION)
-    head = root(SEED_GENERIC)
     child, report = run_batch(log, head, SEED_GENERIC, always(SLOW), interview_engine)
-    assert child.trial == (SLOW,) and report.rereads == [("s-1", 2, "position")]
+    assert (child.parent, child.trial, child.withdrawn) == (head.hash, (), (SLOW,))
+    assert (report.refused, report.rereads) == ({CHANGES_READING: 1}, [])
     grammar = build_version(SEED_GENERIC, child, interview_engine)
-    taken, names = receipt_of(grammar, "onboarding is too slow")
-    assert (taken, owner(grammar, names)) == ("too slow", SLOW.text)
+    words, names = receipt_of(grammar, "onboarding is too slow")
+    assert (words, owner(grammar, names)) == ("slow", WORDS.text)
     reader = grammar.reader()
     try:
         state = replay(sessions(log)["s-1"], cached(reader.read)).state
@@ -1067,12 +1236,4 @@ def test_a_form_with_more_literal_words_takes_a_sentence_on_the_engine(
         reader.close()
     assert [
         (f.text, f.status, f.source) for f in state.entries("position", "onboarding")
-    ] == [
-        ("too slow", "proposed", "construction"),
-        ("slow", "confirmed", "reply"),
-    ]
-    current = state.current("position", "onboarding")
-    assert current is not None and (current.text, current.status) == (
-        "slow",
-        "confirmed",
-    )
+    ] == [("slow", "confirmed", "construction")]

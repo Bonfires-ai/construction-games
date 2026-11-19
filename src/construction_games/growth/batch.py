@@ -26,15 +26,26 @@
    itself when that is the head's forms), so ``Versions.save`` takes it as the head's child. It is built and checked
    before any read with it: a trial form the kernel refused is withdrawn into a new child of the head, which is built
    again, so every receipt names the version returned.
-5. Every session is replayed under the child, and the report computed from that replay (see ``BatchReport``).
+5. Every session is replayed under the child and guarded (below); the report is computed from the last replay (see
+   ``BatchReport``).
+
+Guard: a form this batch adds may read only what no construction read before (a batch only adds). On the pinned kernel
+a form with more literal words takes a sentence from any form that reads it, a seed or a live one included, so the
+child's replay is compared with the head's, unit by unit (``replay.changed_readings``). Wherever the head made a
+construction reading and the child makes another (other effects, other construction names, or none), the forms this
+batch added that the child's receipt names are withdrawn, or every form this batch added when it names none of them;
+each counts in ``refused`` as ``CHANGES_READING``, and ``extend`` refuses it later as withdrawn earlier. The child is
+built and replayed again and compared again, at most ``REBUILDS`` more times; then, or when no added form is left to
+take out, the batch stops (``BatchError``, the head unchanged). A reading the head made through a trial form this batch
+withdrew is not compared, and the head's own trial forms are never judged here: they were in the head's readings.
 
 Builds. A build in which the kernel raised while teaching a form (``drop_refused``'s "build again") is built again, at
 most ``REBUILDS`` more times; then the batch stops. All reads under one grammar finish, and its reader is closed,
 before the next grammar is built on ``engine``.
 
 Faults. An engine fault (``reader.EngineUnavailable``, ``kernel_shims.StaleGrammar``, the kernel's
-``RuntimeEngineError``, a ``SeedError`` from a build) ends the batch with ``BatchError``, whose message names the
-fault's type alone; nothing is returned and nothing written, so the head is unchanged. ``run_batch`` never writes a
+``RuntimeEngineError``, a ``SeedError`` from a build), or a changed reading the guard could not undo
+(``EarlierReadingChanged``), ends the batch with ``BatchError``, whose message names the fault's type alone; nothing is returned and nothing written, so the head is unchanged. ``run_batch`` never writes a
 versions directory (saving the child is the caller's); its only write is the fresh standing ledger, a scratch file
 beside the log (under the caller's private data directory), removed before it returns or raises.
 
@@ -63,11 +74,13 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field, replace
 from typing import Protocol, cast
 
+from memory_kernel.runtime.constructions import spec_id
 from memory_kernel.runtime.engine import RuntimeEngine, RuntimeEngineError
 
 from construction_games.growth.replay import (
     Replayed,
     cached,
+    changed_readings,
     open_states,
     recompute_standing,
     replay,
@@ -97,12 +110,26 @@ logger = logging.getLogger(__name__)
 #: why a proposed form did not go on trial, beside ``extend``'s reasons: fixed sentences that quote nothing from it
 FORM_PROBLEMS = "has problems of its own"
 KERNEL_REFUSED = "refused by the kernel at build time"
+CHANGES_READING = "changes an earlier reading"
 #: how many more times a build the kernel raised in is built again before the batch stops
 REBUILDS = 2
 #: a batch is due once this many closed sessions were not in a batch yet
 DUE_AFTER = 3
+
+
+class EarlierReadingChanged(RuntimeError):
+    """A reading the head made still changed once the guard had taken out what it could (module docstring). It never
+    leaves ``run_batch``, which raises ``BatchError`` in its place; its message holds counts only."""
+
+
 #: the faults that end a batch with the head unchanged
-_FAULTS = (EngineUnavailable, StaleGrammar, RuntimeEngineError, SeedError)
+_FAULTS = (
+    EngineUnavailable,
+    StaleGrammar,
+    RuntimeEngineError,
+    SeedError,
+    EarlierReadingChanged,
+)
 
 
 class GapProposer(Protocol):
@@ -135,7 +162,8 @@ class BatchReport:
     forms whose recomputed standing is failing, by place
     (``seed:<n>`` in the seed's forms, ``live:<n>`` in the head's live forms). ``proposed``: requests made;
     ``proposer_errors``: of them, the ones that raised or gave no form; ``skipped``: confirmed agent fills whose span is
-    not within one sentence; ``refused``: proposed forms that did not go on trial, by fixed reason. ``sessions``: the
+    not within one sentence; ``refused``: proposed forms that did not go on trial (or were taken off it by the guard,
+    ``CHANGES_READING``), by fixed reason. ``sessions``: the
     ids of the sessions this batch replayed (every session of the log, closed or not), in log order;
     ``closed_sessions``: of them, those that had a ``closed`` event when it ran, which is what the caller keeps as
     ``due``'s ``batched``."""
@@ -159,7 +187,8 @@ class BatchReport:
 
 
 class BatchError(RuntimeError):
-    """An engine fault ended the batch; the head is unchanged. The message names the fault's type alone."""
+    """An engine fault, or a changed reading the guard could not undo, ended the batch; the head is unchanged. The
+    message names the fault's type alone."""
 
 
 def due(log: InputLog, batched: AbstractSet[str]) -> bool:
@@ -219,12 +248,8 @@ def run_batch(
     finally:
         scratch.unlink(missing_ok=True)
     # raised outside the except, so the fault (whose message may quote a form) is neither cause nor context
-    logger.warning(
-        "batch: an engine fault (%s) ended the batch; the head is unchanged", fault
-    )
-    raise BatchError(
-        f"an engine fault ({fault}) ended the batch; the head is unchanged"
-    )
+    logger.warning("batch: %s ended the batch; the head is unchanged", fault)
+    raise BatchError(f"{fault} ended the batch; the head is unchanged")
 
 
 def _run(
@@ -239,6 +264,7 @@ def _run(
     if not logged:  # nothing to read: no grammar is built
         return head, BatchReport(head.hash, 0.0, 0.0, 0.0, 0, 0, [], [])
     base, grammar = _built(seed, head, engine)
+    head_forms = grammar.forms
     reader = grammar.reader()
     try:
         read = cached(reader.read)
@@ -276,17 +302,15 @@ def _run(
 
     child = _child_of(head, extended)
     after = before  # the head's forms: the head's reads
+    taken: list[str] = []
     if child is not head:
-        child, grammar = _settled(seed, head, child, engine)
-        reader = grammar.reader()
-        try:
-            read = cached(reader.read)
-            after = {sid: replay(events, read) for sid, events in logged.items()}
-        finally:
-            reader.close()
+        child, after, taken = _guarded(
+            seed, head, child, engine, logged, before, head_forms, added
+        )
     kept = {form.text for form in child.trial}
     new = [form for form in added if form.text in kept]
-    refused[KERNEL_REFUSED] += len(added) - len(new)
+    refused[CHANGES_READING] += len(taken)
+    refused[KERNEL_REFUSED] += len(added) - len(new) - len(taken)
     report = replace(
         _report(child, before, after, flagged, refused),
         new_forms=len(new),
@@ -343,9 +367,72 @@ def _settled(
         v = _child_of(head, dropped)
 
 
+def _guarded(
+    seed: Seed,
+    head: GrammarVersion,
+    v: GrammarVersion,
+    engine: RuntimeEngine,
+    logged: Mapping[str, Sequence[Event]],
+    before: Mapping[str, Replayed],
+    head_forms: Mapping[str, tuple[str, ...]],
+    added: Sequence[Form],
+) -> tuple[GrammarVersion, dict[str, Replayed], list[str]]:
+    """``v`` (a child of ``head``) built (``_settled``), every session replayed under it, and the texts of the forms
+    of ``added`` the guard took out, in trial order, once no reading of the head (``before``; ``head_forms``: the
+    head's build's forms) changed (module docstring, "Guard")."""
+    texts = {form.text for form in added}
+    taken: list[str] = []
+    rounds = 0
+    while True:
+        v, grammar = _settled(seed, head, v, engine)
+        after = _replayed(grammar, logged)
+        gone = {f.text for f in v.withdrawn} - {f.text for f in head.withdrawn}
+        skip = {spec for text in gone for spec in head_forms.get(text, ())}
+        changed = changed_readings(before, after, skip)
+        if not changed:
+            return v, after, taken
+        on_trial = {f.text for f in v.trial if f.text in texts}
+        culprits: set[str] = set()
+        for names in changed:
+            ids = {spec_id(name) for name in names}
+            named = {t for t in on_trial if ids & set(grammar.forms.get(t, ()))}
+            culprits |= named or on_trial
+        rounds += 1
+        if not culprits or rounds > REBUILDS:
+            raise EarlierReadingChanged(
+                f"{len(changed)} readings of the head changed after {rounds} rounds"
+            )
+        out = tuple(f for f in v.trial if f.text in culprits)
+        taken += [f.text for f in out]
+        kept = tuple(f for f in v.trial if f.text not in culprits)
+        v = _from_tuples(head, kept, v.live, (*v.withdrawn, *out))
+
+
+def _replayed(
+    grammar: Grammar, logged: Mapping[str, Sequence[Event]]
+) -> dict[str, Replayed]:
+    """Every session of ``logged`` replayed under ``grammar``, its reader closed after."""
+    reader = grammar.reader()
+    try:
+        read = cached(reader.read)
+        return {sid: replay(events, read) for sid, events in logged.items()}
+    finally:
+        reader.close()
+
+
 def _child_of(head: GrammarVersion, v: GrammarVersion) -> GrammarVersion:
     """``v``'s forms as one child of ``head`` (a batch's one version), or ``head`` itself when they are its forms."""
-    held = (v.trial, v.live, v.withdrawn)
+    return _from_tuples(head, v.trial, v.live, v.withdrawn)
+
+
+def _from_tuples(
+    head: GrammarVersion,
+    trial: tuple[Form, ...],
+    live: tuple[Form, ...],
+    withdrawn: tuple[Form, ...],
+) -> GrammarVersion:
+    """These forms as one child of ``head``, or ``head`` itself when they are its forms."""
+    held = (trial, live, withdrawn)
     if held == (head.trial, head.live, head.withdrawn):
         return head
     return GrammarVersion(
