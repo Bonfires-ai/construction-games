@@ -53,7 +53,7 @@ from construction_games.growth.versions import (
     root,
     version_hash,
 )
-from construction_games.interview.grade import Standing
+from construction_games.interview.grade import Standing, fold_grades
 from construction_games.interview.log import Event, InputLog
 from construction_games.interview.state import (
     Effect,
@@ -809,7 +809,18 @@ def test_a_reply_given_only_in_a_failed_turn_counts_for_nothing(
     entry = quick_entry(replayed(kernel, head, refused), "s-3")
     assert (entry.status, entry.replied) == ("proposed", None)
     child, report = batch_of(refused, head, FakeProposer())
-    assert child.live == (QUICK,) and report.ungraded_replies == 0
+    assert child.live == (QUICK,)
+    assert (report.ungraded_replies, report.held_back) == (0, 0)
+    # standing, as the batch folds it from the logged grades: two yeses by two persons, no rejection
+    standing = Standing(tmp_path / "tally.json")
+    fold_grades(refused.events(), standing)
+    assert standing.tally(SPEC[QUICK.text]) == {
+        "elaborated_yes": 1,
+        "bare_yes": 1,
+        "correction": 0,
+        "rejection": 0,
+    }
+    assert standing.people(SPEC[QUICK.text]) == {"p-1", "p-2"}
     agreed = a_log(
         tmp_path / "yes",
         *TWO_YESES[:4],
@@ -827,23 +838,96 @@ def test_a_reply_given_only_in_a_failed_turn_counts_for_nothing(
 def test_an_applied_reply_without_a_grade_is_counted(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ):
-    """A hand-made log in which p-3's "no" was applied by the fold (no ``failed`` marker) but has no ``graded`` event,
-    which the live harness never writes: the batch counts it in ``ungraded_replies`` and logs the count (no text); it
-    does not block the promotion the logged grades earn."""
+    """A log in which p-3's "no" was applied by the fold (no ``failed`` marker) but has no ``graded`` event: the batch
+    counts it in ``ungraded_replies`` and logs the count (no text)."""
+    head = head_with(trial=(QUICK,))
+    log = a_log(tmp_path, *TWO_YESES, *UNGRADED_NO)
+    caplog.set_level(logging.WARNING)
+    _, report = batch_of(log, head, FakeProposer())
+    assert report.ungraded_replies == 1
+    [line] = [r.getMessage() for r in caplog.records if "no grade" in r.getMessage()]
+    assert line.startswith("batch: 1 ") and "too quick" not in line
+
+
+#: p-3 rejected ``QUICK``'s reading and the process stopped before the grade was logged, and the session was never
+#: resumed (or the turn failed, its marker could not be written and the session ended): the fold applies the "no"
+UNGRADED_NO = (
+    said("s-3", "p-3", 1, QUICK_TURN),
+    reflected("s-3", "p-3", 2, "position", "the release", "too quick", 1),
+    said("s-3", "p-3", 3, "no"),
+)
+
+
+def test_a_trial_form_is_not_promoted_over_an_ungraded_reply_to_its_reading(
+    kernel: StubKernel, tmp_path: Path
+):
+    """F with no resume: two persons' graded yeses would make ``QUICK`` live, but the fold applied p-3's "no" to one
+    of its readings and no grade was logged for it. ``QUICK`` is held back: it stays on trial, counted in ``held_back``.
+    The same log with the grade present behaves as before: the rejection is in standing, nothing is held back."""
+    head = head_with(trial=(QUICK,))
+    log = a_log(tmp_path / "ungraded", *TWO_YESES, *UNGRADED_NO)
+    entry = quick_entry(replayed(kernel, head, log), "s-3")
+    assert (entry.status, entry.replied) == ("reopened", 3)
+    child, report = batch_of(log, head, FakeProposer())
+    assert child is head and child.trial == (QUICK,)
+    assert (report.ungraded_replies, report.held_back) == (1, 1)
+    with_grade = a_log(
+        tmp_path / "graded",
+        *TWO_YESES,
+        *UNGRADED_NO,
+        graded("s-3", "p-3", 4, "rejection", 3, QUICK),
+    )
+    child, report = batch_of(with_grade, head, FakeProposer())
+    assert child is head and child.trial == (QUICK,)
+    assert (report.ungraded_replies, report.held_back) == (0, 0)
+
+
+@pytest.mark.usefixtures("kernel")
+def test_an_ungraded_reply_to_another_forms_reading_holds_nothing_back(tmp_path: Path):
+    """The control: the ungraded "no" answered a reading of the seed's ``SLOW``, not of ``QUICK``, so ``QUICK`` goes
+    live on its two yeses; and an ungraded "no" to the agent's reading (no receipt) holds nothing back either."""
+    head = head_with(trial=(QUICK,))
+    other = a_log(
+        tmp_path / "other",
+        *TWO_YESES,
+        said("s-3", "p-3", 1, SLOW_TURN),
+        reflected("s-3", "p-3", 2, "position", "onboarding", "too slow", 1),
+        said("s-3", "p-3", 3, "no"),
+    )
+    child, report = batch_of(other, head, FakeProposer())
+    assert (child.trial, child.live) == ((), (QUICK,))
+    assert (report.ungraded_replies, report.held_back) == (1, 0)
+    by_agent = a_log(
+        tmp_path / "agent",
+        *TWO_YESES,
+        said("s-3", "p-3", 1, FEE_TURN),
+        agent("s-3", "p-3", 2, "position", "the fee", FEE_TURN, "too high"),
+        reflected("s-3", "p-3", 3, "position", "the fee", "too high", 1),
+        said("s-3", "p-3", 4, "no"),
+    )
+    child, report = batch_of(by_agent, head, FakeProposer())
+    assert (child.trial, child.live) == ((), (QUICK,))
+    assert (report.ungraded_replies, report.held_back) == (1, 0)
+
+
+@pytest.mark.usefixtures("kernel")
+def test_a_failing_trial_form_is_still_withdrawn_beside_an_ungraded_reply(
+    tmp_path: Path,
+):
+    """Holding back stops only the move to live: a trial form whose logged grades are failing is withdrawn though an
+    ungraded reply also touched its reading."""
     head = head_with(trial=(QUICK,))
     log = a_log(
         tmp_path,
-        *TWO_YESES,
-        said("s-3", "p-3", 1, QUICK_TURN),
-        reflected("s-3", "p-3", 2, "position", "the release", "too quick", 1),
-        said("s-3", "p-3", 3, "no"),
+        said("s-1", "p-1", 1, QUICK_TURN),
+        reflected("s-1", "p-1", 2, "position", "the release", "too quick", 1),
+        said("s-1", "p-1", 3, "no"),
+        graded("s-1", "p-1", 4, "rejection", 3, QUICK),
+        *UNGRADED_NO,
     )
-    caplog.set_level(logging.WARNING)
     child, report = batch_of(log, head, FakeProposer())
-    assert report.ungraded_replies == 1
-    assert child.live == (QUICK,)
-    [line] = [r.getMessage() for r in caplog.records if "no grade" in r.getMessage()]
-    assert line.startswith("batch: 1 ") and "too quick" not in line
+    assert (child.trial, child.live, child.withdrawn) == ((), (), (QUICK,))
+    assert (report.ungraded_replies, report.held_back) == (1, 0)
 
 
 def test_a_failed_turn_is_replayed_with_no_asked_and_makes_no_gap_request(

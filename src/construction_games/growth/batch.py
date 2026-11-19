@@ -9,8 +9,11 @@
    each trial form is judged
    (``versions.promote``: trial to live, trial to withdrawn). Live and seed forms whose recomputed standing is failing
    are ``flagged``, never withdrawn. A reply the fold applied under the head with no ``graded`` event for its turn
-   (none in a log the harness wrote: it marks a turn it could not read ``failed``, and such a turn answers nothing) is
-   counted in ``ungraded_replies`` and the count logged; it blocks no promotion.
+   is counted in ``ungraded_replies`` and the count logged. There is none unless the process stopped, or the log could
+   not be written, between a turn and its grade (or its ``failed`` marker) and the session was not resumed. A trial
+   form is not promoted to live over one: when the entry such a reply acted on has a receipt naming one of the form's
+   constructions, the form stays on trial in this batch (``held_back``); it is still withdrawn when its standing is
+   failing, and an entry with no receipt (the agent's reading) holds nothing back.
 2. Requests, from the head's replay. First, for each confirmed agent-read fill no construction also read (an entry
    whose source is the agent, placed or unattached), the proposer gets the sentence that holds the fill's span (the
    turn split by ``reader.split_sentences``), the state asked before its turn, the states open once that turn was read
@@ -182,8 +185,10 @@ class BatchReport:
     ids of the sessions this batch replayed (every session of the log, closed or not), in log order;
     ``closed_sessions``: of them, those that had a ``closed`` event when it ran, which is what the caller keeps as
     ``due``'s ``batched``. ``ungraded_replies``: the replies the fold applied under the head (a turn that set an
-    entry's status) with no ``graded`` event for their turn; 0 for a log the harness wrote, counted and logged, never
-    silently accepted, and it blocks nothing."""
+    entry's status) with no ``graded`` event for their turn, counted and logged, never silently accepted; 0 unless the
+    process stopped, or the log could not be written, between a turn and its grade (or its ``failed`` marker) and the
+    session was not resumed. ``held_back``: the trial forms the logged grades would have made live that stay on trial
+    in this batch because such a reply acted on an entry one of their constructions read."""
 
     version: str
     construction_read_share: float
@@ -202,6 +207,7 @@ class BatchReport:
     sessions: tuple[str, ...] = ()
     closed_sessions: tuple[str, ...] = ()
     ungraded_replies: int = 0
+    held_back: int = 0
 
 
 class BatchError(RuntimeError):
@@ -291,15 +297,19 @@ def _run(
         requests, skipped = _requests(logged, before, read)
     finally:
         reader.close()
-    ungraded = _ungraded(before)
-    if ungraded:
-        logger.warning(
-            "batch: %d replies the fold applied have no grade on the log; standing does not hold them",
-            ungraded,
-        )
+    ungraded, touched = _ungraded(before)
     names = standing_names(grammar, standing)
     flagged = _flagged(seed, base, standing, names)
-    promoted = promote(base, standing, names)
+    promoted, held_back = _held_back(
+        base, promote(base, standing, names), head_forms, touched
+    )
+    if ungraded:
+        logger.warning(
+            "batch: %d replies the fold applied have no grade on the log; standing does not hold them, and %d "
+            + "trial forms they touched are held back from going live",
+            ungraded,
+            held_back,
+        )
 
     forms, errors = _ask(proposer, requests)
     refused: Counter[str] = Counter()
@@ -344,6 +354,7 @@ def _run(
         proposer_errors=errors,
         skipped=skipped,
         ungraded_replies=ungraded,
+        held_back=held_back,
         sessions=tuple(logged),
         closed_sessions=tuple(
             sid
@@ -606,18 +617,51 @@ def _flagged(
     return out
 
 
-def _ungraded(replays: Mapping[str, Replayed]) -> int:
+def _ungraded(replays: Mapping[str, Replayed]) -> tuple[int, set[str]]:
     """How many replies the fold applied (a turn that set an entry's status: ``Fill.replied``) have no ``graded``
-    event for their turn in their session's log, over ``replays``. The harness grades every reply it applies when it is
-    given, and a turn it could not read is marked ``failed`` and applies none, so a log it wrote gives 0."""
+    event for their turn in their session's log, over ``replays``, and the construction names on the receipts of the
+    entries those replies acted on (none for an entry with no receipt: the agent's reading). The harness grades every
+    reply it applies when it is given and marks a turn it could not read ``failed`` (such a turn applies none), so the
+    count is 0 unless the process stopped, or the log could not be written, between a turn and its grade (or its
+    marker) and the session was not resumed."""
     count = 0
+    names: set[str] = set()
     for replayed in replays.values():
-        applied = {
-            fill.replied for fill in replayed.entries() if fill.replied is not None
-        }
         graded = {event.turn for event in replayed.events if event.kind == "graded"}
-        count += len(applied - graded)
-    return count
+        applied: set[int] = set()
+        for fill in replayed.entries():
+            if fill.replied is None or fill.replied in graded:
+                continue
+            applied.add(fill.replied)
+            if fill.receipt is not None:
+                names.update(fill.receipt.constructions)
+        count += len(applied)
+    return count, names
+
+
+def _held_back(
+    base: GrammarVersion,
+    promoted: GrammarVersion,
+    forms: Mapping[str, tuple[str, ...]],
+    names: AbstractSet[str],
+) -> tuple[GrammarVersion, int]:
+    """``promoted`` (``promote`` of ``base``) with every trial form of ``base`` it made live put back on trial, in
+    ``base``'s trial order, when one of the form's spec ids (``forms``: form text to spec ids, of ``base``'s build) is
+    the spec id of a name in ``names`` (the constructions behind an entry an ungraded reply acted on), and how many
+    forms that is. A form ``promote`` withdrew or left on trial is not touched."""
+    touched = {spec_id(name) for name in names}
+    was_live = {form.text for form in base.live}
+    held = {
+        form.text
+        for form in promoted.live
+        if form.text not in was_live and touched & set(forms.get(form.text, ()))
+    }
+    if not held:
+        return promoted, 0
+    on_trial = {form.text for form in promoted.trial} | held
+    trial = tuple(form for form in base.trial if form.text in on_trial)
+    live = tuple(form for form in promoted.live if form.text not in held)
+    return _from_tuples(base, trial, live, promoted.withdrawn), len(held)
 
 
 def _bare_reply(found: Read) -> bool:

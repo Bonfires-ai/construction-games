@@ -46,9 +46,12 @@ unavailable, or anything else raises) and before a grade was logged for it, the 
 naming that turn (no text). A failed turn answers nothing, live and on replay (``state.paired``): its reply word
 confirms, corrects and rejects nothing and is never graded, and the question or reflection that was pending is still
 pending, so the reply the person sends again answers it and is graded as usual. Whatever else the failed turn says is
-read with the next turn into ordinary proposed entries. So every reply the fold applies has its ``graded`` event. When
-the marker itself cannot be written, the next ``turn()`` writes it before logging its own turn. A failure in
-``propose_fill`` marks nothing on the log: that turn was read and graded.
+read with the next turn into ordinary proposed entries. So every reply the fold applies has its ``graded`` event,
+unless the process stopped, or the log could not be written, between a turn and its grade (or its marker) and the
+session was not resumed; the batch counts such a reply and promotes no trial form over it
+(``growth.batch.BatchReport.ungraded_replies``, ``held_back``). When the marker itself cannot be written, the next
+``turn()`` writes it before logging its own turn. A failure in ``propose_fill`` marks nothing on the log: that turn
+was read and graded.
 
 Resuming. When the log a harness starts from still holds an unanswered ``asked`` or ``reflected`` event (it ends in
 it, or only failed turns follow it), the first ``next()`` after ``start()`` gives that same move again, rebuilt from
