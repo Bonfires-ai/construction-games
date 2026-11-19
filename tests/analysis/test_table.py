@@ -1,0 +1,446 @@
+"""The table: one row per person (or work), one column per (topic, state, category), each cell derived from the
+current entry of a key; the place-level tallies beside it (who filled a place, who was asked there and filled nothing,
+the uncategorised fills); the group graph of every row's edges; and each position cell's depth and breadth.
+
+Every session here is built by hand (``state``) from invented words, and the categorise callable maps a fill's words
+to a category id (``by_words``), so no grammar and no engine is used."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+
+import pytest
+
+from construction_games.analysis.table import (
+    Edge,
+    Session,
+    Shape,
+    Table,
+    build_table,
+    cell_entries,
+    sessions_of,
+)
+from construction_games.growth.replay import Replayed
+from construction_games.interview.log import Event
+from construction_games.interview.schema import Status
+from construction_games.interview.state import (
+    Fill,
+    Key,
+    Receipt,
+    SessionState,
+    squash,
+)
+
+E = "ethereum"
+D = "decentralization"
+
+_turns = iter(range(1, 1_000_000))
+
+
+def entry(
+    state: str,
+    text: str,
+    *,
+    about: str = E,
+    status: Status = "proposed",
+    turn: int | None = None,
+    names: tuple[str, ...] | None = None,
+    agent: bool = False,
+    trial: bool = False,
+    to: str | None = None,
+) -> Fill:
+    """An entry under ``(state, about)`` (a meaning is about the session's topic: pass it as ``about``): a
+    construction's with a receipt naming ``names`` (one invented name by default), or the agent's."""
+    receipt = (
+        None
+        if agent
+        else Receipt(
+            constructions=names if names is not None else (f"cxn.{squash(text)}",),
+            grammar="g-test",
+            span=(0, 1),
+            asked=None,
+            trial=trial,
+        )
+    )
+    return Fill(
+        state=state,
+        about=about,
+        text=text,
+        turn=turn if turn is not None else next(_turns),
+        status=status,
+        source="agent" if agent else "construction",
+        receipt=receipt,
+        to=to,
+        model="m-test" if agent else None,
+    )
+
+
+def state(
+    topic: str,
+    *fills: Fill,
+    asked: tuple[Key, ...] = (),
+    unattached: tuple[Fill, ...] = (),
+) -> SessionState:
+    """A session's state graph by hand: each fill placed under its key, in the order given."""
+    placed: dict[Key, list[Fill]] = {}
+    for fill in fills:
+        key = (fill.state, topic if fill.state == "meaning" else squash(fill.about))
+        placed.setdefault(key, []).append(fill)
+    return SessionState(
+        topic=topic,
+        fills=placed,
+        unattached=list(unattached),
+        asked_empty=set(asked),
+    )
+
+
+def by_words(found: Mapping[str, str]) -> Callable[[Fill, str], str | None]:
+    """A categorise callable: a fill's category is the one its words map to, else none."""
+
+    def categorise(fill: Fill, topic: str) -> str | None:
+        del topic
+        return found.get(fill.text)
+
+    return categorise
+
+
+def table_of(sessions: Mapping[str, Session], found: Mapping[str, str]) -> Table:
+    return build_table(sessions, by_words(found))
+
+
+# -- cells ---------------------------------------------------------------------------------------------------------
+
+
+def test_a_confirmed_entry_with_a_proposed_sibling_is_confirmed():
+    """A reread confirmed key: the confirmed entry and a proposed reading of the same turn. ``status()`` reports the
+    least settled (proposed); the cell comes from ``current()``, which is the confirmed entry."""
+    held = entry("position", "it is a fair base", status="confirmed", turn=3)
+    sibling = entry("position", "a fair base", turn=3)
+    graph = state(E, entry("meaning", "a shared computer"), held, sibling)
+    assert graph.status("position", E) == "proposed"
+    assert graph.current("position", E) == held
+
+    table = table_of(
+        {"s-1": Session("p1", graph)},
+        {"a shared computer": "m1", "it is a fair base": "p1", "a fair base": "p2"},
+    )
+
+    assert table.cells[("p1", (E, "position", "p1"))] == "confirmed"
+    assert (E, "position", "p2") not in table.columns
+
+
+def test_two_sessions_of_one_row_on_one_topic_give_one_cell():
+    """The more settled of two cells of one row and column stands: confirmed over holds."""
+    first = state(E, entry("position", "it is fair"))
+    second = state(E, entry("position", "it is fair, yes", status="confirmed"))
+    table = table_of(
+        {"s-1": Session("p1", first), "s-2": Session("p1", second)},
+        {"it is fair": "p1", "it is fair, yes": "p1"},
+    )
+    assert table.rows == ["p1"]
+    assert table.cells[("p1", (E, "position", "p1"))] == "confirmed"
+
+
+def test_provisional_withdrawn_and_unattached_fills_are_not_cells():
+    """None of these is categorised, makes a column, or counts the row among those who filled the place. A reopened
+    entry (a bare no) is treated as withdrawn: its key was asked, so the row's cell there is asked and empty."""
+    provisional = entry("position", "it is too slow", trial=True)
+    withdrawn = entry("reason", "nobody owns it", status="withdrawn")
+    reopened = entry("condition", "if fees fall", status="reopened")
+    stray = entry("objection", "it is captured", about="the merge")
+    one = state(
+        E,
+        entry("meaning", "a shared computer"),
+        provisional,
+        withdrawn,
+        reopened,
+        asked=(("condition", E),),
+        unattached=(stray,),
+    )
+    other = state(
+        E,
+        entry("meaning", "a public ledger"),
+        entry("position", "it is too slow, sadly"),
+        entry("reason", "nobody owns it, really"),
+        entry("condition", "if fees fall, then"),
+        entry("objection", "it is captured, some say"),
+    )
+    found = {
+        "a shared computer": "m1",
+        "a public ledger": "m1",
+        "it is too slow": "p-slow",
+        "it is too slow, sadly": "p-slow",
+        "nobody owns it": "r-owner",
+        "nobody owns it, really": "r-owner",
+        "if fees fall": "c-fees",
+        "if fees fall, then": "c-fees",
+        "it is captured": "o-captured",
+        "it is captured, some say": "o-captured",
+    }
+    seen: list[str] = []
+    categorise = by_words(found)
+
+    def watched(fill: Fill, topic: str) -> str | None:
+        seen.append(fill.text)
+        return categorise(fill, topic)
+
+    table = build_table(
+        {"s-1": Session("p1", one), "s-2": Session("p2", other)}, watched
+    )
+
+    assert sorted(seen) == sorted(
+        [
+            "a shared computer",
+            "a public ledger",
+            "it is too slow, sadly",
+            "nobody owns it, really",
+            "if fees fall, then",
+            "it is captured, some say",
+        ]
+    )
+    assert table.cells[("p1", (E, "meaning", "m1"))] == "holds"
+    assert table.cells[("p1", (E, "position", "p-slow"))] == "not_asked"
+    assert table.cells[("p1", (E, "reason", "r-owner"))] == "not_asked"
+    assert table.cells[("p1", (E, "condition", "c-fees"))] == "asked_empty"
+    assert table.cells[("p1", (E, "objection", "o-captured"))] == "not_asked"
+    for place in ("position", "reason", "condition", "objection"):
+        assert table.spoke[(E, place)] == ("p2",)
+    assert table.silent == {(E, "condition"): ("p1",)}
+
+
+def test_an_uncategorised_fill_makes_no_column_and_is_tallied():
+    """A fill no category reads counts the row among those who filled its place, makes no column, and is tallied per
+    place and row. In another category's column of that place the row has no cell: it spoke there, but not that."""
+    one = state(
+        E,
+        entry("position", "it is fair"),
+        entry("reason", "a reason nothing reads"),
+        entry("reason", "another reason nothing reads", about="the fees"),
+    )
+    other = state(
+        E, entry("position", "it is fair, too"), entry("reason", "it is open")
+    )
+    table = table_of(
+        {"s-1": Session("p1", one), "s-2": Session("p2", other)},
+        {"it is fair": "p-fair", "it is fair, too": "p-fair", "it is open": "r-open"},
+    )
+
+    assert [c for c in table.columns if c[1] == "reason"] == [(E, "reason", "r-open")]
+    assert table.uncategorised == {(E, "reason"): {"p1": 2}}
+    assert table.spoke[(E, "reason")] == ("p1", "p2")
+    assert ("p1", (E, "reason", "r-open")) not in table.cells
+    assert table.cell("p1", (E, "reason", "r-open")) is None
+
+
+def test_a_cell_is_asked_empty_or_not_asked_where_the_row_filled_nothing():
+    """Where a row filled nothing at a place: asked and empty when a key of that state was asked there, else not asked;
+    a row with no session on the topic is not asked there."""
+    asked = state(E, entry("position", "it is fair"), asked=(("reason", E),))
+    other = state(
+        E, entry("position", "it is fair, too"), entry("reason", "it is open")
+    )
+    elsewhere = state(D, entry("meaning", "nobody is in charge"))
+    table = table_of(
+        {
+            "s-1": Session("p1", asked),
+            "s-2": Session("p2", other),
+            "s-3": Session("p3", elsewhere),
+        },
+        {
+            "it is fair": "p-fair",
+            "it is fair, too": "p-fair",
+            "it is open": "r-open",
+            "nobody is in charge": "dm-none",
+        },
+    )
+    assert table.cells[("p1", (E, "reason", "r-open"))] == "asked_empty"
+    assert table.cells[("p3", (E, "reason", "r-open"))] == "not_asked"
+    assert table.cells[("p3", (E, "position", "p-fair"))] == "not_asked"
+    assert table.cells[("p1", (D, "meaning", "dm-none"))] == "not_asked"
+    assert table.cells[("p3", (D, "meaning", "dm-none"))] == "holds"
+
+
+def test_an_objection_is_an_objects_cell_in_its_own_column():
+    """An objection fill, proposed or confirmed, is ``objects`` in its own column; the graph has the edge from the
+    position it sits under."""
+    one = state(
+        E,
+        entry("position", "it is fair"),
+        entry("objection", "fees are high", status="confirmed"),
+    )
+    other = state(
+        E,
+        entry("position", "it is fair, too"),
+        entry("objection", "fees are high, they say"),
+    )
+    table = table_of(
+        {"s-1": Session("p1", one), "s-2": Session("p2", other)},
+        {
+            "it is fair": "p-fair",
+            "it is fair, too": "p-fair",
+            "fees are high": "o-fees",
+            "fees are high, they say": "o-fees",
+        },
+    )
+    column = (E, "objection", "o-fees")
+    assert table.cells[("p1", column)] == "objects"
+    assert table.cells[("p2", column)] == "objects"
+    assert table.holders(column) == ["p1", "p2"]
+    assert Edge("p1", (E, "position", "p-fair"), column) in table.edges
+
+
+def test_the_rows_kinds_and_the_people():
+    table = table_of(
+        {
+            "s-2": Session("p2", state(E, entry("meaning", "a computer"))),
+            "s-1": Session("w1", state(E, entry("meaning", "a ledger")), "work"),
+            "s-3": Session("p1", state(E, entry("meaning", "a computer, yes"))),
+        },
+        {"a computer": "m1", "a ledger": "m1", "a computer, yes": "m1"},
+    )
+    assert table.rows == ["p1", "p2", "w1"]
+    assert table.kind == {"p1": "person", "p2": "person", "w1": "work"}
+    assert table.people() == ["p1", "p2"]
+    assert table.holders((E, "meaning", "m1")) == ["p1", "p2"]
+    assert table.spoke_here((E, "meaning")) == ["p1", "p2"]
+    assert table.spoke[(E, "meaning")] == ("p1", "p2", "w1")
+
+
+def test_a_row_given_two_kinds_is_refused():
+    with pytest.raises(ValueError, match="two kinds"):
+        _ = table_of(
+            {
+                "s-1": Session("r1", state(E, entry("meaning", "a computer"))),
+                "s-2": Session("r1", state(D, entry("meaning", "a ledger")), "work"),
+            },
+            {},
+        )
+
+
+# -- the group graph -------------------------------------------------------------------------------------------------
+
+
+def test_no_edge_is_dropped_in_the_group_graph():
+    """Every row's edges between its cells are kept: an edge one row alone has, the same edge of two rows, and the same
+    edge twice in one row (two positions of one category, each with its reason). An edge to an uncategorised fill has
+    no node, so it is not an edge of the graph."""
+    one = state(
+        E,
+        entry("meaning", "a shared computer"),
+        entry("position", "it is fair", about="the base layer"),
+        entry("reason", "it is open", about="the base layer"),
+        entry("position", "it is fair as well", about="the fees"),
+        entry("reason", "it is open as well", about="the fees"),
+    )
+    other = state(
+        E,
+        entry("meaning", "a shared computer, I think"),
+        entry("position", "it is fair, mostly"),
+        entry("reason", "it is open, mostly"),
+        entry("example", "an example nothing reads"),
+        entry("condition", "if it stays cheap"),
+    )
+    found = {
+        "a shared computer": "m1",
+        "a shared computer, I think": "m1",
+        "it is fair": "p1",
+        "it is fair as well": "p1",
+        "it is fair, mostly": "p1",
+        "it is open": "r1",
+        "it is open as well": "r1",
+        "it is open, mostly": "r1",
+        "if it stays cheap": "c1",
+    }
+    table = table_of({"s-1": Session("a", one), "s-2": Session("b", other)}, found)
+
+    m, p, r, c = (
+        (E, "meaning", "m1"),
+        (E, "position", "p1"),
+        (E, "reason", "r1"),
+        (E, "condition", "c1"),
+    )
+    assert table.edges == (
+        Edge("a", m, p),
+        Edge("a", m, p),
+        Edge("a", p, r),
+        Edge("a", p, r),
+        Edge("b", m, p),
+        Edge("b", p, c),
+        Edge("b", p, r),
+    )
+
+
+def test_a_position_cell_has_its_depth_and_breadth():
+    """Depth is the longest filled chain under a position (itself, a reason, its example), categorised or not; breadth
+    the number of its filled children (reason, objection, condition, link). A provisional child is not filled."""
+    graph = state(
+        E,
+        entry("position", "it is fair"),
+        entry("reason", "a reason nothing reads"),
+        entry("example", "an example nothing reads"),
+        entry("condition", "if it stays cheap"),
+        entry("link", "it ties to the next", trial=True, to=D),
+        entry("position", "it is fair, too", about="the fees"),
+    )
+    table = table_of(
+        {"s-1": Session("p1", graph)},
+        {
+            "it is fair": "p-fair",
+            "it is fair, too": "p-other",
+            "if it stays cheap": "c1",
+        },
+    )
+    assert table.shapes[("p1", (E, "position", "p-fair"))] == Shape(
+        3, 2, ("reason", "condition")
+    )
+    assert table.shapes[("p1", (E, "position", "p-other"))] == Shape(1, 0, ())
+
+
+def test_a_link_cell_keeps_the_topics_it_links_to():
+    """Only a target that is one of the topics is kept: any other target is a person's words."""
+    graph = state(
+        E,
+        entry("position", "it is fair"),
+        entry("link", "it ties to that", to="Decentralization"),
+        entry("link", "it ties to my words", about="the fees", to="something said"),
+        entry("position", "it is fair, too", about="the fees"),
+    )
+    table = table_of(
+        {"s-1": Session("p1", graph)},
+        {
+            "it is fair": "p-fair",
+            "it is fair, too": "p-fair",
+            "it ties to that": "l1",
+            "it ties to my words": "l1",
+        },
+    )
+    assert table.targets[("p1", (E, "link", "l1"))] == (D,)
+
+
+def test_sessions_of_takes_each_row_from_its_events():
+    graph = state(E, entry("meaning", "a computer"))
+    said = Event("said", "s-1", "p-7", E, 1, text="a computer")
+    found = sessions_of(
+        {"s-1": Replayed((said,), graph, ()), "s-2": Replayed((), SessionState(), ())}
+    )
+    assert found == {"s-1": Session("p-7", graph)}
+
+
+def test_the_cell_entries_are_what_the_table_categorises():
+    """``cell_entries``: the current entries the table categorises, by place, so a caller can categorise them one
+    category grammar at a time and hand ``build_table`` a lookup."""
+    held = entry("position", "it is fair")
+    graph = state(
+        E,
+        entry("meaning", "a computer"),
+        held,
+        entry("reason", "it is open", trial=True),
+        asked=(("condition", E),),
+    )
+    sessions = {"s-1": Session("p1", graph)}
+    found = cell_entries(sessions)
+    assert sorted(found) == [(E, "meaning"), (E, "position")]
+    assert found[(E, "position")] == [held]
+    lookup = {(E, fill): "c" for fills in found.values() for fill in fills}
+    table = build_table(sessions, lambda fill, topic: lookup.get((topic, fill)))
+    assert table.columns == [(E, "meaning", "c"), (E, "position", "c")]
