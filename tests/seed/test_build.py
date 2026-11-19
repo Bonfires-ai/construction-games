@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from construction_games.interview.kernel_shims import StaleGrammar
 from construction_games.interview.reader import ASKED_ABOUT
 from construction_games.interview.schema import TOOL_STATE
 from construction_games.interview.state import Effect, Fill, Read, Receipt
@@ -461,8 +462,9 @@ def test_a_longer_answer_form_wins_a_sentence_a_main_form_also_reads(
 ):
     """The one known difference of one runtime (``docs/findings/09-kernel-diagnosis.md``, "Residual difference"): a
     sentence that starts with an answer form's literal and that a main form also reads goes to the answer form when it
-    has more literal characters. With nothing asked the sentence is then unread, where the main form alone reads it.
-    A documented limit: the build and ``structural_problems`` report nothing for it."""
+    has more literal characters. With nothing asked, or another state asked, the sentence is then unread, where the
+    main form alone reads it as a position; with the answer form's state asked it reads as that answer (a reason about
+    the asked key) instead. A documented limit: the build and ``structural_problems`` report nothing for it."""
     sentence = "because the team is too slow"
     alone = build_grammar(seed(SLOW), interview_engine)
     [found] = read(alone, sentence)
@@ -474,6 +476,9 @@ def test_a_longer_answer_form_wins_a_sentence_a_main_form_also_reads(
     grammar = build_grammar(both, interview_engine)
     assert grammar.refused == []
     assert read(grammar, sentence) == [Read(sentence, (), None, True)]
+    assert read(grammar, sentence, ("position", "onboarding")) == [
+        Read(sentence, (), None, True)
+    ]
     [found] = read(grammar, sentence, ("reason", "onboarding"))
     assert [(e.tool, e.about, e.text) for e in found.effects] == [
         ("ground", "onboarding", "is too slow")
@@ -492,9 +497,9 @@ def test_a_grammar_is_valid_until_another_is_built_on_its_engine(
         [found] = early.read("onboarding is too slow because of the docs")
         assert len(found.effects) == 2
         second = build_grammar(seed(SLOW), interview_engine)
-        with pytest.raises(RuntimeError, match="another grammar"):
+        with pytest.raises(StaleGrammar):
             _ = early.read("onboarding is too slow because of the docs")
-        with pytest.raises(RuntimeError, match="another grammar"):
+        with pytest.raises(StaleGrammar):
             _ = first.reader()
     finally:
         early.close()

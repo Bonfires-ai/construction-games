@@ -318,16 +318,26 @@ def test_a_bare_reply_is_the_reply_the_kernel_reads():
 
 def test_a_reply_the_kernel_leaves_unread_for_its_final_marks_falls_back():
     """K3: the kernel's reply rows cover one final "." or "!", not a run of them ("yes!!", "Yes..."). A bare reply the
-    kernel leaves unread whose token is followed by such a run alone is read by the reader's own rule."""
+    kernel leaves unread (an unread plan with no reply frame) whose token is followed by a run of two or more final
+    marks alone is read by the reader's own rule; with one mark or none, the kernel's rows decide."""
     cases: tuple[tuple[str, Literal["yes", "no"]], ...] = (
         ("yes!!", "yes"),
         ("Yes...", "yes"),
         ("no!.", "no"),
+        ("no .!", "no"),
     )
     for text, reply in cases:
         runtime = StubRuntime(replies=False)
         assert read_with(runtime, text) == [Read(text[: len(reply)], (), reply, False)]
         assert [turn.text for turn, _ in runtime.calls] == [text]  # asked as written
+    for text in (
+        "No.",
+        "yes!",
+        "YES !",
+    ):  # one mark: the fallback never overrides the kernel
+        assert read_with(StubRuntime(replies=False), text) == [
+            Read(text, (), None, True)
+        ]
 
 
 def test_a_bare_reply_with_other_marks_is_unread_unless_the_kernel_reads_it():
@@ -346,10 +356,11 @@ def test_a_bare_reply_with_other_marks_is_unread_unless_the_kernel_reads_it():
 
 def test_a_bare_reply_is_planned_and_never_walked():
     """A bare reply's plan is read for its reply frame only: whatever the plan pends, nothing is resumed and no effect
-    is read from it."""
+    is read from it. The fallback applies only to a plan the kernel left unread, so a plan that needs tools leaves the
+    reply unread even after a run of marks."""
     runtime = StubRuntime(walk=Walk(HOLD_STEP), replies=False)
-    assert read_with(runtime, "No.") == [Read("No", (), "no", False)]  # the fallback
-    assert read_with(runtime, "No") == [Read("No", (), None, True)]
+    for text in ("No!!", "No.", "No"):
+        assert read_with(runtime, text) == [Read(text, (), None, True)], text
     assert runtime.resumes == []
 
 

@@ -52,8 +52,18 @@ def test_reply_final_marks_still_needed(make_runtime: Any):
     def replies(text: str) -> list[str]:
         return [f["name"] for f in _plan(runtime, text).frames if f["kind"] == "reply"]
 
-    assert replies("Yes.") == ["yes"]  # the control: one final mark is a base reply row
-    for text in ("yes!!", "Yes..."):
+    # the control: no final mark or one is a base reply row, so the fallback never needs to cover it
+    for text, word in (
+        ("yes", "yes"),
+        ("Yes.", "yes"),
+        ("no!", "no"),
+        ("YES !", "yes"),
+        ("yes .", "yes"),
+        ("No .", "no"),
+    ):
+        assert replies(text) == [word], text
+    # a run of two or more final marks is not
+    for text in ("yes!!", "Yes...", "no!.", "no .!"):
         assert replies(text) == [], (
             f"the kernel now reads {text!r} as a reply: delete the reader's reply fallback (K3)"
         )

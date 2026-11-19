@@ -7,9 +7,10 @@ punctuation other than a joiner (``-``, ``‐``, ``‑``, ``'``, ``’``) follow
 reply. What follows the token goes through the same path again (a second reply token is a second reply). A sentence
 that is only a reply (its token followed by punctuation and whitespace alone) is the kernel's to read: it is planned
 as written, and its reply is the one the plan's reply frame names (the kernel's base reply rows read "yes", "no",
-either alone or with one final ``.`` or ``!``). When the kernel leaves it unread and only a run of final marks follows
-the token ("yes!!", "Yes..."), the reader's own rule gives the token's reply (K3); any other bare reply the kernel
-leaves unread ("yes,", "No —") is unread. A reply's ``sentence`` is its token as written.
+either alone or with one final ``.`` or ``!``). When the kernel leaves it unread (an unread plan with no reply frame)
+and only a run of two or more final marks follows the token ("yes!!", "Yes...", "no!."), the reader's own rule gives
+the token's reply (K3); any other bare reply the kernel leaves unread ("yes,", "No —") is unread. A reply's
+``sentence`` is its token as written.
 
 This project has statement forms only. A sentence that, once its trailing run of ``.``, ``!`` and whitespace is
 stripped, ends in ``?`` is a question: it is unread and never handed to the kernel (the same for what follows a reply
@@ -32,8 +33,10 @@ an answer form counts only when ``asked`` is given, ``asked[1]`` has words and e
 (``schema.TOOL_STATE``); then each effect's ``about`` is ``asked[1]``, and its receipt names the answer form's
 constructions, this reader's grammar hash and the asked state. Any other reading through an answer form leaves the
 sentence unread. A reading whose root is no answer form is read as any other. Because the forms share one grammar, an
-answer form with more literal characters than a main form that reads the same sentence wins it (the precedence order),
-and with nothing asked that sentence is unread: a documented limit (``docs/findings/09-kernel-diagnosis.md``).
+answer form with more literal characters than a main form that reads the same sentence wins it (the precedence order):
+with nothing asked, or another state asked, that sentence is unread, and with the answer form's state asked it is read
+as that answer (about the asked key), where the main form alone would read it as its own state: a documented limit
+(``docs/findings/09-kernel-diagnosis.md``).
 
 A sentence is read the kernel's own way, one tool step at a time: when its plan needs tools and its reading is
 complete, the reader records the pending step's tool and arguments and resumes it (``Runtime.resume``) as committed
@@ -44,8 +47,11 @@ be punctuation and whitespace alone (K3b: the kernel's own " ?" retry can be all
 reader refuses (an argument the kernel left None because it is an earlier tool's result, which the reader never has, a
 blank one, or one of marks alone) leaves the sentence unread, and nothing after it is resumed. The effects are the
 steps, in the order the kernel pended them. A read never writes to a store: the reader turns the runtime's standing
-writes off, never loads the engine, and a resume touches neither the engine nor, with this project's forms (no memory
-ops), the memory reader.
+writes off. A read never loads another grammar into the engine (a runtime that was never started, over the store the
+engine holds, loads that same store on its first plan). A resume never touches the engine; with this project's forms
+(no memory ops) it runs no memory query, except that a resume that ends the plan in a repair for an empty or
+unresolved result reads the memory reader once (the kernel's fallback ``recall``): a read, never a write, and the
+sentence is then unread.
 
 Failures. An exception from splitting, normalising, planning or resuming one sentence makes that sentence unread,
 logged at WARNING with the exception type and no text from the turn. An engine failure is not a reading: a plan whose
@@ -103,8 +109,8 @@ KERNEL_MARKS = frozenset({SENTINEL_START, SENTINEL_END, VERB_OPEN, VERB_CLOSE})
 _BOUNDARY = re.compile(r"(?<=[.!?])\s+|\n")
 #: K3: the trailing run stripped from a sentence before it is planned (a ``?`` stays)
 _FINAL_MARKS = re.compile(r"[.!\s]+$")
-#: K3: what may follow a bare reply's token for the reader's own rule to read it: a run of final marks
-_REPLY_MARKS = re.compile(r"\s*[.!][.!\s]*")
+#: K3: what may follow a bare reply's token for the reader's own rule to read it: two or more final marks
+_REPLY_MARKS = re.compile(r"\s*[.!](?:\s*[.!])+\s*")
 #: the literal an answer form's step gives as ``about``; a counted answer carries the asked about key instead
 ASKED_ABOUT = "asked"
 #: who teaches and confirms the answer forms (the kernel's teach names a teacher and a chat)
@@ -188,8 +194,9 @@ def _strip_final_mark(sentence: str) -> str:
 
 def _reply_final_marks(sentence: str, token: str) -> bool:
     """K3 (``SHIMS["reply_final_marks"]``): whether the bare reply ``sentence`` is its reply ``token`` followed only by
-    a run of ``.``, ``!`` and whitespace that holds a mark. The kernel's base reply rows cover one final ``.`` or
-    ``!``; a longer run ("yes!!", "Yes...") leaves the reply unread, so the reader's own rule reads it."""
+    a run of ``.``, ``!`` and whitespace that holds two or more marks. The kernel's base reply rows read the token with
+    no final mark or one ("Yes.", "no!", "YES !", "yes ."); a longer run ("yes!!", "Yes...", "no!.") leaves the reply
+    unread, so the reader's own rule reads it, and only then."""
     return _REPLY_MARKS.fullmatch(sentence[len(token) :]) is not None
 
 
@@ -493,11 +500,15 @@ class Reader:
         return Read(sentence=job.sentence, effects=effects, reply=None, unread=False)
 
     def _replied(self, job: _Job, token: Literal["yes", "no"], plan: TurnPlan) -> Read:
-        """A sentence that is only a reply: the reply the kernel read it as (``_kernel_reply``); else, when only a run
-        of final marks follows its token (``_reply_final_marks``), the token's; else unread. Its ``sentence`` is the
-        token as written."""
+        """A sentence that is only a reply: the reply the kernel read it as (``_kernel_reply``); else, when the kernel
+        left it unread and only a run of two or more final marks follows its token (``_reply_final_marks``), the
+        token's; else unread. Its ``sentence`` is the token as written."""
         reply = _kernel_reply(plan)
-        if reply is None and _reply_final_marks(job.sentence, token):
+        if (
+            reply is None
+            and plan.status == "unread"
+            and _reply_final_marks(job.sentence, token)
+        ):
             reply = token
         if reply is None:
             return _unread(job.sentence)

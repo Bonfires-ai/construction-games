@@ -19,6 +19,12 @@ engine and records it (a build, a test fixture that makes a runtime, ``reader.te
 hold the engine's lock (one per engine object, process-wide) for their whole block, so no claim of that engine, in any
 thread, comes between a check and the read it guards. The record is keyed on the store, which is what a load puts in
 the engine: two runtimes over one store read alike.
+
+The contract: the holder knows only the loads made through ``claim_engine``. Any other load on the engine (a kernel
+``teach``, ``confirm``, ``load_store`` or ``Runtime.start`` of another store outside a claim) is invisible to it, and a
+grammar it holds would then read against that other grammar. So every load in this project goes through
+``claim_engine`` (the build, ``teach_answer_forms``, the test fixture that makes a runtime) and every read through
+``engine_held``.
 """
 
 from __future__ import annotations
@@ -92,7 +98,7 @@ def _block(runtime: Runtime, claim: bool) -> Iterator[None]:
         return
     if inside is not None:
         raise RuntimeError(
-            "this thread holds the engine for another grammar; a claim inside its block would replace it"
+            "this thread holds the engine for another grammar; a block for this one inside it would replace or misread it"
         )
     with _engine_lock(engine):
         if claim:
