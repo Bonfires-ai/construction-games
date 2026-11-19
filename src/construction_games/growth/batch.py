@@ -1,0 +1,512 @@
+"""The batch: after every three sessions, with no human in the loop, the grammar grows from what it did not read.
+
+``run_batch(log, head, seed, proposer, engine)`` gives the child version and a report, in this order:
+
+1. The head is built (``versions.build_version``) and checked (``versions.drop_refused``; see "Builds" below). Every
+   session of ``log`` is replayed under it (``replay.replay``), standing is recomputed from the logs alone
+   (``replay.recompute_standing``, into a fresh ledger: no stored tally is read) and each trial form is judged
+   (``versions.promote``: trial to live, trial to withdrawn). Live and seed forms whose recomputed standing is failing
+   are ``flagged``, never withdrawn.
+2. Requests, from the head's replay. First, for each confirmed agent-read fill no construction also read (an entry
+   whose source is the agent, placed or unattached), the proposer gets the sentence that holds the fill's span (the
+   turn split by ``reader.split_sentences``), the state asked before its turn, the states open once that turn was read
+   (``replay.open_states``) and the example ``(state, target, span)``: the fill's state, its ``about`` (the topic for a
+   meaning; a link's ``to`` is not passed) and its words. A fill whose span is not within one sentence is not asked
+   about (``skipped``). Then, for each unread sentence of a turn read with an asked state (a gap) that no example came
+   from, the proposer gets the sentence, the asked state and the open states, with no example. An unconfirmed agent
+   fill is never an example. Requests go out in log order, examples first, each distinct request once. A proposer that
+   raises, or gives something that is not a ``Form``, is logged (its type only) and counted in ``proposer_errors``,
+   and the batch goes on.
+3. Each proposed form is checked on its own (``model.form_problems``) and only then offered to ``versions.extend``. A
+   refused form changes nothing and is counted in ``refused`` by its fixed reason: ``FORM_PROBLEMS``, ``extend``'s
+   (``ALREADY_KNOWN``, ``WITHDRAWN_EARLIER``, ``MALFORMED``) or, at build time, ``KERNEL_REFUSED``.
+4. The child is one version whose parent is the head, holding the forms ``promote`` and ``extend`` left (``head``
+   itself when that is the head's forms), so ``Versions.save`` takes it as the head's child. It is built and checked
+   before any read with it: a trial form the kernel refused is withdrawn into a new child of the head, which is built
+   again, so every receipt names the version returned.
+5. Every session is replayed under the child, and the report computed from that replay (see ``BatchReport``).
+
+Builds. A build in which the kernel raised while teaching a form (``drop_refused``'s "build again") is built again, at
+most ``REBUILDS`` more times; then the batch stops. All reads under one grammar finish, and its reader is closed,
+before the next grammar is built on ``engine``.
+
+Faults. An engine fault (``reader.EngineUnavailable``, ``kernel_shims.StaleGrammar``, the kernel's
+``RuntimeEngineError``, a ``SeedError`` from a build) ends the batch with ``BatchError``, whose message names the
+fault's type alone; nothing is returned and nothing written, so the head is unchanged. ``run_batch`` never writes a
+versions directory (saving the child is the caller's); its only write is the fresh standing ledger, a scratch file
+beside the log (under the caller's private data directory), removed before it returns or raises.
+
+Privacy. Log lines and exception messages hold no interview text and no form; ``BatchReport`` holds hashes, counts,
+state names, session ids and turn numbers, and names a flagged form by its place (``seed:<n>``, ``live:<n>``), because
+a grown form's text, and the construction names the kernel derives from it, can hold a person's words.
+
+``should_stop(reports)``: growth stops when the last two batches added no new category. ``count_new_categories`` is the
+seam Task 11 replaces with categories over fills.
+"""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from collections import Counter
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from typing import Protocol, cast
+
+from memory_kernel.runtime.engine import RuntimeEngine, RuntimeEngineError
+
+from construction_games.growth.replay import (
+    Replayed,
+    cached,
+    open_states,
+    recompute_standing,
+    replay,
+    sessions,
+)
+from construction_games.growth.versions import (
+    BUILD_UNFINISHED,
+    GrammarVersion,
+    build_version,
+    drop_refused,
+    extend,
+    promote,
+    standing_names,
+    version_hash,
+)
+from construction_games.interview.grade import GRADES, Grade, Standing, failing_counts
+from construction_games.interview.kernel_shims import StaleGrammar
+from construction_games.interview.log import Event, InputLog
+from construction_games.interview.reader import EngineUnavailable, split_sentences
+from construction_games.interview.state import Fill, ReadFn, identity, squash
+from construction_games.seed.build import Grammar, grammar_hash
+from construction_games.seed.model import Form, Seed, form_problems
+from construction_games.seed.texts import SeedError
+
+logger = logging.getLogger(__name__)
+
+#: why a proposed form did not go on trial, beside ``extend``'s reasons: fixed sentences that quote nothing from it
+FORM_PROBLEMS = "has problems of its own"
+KERNEL_REFUSED = "refused by the kernel at build time"
+#: how many more times a build the kernel raised in is built again before the batch stops
+REBUILDS = 2
+#: the faults that end a batch with the head unchanged
+_FAULTS = (EngineUnavailable, StaleGrammar, RuntimeEngineError, SeedError)
+
+
+class GapProposer(Protocol):
+    """Proposes a form that would read ``text`` (one sentence): with ``example`` (state, target, span of a confirmed
+    agent fill) the form for that state change, without it the form for the state change the person was making;
+    ``asked`` is the state asked before the turn, ``states`` the states open then. None for no proposal."""
+
+    def propose(
+        self,
+        text: str,
+        asked: str | None,
+        states: Sequence[str],
+        example: tuple[str, str, str] | None = None,
+    ) -> Form | None: ...
+
+
+@dataclass(frozen=True)
+class BatchReport:
+    """One batch, from the replay of every session under the child (``version``). ``construction_read_share``: of the
+    entries not withdrawn (placed or unattached, any source: construction, agent, reply), the share a construction read,
+    by a trial or a live form alike (``trial_read`` and ``live_read`` count them apart; ``live_read`` includes the seed's
+    forms). ``turns_read``: of the turns, the share with at least one sentence and none unread. ``sentences_read``: of
+    the units the reader returned (a sentence, or a reply token peeled off its start), the share not unread. Each share
+    is 0.0 when there is nothing to count. ``new_forms``: forms this batch put on trial that are on trial in the child.
+    ``new_categories``: ``count_new_categories``. ``rereads``: ``(session, turn, state)`` of each new construction
+    reading, proposed, of a turn whose confirmed version under the same key the child no longer reads (it stays, and
+    stays current: a sibling). ``flagged``: live and seed forms whose recomputed standing is failing, by place
+    (``seed:<n>`` in the seed's forms, ``live:<n>`` in the head's live forms). ``proposed``: requests made;
+    ``proposer_errors``: of them, the ones that raised or gave no form; ``skipped``: confirmed agent fills whose span is
+    not within one sentence; ``refused``: proposed forms that did not go on trial, by fixed reason."""
+
+    version: str
+    construction_read_share: float
+    turns_read: float
+    sentences_read: float
+    new_forms: int
+    new_categories: int
+    rereads: list[tuple[str, int, str]]
+    flagged: list[str]
+    proposed: int = 0
+    proposer_errors: int = 0
+    skipped: int = 0
+    refused: dict[str, int] = field(default_factory=dict)
+    trial_read: int = 0
+    live_read: int = 0
+
+
+class BatchError(RuntimeError):
+    """An engine fault ended the batch; the head is unchanged. The message names the fault's type alone."""
+
+
+def should_stop(reports: Sequence[BatchReport]) -> bool:
+    """Whether growth stops: the last two batches added no new category (Guest, Namey and Chen 2020)."""
+    return len(reports) >= 2 and all(r.new_categories == 0 for r in reports[-2:])
+
+
+def count_new_categories(
+    added: Sequence[Form], seed: Seed, parent: GrammarVersion
+) -> int:
+    """The seam for Task 11, which builds category constructions over fills and replaces this count: until then, the
+    category ids carried by the steps of ``added`` (the forms a batch put on trial, kept by the kernel) that no seed
+    form and no form of ``parent`` (trial, live or withdrawn: every earlier trial form) carries."""
+    earlier = {
+        step.category
+        for form in (*seed.forms, *parent.trial, *parent.live, *parent.withdrawn)
+        for step in form.steps
+        if step.category is not None
+    }
+    return len(
+        {
+            step.category
+            for form in added
+            for step in form.steps
+            if step.category is not None and step.category not in earlier
+        }
+    )
+
+
+def run_batch(
+    log: InputLog,
+    head: GrammarVersion,
+    seed: Seed,
+    proposer: GapProposer,
+    engine: RuntimeEngine,
+) -> tuple[GrammarVersion, BatchReport]:
+    """One batch over every session of ``log``, grown from ``head`` (see the module docstring). ``SeedError``, before
+    the engine is touched, when ``seed`` is not the seed ``head`` grows from; ``BatchError`` on an engine fault."""
+    if grammar_hash(seed) != head.seed_hash:
+        raise SeedError(
+            f"version {head.hash} grows from another seed than the one given"
+        )
+    scratch = log.path.with_name(f".{log.path.name}.batch-{uuid.uuid4().hex}.json")
+    fault: str | None = None
+    try:
+        return _run(log, head, seed, proposer, engine, Standing(scratch))
+    except _FAULTS as exc:
+        fault = type(exc).__name__
+    finally:
+        scratch.unlink(missing_ok=True)
+    # raised outside the except, so the fault (whose message may quote a form) is neither cause nor context
+    logger.warning(
+        "batch: an engine fault (%s) ended the batch; the head is unchanged", fault
+    )
+    raise BatchError(
+        f"an engine fault ({fault}) ended the batch; the head is unchanged"
+    )
+
+
+def _run(
+    log: InputLog,
+    head: GrammarVersion,
+    seed: Seed,
+    proposer: GapProposer,
+    engine: RuntimeEngine,
+    standing: Standing,
+) -> tuple[GrammarVersion, BatchReport]:
+    logged = sessions(log)
+    base, grammar = _built(seed, head, engine)
+    reader = grammar.reader()
+    try:
+        read = cached(reader.read)
+        before = {sid: replay(events, read) for sid, events in logged.items()}
+        recompute_standing(logged.values(), read, standing)
+        requests, skipped = _requests(logged, before, read)
+    finally:
+        reader.close()
+    names = standing_names(grammar, standing)
+    flagged = _flagged(seed, base, standing, names)
+    promoted = promote(base, standing, names)
+
+    forms, errors = _ask(proposer, requests)
+    refused: Counter[str] = Counter()
+    known = {category.id: category for category in seed.categories}
+    candidates: list[Form] = []
+    for form in forms:
+        if form_problems(form, known):
+            refused[FORM_PROBLEMS] += 1
+        else:
+            candidates.append(form)
+    extended = promoted
+    if candidates:
+        extended, refusals = extend(promoted, seed, candidates)
+        refused.update(reason for _, reason in refusals)
+    added = extended.trial[len(promoted.trial) :]  # extend appends what it accepts
+
+    child = _child_of(head, extended)
+    after = before  # the head's forms: the head's reads
+    if child is not head:
+        child, grammar = _settled(seed, head, child, engine)
+        reader = grammar.reader()
+        try:
+            read = cached(reader.read)
+            after = {sid: replay(events, read) for sid, events in logged.items()}
+        finally:
+            reader.close()
+    kept = {form.text for form in child.trial}
+    new = [form for form in added if form.text in kept]
+    refused[KERNEL_REFUSED] += len(added) - len(new)
+    report = replace(
+        _report(child, before, after, flagged, refused),
+        new_forms=len(new),
+        new_categories=count_new_categories(new, seed, head),
+        proposed=len(requests),
+        proposer_errors=errors,
+        skipped=skipped,
+    )
+    logger.info(
+        "batch: version %s, %d new forms, %d requests, %d proposer errors, %d refused",
+        child.hash,
+        report.new_forms,
+        report.proposed,
+        report.proposer_errors,
+        sum(report.refused.values()),
+    )
+    return child, report
+
+
+# -- builds ------------------------------------------------------------------------------------------------------------
+
+
+def _built(
+    seed: Seed, v: GrammarVersion, engine: RuntimeEngine
+) -> tuple[GrammarVersion, Grammar]:
+    """``drop_refused`` of ``v`` by its build on ``engine``, and that build. A build ``drop_refused`` finds unfinished
+    (``BUILD_UNFINISHED``) is built again, at most ``REBUILDS`` more times; then its ``SeedError`` is raised."""
+    faults = 0
+    while True:
+        grammar = build_version(seed, v, engine)
+        try:
+            return drop_refused(v, grammar), grammar
+        except SeedError as exc:
+            faults += 1
+            if BUILD_UNFINISHED not in str(exc) or faults > REBUILDS:
+                raise
+
+
+def _settled(
+    seed: Seed, head: GrammarVersion, v: GrammarVersion, engine: RuntimeEngine
+) -> tuple[GrammarVersion, Grammar]:
+    """``v`` (a child of ``head``) and its build, once the build refuses no trial form: while it does, the forms are
+    withdrawn into a new child of ``head``, which is built again. Each round withdraws a form, so it ends."""
+    while True:
+        dropped, grammar = _built(seed, v, engine)
+        if dropped is v:
+            return v, grammar
+        v = _child_of(head, dropped)
+
+
+def _child_of(head: GrammarVersion, v: GrammarVersion) -> GrammarVersion:
+    """``v``'s forms as one child of ``head`` (a batch's one version), or ``head`` itself when they are its forms."""
+    held = (v.trial, v.live, v.withdrawn)
+    if held == (head.trial, head.live, head.withdrawn):
+        return head
+    return GrammarVersion(
+        version_hash(head.hash, head.seed_hash, *held),
+        head.hash,
+        head.seed_hash,
+        *held,
+    )
+
+
+# -- requests ----------------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Request:
+    text: str
+    asked: str | None
+    states: tuple[str, ...]
+    example: tuple[str, str, str] | None
+
+
+def _requests(
+    logged: Mapping[str, Sequence[Event]], replays: Mapping[str, Replayed], read: ReadFn
+) -> tuple[list[_Request], int]:
+    """The requests of step 2 (module docstring), each distinct one once, and how many confirmed agent fills were
+    skipped because their span is not within one sentence."""
+    examples: list[_Request] = []
+    gaps: list[_Request] = []
+    skipped = 0
+    for sid, events in logged.items():
+        replayed = replays[sid]
+        turns = {turn.said.seq: turn for turn in replayed.turns}
+        used: set[tuple[int, str]] = set()  # the (turn, sentence) an example came from
+        for fill in replayed.entries():
+            turn = turns.get(fill.turn)
+            if fill.source != "agent" or fill.status != "confirmed" or turn is None:
+                continue
+            sentence = _sentence(turn.said.text or "", _span(events, fill))
+            if sentence is None:
+                skipped += 1
+                continue
+            used.add((fill.turn, sentence))
+            asked = turn.asked[0] if turn.asked is not None else None
+            states = open_states(events, fill.turn, read)
+            examples.append(
+                _Request(sentence, asked, states, (fill.state, fill.about, fill.text))
+            )
+        for turn in replayed.turns:
+            if turn.asked is None:
+                continue
+            for found in turn.reads:
+                if found.unread and (turn.said.seq, found.sentence) not in used:
+                    states = open_states(events, turn.said.seq, read)
+                    gaps.append(_Request(found.sentence, turn.asked[0], states, None))
+    return list(dict.fromkeys([*examples, *gaps])), skipped
+
+
+def _span(events: Sequence[Event], fill: Fill) -> tuple[int, int] | None:
+    """The span of the agent fill event that gave ``fill``: of its turn, its state, its words."""
+    last: Event | None = None
+    for event in events:
+        if event.kind == "said":
+            last = event
+        elif (
+            event.kind == "agent_fill"
+            and last is not None
+            and last.seq == fill.turn
+            and event.state == fill.state
+            and event.span is not None
+        ):
+            start, end = event.span
+            if squash((last.text or "")[start:end]) == squash(fill.text):
+                return event.span
+    return None
+
+
+def _sentence(text: str, span: tuple[int, int] | None) -> str | None:
+    """The sentence of ``text`` (as written) that holds ``span`` whole, or None."""
+    if span is None:
+        return None
+    start, end = span
+    for sentence, (left, right) in split_sentences(text):
+        if left <= start and end <= right:
+            return sentence
+    return None
+
+
+def _ask(proposer: GapProposer, requests: Sequence[_Request]) -> tuple[list[Form], int]:
+    """The forms the proposer gave, in request order, and how many requests raised or gave something not a form."""
+    forms: list[Form] = []
+    errors = 0
+    for request in requests:
+        try:
+            # an object: a proposer (a model's) can break its contract, which is counted, not trusted
+            found = cast(
+                object,
+                proposer.propose(
+                    request.text, request.asked, request.states, request.example
+                ),
+            )
+        except Exception as exc:  # one request's failure never ends the batch
+            errors += 1
+            logger.warning(
+                "batch: the proposer raised %s; the request is skipped",
+                type(exc).__name__,
+            )
+            continue
+        if found is None:
+            continue
+        if not isinstance(found, Form):
+            errors += 1
+            logger.warning(
+                "batch: the proposer gave a %s, not a form; the request is skipped",
+                type(found).__name__,
+            )
+            continue
+        forms.append(found)
+    return forms, errors
+
+
+# -- the report --------------------------------------------------------------------------------------------------------
+
+
+def _flagged(
+    seed: Seed,
+    base: GrammarVersion,
+    standing: Standing,
+    names: Mapping[str, tuple[str, ...]],
+) -> list[str]:
+    """The seed and live forms of ``base`` whose standing, summed over all their names as ``promote`` sums a trial
+    form's, is failing (``failing_counts``), by place."""
+    out: list[str] = []
+    for place, forms in (("seed", seed.forms), ("live", base.live)):
+        for index, form in enumerate(forms):
+            held = tuple(dict.fromkeys(names.get(form.text, ())))
+            counts: dict[Grade, int] = {
+                grade: sum(standing.tally(name)[grade] for name in held)
+                for grade in GRADES
+            }
+            if failing_counts(counts):
+                out.append(f"{place}:{index}")
+    return out
+
+
+def _share(part: int, whole: int) -> float:
+    return part / whole if whole else 0.0
+
+
+def _rereads(
+    before: Mapping[str, Replayed], after: Mapping[str, Replayed]
+) -> list[tuple[str, int, str]]:
+    """``(session, turn, state)`` of each construction reading under the child, proposed and not an entry under the
+    head, beside a confirmed entry with its key from its turn that the child does not read (a reply's or the agent's)."""
+    out: list[tuple[str, int, str]] = []
+    for sid, replayed in after.items():
+        earlier = {identity(fill) for fill in before[sid].entries()}
+        entries = replayed.entries()
+        for fill in entries:
+            if fill.source != "construction" or fill.status != "proposed":
+                continue
+            if identity(fill) in earlier:
+                continue
+            key = (fill.state, squash(fill.about))
+            if any(
+                other.status == "confirmed"
+                and other.source != "construction"
+                and other.turn == fill.turn
+                and (other.state, squash(other.about)) == key
+                for other in entries
+            ):
+                out.append((sid, fill.turn, fill.state))
+    return list(dict.fromkeys(out))
+
+
+def _report(
+    child: GrammarVersion,
+    before: Mapping[str, Replayed],
+    after: Mapping[str, Replayed],
+    flagged: list[str],
+    refused: Counter[str],
+) -> BatchReport:
+    """The report's counters from the child's replay (``after``); the counts of the proposals are set by the caller."""
+    fills = [
+        fill
+        for replayed in after.values()
+        for fill in replayed.entries()
+        if fill.status != "withdrawn"
+    ]
+    read = [fill for fill in fills if fill.source == "construction"]
+    trial_read = sum(
+        1 for fill in read if fill.receipt is not None and fill.receipt.trial
+    )
+    turns = [turn for replayed in after.values() for turn in replayed.turns]
+    units = [found for turn in turns for found in turn.reads]
+    whole = sum(1 for t in turns if t.reads and not any(r.unread for r in t.reads))
+    return BatchReport(
+        version=child.hash,
+        construction_read_share=_share(len(read), len(fills)),
+        turns_read=_share(whole, len(turns)),
+        sentences_read=_share(sum(1 for u in units if not u.unread), len(units)),
+        new_forms=0,
+        new_categories=0,
+        rereads=_rereads(before, after),
+        flagged=flagged,
+        refused={reason: n for reason, n in refused.items() if n},
+        trial_read=trial_read,
+        live_read=len(read) - trial_read,
+    )
