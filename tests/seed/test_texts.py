@@ -261,16 +261,18 @@ def test_pdf_path_is_absolute_and_call_has_a_timeout(
     work = Work(
         "p", "P", Path("-odd.pdf"), hashlib.sha256(pdf.read_bytes()).hexdigest(), "n"
     )
-    seen: dict[str, object] = {}
+    cmds: list[list[str]] = []
+    kws: list[dict[str, object]] = []
 
     def fake(cmd: list[str], **kw: object) -> subprocess.CompletedProcess[bytes]:
-        seen["cmd"], seen["kw"] = cmd, kw
+        cmds.append(cmd)
+        kws.append(dict(kw))
         return subprocess.CompletedProcess(cmd, 0, b"text", b"")
 
     with mock.patch("construction_games.seed.texts.subprocess.run", fake):
         assert load_text(work) == "text"
-    assert seen["cmd"][-2].startswith("/")  # type: ignore[index]
-    assert seen["kw"]["timeout"] == 120  # type: ignore[index]
+    assert cmds[0][-2].startswith("/")
+    assert kws[0]["timeout"] == 120
 
 
 @needs_works
