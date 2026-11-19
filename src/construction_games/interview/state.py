@@ -28,6 +28,12 @@ The fold has three phases, each a function:
 
 An agent fill is an input: the fold applies every structurally sound one whatever the state's status. Whether its
 key was reachable is checked once, before it is logged, by the harness through ``admit_agent_fill``.
+
+A failed turn. A ``failed`` event names (``turn``) a ``said`` event the live harness could not read when it was given.
+That turn answers nothing, live and on replay (``paired``, the one pairing rule the fold, the harness and the replay
+share): it is read with no ``asked``, its reply word confirms, corrects and rejects nothing, it leaves no asked-empty
+mark, and the question or reflection that was pending before it is still pending after it, for the next turn to answer.
+Whatever else it says is read into ordinary proposed entries.
 """
 
 from __future__ import annotations
@@ -253,15 +259,49 @@ def _sound_span(said: Event, span: tuple[int, int]) -> bool:
     return 0 <= start < end <= len(text) and bool(squash(text[start:end]))
 
 
+def failed_turns(events: Iterable[Event]) -> frozenset[int]:
+    """The ``seq`` of each ``said`` event a ``failed`` event of ``events`` (one session's) names. ``ValueError`` for a
+    ``failed`` event that names no turn."""
+    found: set[int] = set()
+    for event in events:
+        if event.kind != "failed":
+            continue
+        if event.turn is None:
+            raise ValueError(f"failed event {event.seq} carries no turn")
+        found.add(event.turn)
+    return frozenset(found)
+
+
+def paired(events: Iterable[Event]) -> tuple[dict[int, Event | None], Event | None]:
+    """How the turns of one session pair with what the interviewer said: for each ``said`` event, by ``seq``, the
+    ``asked`` or ``reflected`` event it answers (the last one after the previous turn that answered; None when there
+    is none), and the one still pending after every event (None when the last was answered or there was none). A
+    failed turn (``failed_turns``) answers nothing and clears nothing: what was pending before it stays pending."""
+    ordered = sorted(events, key=lambda event: event.seq)
+    failed = failed_turns(ordered)
+    answers: dict[int, Event | None] = {}
+    pending: Event | None = None
+    for event in ordered:
+        if event.kind in ("asked", "reflected"):
+            pending = event
+        elif event.kind == "said":
+            if event.seq in failed:
+                answers[event.seq] = None
+            else:
+                answers[event.seq], pending = pending, None
+    return answers, pending
+
+
 def fold(
     events: Iterable[Event], read: ReadFn, topic: str | None = None
 ) -> SessionState:
     """Fold the events of ONE session, in ``seq`` order, into its state graph. Pure given a pure ``read``: the same
     events and reader give an equal state, in whatever order the events are passed. ``topic`` names the session's
     topic when there are no events; with events it must equal theirs. A ``closed`` or ``graded`` event changes
-    nothing (its ``seq`` still counts among the session's). Raises ``ValueError`` for more than one
+    nothing (its ``seq`` still counts among the session's); a ``failed`` event makes the turn it names answer nothing
+    (``paired``). Raises ``ValueError`` for more than one
     session, two events with one ``seq``, an unknown event kind, a ``reflected`` event missing ``state``, ``about``,
-    ``text`` or ``turn``, and an effect of a tool outside the catalogue."""
+    ``text`` or ``turn``, a ``failed`` event missing ``turn``, and an effect of a tool outside the catalogue."""
     ordered = sorted(events, key=lambda event: event.seq)
     if len({event.session for event in ordered}) > 1:
         raise ValueError("fold takes the events of one session")
@@ -325,22 +365,19 @@ class _Collected:
 
 
 def _collect(ordered: list[Event], read: ReadFn, topic: str) -> _Collected:
-    """Walk the events once. ``pending`` is the last ``asked`` or ``reflected`` event, cleared by the next turn. A
-    ``closed`` or ``graded`` event changes nothing."""
+    """Walk the events once. Each turn is read against the ``asked`` or ``reflected`` event it answers (``paired``:
+    none for a failed turn). A ``closed``, ``graded`` or ``failed`` event adds nothing."""
     out = _Collected()
-    pending: Event | None = None
+    answers, _ = paired(ordered)
     last_said: Event | None = None
     for event in ordered:
-        if event.kind in ("closed", "graded"):
+        if event.kind in ("closed", "graded", "failed", "asked"):
             continue
-        if event.kind == "asked":
-            pending = event
-        elif event.kind == "reflected":
+        if event.kind == "reflected":
             _check_reflected(event)
-            pending = event
         elif event.kind == "said":
-            _collect_said(out, topic, event, pending, read)
-            pending, last_said = None, event
+            _collect_said(out, topic, event, answers[event.seq], read)
+            last_said = event
         elif event.kind == "agent_fill":
             _collect_agent_fill(out, topic, event, last_said)
         else:

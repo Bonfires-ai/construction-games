@@ -34,7 +34,9 @@ from construction_games.interview.state import (
     Read,
     Receipt,
     Refused,
+    SessionState,
     fold,
+    paired,
 )
 
 TOPIC = "decentralization"
@@ -424,7 +426,7 @@ def test_failed_turns_are_bounded(s: Session):
     moves = s.exchange("one", "two", "three", "four")
     unavailable = Move("close", text=UNAVAILABLE_LINE)
     assert moves == [Move("failed", text=FAILED_LINE)] * 2 + [unavailable] * 2
-    assert [e.kind for e in s.events()] == ["asked"] + ["said"] * 4
+    assert [e.kind for e in s.events()] == ["asked"] + ["said", "failed"] * 4
     # a turn read again resets the count
     s.reader.fail = False
     assert s.exchange(UNREAD)[0].kind == "ask"
@@ -447,7 +449,7 @@ def test_turn_is_logged_before_it_is_read(s: Session):
     assert logged == [True]
     assert context == TurnContext(fills=[], cited=[], open=[], unread=[], failed=True)
     assert s.harness.next() == Move("failed", text=FAILED_LINE)
-    assert [e.kind for e in s.events()] == ["asked", "said"]
+    assert [e.kind for e in s.events()] == ["asked", "said", "failed"]
     assert s.harness.state() == before
     with pytest.raises(HarnessError):
         _ = s.harness.propose_fill("meaning", TOPIC, "nobody owns it", "m")
@@ -476,12 +478,12 @@ def test_an_unexpected_error_in_a_turn_marks_it_failed(s: Session):
     s.reader.error = ValueError("a reader defect")
     with pytest.raises(ValueError):
         _ = s.harness.turn(MEANING)
-    assert [e.kind for e in s.events()] == ["asked", "said"]
+    assert [e.kind for e in s.events()] == ["asked", "said", "failed"]
     with pytest.raises(HarnessError):
         _ = s.harness.propose_fill("meaning", TOPIC, "nobody owns it", "model-a")
     # no stale move: the failed line, and no event
     assert s.harness.next() == Move("failed", text=FAILED_LINE)
-    assert [e.kind for e in s.events()] == ["asked", "said"]
+    assert [e.kind for e in s.events()] == ["asked", "said", "failed"]
     assert s.harness.state() == before
     s.reader.error = None
     _ = s.harness.turn(UNREAD)
@@ -490,20 +492,206 @@ def test_an_unexpected_error_in_a_turn_marks_it_failed(s: Session):
     )
 
 
-def test_a_reply_in_a_failed_turn_confirms_on_replay_without_standing(s: Session):
+def failed_events(s: Session) -> list[Event]:
+    return [e for e in s.events() if e.kind == "failed"]
+
+
+def replayed(s: Session) -> SessionState:
+    """The session's log folded from scratch, as a replay folds it."""
+    return fold(s.events(), s.reader.read_fn, TOPIC)
+
+
+def test_a_failed_turn_is_marked_and_answers_nothing(s: Session):
+    """A "no" in a turn that could not be read: a ``failed`` event names the turn (no text), no grade is logged, the
+    reflection stays pending, and the entry is not reopened when the turn is read later, live and on replay."""
     _ = s.opened()
     _ = s.exchange(MEANING)
     s.reader.fail = True
-    assert s.exchange("yes") == [Move("failed", text=FAILED_LINE)]
+    assert s.exchange("no") == [Move("failed", text=FAILED_LINE)]
     s.reader.fail = False
-    # the person sends it again: the fold reads the first "yes" as the reply (it followed the reflection)
-    moves = s.exchange("yes")
-    entry = s.harness.state().current("meaning", TOPIC)
-    assert entry is not None and entry.status == "confirmed"
-    assert entry.replied == said_seq(s, "yes")
-    # only the turn being appended is graded, and the resend answered nothing: no standing
-    assert not s.standing_path.exists()
-    assert moves == [Move("ask", "position", TOPIC)]
+    no = said_seq(s, "no")
+    [marker] = failed_events(s)
+    assert (marker.turn, marker.seq) == (no, no + 1)
+    assert (marker.text, marker.state, marker.about, marker.span, marker.grade) == (
+        (None,) * 5
+    )
+    pending = paired(s.events())[1]
+    assert pending is not None and pending.kind == "reflected"
+    _ = s.exchange(HOLD)  # the failed turn is read now, with the next one
+    assert graded_events(s) == [] and not s.standing_path.exists()
+    for state in (s.harness.state(), replayed(s)):
+        entry = state.current("meaning", TOPIC)
+        assert entry is not None
+        assert (entry.status, entry.replied) == ("proposed", None)
+
+
+@pytest.mark.parametrize(
+    ("word", "grade", "status"),
+    [("yes", "bare_yes", "confirmed"), ("no", "rejection", "reopened")],
+)
+def test_a_reply_given_again_after_a_failed_turn_is_graded_once(
+    s: Session, word: str, grade: str, status: str
+):
+    """The reply turn could not be read, and the person sends it again as the failure line asks: the failed turn
+    answered nothing, so the second reply answers the reflection, is graded (one ``graded`` event) and moves the entry
+    once. (Before fix round 4 this test pinned the opposite for "yes": the failed turn's reply confirmed on replay
+    with no standing, which let a rejection given the same way go ungraded.)"""
+    _ = s.opened()
+    _ = s.exchange(MEANING)
+    s.reader.fail = True
+    assert s.exchange(word) == [Move("failed", text=FAILED_LINE)]
+    s.reader.fail = False
+    moves = s.exchange(word)
+    first, second = [e.seq for e in s.events() if e.kind == "said" and e.text == word]
+    [marker] = failed_events(s)
+    assert marker.turn == first
+    [logged] = graded_events(s)
+    assert (logged.grade, logged.turn, logged.constructions) == (
+        grade,
+        second,
+        ("cxn.test.mean",),
+    )
+    assert dict(s.standing().tally("cxn.test.mean"))[grade] == 1  # pyright: ignore[reportArgumentType]
+    for state in (s.harness.state(), replayed(s)):
+        [entry] = state.entries("meaning", TOPIC)
+        assert (entry.status, entry.replied) == (status, second)
+    if word == "yes":
+        assert moves == [Move("ask", "position", TOPIC)]
+
+
+def append_turn(s: Session, text: str) -> int:
+    """A ``said`` event on the log with nothing after it: the process died before the turn was read."""
+    seq = max(e.seq for e in s.events()) + 1
+    s.log.append(Event("said", SESSION, PERSON, TOPIC, seq, text=text))
+    return seq
+
+
+def test_a_turn_logged_before_a_crash_is_processed_on_resume(
+    s: Session, tmp_path: Path
+):
+    """A crash between the ``said`` append and the grade: the resumed harness reads that turn and grades its reply
+    before it issues anything, once however often the session is resumed."""
+    _ = s.opened()
+    _ = s.exchange(MEANING)
+    no = append_turn(s, "no")
+    resumed = s.new_harness()
+    assert resumed.start().failed is False
+    [logged] = graded_events(s)
+    assert (logged.grade, logged.turn, logged.seq) == ("rejection", no, no + 1)
+    assert failed_events(s) == []
+    [entry] = resumed.state().entries("meaning", TOPIC)
+    assert (entry.status, entry.replied) == ("reopened", no)
+    again = s.new_harness()  # a crash right after the grade, and another resume
+    _ = again.start()
+    assert graded_events(s) == [logged]
+    # the move is the one a harness that never stopped gives after the same turns
+    control = Session(tmp_path / "control")
+    _ = control.opened()
+    assert again.next() == control.exchange(MEANING, "no")[-1]
+    assert [e.kind for e in s.events()] == [e.kind for e in control.events()]
+    assert s.standing().tally("cxn.test.mean")["rejection"] == 1
+
+
+def test_a_trailing_turn_that_cannot_be_read_on_resume_is_marked_failed(s: Session):
+    _ = s.opened()
+    _ = s.exchange(MEANING)
+    first = append_turn(s, "no")
+    s.reader.fail = True
+    resumed = s.new_harness()
+    assert resumed.start().failed is True
+    assert resumed.next() == Move("failed", text=FAILED_LINE)
+    [marker] = failed_events(s)
+    assert marker.turn == first and graded_events(s) == []
+    s.reader.fail = False
+    _ = resumed.turn("no")
+    [logged] = graded_events(s)
+    assert (logged.grade, logged.turn) == ("rejection", marker.seq + 1)
+
+
+def test_resuming_after_a_failed_turn_reissues_the_pending_move(s: Session):
+    """The log ends in a failed turn: the reflection it did not answer is still pending, so the resumed harness gives
+    it again, appends nothing, and the person's answer is graded against it."""
+    _ = s.opened()
+    _ = s.exchange(MEANING)
+    s.reader.fail = True
+    _ = s.exchange("no")
+    s.reader.fail = False
+    logged = s.events()
+    assert logged[-1].kind == "failed"
+    resumed = s.new_harness()
+    _ = resumed.start()
+    assert resumed.next() == Move(
+        "reflect", "meaning", TOPIC, reflection("nobody owns it")
+    )
+    assert s.events() == logged
+    _ = resumed.turn("no")
+    [grade] = graded_events(s)
+    assert (grade.grade, grade.turn) == ("rejection", logged[-1].seq + 1)
+
+
+class NoMarkerLog(InputLog):
+    """An input log whose next ``refuse`` appends of a ``failed`` event raise ``OSError``."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(path)
+        self.refuse: int = 0
+
+    def append(self, event: Event) -> None:
+        if event.kind == "failed" and self.refuse > 0:
+            self.refuse -= 1
+            raise OSError("the log could not be written")
+        super().append(event)
+
+
+def test_a_marker_that_could_not_be_written_is_written_before_the_next_turn(s: Session):
+    log = NoMarkerLog(s.log.path)
+    harness = Harness(
+        PERSON,
+        TOPIC,
+        s.reader,  # pyright: ignore[reportArgumentType]
+        log,
+        Standing(s.standing_path),
+        session=SESSION,
+    )
+    _ = harness.start()
+    _ = harness.next()
+    _ = harness.turn(MEANING)
+    assert harness.next().kind == "reflect"
+    s.reader.fail, log.refuse = True, 1
+    assert harness.turn("no").failed is True
+    assert harness.next() == Move("failed", text=FAILED_LINE)
+    assert failed_events(s) == [] and s.events()[-1].kind == "said"
+    s.reader.fail = False
+    _ = harness.turn("no")
+    assert [e.kind for e in s.events()][-4:] == ["said", "failed", "said", "graded"]
+    first, second = [e.seq for e in s.events() if e.kind == "said" and e.text == "no"]
+    [marker] = failed_events(s)
+    [logged] = graded_events(s)
+    assert (marker.turn, logged.turn, logged.grade) == (first, second, "rejection")
+
+
+def test_live_and_replay_fold_agree_after_a_failed_turn(s: Session):
+    """The live harness, a replay of its log and a harness resumed from it hold the same state: the failed turn's
+    "no" moved nothing, and its other words are an ordinary proposed entry."""
+    _ = s.opened()
+    _ = s.exchange(MEANING)
+    s.reader.fail = True
+    _ = s.exchange(CORRECTION)
+    s.reader.fail = False
+    _ = s.exchange("yes", HOLD, "no")
+    live = s.harness.state()
+    assert live == replayed(s)
+    resumed = s.new_harness()
+    _ = resumed.start()
+    assert resumed.state() == live
+    meaning = live.current("meaning", TOPIC)
+    assert meaning is not None and meaning.status == "confirmed"
+    costly = [f for f in live.entries("position", TOPIC) if f.text == "too costly"]
+    assert [f.turn for f in costly] == [said_seq(s, CORRECTION)]
+    assert [(e.grade, e.turn) for e in graded_events(s)] == [
+        ("bare_yes", said_seq(s, "yes")),
+        ("rejection", said_seq(s, "no")),
+    ]
 
 
 def _fills_the_whole_turn(refusals: list[str]) -> Proposer:

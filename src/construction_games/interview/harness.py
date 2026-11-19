@@ -30,22 +30,33 @@ the ``said`` event just before it. Reading and caching: the harness folds the wh
 ``asked`` it reads a turn with is the one the fold gives that turn: the key of the last ``asked`` or ``reflected``
 event after the previous ``said``, the meaning keyed by the topic.
 
-Grading and standing follow the fold's pairing of a turn with the interviewer's event before it. A turn is graded
-only when the event just before it, with no other ``said`` between, is a ``reflected`` one, and only the turn being
-appended is graded: a reply that arrives in a turn the engine could not read is applied by the fold when that turn is
-read again, but it is never graded. Every grade is logged when it is given, as one ``graded`` event right after the
-reply, with the construction names it credits: those of the reflected entry, in the fold as it stood when it was
-reflected, when it has a receipt (a construction read it) and no ``agent_fill`` event also produced it; none for an
+Grading and standing follow the fold's pairing of a turn with the interviewer's event before it (``state.paired``).
+A turn is graded only when the event it answers is a ``reflected`` one, and only the turn being appended is graded
+(or, on a resume, a turn the log ends in: below). Every grade is logged when it is given, as one ``graded`` event right
+after the reply, with the construction names it credits: those of the reflected entry, in the fold as it stood when it
+was reflected, when it has a receipt (a construction read it) and no ``agent_fill`` event also produced it; none for an
 agent-read entry, or a construction reading the agent also made word for word (``reply_grade``). A resume never grades
 an earlier turn again, so each reply is logged at most once. The standing ledger records the same grade against the
 same names (nothing when there are none). The batch's standing is the fold of the logged grades
 (``grade.fold_grades``): a grade is a fact about what the person said to what was reflected under the grammar of that
 moment, and is never recomputed under another.
 
-Resuming. When the log a harness starts from ends in an ``asked`` or ``reflected`` event (the person never answered),
-the first ``next()`` after ``start()`` gives that same move again, rebuilt from the logged event, and appends nothing:
-the person's answer is then paired with the original event. A log that ends in ``closed`` gives the close again, and
-appends nothing either.
+A turn that could not be read. When ``turn()`` fails after the ``said`` event is on the log (the engine is
+unavailable, or anything else raises) and before a grade was logged for it, the harness appends a ``failed`` event
+naming that turn (no text). A failed turn answers nothing, live and on replay (``state.paired``): its reply word
+confirms, corrects and rejects nothing and is never graded, and the question or reflection that was pending is still
+pending, so the reply the person sends again answers it and is graded as usual. Whatever else the failed turn says is
+read with the next turn into ordinary proposed entries. So every reply the fold applies has its ``graded`` event. When
+the marker itself cannot be written, the next ``turn()`` writes it before logging its own turn. A failure in
+``propose_fill`` marks nothing on the log: that turn was read and graded.
+
+Resuming. When the log a harness starts from still holds an unanswered ``asked`` or ``reflected`` event (it ends in
+it, or only failed turns follow it), the first ``next()`` after ``start()`` gives that same move again, rebuilt from
+the logged event, and appends nothing: the person's answer is then paired with the original event. A log that ends in
+``closed`` gives the close again, and appends nothing either. A log that ends in a ``said`` event with nothing after it
+(the process stopped before the turn was read, or before anything followed it) has that turn processed by ``start()``,
+before anything is issued: it is read and, when it answers a reflection, graded and logged, once (a later resume finds
+the ``graded`` event after it); when it cannot be read then, it is marked ``failed``.
 
 Errors. ``start()``, ``turn()`` and ``propose_fill()`` mark the turn failed before raising anything other than
 ``EngineUnavailable`` (which gives a failed context), a log that cannot be read (``OSError``, or ``ValueError`` for a
@@ -92,6 +103,7 @@ from construction_games.interview.state import (
     admit_agent_fill,
     fold,
     identity,
+    paired,
     squash,
 )
 
@@ -143,14 +155,16 @@ def _failed_context() -> TurnContext:
 
 
 def _pending(events: Iterable[Event]) -> Event | None:
-    """The last ``asked`` or ``reflected`` event after the last ``said`` (as the fold pairs them with a turn)."""
-    pending: Event | None = None
-    for event in events:
-        if event.kind == "said":
-            pending = None
-        elif event.kind in ("asked", "reflected"):
-            pending = event
-    return pending
+    """The ``asked`` or ``reflected`` event a turn logged after ``events`` would answer, as the fold pairs them
+    (``state.paired``): the last one no turn answered, a failed turn answering nothing."""
+    return paired(events)[1]
+
+
+def _marked(events: Iterable[Event], seq: int) -> bool:
+    """Whether the turn ``seq`` already has a ``failed`` or a ``graded`` event."""
+    return any(
+        event.kind in ("failed", "graded") and event.turn == seq for event in events
+    )
 
 
 def _next_seq(events: list[Event]) -> int:
@@ -178,15 +192,20 @@ def _fills_this_turn(events: list[Event]) -> int:
     return count
 
 
-def _reissued(event: Event) -> Move | None:
-    """The move an unanswered interviewer event made, rebuilt from it; None for any other event."""
+def _reissued(events: Sequence[Event]) -> Move | None:
+    """The move the log ``events`` (a session's, in ``seq`` order) ends in, unanswered, rebuilt from its event: the
+    close when the last event is ``closed``; else the question or reflection still pending (``state.paired``: the log
+    ends in it, or only failed turns followed it); None when there is none."""
+    if not events:
+        return None
+    if events[-1].kind == "closed":
+        return Move("close", text=CLOSING_LINE)
+    event = _pending(events)
+    if event is None:
+        return None
     if event.kind == "asked":
         return Move("ask", event.state, event.about)
-    if event.kind == "reflected":
-        return Move("reflect", event.state, event.about, reflection(event.text or ""))
-    if event.kind == "closed":
-        return Move("close", text=CLOSING_LINE)
-    return None
+    return Move("reflect", event.state, event.about, reflection(event.text or ""))
 
 
 def _key_in(topic_key: str, state: str, about: str) -> Key:
@@ -216,11 +235,23 @@ def _identity_in(
 
 
 def pending_asked(before: Sequence[Event], topic: str) -> Key | None:
-    """The ``asked`` a turn logged after ``before`` (its session's events, in ``seq`` order) is read with, as the fold
-    pairs them: the key of the last ``asked`` or ``reflected`` event after the last ``said``, the meaning keyed by the
-    topic; None when there is none or its state is outside the schema."""
+    """The ``asked`` a turn about to be logged after ``before`` (its session's events) is read with, as the fold pairs
+    them (``state.paired``): the key of the ``asked`` or ``reflected`` event still pending, the meaning keyed by the
+    topic; None when there is none or its state is outside the schema. (For the turns already on a log, one of which
+    may be marked failed and so read with no ``asked``, use ``asked_of``.)"""
     pending = _pending(before)
     return _asked_in(squash(topic), pending) if pending is not None else None
+
+
+def asked_of(events: Iterable[Event], topic: str) -> dict[int, Key | None]:
+    """The ``asked`` each turn of the session ``events`` is read with, by the turn's ``seq``, as the fold pairs them
+    (``state.paired``): the key of the event the turn answers, the meaning keyed by the topic; None for a turn that
+    answers none (a failed turn among them) or one whose state is outside the schema."""
+    topic_key = squash(topic)
+    return {
+        seq: _asked_in(topic_key, event) if event is not None else None
+        for seq, event in paired(events)[0].items()
+    }
 
 
 def reply_grade(
@@ -303,6 +334,8 @@ class Harness:
         # the unanswered move the log ended in, given again by the first next() after start()
         self._reissue: Move | None = None
         self._failures: int = 0  # failed turns in a row, in this harness's lifetime
+        # the seq of a failed turn whose ``failed`` event could not be written yet
+        self._unmarked: int | None = None
 
     # -- the agent's calls --------------------------------------------------------------------------------------------
 
@@ -312,17 +345,25 @@ class Harness:
         if self._began:
             raise HarnessError("start: the session has already begun in this harness")
         self._began, self._pending, self._fillable = True, True, False
+        trailing: Event | None = None
         try:
             events = self._events()
+            if events and events[-1].kind == "said":
+                # the process stopped before this turn was read: read and grade it now, before anything is issued
+                trailing = events[-1]
+                before = events[:-1]
+                _ = self._read(trailing.text or "", pending_asked(before, self._topic))
+                self._grade(before, trailing)
+                events = self._events()
             self._state = self._fold(events)
         except EngineUnavailable:
-            self._fail()
+            self._fail_turn(trailing)
             return _failed_context()
         except BaseException:
-            self._fail()
+            self._fail_turn(trailing)
             raise
         self._failed, self._failures = False, 0
-        self._reissue = _reissued(events[-1]) if events else None
+        self._reissue = _reissued(events)
         fills = self._new_fills()
         return TurnContext(
             fills=fills,
@@ -340,8 +381,14 @@ class Harness:
                 "turn: the previous turn has no move yet; call next() first"
             )
         self._began, self._pending, self._fillable = True, True, False
+        said: Event | None = None
         try:
             before = self._events()
+            if self._unmarked is not None:
+                # a failed turn whose marker could not be written: it is written before the next turn is logged
+                self._mark_failed(before, self._unmarked)
+                self._unmarked = None
+                before = self._events()
             said = self._event("said", seq=_next_seq(before), text=text)
             self._log.append(said)  # before anything is read
             asked = pending_asked(before, self._topic)
@@ -349,10 +396,10 @@ class Harness:
             reads = self._read(text, asked)
             self._grade(before, said)
         except EngineUnavailable:
-            self._fail()
+            self._fail_turn(said)
             return _failed_context()
         except BaseException:
-            self._fail()  # no stale move: next() gives the failure line
+            self._fail_turn(said)  # no stale move: next() gives the failure line
             raise
         self._failed, self._fillable, self._state = False, True, state
         self._failures = 0
@@ -479,6 +526,30 @@ class Harness:
         """Mark the waiting turn failed (no fill may follow) and count it among the failed turns in a row."""
         self._failed, self._fillable = True, False
         self._failures += 1
+
+    def _fail_turn(self, said: Event | None) -> None:
+        """``_fail``, and mark the turn ``said`` (logged, then not read) with a ``failed`` event, so that it answers
+        nothing live or on replay. Nothing is marked when the turn was never logged (``said`` is None) or its grade
+        was (the turn was read: the failure came after). When the marker cannot be written it is kept for the next
+        ``turn()``, which writes it before logging its own turn. Never raises."""
+        self._fail()
+        if said is None:
+            return
+        try:
+            self._mark_failed(self._events(), said.seq)
+        except Exception as exc:
+            self._unmarked = said.seq
+            log.warning(
+                "harness: a failed turn could not be marked (%s); it is marked before the next turn",
+                type(exc).__name__,
+            )
+
+    def _mark_failed(self, events: list[Event], seq: int) -> None:
+        """Append the ``failed`` event of the turn ``seq`` to the log (whose events are ``events``), unless that turn
+        is not on the log or already has a ``failed`` or ``graded`` event."""
+        logged = any(event.kind == "said" and event.seq == seq for event in events)
+        if logged and not _marked(events, seq):
+            self._log.append(self._event("failed", seq=_next_seq(events), turn=seq))
 
     def _failure_move(self) -> Move:
         """The failure line, or the unavailable close once ``MAX_FAILED_TURNS`` turns in a row have failed."""
@@ -647,7 +718,7 @@ class Harness:
         if index is None:
             return []
         said = events[index]
-        asked = pending_asked(events[:index], self._topic)
+        asked = asked_of(events, self._topic)[turn]
         text = said.text or ""
         out: list[Identity] = []
         for read in self._read(text, asked):

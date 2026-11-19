@@ -5,7 +5,7 @@
 * ``cached(read)``: ``read`` (a ``Reader.read``) that reads each ``(text, asked)`` once, as the harness does; a read that
   raises is not cached. One cached read per grammar serves every fold below.
 * ``replay(events, read)``: one session folded whole (``state.fold``) with each turn's reads, every turn read with the
-  ``asked`` the fold gives it (``harness.pending_asked``).
+  ``asked`` the fold gives it (``harness.asked_of``: none for a turn marked failed).
 * ``open_states(events, turn, read)``: the states open just after the turn ``turn`` was read, before any agent fill of
   it: the fold of the session's events up to that ``said`` event.
 * ``changed_readings(before, after, skip)``: the units one replay read (a construction's reading or a reply) that
@@ -28,7 +28,7 @@ from dataclasses import dataclass
 
 from memory_kernel.runtime.constructions import spec_id
 
-from construction_games.interview.harness import pending_asked
+from construction_games.interview.harness import asked_of
 from construction_games.interview.schema import TOOL_STATE
 from construction_games.interview.log import Event, InputLog
 from construction_games.interview.state import (
@@ -98,10 +98,11 @@ def replay(events: Sequence[Event], read: ReadFn) -> Replayed:
     ordered = tuple(sorted(events, key=lambda event: event.seq))
     topic = ordered[0].topic if ordered else None
     turns: list[TurnRead] = []
-    for index, event in enumerate(ordered):
+    asked_by_turn = asked_of(ordered, topic) if topic is not None else {}
+    for event in ordered:
         if event.kind != "said":
             continue
-        asked = pending_asked(ordered[:index], event.topic)
+        asked = asked_by_turn[event.seq]
         turns.append(TurnRead(event, asked, tuple(read(event.text or "", asked))))
     return Replayed(ordered, fold(ordered, read, topic), tuple(turns))
 

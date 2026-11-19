@@ -1,6 +1,6 @@
 """The input log: what an interview session cannot recompute, one JSON object per line, append-only.
 
-Six kinds of event are logged:
+Seven kinds of event are logged:
 
 * ``said``: a person's turn (``text``).
 * ``asked``: an open question the interviewer asked about ``state`` and ``about`` before the next turn.
@@ -16,6 +16,8 @@ Six kinds of event are logged:
   turn was read under and the ``turn`` (the reply's ``seq``); no text. Logged once per graded reply, it changes no
   state; standing is the fold of these events (``grade.fold_grades``), so a grade is never recomputed under another
   grammar.
+* ``failed``: the harness could not read a turn when it was given: ``turn`` is the ``seq`` of that ``said`` event; no
+  text. The turn answers nothing, live and on replay (``state.paired``): what was pending before it stays pending.
 
 Everything derived (fills, statuses) is recomputed from these by ``state.fold``. Torn means one thing to the reader
 and the writer: the bytes after the file's last newline, which only a crash in the middle of ``append`` leaves (it
@@ -32,7 +34,9 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal, cast
 
-EventKind = Literal["said", "asked", "reflected", "agent_fill", "closed", "graded"]
+EventKind = Literal[
+    "said", "asked", "reflected", "agent_fill", "closed", "graded", "failed"
+]
 KINDS: tuple[EventKind, ...] = (
     "said",
     "asked",
@@ -40,6 +44,7 @@ KINDS: tuple[EventKind, ...] = (
     "agent_fill",
     "closed",
     "graded",
+    "failed",
 )
 
 

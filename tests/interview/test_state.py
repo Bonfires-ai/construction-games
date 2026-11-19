@@ -23,6 +23,7 @@ from construction_games.interview.state import (
     admit_agent_fill,
     fold,
     identity,
+    paired,
     squash,
 )
 
@@ -354,6 +355,80 @@ def test_fold_ignores_graded():
     assert fold([*events, *grades], FakeRead(TABLE)) == plain
     position = plain.current("position", "ethereum")
     assert position is not None and position.status == "confirmed"
+
+
+def failed(seq: int, turn: int | None) -> Event:
+    return Event("failed", SESSION, PERSON, TOPIC, seq, turn=turn)
+
+
+def test_a_failed_turn_answers_no_reflection():
+    """A "no" in a turn marked failed moves nothing and leaves the reflection pending; the same "no" given again in
+    the next turn reopens the entry, once."""
+    script = Script()
+    _ = script.said(MEANING)
+    turn = script.said(HOLD)
+    script.reflected("position", "ethereum", "too slow", turn)
+    reflection = script.last
+    no = script.said("no")
+    unmarked = run(script).current("position", "ethereum")
+    assert unmarked is not None and unmarked.status == "reopened"
+    script.events.append(failed(no + 1, no))
+    marked = run(script).current("position", "ethereum")
+    assert marked is not None
+    assert (marked.status, marked.replied) == ("proposed", None)
+    answers, pending = paired(script.events)
+    assert answers[no] is None and pending == reflection
+    again = script.said("no")
+    entry = run(script).current("position", "ethereum")
+    assert entry is not None and (entry.status, entry.replied) == ("reopened", again)
+    assert paired(script.events) == (
+        {1: None, 2: None, no: None, again: reflection},
+        None,
+    )
+
+
+def test_a_failed_turn_answers_no_question():
+    """A turn marked failed is read with no ``asked``, declines nothing (no asked-empty mark) and leaves the question
+    pending: the next turn is read with it."""
+    script = Script()
+    _ = script.said(MEANING)
+    _ = script.said(HOLD)
+    script.asked("reason", "ethereum")
+    lost = script.said(UNREAD)
+    script.events.append(failed(lost + 1, lost))
+    read = FakeRead(TABLE)
+    state = fold(script.events, read)
+    assert state.asked_empty == set() and state.gaps == [(lost, None)]
+    assert read.calls[-1] == (UNREAD, None)
+    assert state.status("reason", "ethereum") == "open"
+    _ = script.said(GROUND)
+    read = FakeRead(TABLE)
+    reason = fold(script.events, read).current("reason", "ethereum")
+    assert reason is not None and reason.text == A
+    assert read.calls[-1] == (GROUND, ("reason", "ethereum"))
+
+
+def test_a_failed_turns_words_are_still_read_on_replay():
+    """A failed turn says "no" and another position: the reflected entry is not withdrawn or reopened (the turn answers
+    nothing), and the other position is read from it as an ordinary proposed entry."""
+    script = Script()
+    _ = script.said(MEANING)
+    turn = script.said(HOLD)
+    script.reflected("position", "ethereum", "too slow", turn)
+    lost = script.said(CORRECTION)
+    script.events.append(failed(lost + 1, lost))
+    entries = run(script).entries("position", "ethereum")
+    assert [(f.text, f.turn, f.status, f.replied, f.source) for f in entries] == [
+        ("too slow", turn, "proposed", None, "construction"),
+        ("too expensive", lost, "proposed", None, "construction"),
+    ]
+
+
+def test_a_failed_event_must_name_its_turn():
+    script = Script()
+    no = script.said("no")
+    with pytest.raises(ValueError, match="carries no turn"):
+        _ = fold([*script.events, failed(no + 1, None)], FakeRead(TABLE))
 
 
 HOLD_TURN = 2  # the seq of HOLD in `held()`
