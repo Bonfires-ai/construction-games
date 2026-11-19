@@ -2015,3 +2015,85 @@ def test_the_command_line_writes_no_seed_when_the_kernel_raised_on_every_form(
     assert propose.ENGINE_FAILED in capsys.readouterr().err.splitlines()
     assert not out.exists()
     assert FakeEngine.built[-1].stopped == 1
+
+
+# -- fix round 2, follow-up: the text a proposer is given is cleaned first -------------------------------------------
+
+SOFT = work("w-soft")
+#: a work whose extracted text holds a soft hyphen inside a word and a zero-width space between words
+SOFT_TEXT = (
+    "The orchard co­operative keeps one ledger ​for every grower.\n\n"
+    "Central depots make every repair slow."
+)
+SOFT_CLEAN = SOFT_TEXT.replace("­", "").replace("​", "")
+
+
+def test_the_chunk_a_proposer_is_given_holds_no_control_or_format_character(
+    tmp_path: Path,
+):
+    quote = "orchard cooperative keeps one ledger for every grower"  # as the cleaned chunk has it
+    assert quote in SOFT_CLEAN and quote not in SOFT_TEXT
+    proposer = Scripted(proposal(cat("c", quote, label="one ledger")))
+    seed, dropped = propose_seed(
+        [SOFT], proposer, None, texts={SOFT.id: SOFT_TEXT}, cache_dir=tmp_path
+    )
+    [(_, chunk, _)] = proposer.calls
+    assert chunk == SOFT_CLEAN and "­" not in chunk and "​" not in chunk
+    assert [c.quote for c in seed.categories] == [quote] and dropped == []
+    assert verify_quote(
+        SOFT_TEXT, quote
+    )  # verified against the work's text as load_text gives it
+    assert seed.problems({SOFT.id: SOFT_TEXT}) == []
+    entry = json.loads((tmp_path / "w-soft" / "1.json").read_text(encoding="utf-8"))
+    assert (
+        entry["chunk_sha256"] == hashlib.sha256(SOFT_CLEAN.encode("utf-8")).hexdigest()
+    )
+
+
+def test_the_characters_a_chunk_is_cleaned_of_are_those_a_proposal_may_not_hold():
+    for char in [
+        "\t",
+        "\n",
+        "\r",
+        " ",
+        "a",
+        "é",
+        " ",
+        "\x00",
+        "\x07",
+        "\x0c",
+        "\x1b",
+        "\x7f",
+        "\x85",
+        "­",
+        "​",
+        "‮",
+        "﻿",
+        "\ud83d",
+        "\U000e0041",
+    ]:
+        assert propose.allowed_characters(char) == (propose.clean_text(char) == char), (
+            repr(char)
+        )
+    assert propose.clean_text("a\x00b‮c\td\ne\rf") == "abc\td\ne\rf"
+
+
+def test_the_dry_run_counts_the_cleaned_text(
+    cli: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    path = tmp_path / "w-soft.txt"
+    _ = path.write_text(SOFT_TEXT, encoding="utf-8")
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    manifest = tmp_path / "soft.toml"
+    _ = manifest.write_text(
+        f'[[work]]\nid = "w-soft"\ntitle = "{SOFT.title}"\npath = "{path}"\nsha256 = "{digest}"\nlicence = "invented"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(texts, "MANIFEST", manifest)
+    assert propose.main(["--out", str(tmp_path / "seed.json"), "--dry-run"]) == 0
+    assert capsys.readouterr().out.splitlines()[0] == counted(
+        "w-soft", [sent(SOFT, SOFT_CLEAN)]
+    )

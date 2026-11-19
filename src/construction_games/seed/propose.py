@@ -30,8 +30,12 @@ string a model or a work wrote, and the kernel's own words are not kept either. 
 or a term's text) is cut to ``MAX_WHAT`` characters. Nothing here logs a work's text, a quotation, a claim or a model's
 reply.
 
-A proposal is first checked for its characters (``allowed_characters``: every string encodes to UTF-8 and holds no
-control character but tab and line breaks, and no format character), then for its shape; at most ``MAX_PER_CHUNK``
+Each work's text is cleaned (``clean_text``) of the characters a proposal may not hold before it is chunked, hashed for
+the cache and sent, so a model that copies faithfully cannot be made to emit one; quotations are still verified against
+the text as given (``squash`` drops format characters on both sides; a quotation across a control character that is not
+whitespace does not verify, which drops it). A proposal is first checked for its characters (``allowed_characters``:
+every string encodes to UTF-8 and holds no control character but tab and line breaks, and no format character), then
+for its shape; at most ``MAX_PER_CHUNK``
 categories, forms and terms of one chunk are looked at, the rest dropped. A category is dropped when its label,
 passage and claim, joined, hold ``texts.COPY_RUN`` (12) consecutive words of the work; a form when its text or a literal
 argument holds ``FORM_COPY_RUN`` (8); a form has at most ``model.MAX_STEPS`` steps.
@@ -61,6 +65,7 @@ import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal, Protocol, cast
 
@@ -340,25 +345,34 @@ def check_proposal(raw: object) -> dict[str, list[dict[str, Any]]]:
     return out
 
 
-#: the control characters a proposal's strings may hold
-_ALLOWED_CONTROLS = frozenset("\t\n\r")
+@lru_cache(maxsize=1)
+def _forbidden() -> dict[int, None]:
+    """The characters a proposal may not hold and a chunk is cleaned of, defined once for both: every control
+    character but tab, line feed and carriage return (``Cc``), every format character (``Cf``: soft hyphens,
+    zero-width marks, bidirectional marks, the byte-order mark) and every surrogate (``Cs``, which no UTF-8 can
+    encode), as a ``str.translate`` table that removes them. Built once."""
+    return {
+        point: None
+        for point in range(sys.maxunicode + 1)
+        if unicodedata.category(chr(point)) in ("Cc", "Cf", "Cs")
+        and chr(point) not in "\t\n\r"
+    }
+
+
+def clean_text(text: str) -> str:
+    """``text`` without the characters a proposal may not hold (``_forbidden``): what a work's text becomes before it
+    is chunked, hashed for the cache and sent, so that a model copying faithfully cannot emit one."""
+    return text.translate(_forbidden())
 
 
 def _allowed_string(value: str) -> bool:
-    try:
-        _ = value.encode("utf-8")
-    except UnicodeEncodeError:  # a lone surrogate
-        return False
-    return all(
-        char in _ALLOWED_CONTROLS or unicodedata.category(char) not in ("Cc", "Cf")
-        for char in value
-    )
+    return value.translate(_forbidden()) == value
 
 
 def allowed_characters(value: object) -> bool:
     """True when every string in ``value`` (keys and values, at any depth) encodes to UTF-8 and holds no control
     character but tab, line feed and carriage return, and no Unicode format character (category ``Cf``: zero-width
-    marks, bidirectional controls, the byte-order mark)."""
+    marks, bidirectional controls, the byte-order mark): none of the characters ``clean_text`` removes."""
     if isinstance(value, str):
         return _allowed_string(value)
     if isinstance(value, dict):
@@ -963,8 +977,9 @@ def _propose(
     read: dict[str, str] = {}
 
     def text_of(work: Work) -> str:
+        # quotations are verified against the work's text as given; what is chunked and sent is cleaned
         read[work.id] = texts[work.id] if texts is not None else load_text(work)
-        return read[work.id]
+        return clean_text(read[work.id])
 
     assembly = _Assembly(read, topics)
     cache = (
@@ -1209,7 +1224,9 @@ def _dry_run(works: Sequence[Work], limit: int | None, model: str | None) -> Non
     cache holds for ``model`` is not sent; without a model nothing in the cache can match."""
     cache = _Cache(CACHE_DIR, model, _sha256(instructions(TOPICS))) if model else None
     per_work: dict[str, list[int]] = {}
-    for work, number, chunk in _requests(works, load_text, limit):
+    for work, number, chunk in _requests(
+        works, lambda work: clean_text(load_text(work)), limit
+    ):
         counts = per_work.setdefault(
             work.id, [0, 0, 0, 0]
         )  # requests, text, rest, cached
