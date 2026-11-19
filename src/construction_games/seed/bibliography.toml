@@ -1,0 +1,43 @@
+# The works the seed grammar cites. Files stay outside the repo; sha256 pins each exact copy.
+
+[[work]]
+id = "ethereum-localism"
+title = "Ethereum Localism: a collection of essays on ethereum localism"
+path = "/mnt/ssd/at0x_relocated/Downloads/ethereum-localism.pdf"
+sha256 = "01aa48d8df11f3a11c46040494f93bbce786f98018fc54884eaaaa3aab8b3fe5"
+licence = "not stated in the work"
+
+[[work]]
+id = "binding-chaos-2013"
+title = "Binding Chaos: Systems of Mass Collaboration"
+path = "/mnt/ssd/at0x_relocated/Downloads/Binding Chaos.pdf"
+sha256 = "ec337f311c95a8118f5a10bb5589d5b7c170c5618303475e9389aa4e04b8aa27"
+licence = "CC BY-NC-SA 3.0 (\"licensed under a CC BY-NC-SA 3.0 Creative Commons Attribution-NonCommercialShareAlike 3.0 Unported License\")"
+
+[[work]]
+id = "creation-of-me-them-us"
+title = "The Creation of Me, Them and Us"
+path = "/mnt/ssd/at0x_relocated/Downloads/The Creation of Me, Them and Us -- Heather Marsh -- Binding Chaos, Book 2, 2024 -- MustRead Incorporated -- 9781989783108 -- a92ec99340a7681845b9e09f2f84c2c1 -- Anna’s Archive.epub"
+sha256 = "e3e883673ce5711df5037a293741283fa70e36c5a2bbf218d8ee5b2056d52c9e"
+licence = "All rights reserved (copyright page: \"All rights reserved.\")"
+
+[[work]]
+id = "buterin-blog-blockchain"
+title = "Vitalik Buterin blog posts (blockchain), plain text export"
+path = "/mnt/ssd/at0x_relocated/Downloads/Vitalik -Blockchain- Blogs.txt"
+sha256 = "f056a187c01a206277ec93b2786a2e87e016dde13f4aad16518384a682eef426"
+licence = "not stated in the file"
+
+[[work]]
+id = "buterin-blog-general"
+title = "Vitalik Buterin blog posts (general), plain text export"
+path = "/mnt/ssd/at0x_relocated/Downloads/Vitalik _General_ blogs.txt"
+sha256 = "7a65b7d3b44fbc19779a7faa49f170e767bc5a5dc39d8a035295a9ed40a2518c"
+licence = "not stated in the file"
+
+[[work]]
+id = "proof-of-stake"
+title = "Proof of Stake: The Making of Ethereum and the Philosophy of Blockchains"
+path = "/mnt/ssd/at0x_relocated/Downloads/proofofstakevitalik.pdf"
+sha256 = "e700e6d4026561e1f953acff865f0fa08bb623980878437dfbaf883d720b0c10"
+licence = "Creative Commons Attribution-ShareAlike (\"All editions available under a Creative Commons Attribution-ShareAlike license.\")"

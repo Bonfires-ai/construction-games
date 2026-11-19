@@ -27,4 +27,5 @@ testpaths = ["tests"]
 addopts = "-m 'not needs_fcg'"
 markers = [
     "needs_fcg: starts the pinned FCG Go engine from the memory-kernel data dir (MK_DATA_DIR); skips when it is absent",
+    "needs_works: reads the bibliography works under /mnt/ssd/at0x_relocated/Downloads; skips when the directory is absent",
 ]
