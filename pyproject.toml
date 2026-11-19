@@ -9,7 +9,7 @@ description = "Experiments for the memory-kernel paper: memory, control, and an 
 requires-python = ">=3.12"
 dependencies = [
     "httpx>=0.28",
-    "memory-kernel @ git+https://github.com/Bonfires-ai/memory-kernel@v2.0.1",
+    "memory-kernel @ git+https://github.com/Bonfires-ai/memory-kernel@v2.0.2",
     "pyfcg==3.3",
 ]
 
