@@ -578,3 +578,70 @@ def test_a_form_whose_teaching_raises_is_refused_and_the_build_goes_on(
         (MEANS.text, "the kernel raised TimeoutError"),
         (ANSWER.text, "the kernel raised KeyError"),
     ]
+
+
+#: the row an answer form's teach leaves live before the kernel raises (confirm wrote it, then its load failed)
+ORPHAN = "because-of.t9.0"
+
+
+def _build_with_an_orphan_answer_row(monkeypatch: pytest.MonkeyPatch) -> Grammar:
+    """``build_grammar`` of ``SLOW`` and ``ANSWER`` where the answer form's teach puts its row live in the store and
+    then raises, as the kernel's ``confirm`` does when the load after its write fails."""
+    from contextlib import nullcontext
+
+    from memory_kernel.runtime.constructions import CxnSpec
+
+    from construction_games.seed import build
+
+    def teach(store: Any, engine: Any, request: Any, registry: Any) -> _Draft:
+        return _Draft()
+
+    def confirm(store: Any, engine: Any, draft_id: str, by: str) -> list[Any]:
+        return []
+
+    def teach_answers(runtime: Any, forms: Any) -> None:
+        row = CxnSpec(
+            id=ORPHAN,
+            kind="taught",
+            unit="root",
+            form=["because of", {"slot": "y", "fills": "np"}],
+            meaning=[["answer", "?_"]],
+            status="live",
+        )
+        runtime.store.put(row)
+        raise TimeoutError("the load after the write timed out")
+
+    monkeypatch.setattr(build, "claim_engine", lambda runtime: nullcontext())
+    monkeypatch.setattr(build, "teach", teach)
+    monkeypatch.setattr(build, "confirm", confirm)
+    monkeypatch.setattr(build, "teach_answer_forms", teach_answers)
+    return build_grammar(seed(SLOW, ANSWER), object())  # pyright: ignore[reportArgumentType]
+
+
+def test_a_row_an_answer_forms_teach_left_live_is_gated_though_the_form_was_refused(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Fail closed: every row an answer form's teach left in the store is an answer spec, whether or not the teach
+    returned. The form is still refused as a kernel fault, and is not in ``forms``."""
+    grammar = _build_with_an_orphan_answer_row(monkeypatch)
+    assert grammar.refused == [(ANSWER.text, "the kernel raised TimeoutError")]
+    assert ANSWER.text not in grammar.forms
+    assert ORPHAN in {s.id for s in grammar.runtime.store.live()}
+    assert grammar.answer_specs == frozenset({ORPHAN})
+
+
+def test_a_reading_through_an_orphan_answer_row_is_unread_unless_asked(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from tests.interview.test_reader import GROUND_ASKED, StubRuntime, Walk, read_asked
+
+    answer_specs = _build_with_an_orphan_answer_row(monkeypatch).answer_specs
+    runtime = StubRuntime(walk=Walk(GROUND_ASKED, applied=(ORPHAN, "np-the")))
+    short = "because of the handoffs"
+    assert read_asked(runtime, short, None, answer_specs) == [
+        Read(short, (), None, True)
+    ]
+    [found] = read_asked(runtime, short, ("reason", "onboarding"), answer_specs)
+    assert [(e.tool, e.about, e.text) for e in found.effects] == [
+        ("ground", "onboarding", "handoffs")
+    ]

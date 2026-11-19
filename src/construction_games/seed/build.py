@@ -5,7 +5,9 @@ store (``interview.memory_store``: nothing is written to disk), inside one ``ker
 each form without ``answers`` (the seed's, then the trial's, in the order given) taught and confirmed with the kernel's
 ``teach`` and ``confirm``, its steps in order as a structured body; then each answer form, taught by
 ``reader.teach_answer_forms``, one form per call. ``Grammar.answer_specs`` holds the answer forms' spec ids, which the
-reader gates on. One engine holds one grammar: a ``Grammar`` built on an engine is valid until another grammar is built
+reader gates on: every row the store gained across an answer form's teach, also when the kernel raised after writing
+it live and the form is refused (fail closed: such a row is gated like any answer form). A main form whose teach
+raises after its row went live is refused too, and its row reads as the main form it is. One engine holds one grammar: a ``Grammar`` built on an engine is valid until another grammar is built
 on that engine, after which its ``reader()`` and any reader made from it raise ``kernel_shims.StaleGrammar``.
 
 What the kernel refuses (a form ``teach`` refuses, an answer form ``teach_answer_forms`` refuses) is recorded in
@@ -109,7 +111,8 @@ class Grammar:
     categories are resolved against), each taught form's spec ids by its text (``forms``: a main form's as ``confirm``
     returned them, an answer form's as the rows the store gained; a refused form is not there), the spec ids of the
     forms on trial (``trial``: empty here, set by ``growth.versions.build_version``), and the spec ids of the answer
-    forms (``answer_specs``: the reader gates on them)."""
+    forms (``answer_specs``: the reader gates on them; it holds every row an answer form's teach left in the store,
+    a refused form's included)."""
 
     hash: str
     runtime: Runtime
@@ -248,25 +251,32 @@ def _teach_answers(
     cited: dict[str, tuple[Category, ...]],
     refused: list[tuple[str, str]],
     taught: dict[str, tuple[str, ...]],
+    answer_rows: set[str],
 ) -> None:
     """Teach each answer form on ``runtime`` with ``teach_answer_forms``, one form per call; a form's construction is
-    the row the store gained, recorded in ``taught`` (its spec ids, sorted)."""
+    the row the store gained, recorded in ``taught`` (its spec ids, sorted). Every row the store gained across an
+    answer form's teach goes into ``answer_rows``, whether or not the teach returned: the kernel's ``confirm`` writes a
+    row live before it reloads the engine, so a teach that raises can leave a live row, which must be gated as an
+    answer form (fail closed) though the form itself is refused."""
     for form in forms:
         assert form.answers is not None  # only answer forms come here
         before = {spec.id for spec in runtime.store.all()}
+        reason: str | None = None
         try:
             teach_answer_forms(
                 runtime, [AnswerForm(form.text, form.steps[0].tool, form.answers)]
             )
         except ValueError as exc:  # the kernel's problems with the form
-            refused.append((form.text, str(exc)))
-            continue
+            reason = str(exc)
         except Exception as exc:  # one form's failure never ends the build
-            refused.append((form.text, _raised(exc)))
-            continue
+            reason = _raised(exc)
         gained = sorted(
             spec.id for spec in runtime.store.all() if spec.id not in before
         )
+        answer_rows.update(gained)
+        if reason is not None:
+            refused.append((form.text, reason))
+            continue
         taught[form.text] = tuple(gained)
         categories = _categories((s.category for s in form.steps), known)
         if not categories:
@@ -292,12 +302,13 @@ def build_grammar(
     runtime = _runtime(engine)
     main_forms = [f for f in whole.forms if f.answers is None]
     answer_forms = [f for f in whole.forms if f.answers is not None]
+    answer_rows: set[str] = set()
     with claim_engine(runtime):
         _teach_forms(runtime, main_forms, known, cited, refused, taught)
-        _teach_answers(runtime, answer_forms, known, cited, refused, taught)
-    answer_specs = frozenset(
-        spec for form in answer_forms for spec in taught.get(form.text, ())
-    )
+        _teach_answers(
+            runtime, answer_forms, known, cited, refused, taught, answer_rows
+        )
+    answer_specs = frozenset(answer_rows)
     return Grammar(
         grammar_hash(seed, trial),
         runtime,
