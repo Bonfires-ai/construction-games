@@ -705,6 +705,10 @@ def test_two_definitions_of_one_term_are_two_categories():
         (term("peer to peer", "m"), propose.NOT_ONE_WORD),
         (term("cosmo-local", "m", topic="ethereum"), propose.UNKNOWN_TOPIC),
         (term("cosmo-local", "m", topic="gardening"), propose.UNKNOWN_TOPIC),
+        (
+            term("cosmo-local", "m", topic=""),
+            propose.FIELD_MISSING,
+        ),  # as for a category
         (term(7, "m"), propose.FIELD_MISSING),
         (
             {"text": "cosmo-local", "topic": "cosmolocalism", "categories": "m"},
@@ -905,6 +909,9 @@ def test_cache_makes_a_second_run_call_nothing(tmp_path: Path):
     assert json.loads((tmp_path / "w-long" / "1.json").read_text(encoding="utf-8")) == {
         "model": propose.UNNAMED_PROPOSER,
         "chunk_sha256": hashlib.sha256(LONG_CHUNKS[0].encode("utf-8")).hexdigest(),
+        "instructions_sha256": hashlib.sha256(
+            propose.instructions(TOPICS).encode("utf-8")
+        ).hexdigest(),
         "proposal": CACHED_REPLIES[0],
     }
     second = Scripted()  # any call fails the run's chunks, and is recorded
@@ -997,8 +1004,13 @@ def test_a_seed_with_problems_is_a_bug_and_raises(monkeypatch: pytest.MonkeyPatc
         return []  # a form check that lets everything through
 
     monkeypatch.setattr(propose, "form_problems", no_problems)
-    with pytest.raises(SeedError, match="unknown tool 'plant'"):
+    with pytest.raises(
+        SeedError, match=r"1 problem\(s\) of these kinds: form"
+    ) as raised:
         _ = run(proposal(forms=[form("{X} is planted", step("plant"))]))
+    assert "plant" not in str(
+        raised.value
+    )  # model.py's sentences can quote what a model wrote
 
 
 # -- the model proposer ----------------------------------------------------------------------------------------------
@@ -1081,6 +1093,12 @@ def test_model_proposer_sends_one_request_per_chunk(offline: list[str]):
     # the caps, the copy rule and the substantial quotation, as the checks apply them
     assert all(f"at most {n} characters" in prompt for n in (80, 120, 400, 40))
     assert "in your own words" in prompt and "at least four whole words" in prompt
+    assert (
+        "at least 20 characters" in prompt
+        and "three of them of four letters or more" in prompt
+    )
+    assert "at most 3 steps" in prompt and "a literal argument at most 80" in prompt
+    assert "at most 12 categories, 12 forms and 12 terms" in prompt
     assert (
         "ethereum" not in second["messages"][0]["content"]
     )  # only the topics asked for
@@ -1271,6 +1289,9 @@ def test_dry_run_counts_everything_a_run_would_send_and_sends_nothing(
     entry = {
         "model": MODEL,
         "chunk_sha256": hashlib.sha256(LONG_CHUNKS[0].encode("utf-8")).hexdigest(),
+        "instructions_sha256": hashlib.sha256(
+            propose.instructions(TOPICS).encode("utf-8")
+        ).hexdigest(),
         "proposal": proposal(),
     }
     _ = (cli / "w-long").mkdir(parents=True)
@@ -1577,9 +1598,9 @@ def test_a_form_or_term_over_its_cap_is_dropped():
                     "{X} is " + "slow " * 23 + "today", step("hold", text="slow")
                 ),  # 127 characters
                 form(
-                    "{X} is slow", step("hold", text="s" * 121)
-                ),  # a literal argument of 121
-                form("{X} is fine", step("hold", text="f" * 120)),
+                    "{X} is slow", step("hold", text="s" * 81)
+                ),  # a literal argument of 81
+                form("{X} is fine", step("hold", text="f" * 80)),
             ],
             terms=[term("c" * 41, "m"), term("c" * 40, "m")],
         )
@@ -1623,8 +1644,14 @@ def test_a_claim_or_label_that_copies_the_work_is_dropped():
 
 @pytest.mark.parametrize(
     "quote",
-    ["e", "the", "rchard cooperative keeps one ledger", "Cosmo-local"],
-    ids=["one-letter", "function-word", "mid-word", "bare-term"],
+    [
+        "e",
+        "the",
+        "rchard cooperative keeps one ledger",
+        "Cosmo-local",
+        "keeps one ledger for",
+    ],
+    ids=["one-letter", "function-word", "mid-word", "bare-term", "two-content-words"],
 )
 def test_a_trivial_quotation_is_dropped(quote: str):
     assert verify_quote(ALPHA_TEXT, quote)  # each is in the work
@@ -1633,9 +1660,11 @@ def test_a_trivial_quotation_is_dropped(quote: str):
 
 
 def test_a_quotation_of_four_whole_words_is_kept():
-    seed, dropped = run(proposal(cat("c1", "keeps one ledger for", label="four words")))
+    seed, dropped = run(
+        proposal(cat("c1", "depots make every repair", label="four words"))
+    )
     assert [c.quote for c in seed.categories] == [
-        "keeps one ledger for"
+        "depots make every repair"
     ] and dropped == []
 
 
@@ -1687,10 +1716,25 @@ def unwritable(path: Path, text: str) -> None:
     raise OSError("the disk is full")
 
 
+@pytest.mark.parametrize(
+    "failure",
+    [
+        OSError("the disk is full"),
+        UnicodeEncodeError("utf-8", "x", 0, 1, "surrogates not allowed"),
+        RuntimeError("anything else"),
+    ],
+    ids=["os-error", "unicode-error", "any-error"],
+)
 def test_a_cache_that_cannot_be_written_loses_no_proposal(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    failure: Exception,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ):
-    monkeypatch.setattr(propose, "_write", unwritable)
+    def failing(path: Path, text: str) -> None:
+        raise failure
+
+    monkeypatch.setattr(propose, "_write", failing)
     caplog.set_level(logging.WARNING)
     proposer = Scripted(
         proposal(cat("a", LEDGER, label="ledger")), proposal(), proposal()
@@ -1764,3 +1808,210 @@ def test_the_model_proposer_names_its_model_and_sends_the_counted_messages():
     assert model.bodies()[0]["messages"] == propose.request_messages(
         ALPHA, "An invented chunk.", TOPICS
     )
+
+
+# -- fix round 2: characters a proposal may hold, forms that carry the work, the limits per chunk -------------------
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["\ud83d", "\x00", "\x1b[31m", "\u202e"],
+    ids=["lone-surrogate", "nul", "escape-sequence", "right-to-left-override"],
+)
+@pytest.mark.parametrize("cached", [True, False], ids=["cache", "no-cache"])
+def test_a_proposal_holding_characters_not_allowed_drops_its_chunk(
+    bad: str, cached: bool, tmp_path: Path
+):
+    cache = tmp_path / "cache" if cached else None
+    proposer = Scripted(
+        proposal(cat("c", LEDGER, label="ledger", claim=f"the claim {bad} of c")),
+        proposal(cat("v", VILLAGE, label="village")),
+    )
+    seed, dropped = propose_seed(
+        [ALPHA, BETA], proposer, None, texts=TEXTS, cache_dir=cache
+    )
+    assert dropped == [Dropped("w-alpha", 1, "chunk", "", propose.BAD_CHARACTERS)]
+    assert [c.label for c in seed.categories] == ["village"]  # the next chunk is read
+    dump_seed(seed, tmp_path / "seed.json")
+    if cache is not None:
+        assert (
+            not (cache / "w-alpha" / "1.json").exists()
+            and (cache / "w-beta" / "1.json").is_file()
+        )
+
+
+def test_tabs_and_line_breaks_are_allowed_and_keys_are_checked_too():
+    seed, dropped = run(
+        proposal(
+            cat(
+                "c",
+                LEDGER,
+                label="ledger",
+                claim="a claim\twith a tab,\r\nand two lines",
+            )
+        )
+    )
+    assert len(seed.categories) == 1 and dropped == []
+    deep = proposal(cat("c", LEDGER, label="ledger", passage="p"))
+    deep["categories"][0]["\u200bhidden"] = "a key with a zero-width space"
+    _, dropped = run(deep)
+    assert dropped == [Dropped("w-alpha", 1, "chunk", "", propose.BAD_CHARACTERS)]
+
+
+def test_a_cached_proposal_holding_characters_not_allowed_is_a_miss(tmp_path: Path):
+    _ = propose_seed(
+        [ALPHA], Scripted(proposal()), None, texts=TEXTS, cache_dir=tmp_path
+    )
+    entry = tmp_path / "w-alpha" / "1.json"
+    data = json.loads(entry.read_text(encoding="utf-8"))
+    data["proposal"] = proposal(
+        cat("c", LEDGER, label="ledger", claim="a claim \u202e reversed")
+    )
+    _ = entry.write_text(json.dumps(data), encoding="utf-8")
+    again = Scripted(proposal(cat("v", LEDGER, label="ledger")))
+    seed, dropped = propose_seed([ALPHA], again, None, texts=TEXTS, cache_dir=tmp_path)
+    assert len(again.calls) == 1 and len(seed.categories) == 1 and dropped == []
+
+
+def test_the_model_proposer_refuses_a_reply_holding_characters_not_allowed():
+    model = ScriptedModel(
+        replying(json.dumps(proposal(cat("c", LEDGER, label="\ud83d"))))
+    )
+    with pytest.raises(ValueError, match=propose.BAD_CHARACTERS):
+        _ = model.proposer().propose(ALPHA, "An invented chunk.", TOPICS)
+
+
+def test_a_form_of_47_steps_carrying_the_work_is_dropped():
+    words = LONG_TEXT.split()
+    literals = [" ".join(words[at : at + 10])[:80] for at in range(0, 470, 10)]
+    steps = [step("hold", text=literal) for literal in literals]
+    assert len(steps) == 47
+    seed, dropped = run(proposal(forms=[form("{X} holds it all", *steps)]))
+    assert seed.forms == () and [d.reason for d in dropped] == [propose.TOO_MANY_STEPS]
+    seed, dropped = run(
+        proposal(
+            forms=[
+                form(
+                    "{X} keeps one ledger because {Y}",
+                    step("hold", text="one ledger"),
+                    step("ground", text="{Y}"),
+                    step("qualify", text="in every season"),
+                )
+            ]
+        )
+    )
+    assert len(seed.forms) == 1 and dropped == []  # three steps, short literals
+
+
+def test_a_form_whose_text_or_literal_copies_eight_words_is_dropped():
+    seven = "The orchard cooperative keeps one ledger for"  # seven words of the work
+    eight = seven + " every"
+    seed, dropped = run(
+        proposal(
+            forms=[
+                form("{X} says a thing", step("hold", text=eight)),
+                form("{X} says another thing", step("hold", text=seven)),
+                form(
+                    "Nobody should own the irrigation channels, because water belongs to {X}",
+                    step("hold"),
+                ),
+            ]
+        )
+    )
+    assert [f.text for f in seed.forms] == ["{X} says another thing"]
+    assert [(d.what, d.reason) for d in dropped] == [
+        ("{X} says a thing", propose.FORM_COPIES),
+        (
+            "Nobody should own the irrigation channels, because water belongs to {X}",
+            propose.FORM_COPIES,
+        ),
+    ]
+
+
+def test_a_copy_split_across_label_passage_and_claim_is_dropped():
+    words = ALPHA_TEXT.split()
+    label, passage, claim = (
+        " ".join(words[at : at + 11]) for at in (0, 11, 22)
+    )  # 33 words in a row, 11 a field
+    assert len(label) <= 80
+    seed, dropped = run(
+        proposal(cat("c", LEDGER, label=label, passage=passage, claim=claim))
+    )
+    assert seed.categories == () and [d.reason for d in dropped] == [propose.COPIES]
+
+
+def test_copies_hidden_by_a_zero_width_mark_or_a_made_up_hyphenated_break_are_dropped():
+    marked = COPIED_LABEL.replace("irrigation", "irri\u2063gation")
+    broken = COPIED_LABEL.replace("irrigation", "irri-\ngation")
+    _, dropped = run(proposal(cat("c", LEDGER, label="one ledger", claim=marked)))
+    assert [d.reason for d in dropped] == [
+        propose.BAD_CHARACTERS
+    ]  # a format character drops the chunk
+    seed, dropped = run(proposal(cat("c", LEDGER, label="one ledger", claim=broken)))
+    assert seed.categories == () and [d.reason for d in dropped] == [propose.COPIES]
+
+
+def test_the_thirteenth_category_form_and_term_of_a_chunk_are_dropped():
+    categories = [meaning("m", COSMO_A)] + [
+        cat(f"c{n}", LEDGER, label=f"ledger {n}") for n in range(1, 13)
+    ]
+    forms = [
+        form(f"{{X}} keeps ledger {n}", step("hold", text=f"ledger {n}"))
+        for n in range(1, 14)
+    ]
+    terms = [term(f"word{n}", "m") for n in range(1, 14)]
+    seed, dropped = run(proposal(*categories, forms=forms, terms=terms))
+    assert (len(seed.categories), len(seed.forms), len(seed.terms)) == (12, 12, 12)
+    assert dropped == [
+        Dropped("w-alpha", 1, "category", "ledger 12", propose.TOO_MANY),
+        Dropped("w-alpha", 1, "form", "{X} keeps ledger 13", propose.TOO_MANY),
+        Dropped("w-alpha", 1, "term", "word13", propose.TOO_MANY),
+    ]
+
+
+def test_the_cache_key_covers_the_instructions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _ = propose_seed(
+        [ALPHA], Scripted(proposal()), None, texts=TEXTS, cache_dir=tmp_path
+    )
+    same = Scripted()
+    _ = propose_seed([ALPHA], same, None, texts=TEXTS, cache_dir=tmp_path)
+    assert same.calls == []
+    monkeypatch.setattr(
+        propose, "instructions", lambda topics: "instructions that changed"
+    )
+    changed = Scripted(proposal())
+    _ = propose_seed([ALPHA], changed, None, texts=TEXTS, cache_dir=tmp_path)
+    assert len(changed.calls) == 1  # a changed prompt does not reuse old proposals
+
+
+def test_the_command_line_writes_no_seed_when_the_kernel_raised_on_every_form(
+    cli: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    reply = proposal(
+        LEDGER_VIEW,
+        forms=[
+            form("{X} keeps one ledger", step("hold", text="one ledger")),
+            form("{X} is fine", step("hold")),
+        ],
+    )
+    scripted_cli(monkeypatch, ScriptedModel(replying(json.dumps(reply))))
+
+    class Raising:
+        refused: list[tuple[str, str]] = [
+            ("{X} keeps one ledger", build.KERNEL_RAISED + "RuntimeEngineError"),
+            ("{X} is fine", build.KERNEL_RAISED + "RuntimeEngineError"),
+        ]
+
+    monkeypatch.setattr(propose, "build_grammar", lambda seed, engine: Raising())
+    out = tmp_path / "seed.json"
+    assert (
+        propose.main(["--out", str(out), "--model", MODEL, "--works", "w-alpha"]) == 1
+    )
+    assert propose.ENGINE_FAILED in capsys.readouterr().err.splitlines()
+    assert not out.exists()
+    assert FakeEngine.built[-1].stopped == 1

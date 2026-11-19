@@ -30,10 +30,22 @@ string a model or a work wrote, and the kernel's own words are not kept either. 
 or a term's text) is cut to ``MAX_WHAT`` characters. Nothing here logs a work's text, a quotation, a claim or a model's
 reply.
 
+A proposal is first checked for its characters (``allowed_characters``: every string encodes to UTF-8 and holds no
+control character but tab and line breaks, and no format character), then for its shape; at most ``MAX_PER_CHUNK``
+categories, forms and terms of one chunk are looked at, the rest dropped. A category is dropped when its label,
+passage and claim, joined, hold ``texts.COPY_RUN`` (12) consecutive words of the work; a form when its text or a literal
+argument holds ``FORM_COPY_RUN`` (8); a form has at most ``model.MAX_STEPS`` steps.
+
+What remains possible, and why it is accepted: a phrase shorter than those runs may coincide with the work (a
+position's wording often does, and forbidding it would forbid saying what the work says), and it is bounded by the caps,
+by three steps a form and by twelve entries of each kind a chunk; a paraphrase that changes one word in every run is not
+detected (a copy check compares words, not meaning). The quotation stays the one place the work's words are meant to be.
+
 The cache. With a ``cache_dir``, each chunk's proposal is kept as ``<work id>/<chunk>.json`` beside the model id that
-made it and the sha256 of the chunk's text, once it has the shape; a later run reads it back instead of asking again
-when both match (anything else, a corrupt file included, is asked again and replaced). A cache that cannot be written
-loses no proposal: the run goes on and logs ``CACHE_WARNING`` once.
+made it, the sha256 of the chunk's text and the sha256 of the instructions it was asked with, once its characters and
+shape are checked; a later run reads it back instead of asking again when all three match (anything else, a corrupt
+file included, is asked again and replaced). A cache that cannot be written, for any reason, loses no proposal: the run
+goes on and logs ``CACHE_WARNING`` once.
 """
 
 from __future__ import annotations
@@ -69,6 +81,7 @@ from construction_games.seed.model import (
     MAX_LABEL,
     MAX_LITERAL,
     MAX_PASSAGE,
+    MAX_STEPS,
     MAX_TERM,
     Category,
     Form,
@@ -80,6 +93,7 @@ from construction_games.seed.model import (
     lookup_key,
     quote_sha256,
     skeleton,
+    step_slot,
     term_problems,
 )
 from construction_games.seed.texts import (
@@ -113,6 +127,7 @@ OTHER_HTTP_ERROR = "the proposer failed: another HTTP error"
 NO_RESPONSE = "the proposer failed: no response (a timeout or a connection error)"
 WRONG_SHAPE = "the proposal has the wrong shape"
 NOT_JSON_DATA = "the proposal is not JSON data"
+BAD_CHARACTERS = "the proposal holds characters that are not allowed"
 RESPONSE_NOT_JSON = "the response is not JSON"
 NO_MESSAGE = "the response has no message"
 MODEL_REFUSED = "the model refused"
@@ -140,6 +155,8 @@ STEP_STATE = "a step's category belongs to another state"
 ANSWER_FORM = "the answer form is malformed"
 FORM_PROBLEM = "the form has another problem"
 SAME_FORM = "duplicates a kept form"
+TOO_MANY_STEPS = "the form has more than 3 steps"
+FORM_COPIES = "the form copies the work"
 OTHER_KIND = "shares its text with a kept form of the other kind"
 KERNEL_REFUSED = "the kernel refused the form"
 KERNEL_ERROR = "the kernel raised an error on the form"
@@ -150,6 +167,8 @@ TERM_EMPTY = "the term names no category"
 NOT_A_MEANING = "a term's category is not a meaning"
 OTHER_TOPIC = "the term is already kept under another topic"
 TERM_PROBLEM = "the term has another problem"
+# any entry
+TOO_MANY = "too many entries in one chunk"
 
 #: every reason a ``Dropped`` may give; ``Dropped.reason`` is always one of them
 REASONS: tuple[str, ...] = (
@@ -162,6 +181,7 @@ REASONS: tuple[str, ...] = (
     NO_RESPONSE,
     WRONG_SHAPE,
     NOT_JSON_DATA,
+    BAD_CHARACTERS,
     RESPONSE_NOT_JSON,
     NO_MESSAGE,
     MODEL_REFUSED,
@@ -187,6 +207,8 @@ REASONS: tuple[str, ...] = (
     ANSWER_FORM,
     FORM_PROBLEM,
     SAME_FORM,
+    TOO_MANY_STEPS,
+    FORM_COPIES,
     OTHER_KIND,
     KERNEL_REFUSED,
     KERNEL_ERROR,
@@ -196,9 +218,12 @@ REASONS: tuple[str, ...] = (
     NOT_A_MEANING,
     OTHER_TOPIC,
     TERM_PROBLEM,
+    TOO_MANY,
 )
 #: the one warning a run may give (the command line prints it): a proposal received is never lost to the cache
 CACHE_WARNING = "the proposal cache could not be written; the run goes on without it"
+#: what the command line says, and why it writes no seed, when the kernel raised an error on every form it checked
+ENGINE_FAILED = "the kernel raised an error on every form (its engine may have stopped), so no seed was written"
 #: the model id the cache records for a proposer that has none
 UNNAMED_PROPOSER = "a proposer with no model id"
 
@@ -315,6 +340,43 @@ def check_proposal(raw: object) -> dict[str, list[dict[str, Any]]]:
     return out
 
 
+#: the control characters a proposal's strings may hold
+_ALLOWED_CONTROLS = frozenset("\t\n\r")
+
+
+def _allowed_string(value: str) -> bool:
+    try:
+        _ = value.encode("utf-8")
+    except UnicodeEncodeError:  # a lone surrogate
+        return False
+    return all(
+        char in _ALLOWED_CONTROLS or unicodedata.category(char) not in ("Cc", "Cf")
+        for char in value
+    )
+
+
+def allowed_characters(value: object) -> bool:
+    """True when every string in ``value`` (keys and values, at any depth) encodes to UTF-8 and holds no control
+    character but tab, line feed and carriage return, and no Unicode format character (category ``Cf``: zero-width
+    marks, bidirectional controls, the byte-order mark)."""
+    if isinstance(value, str):
+        return _allowed_string(value)
+    if isinstance(value, dict):
+        items = cast(dict[object, object], value).items()
+        return all(allowed_characters(k) and allowed_characters(v) for k, v in items)
+    if isinstance(value, list):
+        return all(allowed_characters(item) for item in cast(list[object], value))
+    return True
+
+
+def _received(raw: object) -> dict[str, list[dict[str, Any]]]:
+    """A proposal as first received: ``ProposalError(BAD_CHARACTERS)`` for a string it may not hold (before anything
+    reads or writes it), then the shape (``check_proposal``)."""
+    if not allowed_characters(raw):
+        raise ProposalError(BAD_CHARACTERS)
+    return check_proposal(raw)
+
+
 # -- what is kept ----------------------------------------------------------------------------------------------------
 
 
@@ -355,6 +417,7 @@ def _what(value: object) -> str:
 #: kind is ``FORM_PROBLEM``. Only the fixed sentence is kept, never the problem's text.
 _FORM_SENTENCES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"has no steps\Z"), NO_STEPS),
+    (re.compile(r"has \d+ steps; a form has at most \d+\Z"), TOO_MANY_STEPS),
     (re.compile(r"is longer than \d+ characters\Z"), TOO_LONG),
     (re.compile(r"step \d+: a literal argument is longer than "), TOO_LONG),
     (re.compile(r"step \d+: unknown tool "), UNKNOWN_TOOL),
@@ -401,6 +464,10 @@ def _term_reason(sentence: str, term: Term) -> str:
 
 
 _CAPS = (("label", MAX_LABEL), ("passage", MAX_PASSAGE), ("claim", MAX_CLAIM))
+#: the most categories, forms and terms kept from one chunk, in the order proposed (the rest are ``TOO_MANY``)
+MAX_PER_CHUNK = 12
+#: a form whose text or literal argument holds this many consecutive words of the work copies it
+FORM_COPY_RUN = 8
 
 
 class _Assembly:
@@ -435,9 +502,19 @@ class _Assembly:
     def add(
         self, work: Work, chunk: int, proposal: Mapping[str, list[dict[str, Any]]]
     ) -> None:
+        """Keep what the chunk's proposal can keep: at most ``MAX_PER_CHUNK`` entries of each kind are looked at, in the
+        order proposed, and the rest are dropped as ``TOO_MANY``."""
         keys = self._categories(work, chunk, proposal["categories"])
-        self._forms(work, chunk, proposal["forms"], keys)
-        self._terms(work, chunk, proposal["terms"], keys)
+        self._forms(work, chunk, proposal["forms"][:MAX_PER_CHUNK], keys)
+        self._too_many(work, chunk, "form", proposal["forms"], "text")
+        self._terms(work, chunk, proposal["terms"][:MAX_PER_CHUNK], keys)
+        self._too_many(work, chunk, "term", proposal["terms"], "text")
+
+    def _too_many(
+        self, work: Work, chunk: int, kind: Kind, rows: list[dict[str, Any]], name: str
+    ) -> None:
+        for row in rows[MAX_PER_CHUNK:]:
+            self.drop(work.id, chunk, kind, row.get(name), TOO_MANY)
 
     # -- categories ---------------------------------------------------------------------------------------------------
 
@@ -450,7 +527,7 @@ class _Assembly:
         )
         keys: dict[str, str] = {}
         opposed: list[tuple[str, list[str]]] = []
-        for row in rows:
+        for row in rows[:MAX_PER_CHUNK]:
             reason = self._category_problem(work, row, counts)
             if reason is not None:
                 self.drop(work.id, chunk, "category", row.get("label"), reason)
@@ -464,6 +541,7 @@ class _Assembly:
                 if other is not None and other != kept:
                     self.opposes.setdefault(kept, set()).add(other)
                     self.opposes.setdefault(other, set()).add(kept)
+        self._too_many(work, chunk, "category", rows, "label")
         return keys
 
     def _category_problem(
@@ -507,7 +585,8 @@ class _Assembly:
             return NOT_FOUND
         if not quote_is_substantial(text, quote):
             return NOT_SUBSTANTIAL
-        if any(copies_text(text, cast(str, row[name])) for name, _ in _CAPS):
+        # the three joined, so that a copy split across them is found too
+        if copies_text(text, " ".join(cast(str, row[name]) for name, _ in _CAPS)):
             return COPIES
         return None
 
@@ -551,7 +630,7 @@ class _Assembly:
         for row in rows:
             built = self._form(row, keys)
             if not isinstance(built, str):
-                built = self._form_problem(built) or built
+                built = self._form_problem(work, built) or built
             if isinstance(built, str):
                 self.drop(work.id, chunk, "form", row.get("text"), built)
                 continue
@@ -594,12 +673,21 @@ class _Assembly:
             steps.append(Step(tool, dict(cast(dict[str, str], args)), ref))
         return Form(text, tuple(steps), answers)
 
-    def _form_problem(self, form: Form) -> str | None:
-        """Why ``form`` cannot be kept: a problem of its own (``model.form_problems``, the first one's fixed reason), or
-        the kernel would take it for a kept form of its kind, or a kept form of the other kind has its text."""
+    def _form_problem(self, work: Work, form: Form) -> str | None:
+        """Why ``form`` cannot be kept: a problem of its own (``model.form_problems``, the first one's fixed reason),
+        its text or a literal argument copies ``FORM_COPY_RUN`` words of the work, the kernel would take it for a kept
+        form of its kind, or a kept form of the other kind has its text."""
         problems = form_problems(form, self.categories)
         if problems:
             return _form_reason(problems[0], form)
+        text = self.texts[work.id]
+        literals = [
+            v for step in form.steps for v in step.args.values() if step_slot(v) is None
+        ]
+        if any(
+            copies_text(text, words, FORM_COPY_RUN) for words in (form.text, *literals)
+        ):
+            return FORM_COPIES
         answer = form.answers is not None
         if skeleton(form.text) in self.skeletons[answer]:
             return SAME_FORM
@@ -642,7 +730,12 @@ class _Assembly:
             row.get("topic"),
             _keys(row.get("categories")),
         )
-        if text is None or named is None or not isinstance(topic, str):
+        if (
+            text is None
+            or named is None
+            or not isinstance(topic, str)
+            or not topic.strip()
+        ):
             return FIELD_MISSING
         if topic not in self.topics:
             return UNKNOWN_TOPIC
@@ -742,10 +835,12 @@ def _write(path: Path, text: str) -> None:
 
 @dataclass
 class _Cache:
-    """The proposals kept under ``directory``, each beside the model id that made it and its chunk's sha256."""
+    """The proposals kept under ``directory``, each beside the model id that made it, its chunk's sha256 and the
+    sha256 of the instructions it was asked with."""
 
     directory: Path
     model: str
+    instructions_sha256: str
     failed: bool = field(default=False)
 
     def _path(self, work: Work, number: int) -> Path:
@@ -754,8 +849,8 @@ class _Cache:
     def read(
         self, work: Work, number: int, chunk: str
     ) -> dict[str, list[dict[str, Any]]] | None:
-        """The proposal kept for this chunk by this model, or None (absent, corrupt, another model or chunk, or not of
-        the shape)."""
+        """The proposal kept for this chunk by this model with these instructions, or None (absent, corrupt, another
+        model, chunk or instructions, characters not allowed, or not of the shape)."""
         try:
             data: object = json.loads(
                 self._path(work, number).read_text(encoding="utf-8")
@@ -765,27 +860,30 @@ class _Cache:
         if not isinstance(data, dict):
             return None
         entry = cast(dict[str, object], data)
-        if entry.get("model") != self.model or entry.get("chunk_sha256") != _sha256(
-            chunk
+        if (
+            entry.get("model") != self.model
+            or entry.get("chunk_sha256") != _sha256(chunk)
+            or entry.get("instructions_sha256") != self.instructions_sha256
         ):
             return None
         try:
-            return check_proposal(entry.get("proposal"))
-        except ProposalError:
+            return _received(entry.get("proposal"))
+        except (ProposalError, RecursionError):
             return None
 
     def write(
         self, work: Work, number: int, chunk: str, proposal: Mapping[str, Any]
     ) -> None:
-        """Keep ``proposal``; on a failure, log ``CACHE_WARNING`` once and go on."""
+        """Keep ``proposal``; on any failure, log ``CACHE_WARNING`` once and go on (the proposal is not lost)."""
         entry = {
             "model": self.model,
             "chunk_sha256": _sha256(chunk),
+            "instructions_sha256": self.instructions_sha256,
             "proposal": proposal,
         }
         try:
             _write(self._path(work, number), json.dumps(entry, ensure_ascii=False))
-        except OSError:
+        except Exception:  # a cache is a convenience: no failure of it may stop a run
             if not self.failed:
                 log.warning(CACHE_WARNING)
             self.failed = True
@@ -815,13 +913,24 @@ def _ask(
     proposer: Proposer, work: Work, chunk: str, topics: Sequence[str]
 ) -> dict[str, list[dict[str, Any]]]:
     """``proposer``'s proposal for ``chunk`` as plain JSON values of the shape; ``ProposalError`` when it is not JSON
-    data or not of the shape, and what the proposer raises is raised."""
+    data, holds characters that are not allowed or is not of the shape, and what the proposer raises is raised."""
     answer: object = proposer.propose(work, chunk, topics)
     try:
         dumped = json.dumps(answer, ensure_ascii=False)
     except (TypeError, ValueError):
         raise ProposalError(NOT_JSON_DATA) from None
-    return check_proposal(json.loads(dumped))
+    return _received(json.loads(dumped))
+
+
+def _problem_kind(sentence: str) -> str:
+    """What a ``Seed.problems`` sentence is about (category, form, term), without anything it quotes."""
+    if sentence.startswith("category"):
+        return "category"
+    if sentence.startswith(("form", "answer form", "the forms", "a main form")):
+        return "form"
+    if sentence.startswith(("term", "the terms")):
+        return "term"
+    return "other"
 
 
 def _propose(
@@ -858,7 +967,11 @@ def _propose(
         return read[work.id]
 
     assembly = _Assembly(read, topics)
-    cache = _Cache(cache_dir, _model_id(proposer)) if cache_dir is not None else None
+    cache = (
+        _Cache(cache_dir, _model_id(proposer), _sha256(instructions(topics)))
+        if cache_dir is not None
+        else None
+    )
     for work, number, chunk in _requests(works, text_of, limit_chunks):
         proposal = cache.read(work, number, chunk) if cache is not None else None
         if proposal is None:
@@ -876,8 +989,9 @@ def _propose(
     seed = assembly.seed()
     problems = seed.problems(read)
     if problems:
+        kinds = sorted(set(map(_problem_kind, problems)))
         raise SeedError(
-            f"propose_seed built a seed with problems (a bug): {'; '.join(problems)}"
+            f"propose_seed built a seed with {len(problems)} problem(s) of these kinds: {', '.join(kinds)} (a bug)"
         )
     return seed, assembly.dropped, assembly.kept_per_work()
 
@@ -941,7 +1055,8 @@ Reply with JSON only, no prose, in this shape:
 
 Rules:
 - A category is one thing the work says on a topic, in one state. Its quote must be copied character for character
-  from the chunk, at most 300 characters, from within one paragraph, at least four whole words (never part of a word).
+  from the chunk, at most 300 characters, from within one paragraph, at least 20 characters and
+  at least four whole words, three of them of four letters or more (never part of a word).
   Its key is yours (c1, c2, ...); opposes names the keys of categories in this reply that it stands against.
 - The quote is the only place the work's words may appear: write the label (at most {MAX_LABEL} characters), the
   passage (at most {MAX_PASSAGE} characters) and the claim (at most {MAX_CLAIM} characters) in your own words.
@@ -950,10 +1065,12 @@ Rules:
   text is used by a step. A form that gives a reason ends in its reason slot ("{{X}} is too slow because {{Y}}"). A
   step's category is the key of a category of the state its tool fills, or null. answers is null, or, for a short
   reply to a question about one state ("because {{Y}}"), that state, with one step whose about is "{ASKED_ABOUT}" and
-  whose text is the form's one slot. A form's text is at most {MAX_FORM_TEXT} characters, a literal argument at most
-  {MAX_LITERAL}.
+  whose text is the form's one slot. A form has at most {MAX_STEPS} steps; its text is at most {MAX_FORM_TEXT} characters,
+  a literal argument at most {MAX_LITERAL}, and neither repeats a run of the work's words.
 - A term is one word or one hyphenated word the work defines, at most {MAX_TERM} characters; its categories are keys
   of meaning categories.
+- Propose at most {MAX_PER_CHUNK} categories, {MAX_PER_CHUNK} forms and {MAX_PER_CHUNK} terms; use no control
+  or invisible formatting characters.
 - Leave out anything you are unsure of. An empty list is a good answer."""
 
 
@@ -1028,7 +1145,7 @@ class ModelProposer:
             raw: object = json.loads(fenced.group(1) if fenced else content)
         except ValueError:
             raise ProposalError(REPLY_NOT_JSON) from None
-        return check_proposal(raw)
+        return _received(raw)
 
 
 # -- the command line ------------------------------------------------------------------------------------------------
@@ -1090,7 +1207,7 @@ def _dry_run(works: Sequence[Work], limit: int | None, model: str | None) -> Non
     """Print, per work and in all, what a run would send: the requests, the characters of the chunks, and those of the
     rest of the messages (the instructions and the work's title), as ``request_messages`` builds them. A chunk the
     cache holds for ``model`` is not sent; without a model nothing in the cache can match."""
-    cache = _Cache(CACHE_DIR, model) if model else None
+    cache = _Cache(CACHE_DIR, model, _sha256(instructions(TOPICS))) if model else None
     per_work: dict[str, list[int]] = {}
     for work, number, chunk in _requests(works, load_text, limit):
         counts = per_work.setdefault(
@@ -1131,6 +1248,12 @@ def _report(
     print("dropped per reason:")
     for (kind, reason), n in Counter((d.kind, d.reason) for d in dropped).most_common():
         print(f"{n:>5}  {kind}: {reason}")
+
+
+def _engine_failed(seed: Seed, dropped: Sequence[Dropped]) -> bool:
+    """The kernel check raised on every form it checked: none kept, none refused, at least one an error."""
+    reasons = Counter(d.reason for d in dropped if d.kind == "form")
+    return not seed.forms and reasons[KERNEL_ERROR] > 0 and reasons[KERNEL_REFUSED] == 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -1193,6 +1316,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         except SeedError as exc:
             print(f"the seed was not proposed: {exc}", file=sys.stderr)
             return 2
+        if _engine_failed(seed, dropped):
+            print(ENGINE_FAILED, file=sys.stderr)
+            return 1
         out.parent.mkdir(parents=True, exist_ok=True)
         dump_seed(seed, out)
         _report(seed, dropped, kept, out)

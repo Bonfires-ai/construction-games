@@ -54,13 +54,15 @@ _WORD = re.compile(r"[^\W_]+(?:[-'’][^\W_]+)*")
 _JOINS = re.compile(r"[\s\-\u2010\u2011\u2013]+")
 OPPOSITIONS = ("cited", "inferred")
 #: the longest a category's label, passage and claim, a form's text, a step's literal argument and a term may be, in
-#: characters: only a quotation carries a work's words, and it is capped by ``texts.MAX_QUOTE``
+#: characters, and the most steps a form may have: only a quotation carries a work's words, and it is capped by
+#: ``texts.MAX_QUOTE``
 MAX_LABEL = 80
 MAX_PASSAGE = 120
 MAX_CLAIM = 400
 MAX_FORM_TEXT = 120
-MAX_LITERAL = 120
+MAX_LITERAL = 80
 MAX_TERM = 40
+MAX_STEPS = 3
 _CATEGORY_CAPS = (("label", MAX_LABEL), ("passage", MAX_PASSAGE), ("claim", MAX_CLAIM))
 
 
@@ -132,7 +134,8 @@ def structural_problems(seed: Seed) -> list[str]:
 
 
 def form_problems(form: Form, categories: Mapping[str, Category]) -> list[str]:
-    """Every problem of ``form`` taken on its own, structural or not, one plain sentence each: no steps, an unknown
+    """Every problem of ``form`` taken on its own, structural or not, one plain sentence each: no steps or more than
+    ``MAX_STEPS``, a text longer than ``MAX_FORM_TEXT`` or a literal argument longer than ``MAX_LITERAL``, an unknown
     tool, args not naming the tool's parameters, an unknown category or one of another state than its step's tool, a
     slot used but not written or written but not used, and the answer-form rules. ``categories`` maps the ids its
     steps may name. Whether it duplicates another form is not checked here."""
@@ -286,6 +289,11 @@ def _form_checks(
         name = f"form {form.text!r}"
         if len(form.text) > MAX_FORM_TEXT:
             yield False, f"{name} is longer than {MAX_FORM_TEXT} characters"
+        if len(form.steps) > MAX_STEPS:
+            yield (
+                False,
+                f"{name} has {len(form.steps)} steps; a form has at most {MAX_STEPS}",
+            )
         if not form.steps:
             yield True, f"{name} has no steps"
             continue

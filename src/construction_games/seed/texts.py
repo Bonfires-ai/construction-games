@@ -10,6 +10,7 @@ import hashlib
 import posixpath
 import re
 import subprocess
+import sys
 import tomllib
 import unicodedata
 import zipfile
@@ -243,16 +244,31 @@ _QUOTES = str.maketrans(
         "\u201f": '"',
     }
 )
-# soft hyphen, zero-width space/non-joiner/joiner, word joiner, byte-order mark
-_INVISIBLE = dict.fromkeys([0x00AD, 0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF])
+
+
+@lru_cache(maxsize=1)
+def _format_characters() -> dict[int, None]:
+    """Every Unicode format character (general category ``Cf``: soft hyphen, zero-width marks, bidirectional controls,
+    the byte-order mark, tags …), as a ``str.translate`` table that removes them. Built once."""
+    return {
+        point: None
+        for point in range(sys.maxunicode + 1)
+        if unicodedata.category(chr(point)) == "Cf"
+    }
+
+
 _BREAK_DROP = re.compile(r"(?<=\w)-[ \t]*\r?\n[ \t]*(?=\w)")
 
 
 def squash(s: str) -> str:
-    """Normalise for matching: NFKC, straight quotes, no soft hyphens or zero-width marks,
-    whitespace (line breaks included) collapsed. A hyphen at a line break is kept.
-    Case is kept."""
-    s = unicodedata.normalize("NFKC", s).translate(_QUOTES).translate(_INVISIBLE)
+    """Normalise for matching: NFKC, straight quotes, no Unicode format characters (category
+    ``Cf``: soft hyphens, zero-width marks, bidirectional controls, the byte-order mark), whitespace
+    (line breaks included) collapsed. A hyphen at a line break is kept. Case is kept."""
+    s = (
+        unicodedata.normalize("NFKC", s)
+        .translate(_QUOTES)
+        .translate(_format_characters())
+    )
     return re.sub(r"\s+", " ", s).strip()
 
 
@@ -261,7 +277,11 @@ def _readings(s: str) -> set[str]:
     line break, so a word is never joined across a page): the hyphen dropped with the
     break (``exam-\\nple`` becomes ``example``), or kept with the break removed
     (``well-\\nknown`` becomes ``well-known``)."""
-    s = unicodedata.normalize("NFKC", s).translate(_QUOTES).translate(_INVISIBLE)
+    s = (
+        unicodedata.normalize("NFKC", s)
+        .translate(_QUOTES)
+        .translate(_format_characters())
+    )
     dropped = _BREAK_DROP.sub("", s)
     kept = _BREAK_DROP.sub("-", s)
     return {squash(dropped), squash(kept), squash(s)}
@@ -280,20 +300,24 @@ def verify_quote(text: str, quote: str) -> bool:
     needles = {n for n in _readings(quote) if n}
     if not needles:
         return False
-    haystacks = _readings(text)
+    haystacks = _haystacks(text)
     return any(n in h for n in needles for h in haystacks)
 
 
 #: a substantial quotation has, after ``squash``, at least this many characters and this many words
 MIN_QUOTE_CHARS = 20
 MIN_QUOTE_WORDS = 4
+#: and at least this many of its words have at least ``CONTENT_LETTERS`` letters (function words anchor nothing)
+MIN_CONTENT_WORDS = 3
+CONTENT_LETTERS = 4
 #: a text copies a work when it holds this many consecutive words of it
 COPY_RUN = 12
 
 
 @lru_cache(maxsize=8)
 def _haystacks(text: str) -> tuple[str, ...]:
-    """``_readings(text)``, kept for the few works a run compares against."""
+    """``_readings(text)`` of a work, prepared once for the few works a run compares against (``verify_quote``,
+    ``quote_is_substantial`` and ``copies_text`` read them)."""
     return tuple(sorted(_readings(text)))
 
 
@@ -303,13 +327,21 @@ def _is_word_char(char: str) -> bool:
 
 def quote_is_substantial(text: str, quote: str) -> bool:
     """True when ``quote`` can stand for a claim: after ``squash`` it has at least ``MIN_QUOTE_CHARS`` characters and
-    ``MIN_QUOTE_WORDS`` words (whitespace-separated runs holding a letter or a digit), and at one of its occurrences in
+    ``MIN_QUOTE_WORDS`` words (whitespace-separated runs holding a letter or a digit), ``MIN_CONTENT_WORDS`` of them
+    of at least ``CONTENT_LETTERS`` letters, and at one of its occurrences in
     ``text`` (both texts read as ``verify_quote`` reads them, a hyphen at a line break both ways) the characters just
     before and just after it are not letters or digits: it begins and ends on whole words. False when it does not
     occur; never raises. ``verify_quote`` is unchanged: this is a second, separate check."""
     squashed = squash(quote)
     words = [word for word in squashed.split() if any(_is_word_char(c) for c in word)]
-    if len(squashed) < MIN_QUOTE_CHARS or len(words) < MIN_QUOTE_WORDS:
+    content = [
+        word for word in words if sum(c.isalpha() for c in word) >= CONTENT_LETTERS
+    ]
+    if (
+        len(squashed) < MIN_QUOTE_CHARS
+        or len(words) < MIN_QUOTE_WORDS
+        or len(content) < MIN_CONTENT_WORDS
+    ):
         return False
     needles = {needle for needle in _readings(quote) if needle}
     for haystack in _haystacks(text):
@@ -328,13 +360,16 @@ def quote_is_substantial(text: str, quote: str) -> bool:
 def copies_text(text: str, words: str, run: int = COPY_RUN) -> bool:
     """True when ``words`` holds ``run`` or more consecutive words (whitespace-separated, after ``squash``) that occur
     verbatim in ``text``, compared as ``verify_quote`` compares: after ``squash``, case kept, a hyphen at a line break
-    of ``text`` read both ways. Never raises."""
-    tokens = squash(words).split(" ")
-    if len(tokens) < run:
-        return False
+    read both ways, in ``text`` and in ``words``. Never raises."""
     haystacks = _haystacks(text)
-    return any(
-        " ".join(tokens[at : at + run]) in haystack
-        for at in range(len(tokens) - run + 1)
-        for haystack in haystacks
-    )
+    for reading in _readings(words):
+        tokens = reading.split(" ")
+        if len(tokens) < run:
+            continue
+        if any(
+            " ".join(tokens[at : at + run]) in haystack
+            for at in range(len(tokens) - run + 1)
+            for haystack in haystacks
+        ):
+            return True
+    return False

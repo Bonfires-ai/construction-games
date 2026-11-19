@@ -175,6 +175,14 @@ PROBLEMS: dict[str, tuple[Callable[[], Seed], str]] = {
     ),
     "claim_copies_the_work": (lambda: with_category(0, claim=COPIED), "claim copies"),
     "label_copies_the_work": (lambda: with_category(0, label=COPIED), "label copies"),
+    "claim_copies_behind_a_format_character": (
+        lambda: with_category(0, claim=COPIED.replace("gardeners", "gar\u2063deners")),
+        "claim copies",
+    ),
+    "claim_copies_behind_a_made_up_hyphenated_break": (
+        lambda: with_category(0, claim=COPIED.replace("gardeners", "gar-\ndeners")),
+        "claim copies",
+    ),
     "passage_copies_the_work": (
         lambda: with_category(0, passage=COPIED),
         "passage copies",
@@ -202,8 +210,12 @@ PROBLEMS: dict[str, tuple[Callable[[], Seed], str]] = {
         "longer than 120",
     ),
     "literal_argument_too_long": (
-        lambda: with_step(args={"about": "{X}", "text": "t" * 121}),
-        "a literal argument is longer than 120",
+        lambda: with_step(args={"about": "{X}", "text": "t" * 81}),
+        "a literal argument is longer than 80",
+    ),
+    "form_with_four_steps": (
+        lambda: with_form(1, replace(TWO_STEPS, steps=TWO_STEPS.steps * 2)),
+        "a form has at most 3",
     ),
     "unknown_tool": (lambda: with_step(tool="plant"), "unknown tool"),
     "args_not_the_tools_parameters": (

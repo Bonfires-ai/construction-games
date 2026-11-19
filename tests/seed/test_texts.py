@@ -318,7 +318,7 @@ def test_a_trivial_or_cut_quotation_is_not_substantial(quote: str) -> None:
 @pytest.mark.parametrize(
     "quote",
     [
-        "keeps one ledger for",  # four words, 20 characters, on word boundaries
+        "ledger is read aloud",  # four words, 20 characters, three of four letters or more
         "The orchard cooperative keeps one ledger",  # at the start of the text
         "because water belongs to the valley.",  # at the end, with its full stop
         "a well-known rule says",  # across a hyphenated line break, read with the hyphen kept
@@ -367,3 +367,111 @@ def test_load_bibliography_refuses_a_work_id_that_is_not_a_slug(tmp_path: Path) 
         '[[work]]\nid = "a-2013"\ntitle = "T"\npath = "/x"\nsha256 = "00"\nlicence = "L"\n'
     )
     assert [w.id for w in load_bibliography(ok)] == ["a-2013"]
+
+
+@pytest.mark.parametrize(
+    "mark",
+    [
+        "\u00ad",
+        "\u200b",
+        "\u200e",
+        "\u202e",
+        "\u2063",
+        "\u2066",
+        "\u061c",
+        "\ufeff",
+        "\U000e0041",
+    ],
+    ids=[
+        "soft-hyphen",
+        "zwsp",
+        "lrm",
+        "rlo",
+        "invisible-separator",
+        "lri",
+        "alm",
+        "bom",
+        "tag",
+    ],
+)
+def test_squash_removes_every_format_character(mark: str) -> None:
+    assert squash(f"the led{mark}ger book") == "the ledger book"
+    assert verify_quote(f"the led{mark}ger is read aloud", "the ledger is read aloud")
+
+
+def test_a_quotation_needs_three_words_of_four_letters() -> None:
+    text = "the ledger is read aloud, and the sum of the and to the in a of it keeps one ledger for all"
+    assert verify_quote(text, "of the and to the in a of")
+    assert not quote_is_substantial(
+        text, "of the and to the in a of"
+    )  # no word of four letters
+    assert not quote_is_substantial(text, "keeps one ledger for")  # two: keeps, ledger
+    assert quote_is_substantial(
+        text, "the ledger is read aloud"
+    )  # three: ledger, read, aloud
+
+
+def test_copies_text_reads_the_words_both_ways_at_a_hyphenated_line_break() -> None:
+    work = "Nobody should own the irrigation channels, because water belongs to the valley."
+    assert copies_text(
+        work,
+        "Nobody should own the irri-\ngation channels, because water belongs to the valley.",
+    )
+    assert copies_text(
+        work,
+        "Nobody should own the irri\u2063gation channels, because water belongs to the valley.",
+    )
+    assert copies_text(
+        work,
+        "Nobody should own the irrigation channels, because water belongs to the",
+        run=11,
+    )
+    assert not copies_text(
+        work, "Nobody should own the irrigation channels, because water belongs to the"
+    )
+
+
+def test_a_works_readings_are_prepared_once() -> None:
+    from construction_games.seed import texts as module
+
+    quotes = [
+        "ledger is read aloud",
+        "the ledger is read",
+        "not in the text at all",
+        "e",
+    ]
+    module._haystacks.cache_clear()  # pyright: ignore[reportPrivateUsage]
+    found = [verify_quote(INVENTED, q) for q in quotes]
+    info = module._haystacks.cache_info()  # pyright: ignore[reportPrivateUsage]
+    assert (info.misses, info.hits) == (
+        1,
+        len(quotes) - 1,
+    )  # the work's readings, prepared once
+    assert found == [True, True, False, True]
+    module._haystacks.cache_clear()  # pyright: ignore[reportPrivateUsage]
+    first = [
+        (
+            verify_quote(INVENTED, q),
+            quote_is_substantial(INVENTED, q),
+            copies_text(INVENTED, q),
+        )
+        for q in quotes
+    ]
+    again = [
+        (
+            verify_quote(INVENTED, q),
+            quote_is_substantial(INVENTED, q),
+            copies_text(INVENTED, q),
+        )
+        for q in quotes
+    ]
+    assert (
+        first
+        == again
+        == [
+            (True, True, False),
+            (True, False, False),
+            (False, False, False),
+            (True, False, False),
+        ]
+    )
