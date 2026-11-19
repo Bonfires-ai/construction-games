@@ -33,7 +33,8 @@ Grading and standing follow the fold's pairing of a turn with the interviewer's 
 only when the event just before it, with no other ``said`` between, is a ``reflected`` one, and only the turn being
 appended is graded: a reply that arrives in a turn the engine could not read is applied by the fold when that turn is
 read again, but it is not graded live. The grade is recorded only when the reflected entry, in the fold as it stood
-when it was reflected, has a receipt (a construction read it); an agent-read entry records nothing. Standing is
+when it was reflected, has a receipt (a construction read it) and no ``agent_fill`` event also produced it; an
+agent-read entry records nothing, nor does a construction reading the agent also made word for word. Standing is
 therefore a live tally that can undercount; it can be recomputed from the input logs, which hold every reflection and
 reply: the batch (``growth.batch``) does, with the same function, ``reply_grade``, and reads each turn with the
 ``asked`` ``pending_asked`` gives, as the harness does.
@@ -226,8 +227,10 @@ def reply_grade(
     constructions behind the entry a reflection put to the person: the names on that entry's receipt, as the fold of
     ``before`` with ``read`` holds the entry, and the grade (``grade.grade`` of the turn read with ``pending_asked``).
     None when the event just before the turn, with no other ``said`` between, is no ``reflected`` one, when the turn
-    holds no reply, and when the entry has no receipt (an agent-read entry, or words no reading gave). The one rule by
-    which the harness records standing live and the batch recomputes it from the logs."""
+    holds no reply, when the entry has no receipt (an agent-read entry, or words no reading gave), and when an
+    ``agent_fill`` event also produced it (``Fill.also_agent``): the person answered the agent's reading, so no
+    construction is credited with it, not even the form a batch grew from that very fill. The one rule by which the
+    harness records standing live and the batch recomputes it from the logs."""
     pending = _pending(before)
     if pending is None or pending.kind != "reflected":
         return None
@@ -250,8 +253,8 @@ def reply_grade(
         (fill for fill in [*placed, *then.unattached] if identity(fill) == same),
         None,
     )
-    if entry is None or entry.receipt is None:
-        return None  # an agent-read entry (or words no reading gave) has no receipt
+    if entry is None or entry.receipt is None or entry.also_agent:
+        return None  # the agent's reading (or words no reading gave): no construction earned the reply
     return entry.receipt.constructions, verdict
 
 

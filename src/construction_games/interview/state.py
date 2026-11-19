@@ -175,9 +175,21 @@ class SessionState:
         return [fill for fill in placed if fill.status != "withdrawn"]
 
     def current(self, state: str, about: str) -> Fill | None:
-        """The last of ``entries``, or ``None``."""
+        """The last of ``entries``, unless a confirmed entry came from the same turn as it: then the last confirmed
+        entry of that turn; ``None`` with no entries. So another reading of a confirmed turn (a later grammar's, or a
+        second reading of that turn) never displaces the confirmed version, while an entry from a later turn still
+        becomes current, and a reply still moves the entry it answers (a correction withdraws it, a bare no reopens
+        it)."""
         found = self.entries(state, about)
-        return found[-1] if found else None
+        if not found:
+            return None
+        last = found[-1]
+        confirmed = [
+            fill
+            for fill in found
+            if fill.turn == last.turn and fill.status == "confirmed"
+        ]
+        return confirmed[-1] if confirmed else last
 
     def status(self, state: str, about: str) -> Status:
         """With entries, the least settled of their statuses (``reopened``, ``proposed``, ``confirmed``). Without:

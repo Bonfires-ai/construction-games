@@ -280,6 +280,29 @@ def run(script: Script) -> SessionState:
     return fold(script.events, FakeRead(TABLE))
 
 
+def test_a_confirmed_entry_stays_current_beside_another_reading_of_its_turn():
+    """One turn gives two reasons; the first is confirmed: it stays current, though the second arrived after it. A
+    reason from a later turn becomes current, as before."""
+    script = held()
+    turn = script.said(TWO_REASONS)
+    script.reflected("reason", "ethereum", A, turn)
+    _ = script.said("yes")
+    state = run(script)
+    current = state.current("reason", "ethereum")
+    assert current is not None and (current.text, current.status) == (A, "confirmed")
+    assert [f.text for f in state.entries("reason", "ethereum")] == [A, B]
+    later = script.said(UNREAD)
+    read = reader(
+        {UNREAD: [read_of(UNREAD, effect("ground", "ethereum", WALLETS, UNREAD))]}
+    )
+    newer = fold(script.events, read).current("reason", "ethereum")
+    assert newer is not None and (newer.text, newer.turn, newer.status) == (
+        WALLETS,
+        later,
+        "proposed",
+    )
+
+
 def test_fold_ignores_closed():
     """A session's close changes no state, wherever it falls: after a reflection, before the reply, and at the end."""
     script = Script()
