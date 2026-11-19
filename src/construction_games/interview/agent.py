@@ -1,16 +1,20 @@
 """The interviewing agents. Each answers a person's turn through the harness only: it hands the turn to the harness,
-may propose fills, asks the harness for the move and words it. For a reflection, the failure line and the closing
-line it says the move's text exactly; for a question it words one about the move's state and target only.
+may propose fills, asks the harness for the move and words it. For a check, the recap, the failure line and the
+closing line it says the move's text exactly; for a question it words one about the move's state and target only,
+quoting the person's words the question carries (``Move.quote``) word for word.
 
-* ``TemplateAgent`` needs no model: it proposes nothing and asks the fixed question of the state (``QUESTIONS``).
+* ``TemplateAgent`` needs no model: it proposes nothing and asks the fixed question of the state (``QUESTIONS``),
+  after the carried words when there are any (``CARRIED``).
 * ``ModelAgent`` drives a model through the OpenRouter chat-completions API on the ``httpx.Client`` it is given (the
   caller sets the base URL and the bearer key; this module never reads the key). One tool is offered, ``propose_fill``;
   each call goes to ``Harness.propose_fill`` and its result (``accepted`` or ``refused: <reason>``) goes back to the
   model, for at most ``MAX_TOOL_ROUNDS`` requests. Then it calls ``Harness.next()`` once, outside any error handling,
-  and for a question makes one more request, without tools, for the model's wording. On an HTTP error, a timeout, a
-  malformed response (a tool call is checked, every call of a message, before any is made) or a refusal, it goes on as
-  the template agent for the rest of that turn; fills already admitted stay, as the log is append-only. It logs a
-  failure by its exception type only, never a request or response body.
+  and for a question makes one more request, without tools, for the model's wording, which the harness must allow
+  (``harness.wording_refused``: a wording that drops or alters the carried words is refused, and the template's
+  question is said instead). On an HTTP error, a timeout, a malformed response (a tool call is checked, every call of a
+  message, before any is made) or a refusal, it goes on as the template agent for the rest of that turn; fills already
+  admitted stay, as the log is append-only. It logs a failure by its exception type or refusal reason only, never a
+  request or response body.
 """
 
 from __future__ import annotations
@@ -28,6 +32,7 @@ from construction_games.interview.harness import (
     Harness,
     Move,
     TurnContext,
+    wording_refused,
 )
 from construction_games.interview.schema import STATES
 from construction_games.interview.state import Fill
@@ -44,6 +49,8 @@ QUESTIONS: dict[str, str] = {
     "condition": "When would your view on {about} not hold?",
     "link": "What do you connect {about} with?",
 }
+#: the template agent's question when it carries the person's words: ``quote`` exactly, then the state's question
+CARRIED = "When you say “{quote}”, {question}"
 #: at most this many requests that offer the tool, per turn
 MAX_TOOL_ROUNDS = 4
 #: the chat-completions path under the client's base URL
@@ -98,10 +105,14 @@ def question(state: str, about: str) -> str:
 
 
 def template_line(move: Move) -> str:
-    """What the template agent says for ``move``: its fixed question for a question, else the move's text."""
-    if move.kind == "ask":
-        return question(move.state or "", move.about or "")
-    return move.text or ""
+    """What the template agent says for ``move``: its fixed question for a question, after the carried words when
+    there are any (``CARRIED``), else the move's text."""
+    if move.kind != "ask":
+        return move.text or ""
+    asked = question(move.state or "", move.about or "")
+    if move.quote is None:
+        return asked
+    return CARRIED.format(quote=move.quote, question=asked[:1].lower() + asked[1:])
 
 
 def _begin(harness: Harness, person_text: str | None) -> TurnContext:
@@ -151,7 +162,13 @@ class ModelAgent:
             return move.text or ""
         if usable and not context.failed:
             worded = self._word(harness, context, person_text, move)
-            if worded is not None:
+            refused = wording_refused(move, worded) if worded is not None else None
+            if refused is not None:
+                log.warning(
+                    "model agent: the harness refused the wording (%s); the template question is said",
+                    refused.reason,
+                )
+            elif worded is not None:
                 return worded
         return template_line(move)
 
@@ -209,12 +226,20 @@ class ModelAgent:
         ]
         if person_text is not None:
             messages.append({"role": "user", "content": person_text})
+        carry = (
+            ""
+            if move.quote is None
+            else (
+                f"The question must quote these words of the person's exactly as they are, inside “ ”, without "
+                f"changing a letter: “{move.quote}”. "
+            )
+        )
         messages.append(
             {
                 "role": "user",
                 "content": (
                     f"Word one short, open question asking the person about the state {state} "
-                    f"({STATE_NOTES.get(state, state)}) on “{about}”. Ask about nothing else. "
+                    f"({STATE_NOTES.get(state, state)}) on “{about}”. {carry}Ask about nothing else. "
                     "Reply with the question only."
                 ),
             }

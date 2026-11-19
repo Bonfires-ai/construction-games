@@ -1,8 +1,16 @@
 """A session's state graph, recomputed by folding its input log against a reader.
 
 Two kinds of thing are kept apart. Readings (what ``read`` returns for a turn) depend on the reader. Inputs do not:
-what the person said, the agent's fills, and the person's replies to reflections. A reply is recorded against the
-exact words it answered and is never moved onto other words, whatever this fold's reader reads.
+what the person said, the agent's fills, and the person's replies. A reply is recorded against the exact words it
+answered and is never moved onto other words, whatever this fold's reader reads.
+
+What a reply answers. A turn answers the ``asked``, ``reflected`` or ``recap`` event before it (``paired``):
+
+* a check (``reflected``): its "yes" confirms the checked words, its "no" withdraws or reopens them (below);
+* a question (``asked``) that carried a reading (``carried``): a "no" withdraws or reopens the carried words exactly
+  as a "no" to a check does; anything else, a "yes" included, is uptake and changes no status;
+* the recap (``recap``): each line ``recap_answers`` answers is confirmed, withdrawn or reopened as a check's words
+  would be (a correction withdraws, a rejection reopens); the lines it does not answer are left as they are.
 
 Keys. A key is ``(state, about_key)``; ``about_key`` is the ``about`` squashed (lowercased, whitespace collapsed).
 ``meaning`` is keyed by the session's topic whatever an effect's ``about`` says. The parent of a position is the
@@ -17,7 +25,8 @@ words came from. Entries are never merged by resemblance: texts that differ afte
 The fold has three phases, each a function:
 
 1. ``_collect`` walks the events once, in ``seq`` order, and gathers candidate entries (construction readings and
-   agent fills), the replies to reflections, the asked-empty marks and the gaps. Nothing is judged here.
+   agent fills), the replies (to checks, to carried readings and to the recap), the asked-empty marks and the gaps.
+   Nothing is judged here.
 2. ``_resolve`` turns candidates into entries (one per identity), then applies each reply to the entry with
    exactly its identity, adding a ``source="reply"`` entry when this fold's reader gave none. "yes" confirms; "no"
    with other words for the same key in the answering turn withdraws; any other "no" reopens. Last, repeats are
@@ -32,17 +41,19 @@ key was reachable is checked once, before it is logged, by the harness through `
 A failed turn. A ``failed`` event names (``turn``) a ``said`` event the live harness could not read when it was given.
 That turn answers nothing, live and on replay (``paired``, the one pairing rule the fold, the harness and the replay
 share): it is read with no ``asked``, its reply word confirms, corrects and rejects nothing, it leaves no asked-empty
-mark, and the question or reflection that was pending before it is still pending after it, for the next turn to answer.
-Whatever else it says is read into ordinary proposed entries.
+mark, and the question, check or recap that was pending before it is still pending after it, for the next turn to
+answer. Whatever else it says is read into ordinary proposed entries.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+import re
+from collections import Counter
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
-from construction_games.interview.log import Event
+from construction_games.interview.log import Event, Line
 from construction_games.interview.schema import PARENT, STATES, TOOL_STATE, Status
 
 Key = tuple[str, str]
@@ -128,7 +139,13 @@ class Fill:
 @dataclass(frozen=True)
 class Refused:
     reason: Literal[
-        "state_not_open", "span_not_in_turn", "no_turn", "turn_limit", "is_reply"
+        "state_not_open",
+        "span_not_in_turn",
+        "no_turn",
+        "turn_limit",
+        "is_reply",
+        "quote_dropped",
+        "not_the_text",
     ]
 
 
@@ -274,15 +291,16 @@ def failed_turns(events: Iterable[Event]) -> frozenset[int]:
 
 def paired(events: Iterable[Event]) -> tuple[dict[int, Event | None], Event | None]:
     """How the turns of one session pair with what the interviewer said: for each ``said`` event, by ``seq``, the
-    ``asked`` or ``reflected`` event it answers (the last one after the previous turn that answered; None when there
-    is none), and the one still pending after every event (None when the last was answered or there was none). A
-    failed turn (``failed_turns``) answers nothing and clears nothing: what was pending before it stays pending."""
+    ``asked``, ``reflected`` or ``recap`` event it answers (the last one after the previous turn that answered; None
+    when there is none), and the one still pending after every event (None when the last was answered or there was
+    none). A failed turn (``failed_turns``) answers nothing and clears nothing: what was pending before it stays
+    pending."""
     ordered = sorted(events, key=lambda event: event.seq)
     failed = failed_turns(ordered)
     answers: dict[int, Event | None] = {}
     pending: Event | None = None
     for event in ordered:
-        if event.kind in ("asked", "reflected"):
+        if event.kind in ("asked", "reflected", "recap"):
             pending = event
         elif event.kind == "said":
             if event.seq in failed:
@@ -290,6 +308,24 @@ def paired(events: Iterable[Event]) -> tuple[dict[int, Event | None], Event | No
             else:
                 answers[event.seq], pending = pending, None
     return answers, pending
+
+
+def carried(event: Event, topic: str) -> tuple[Key, str, int] | None:
+    """The reading an ``asked`` event carried into its question (``log``): the key of the entry the asked key hangs
+    under (the topic's meaning for a position, the position for a reason, objection, condition or link, the reason for
+    an example; the meaning keyed by ``topic``), its words as logged and the ``seq`` of the turn they came from. None
+    for any other event, a question about the meaning (it hangs under nothing) or about a state outside the schema,
+    and a question that carried nothing (no words, or no turn)."""
+    if event.kind != "asked" or event.state not in PARENT or event.turn is None:
+        return None
+    words = event.text or ""
+    if not squash(words):
+        return None
+    name = squash(topic)
+    parent = _parent(name, _key(name, event.state, event.about or ""))
+    if parent is None:
+        return None
+    return parent, words, event.turn
 
 
 def fold(
@@ -301,7 +337,8 @@ def fold(
     nothing (its ``seq`` still counts among the session's); a ``failed`` event makes the turn it names answer nothing
     (``paired``). Raises ``ValueError`` for more than one
     session, two events with one ``seq``, an unknown event kind, a ``reflected`` event missing ``state``, ``about``,
-    ``text`` or ``turn``, a ``failed`` event missing ``turn``, and an effect of a tool outside the catalogue."""
+    ``text`` or ``turn``, a ``recap`` event missing ``lines``, a ``failed`` event missing ``turn``, and an effect of a
+    tool outside the catalogue."""
     ordered = sorted(events, key=lambda event: event.seq)
     if len({event.session for event in ordered}) > 1:
         raise ValueError("fold takes the events of one session")
@@ -342,9 +379,10 @@ class _Arrived:
 
 @dataclass(frozen=True)
 class _Reply:
-    """A person's answer, at ``seq``, to the reflection of ``words`` (and ``to``) from ``turn`` under ``key``.
-    ``corrected``: the answer is "no" and the answering turn has an effect with the reflected key whose words (or,
-    for a link, target) differ from the reflected ones; a "no" that only repeats the refused words is a bare "no"."""
+    """A person's answer, at ``seq``, to ``words`` (and ``to``) from ``turn`` under ``key``, as a check, a carried
+    question or the recap put them. ``corrected``: the answer is "no" and the answering turn has an effect with that
+    key whose words (or, for a link, target) differ from the answered ones; a "no" that only repeats the refused words
+    is a bare "no"."""
 
     key: Key
     about: str
@@ -365,8 +403,8 @@ class _Collected:
 
 
 def _collect(ordered: list[Event], read: ReadFn, topic: str) -> _Collected:
-    """Walk the events once. Each turn is read against the ``asked`` or ``reflected`` event it answers (``paired``:
-    none for a failed turn). A ``closed``, ``graded`` or ``failed`` event adds nothing."""
+    """Walk the events once. Each turn is read against the ``asked``, ``reflected`` or ``recap`` event it answers
+    (``paired``: none for a failed turn). A ``closed``, ``graded`` or ``failed`` event adds nothing."""
     out = _Collected()
     answers, _ = paired(ordered)
     last_said: Event | None = None
@@ -375,6 +413,9 @@ def _collect(ordered: list[Event], read: ReadFn, topic: str) -> _Collected:
             continue
         if event.kind == "reflected":
             _check_reflected(event)
+        elif event.kind == "recap":
+            if event.lines is None:
+                raise ValueError(f"recap event {event.seq} carries no lines")
         elif event.kind == "said":
             _collect_said(out, topic, event, answers[event.seq], read)
             last_said = event
@@ -442,35 +483,131 @@ def _collect_said(
         readings.append(fill)
         out.candidates.append(_Arrived((event.seq, order), fill))
 
-    if pending is None or asked is None:
+    if pending is None:
         return
-    if pending.kind == "asked":
-        if all(_fill_key(fill) != asked for fill in readings):
-            out.asked_empty.add(asked)
+    if pending.kind == "recap":
+        _collect_recap(out, topic, event, pending, reads, readings)
+        return
+    if asked is None:
         return
     answer: Literal["yes", "no"] | None = next(
         (sentence.reply for sentence in reads if sentence.reply is not None), None
     )
+    if pending.kind == "asked":
+        if all(_fill_key(fill) != asked for fill in readings):
+            out.asked_empty.add(asked)
+        held = carried(pending, topic)
+        if held is not None and answer == "no":  # anything else is uptake
+            key, words, turn = held
+            about = pending.about or ""
+            _replied(
+                out, topic, event, readings, key, about, (words, None), turn, answer
+            )
+        return
     if answer is None or pending.turn is None or not squash(pending.text or ""):
-        return  # no answer, or a reflection of no words: there is nothing a reply could attach to
-    words, to = pending.text or "", _target(asked[0], pending.to)
-    reflected = (squash(words), squash(to or "") or None)
+        return  # no answer, or a check of no words: there is nothing a reply could attach to
+    words = (pending.text or "", _target(asked[0], pending.to))
+    about = pending.about or ""
+    _replied(out, topic, event, readings, asked, about, words, pending.turn, answer)
+
+
+def _replied(
+    out: _Collected,
+    topic: str,
+    event: Event,
+    readings: list[Fill],
+    key: Key,
+    about: str,
+    said: tuple[str, str | None],
+    turn: int,
+    answer: Literal["yes", "no"],
+) -> None:
+    """The turn ``event`` answered the words and target ``said`` from ``turn`` under ``key`` with ``answer``;
+    ``readings`` are its construction readings, which make a "no" a correction when one of them has that key and other
+    words (or another target)."""
+    words, to = said
+    answered = (squash(words), squash(to or "") or None)
     other_words = any(
-        _fill_key(fill) == asked and identity(fill)[3:] != reflected
-        for fill in readings
+        _fill_key(fill) == key and identity(fill)[3:] != answered for fill in readings
     )
     out.replies.append(
         _Reply(
-            key=asked,
-            about=_display(topic, asked[0], pending.about or ""),
+            key=key,
+            about=_display(topic, key[0], about),
             words=words,
             to=to,
-            turn=pending.turn,
+            turn=turn,
             answer=answer,
             seq=event.seq,
             corrected=answer == "no" and other_words,
         )
     )
+
+
+def _collect_recap(
+    out: _Collected,
+    topic: str,
+    event: Event,
+    recap: Event,
+    reads: list[Read],
+    readings: list[Fill],
+) -> None:
+    """The replies of the turn ``event`` (read as ``reads``, its construction readings ``readings``) to the lines of
+    ``recap``, one per line ``recap_answers`` answers, as a check's words would be answered. A line of a state outside
+    the schema, or of no words, is skipped."""
+    for line, answer in recap_answers(
+        recap.lines or (), reads, event.text or "", topic
+    ):
+        state, about, turn, words, to = line
+        if state not in PARENT or not squash(words):
+            continue
+        key, said = _key(topic, state, about), (words, _target(state, to))
+        _replied(out, topic, event, readings, key, about, said, turn, answer)
+
+
+def recap_answers(
+    lines: Sequence[Line], reads: Sequence[Read], text: str, topic: str
+) -> tuple[tuple[Line, Literal["yes", "no"]], ...]:
+    """Which ``lines`` of a recap the reply ``text``, read as ``reads``, answers in a session on ``topic``, and with
+    what, in the lines' order: the rule the fold applies and the harness grades by (``recap.verdicts``). The first
+    reply word of ``reads`` decides. A "yes" answers every line. A "no" answers the lines it names and no other: a line
+    is named when ``text`` holds its words as whole words (case and spacing aside: ``squash``), or when a reading of
+    ``reads`` fills its key with other words (or, for a link, another target) and no other line has that key. No reply
+    word, or a "no" that names no line, answers none."""
+    answer = next((read.reply for read in reads if read.reply is not None), None)
+    if answer is None or not lines:
+        return ()
+    if answer == "yes":
+        return tuple((line, "yes") for line in lines)
+    name, said = squash(topic), squash(text)
+    keys = [_key(name, line[0], line[1]) for line in lines]
+    shared = Counter(keys)
+    effects = [effect for read in reads for effect in read.effects]
+    named: list[tuple[Line, Literal["yes", "no"]]] = []
+    for line, key in zip(lines, keys, strict=True):
+        words = squash(line[3])
+        quoted = bool(words) and re.search(rf"(?<!\w){re.escape(words)}(?!\w)", said)
+        if quoted or (shared[key] == 1 and _fills_otherwise(name, effects, key, line)):
+            named.append((line, "no"))
+    return tuple(named)
+
+
+def _fills_otherwise(
+    topic: str, effects: Sequence[Effect], key: Key, line: Line
+) -> bool:
+    """Whether one of ``effects`` (one with words) has ``key`` and other words, or for a link another target, than
+    ``line``: what makes a "no" a correction (``_replied``)."""
+    listed = (squash(line[3]), squash(line[4] or "") or None)
+    for effect in effects:
+        state = TOOL_STATE.get(effect.tool)
+        if state is None or not squash(effect.text):
+            continue
+        if _key(topic, state, effect.about) != key:
+            continue
+        target = squash(_target(state, effect.to) or "") or None
+        if (squash(effect.text), target) != listed:
+            return True
+    return False
 
 
 def _collect_agent_fill(

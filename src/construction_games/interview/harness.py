@@ -3,22 +3,41 @@
 The agent understands talk the grammar cannot read yet, but it never writes the state itself. Per person turn:
 
 1. ``turn(text)`` appends the ``said`` event to the input log before anything is read, folds the whole session
-   (``state.fold``) and, when the turn answers a reflection, grades it (``grade.grade``) and records the grade in the
-   standing ledger against the constructions that read the reflected entry, after logging it as a ``graded`` event (the
-   grade, the names credited, the reader's grammar hash, the reply's turn). ``start()`` instead begins a session (new or
+   (``state.fold``) and, when the turn answers something a grade is given for (below), grades it and records each
+   grade in the standing ledger against the names it credits or debits, after logging it as a ``graded`` event (the
+   grade, the names, the reader's grammar hash, the reply's turn). ``start()`` instead begins a session (new or
    resumed from its log), appending nothing.
 2. The agent may call ``propose_fill``. A fill is admitted only for a reachable key (``state.admit_agent_fill``), a
    quote found word for word in the person's last turn that is not a bare reply word (``yes`` or ``no``), and while
    the turn has fewer than ``MAX_TURN_FILLS`` admitted fills; an admitted fill is appended as an ``agent_fill`` event
    and the session folded again. A refused one leaves no trace.
-3. The agent calls ``next()`` once. The harness decides what the interviewer may say and logs it: the exact reflection
-   of a proposed entry not yet reflected (``reflected``), while the session has fewer than ``reflections`` reflections;
-   else a question about the one open key ``policy.next_probe`` picks (``asked``), while fewer than ``budget``
-   questions were asked; else the closing line (``closed``, logged once per session: a later close in the same
-   session logs nothing). After a turn that could not be read, it is the fixed failure line. The unavailable close
-   (below) logs nothing: that session did not finish.
+3. The agent calls ``next()`` once. The harness decides what the interviewer may say and logs it. A fill is never
+   echoed back as a turn of its own; until the session's first recap the move is, in this order:
 
-The agent is not trusted, so the bounds live here: questions and reflections are both budgeted, so every session
+   * a check (``reflect``, logged as ``reflected``): the exact words of a proposed entry the agent read
+     (``Fill.source`` is the agent) or a form on trial read (its receipt is on trial), not yet checked, while the
+     session has fewer than ``reflections`` checks. A seed or live form's reading is never checked, nor one the agent
+     also made word for word from a seed or live form's reading;
+   * a question (``ask``, logged as ``asked``) about the one open key ``policy.next_probe`` picks, while fewer than
+     ``budget`` questions were asked. It carries the reading it follows from: the words of the current entry of the
+     key it hangs under (``SessionState.current``), unless that entry was rejected (``reopened``); a question about
+     the meaning carries nothing. The words are ``Move.quote``, logged as the event's ``text`` with their ``turn``
+     (``state.carried``), and the agent must say them word for word (``wording_refused``);
+   * the recap (``recap``, logged as ``recap`` with its lines: ``recap.lines``), when the session holds a line;
+   * the closing line (``closed``, logged once per session: a later close in the same session logs nothing).
+
+   Once a recap was given the move is another recap, while the reply to the last one named a line
+   (``recap.verdicts``: a correction or a rejection) and fewer than ``MAX_RECAPS`` were given, else the close: no
+   question or check follows a recap. After a turn that could not be read, it is the fixed failure line. The
+   unavailable close (below) logs nothing: that session did not finish.
+
+What a reply credits (``reply_grades``). Uptake (a turn that answers a question, a "yes" included) changes no status
+and is not graded. A "no" to a question's carried reading, to a check or to a recap line debits the constructions that
+read those words (a correction or a rejection), when it is given. A yes to a check confirms the words for the table and
+credits no construction. Only a recap line the reply confirms credits the constructions that read it (bare, or
+elaborated when the reply adds a reading under it). A session without its recap credits nothing.
+
+The agent is not trusted, so the bounds live here: questions, checks and recaps are budgeted, so every session
 reaches the closing line whatever fills the agent proposes, and one turn admits at most ``MAX_TURN_FILLS`` fills.
 Failed turns are bounded too: the harness counts failed turns in a row during its own lifetime (the count is not
 logged), and from the ``MAX_FAILED_TURNS``-th on ``next()`` gives the close with ``policy.UNAVAILABLE_LINE`` instead
@@ -28,23 +47,23 @@ The interviewer's event for a turn is appended after the agent's fills, because 
 the ``said`` event just before it. Reading and caching: the harness folds the whole session every time, and reads each
 ``(text, asked)`` once per ``Harness`` (a read that raised is not cached), so earlier turns are not read again. The
 ``asked`` it reads a turn with is the one the fold gives that turn: the key of the last ``asked`` or ``reflected``
-event after the previous ``said``, the meaning keyed by the topic.
+event after the previous ``said``, the meaning keyed by the topic (none after a ``recap``).
 
-Grading and standing follow the fold's pairing of a turn with the interviewer's event before it (``state.paired``).
-A turn is graded only when the event it answers is a ``reflected`` one, and only the turn being appended is graded
-(or, on a resume, a turn the log ends in: below). Every grade is logged when it is given, as one ``graded`` event right
-after the reply, with the construction names it credits: those of the reflected entry, in the fold as it stood when it
-was reflected, when it has a receipt (a construction read it) and no ``agent_fill`` event also produced it; none for an
-agent-read entry, or a construction reading the agent also made word for word (``reply_grade``). A resume never grades
-an earlier turn again, so each reply is logged at most once. The standing ledger records the same grade against the
-same names (nothing when there are none). The batch's standing is the fold of the logged grades
-(``grade.fold_grades``): a grade is a fact about what the person said to what was reflected under the grammar of that
-moment, and is never recomputed under another.
+Grading and standing follow the fold's pairing of a turn with the interviewer's event before it (``state.paired``),
+and only the turn being appended is graded (or, on a resume, a turn the log ends in: below). Every grade is logged
+when it is given, as ``graded`` events right after the reply (one per line a recap reply answers, in line order), each
+with the construction names it credits or debits: those of the answered entry, in the fold as it stood before the
+reply, when it has a receipt (a construction read it) and no ``agent_fill`` event also produced it; none for an
+agent-read entry, a construction reading the agent also made word for word, and a yes to a check (``reply_grades``).
+A resume never grades an earlier turn again, so each reply is logged at most once. The standing ledger records the
+same grade against the same names (nothing when there are none). The batch's standing is the fold of the logged
+grades (``grade.fold_grades``): a grade is a fact about what the person said to what was put to them under the grammar
+of that moment, and is never recomputed under another.
 
 A turn that could not be read. When ``turn()`` fails after the ``said`` event is on the log (the engine is
 unavailable, or anything else raises) and before a grade was logged for it, the harness appends a ``failed`` event
 naming that turn (no text). A failed turn answers nothing, live and on replay (``state.paired``): its reply word
-confirms, corrects and rejects nothing and is never graded, and the question or reflection that was pending is still
+confirms, corrects and rejects nothing and is never graded, and the question, check or recap that was pending is still
 pending, so the reply the person sends again answers it and is graded as usual. Whatever else the failed turn says is
 read with the next turn into ordinary proposed entries. So every reply the fold applies has its ``graded`` event,
 unless the process stopped, or the log could not be written, between a turn and its grade (or its marker) and the
@@ -53,13 +72,14 @@ session was not resumed; the batch counts such a reply and promotes no trial for
 ``turn()`` writes it before logging its own turn. A failure in ``propose_fill`` marks nothing on the log: that turn
 was read and graded.
 
-Resuming. When the log a harness starts from still holds an unanswered ``asked`` or ``reflected`` event (it ends in
-it, or only failed turns follow it), the first ``next()`` after ``start()`` gives that same move again, rebuilt from
-the logged event, and appends nothing: the person's answer is then paired with the original event. A log that ends in
-``closed`` gives the close again, and appends nothing either. A log that ends in a ``said`` event with nothing after it
-(the process stopped before the turn was read, or before anything followed it) has that turn processed by ``start()``,
-before anything is issued: it is read and, when it answers a reflection, graded and logged, once (a later resume finds
-the ``graded`` event after it); when it cannot be read then, it is marked ``failed``.
+Resuming. When the log a harness starts from still holds an unanswered ``asked``, ``reflected`` or ``recap`` event (it
+ends in it, or only failed turns follow it), the first ``next()`` after ``start()`` gives that same move again, rebuilt
+from the logged event, and appends nothing: the person's answer is then paired with the original event. A log that
+ends in ``closed`` gives the close again, and appends nothing either. A log that ends in a ``said`` event with nothing
+after it but some of its own ``graded`` events (the process stopped before the turn was read, or before all its grades
+or anything else followed it) has that turn processed by ``start()``, before anything is issued: it is read and the
+grades it is given that are not on the log yet (those after the ones logged, in their order) are logged, once (a later
+resume finds them all); when it cannot be read then, it is marked ``failed``, unless a grade of it is logged.
 
 Errors. ``start()``, ``turn()`` and ``propose_fill()`` mark the turn failed before raising anything other than
 ``EngineUnavailable`` (which gives a failed context), a log that cannot be read (``OSError``, or ``ValueError`` for a
@@ -85,16 +105,23 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from construction_games.interview.grade import Grade, Standing, grade
-from construction_games.interview.log import Event, EventKind, InputLog
+from construction_games.interview.grade import YESES, Grade, Standing, grade
+from construction_games.interview.log import Event, EventKind, InputLog, Line
 from construction_games.interview.policy import (
     CLOSING_LINE,
     FAILED_LINE,
     UNAVAILABLE_LINE,
     next_probe,
+    parent_key,
     reflection,
 )
 from construction_games.interview.reader import EngineUnavailable, Reader
+from construction_games.interview.recap import (
+    MAX_RECAPS,
+    lines as recap_lines,
+    recap_text,
+    verdicts,
+)
 from construction_games.interview.schema import PARENT, TOOL_STATE
 from construction_games.interview.state import (
     Fill,
@@ -104,6 +131,7 @@ from construction_games.interview.state import (
     Refused,
     SessionState,
     admit_agent_fill,
+    carried,
     fold,
     identity,
     paired,
@@ -139,14 +167,18 @@ class TurnContext:
 
 @dataclass(frozen=True)
 class Move:
-    """What the interviewer may say next. ``reflect``: say ``text`` (the reflection of ``state``/``about``'s words)
-    exactly. ``ask``: word a question about ``state`` and ``about`` and nothing else. ``close`` and ``failed``: say
-    ``text`` exactly."""
+    """What the interviewer may say next. ``reflect`` (a check): say ``text`` (``state``/``about``'s words said back)
+    exactly. ``ask``: word a question about ``state`` and ``about`` and nothing else, holding ``quote`` (the person's
+    words the question carries, when not None) word for word (``wording_refused``). ``recap``: say ``text`` exactly;
+    ``lines`` are what it lists (``recap.lines``), for a page that shows them. ``close`` and ``failed``: say ``text``
+    exactly."""
 
-    kind: Literal["reflect", "ask", "close", "failed"]
+    kind: Literal["reflect", "ask", "recap", "close", "failed"]
     state: str | None = None
     about: str | None = None
     text: str | None = None
+    quote: str | None = None
+    lines: tuple[Line, ...] = ()
 
 
 class HarnessError(RuntimeError):
@@ -174,6 +206,23 @@ def _next_seq(events: list[Event]) -> int:
     return max((event.seq for event in events), default=0) + 1
 
 
+def _found(quote: str, text: str) -> int:
+    """Where ``quote`` occurs word for word (first occurrence) in ``text``; -1 when it does not, or is empty."""
+    return text.find(quote) if quote else -1
+
+
+def wording_refused(move: Move, wording: str) -> Refused | None:
+    """Why the interviewer may not say ``wording`` for ``move``, or None when it may. A question that carries the
+    person's words (``Move.quote``) must hold them word for word, the check ``propose_fill`` makes on a quote
+    (``quote_dropped``); any other question may be worded freely; a check, the recap, the close and the failure line
+    are said exactly as the move's ``text`` (``not_the_text``)."""
+    if move.kind == "ask":
+        if move.quote is None or _found(move.quote, wording) >= 0:
+            return None
+        return Refused("quote_dropped")
+    return None if wording == (move.text or "") else Refused("not_the_text")
+
+
 def _is_reply(quote: str) -> bool:
     """Whether ``quote``, lowercased with punctuation and whitespace removed, is a bare reply word."""
     kept = "".join(
@@ -195,10 +244,24 @@ def _fills_this_turn(events: list[Event]) -> int:
     return count
 
 
+def _trailing(events: Sequence[Event]) -> tuple[list[Event], Event, int] | None:
+    """When the log ``events`` (a session's, in ``seq`` order) ends in a ``said`` event followed by nothing but
+    ``graded`` events of that turn: the events before it, the turn and how many grades it has; else None."""
+    at = next(
+        (i for i in range(len(events) - 1, -1, -1) if events[i].kind == "said"), None
+    )
+    if at is None:
+        return None
+    said, after = events[at], events[at + 1 :]
+    if not all(event.kind == "graded" and event.turn == said.seq for event in after):
+        return None
+    return list(events[:at]), said, len(after)
+
+
 def _reissued(events: Sequence[Event]) -> Move | None:
     """The move the log ``events`` (a session's, in ``seq`` order) ends in, unanswered, rebuilt from its event: the
-    close when the last event is ``closed``; else the question or reflection still pending (``state.paired``: the log
-    ends in it, or only failed turns followed it); None when there is none."""
+    close when the last event is ``closed``; else the question, check or recap still pending (``state.paired``: the
+    log ends in it, or only failed turns followed it); None when there is none."""
     if not events:
         return None
     if events[-1].kind == "closed":
@@ -207,7 +270,11 @@ def _reissued(events: Sequence[Event]) -> Move | None:
     if event is None:
         return None
     if event.kind == "asked":
-        return Move("ask", event.state, event.about)
+        quote = event.text if carried(event, event.topic) is not None else None
+        return Move("ask", event.state, event.about, quote=quote)
+    if event.kind == "recap":
+        listed = event.lines or ()
+        return Move("recap", text=recap_text(listed), lines=listed)
     return Move("reflect", event.state, event.about, reflection(event.text or ""))
 
 
@@ -257,24 +324,60 @@ def asked_of(events: Iterable[Event], topic: str) -> dict[int, Key | None]:
     }
 
 
-def reply_grade(
+def reply_grades(
     before: Sequence[Event], text: str, read: ReadFn, topic: str
-) -> tuple[tuple[str, ...], Grade] | None:
-    """How the turn ``text``, logged after ``before`` (its session's events, in ``seq`` order), grades the
-    constructions behind the entry a reflection put to the person: the names on that entry's receipt, as the fold of
-    ``before`` with ``read`` holds the entry, and the grade (``grade.grade`` of the turn read with ``pending_asked``).
-    None when the event just before the turn, with no other ``said`` between, is no ``reflected`` one, when the turn
-    holds no reply. The names are none when the entry has no receipt (an agent-read entry, or words no reading gave)
-    and when an ``agent_fill`` event also produced it (``Fill.also_agent``): the person answered the agent's reading,
-    so no construction is credited with it, not even the form a batch grew from that very fill."""
+) -> list[tuple[tuple[str, ...], Grade]]:
+    """The grades the turn ``text``, logged after ``before`` (its session's events, in ``seq`` order), is given, in
+    the order they are logged, each with the construction names it credits or debits. The turn is read with
+    ``pending_asked`` and answers the event ``state.paired`` gives it:
+
+    * a check (``reflected``): one grade (``grade.grade`` against the checked words); a yes names no construction;
+    * a question that carried a reading (``state.carried``): one grade for a "no" (a correction or a rejection of the
+      carried words); none for anything else, a "yes" included (uptake);
+    * the recap: one grade per line ``recap.verdicts`` answers, in line order;
+    * anything else, or a turn that holds no reply: none.
+
+    A no and a recap line name the constructions on the receipt of the answered entry, as the fold of ``before`` with
+    ``read`` holds it; none when the entry has no receipt (an agent-read entry, or words no reading gave) and when an
+    ``agent_fill`` event also produced it (``Fill.also_agent``): the person answered the agent's reading, so no
+    construction is credited or debited with it, not even the form a batch grew from that very fill."""
     pending = _pending(before)
-    if pending is None or pending.kind != "reflected":
-        return None
+    if pending is None:
+        return []
     topic_key = squash(topic)
     asked = _asked_in(topic_key, pending)
-    verdict = grade(read(text, asked), asked=asked, words=pending.text, to=pending.to)
+    reads = read(text, asked)
+    held: dict[Identity, Fill] = {}
+
+    def names(same: Identity) -> tuple[str, ...]:
+        if not held:
+            then = fold(before, read, topic)
+            placed = [fill for fills in then.fills.values() for fill in fills]
+            held.update((identity(fill), fill) for fill in [*placed, *then.unattached])
+        entry = held.get(same)
+        if entry is None or entry.receipt is None or entry.also_agent:
+            return ()  # the agent's reading (or words no reading gave): no construction earned the reply
+        return entry.receipt.constructions
+
+    if pending.kind == "recap":
+        found = verdicts(pending.lines or (), reads, text, topic)
+        return [(names(_identity_in(topic_key, *line)), v) for line, v in found]
+    if pending.kind == "asked":
+        held_words = carried(pending, topic)
+        if held_words is None:
+            return []
+        (state, about), words, turn = held_words
+        verdict = grade(reads, asked=(state, about), words=words)
+        if verdict is None or verdict in YESES:
+            return []  # uptake
+        same = _identity_in(topic_key, state, about, turn, words, None)
+        return [(names(same), verdict)]
+    verdict = grade(reads, asked=asked, words=pending.text, to=pending.to)
     if verdict is None or pending.state is None or pending.turn is None:
-        return None
+        return []
+    if verdict in YESES:
+        # a yes to a check confirms the words for the table and credits no construction
+        return [((), verdict)]
     same = _identity_in(
         topic_key,
         pending.state,
@@ -283,24 +386,13 @@ def reply_grade(
         pending.text or "",
         pending.to,
     )
-    then = fold(before, read, topic)
-    placed = [fill for fills in then.fills.values() for fill in fills]
-    entry = next(
-        (fill for fill in [*placed, *then.unattached] if identity(fill) == same),
-        None,
-    )
-    if entry is None or entry.receipt is None or entry.also_agent:
-        return (
-            (),
-            verdict,
-        )  # the agent's reading (or words no reading gave): no construction earned the reply
-    return entry.receipt.constructions, verdict
+    return [(names(same), verdict)]
 
 
 class Harness:
     """One person's session on one topic (see the module docstring). ``session`` names the session in ``log`` (a new
-    id when None); ``budget`` is the number of questions asked on the topic, and ``reflections`` the number of
-    reflections in the session, before the interviewer stops asking or reflecting. ``cited`` (the grammar's ``cite``)
+    id when None); ``budget`` is the number of questions asked on the topic, and ``reflections`` the number of checks
+    in the session, before the interviewer stops asking or checking. ``cited`` (the grammar's ``cite``)
     gives the categories an entry echoes; each context's ``cited`` comes from it."""
 
     def __init__(
@@ -351,12 +443,13 @@ class Harness:
         trailing: Event | None = None
         try:
             events = self._events()
-            if events and events[-1].kind == "said":
-                # the process stopped before this turn was read: read and grade it now, before anything is issued
-                trailing = events[-1]
-                before = events[:-1]
+            found = _trailing(events)
+            if found is not None:
+                # the process stopped before this turn was read, or before all its grades were logged: read it and
+                # log the grades it lacks now, before anything is issued
+                before, trailing, logged = found
                 _ = self._read(trailing.text or "", pending_asked(before, self._topic))
-                self._grade(before, trailing)
+                self._grade(before, trailing, logged)
                 events = self._events()
             self._state = self._fold(events)
         except EngineUnavailable:
@@ -377,8 +470,8 @@ class Harness:
         )
 
     def turn(self, text: str) -> TurnContext:
-        """Log the person's turn, then read and fold the session, grade a reply to a reflection and return what the
-        agent may use. When the engine fails, the turn stays logged and the context is ``failed``."""
+        """Log the person's turn, then read and fold the session, grade the reply (``reply_grades``) and return what
+        the agent may use. When the engine fails, the turn stays logged and the context is ``failed``."""
         if self._pending:
             raise HarnessError(
                 "turn: the previous turn has no move yet; call next() first"
@@ -442,7 +535,7 @@ class Harness:
             return Refused("turn_limit")
         last_said = next((e for e in reversed(events) if e.kind == "said"), None)
         text = (last_said.text or "") if last_said is not None else ""
-        start = text.find(quote) if quote else -1
+        start = _found(quote, text)
         if start < 0:
             return Refused("span_not_in_turn")
         if _is_reply(quote):
@@ -489,35 +582,11 @@ class Harness:
             )
             self._fail()
             return self._failure_move()
-        reflected = sum(1 for event in events if event.kind == "reflected")
-        entry = self._to_reflect(events) if reflected < self._reflections else None
-        if entry is not None:
-            self._log.append(
-                self._event(
-                    "reflected",
-                    seq=_next_seq(events),
-                    state=entry.state,
-                    about=entry.about,
-                    text=entry.text,
-                    to=entry.to,
-                    turn=entry.turn,
-                )
-            )
-            return Move("reflect", entry.state, entry.about, reflection(entry.text))
-        counts = Counter(
-            key
-            for event in events
-            if event.kind == "asked" and (key := self._asked_key(event)) is not None
-        )
-        key = next_probe(self._state, counts, self._budget)
-        if key is not None:
-            self._log.append(
-                self._event("asked", seq=_next_seq(events), state=key[0], about=key[1])
-            )
-            return Move("ask", key[0], key[1])
-        if not any(event.kind == "closed" for event in events):
-            self._log.append(self._event("closed", seq=_next_seq(events)))
-        return Move("close", text=CLOSING_LINE)
+        if not any(event.kind == "recap" for event in events):
+            move = self._check(events) or self._question(events)
+            if move is not None:
+                return move
+        return self._recap_or_close(events)
 
     def state(self) -> SessionState:
         """The latest fold of the session."""
@@ -592,6 +661,7 @@ class Harness:
         grade: str | None = None,
         constructions: tuple[str, ...] | None = None,
         grammar: str | None = None,
+        lines: tuple[Line, ...] | None = None,
     ) -> Event:
         return Event(
             kind=kind,
@@ -609,6 +679,7 @@ class Harness:
             grade=grade,
             constructions=constructions,
             grammar=grammar,
+            lines=lines,
         )
 
     # -- keys and identities ------------------------------------------------------------------------------------------
@@ -666,32 +737,124 @@ class Harness:
 
     # -- grading ------------------------------------------------------------------------------------------------------
 
-    def _grade(self, before: list[Event], said: Event) -> None:
-        """When the turn ``said`` (just appended after ``before``) answers a reflection, log its grade as a ``graded``
-        event (the grade, the names ``reply_grade`` credits, the reader's grammar hash, the turn) and record it against
-        those names in the standing ledger (nothing when there are none)."""
-        found = reply_grade(before, said.text or "", self._read, self._topic)
-        if found is None:
-            return
-        constructions, verdict = found
-        self._log.append(
-            self._event(
-                "graded",
-                seq=said.seq + 1,
-                turn=said.seq,
-                grade=verdict,
-                constructions=constructions,
-                grammar=self._reader.grammar,
+    def _grade(self, before: list[Event], said: Event, logged: int = 0) -> None:
+        """Log each grade the turn ``said`` (appended after ``before``) is given (``reply_grades``), after the first
+        ``logged`` ones (already on the log), as a ``graded`` event (the grade, its names, the reader's grammar hash,
+        the turn) right after the turn, and record it against those names in the standing ledger (nothing when there
+        are none)."""
+        found = reply_grades(before, said.text or "", self._read, self._topic)
+        for at, (constructions, verdict) in enumerate(found):
+            if at < logged:
+                continue
+            self._log.append(
+                self._event(
+                    "graded",
+                    seq=said.seq + 1 + at,
+                    turn=said.seq,
+                    grade=verdict,
+                    constructions=constructions,
+                    grammar=self._reader.grammar,
+                )
             )
-        )
-        if constructions:
-            self._standing.record(constructions, verdict, self._person)
+            if constructions:
+                self._standing.record(constructions, verdict, self._person)
 
     # -- the move -----------------------------------------------------------------------------------------------------
 
-    def _to_reflect(self, events: list[Event]) -> Fill | None:
-        """The proposed entry not yet reflected in this session from the most recent turn, earliest arrival within
-        that turn; None when there is none."""
+    def _check(self, events: list[Event]) -> Move | None:
+        """The check due (module docstring), logged; None when there is none or the checks are spent."""
+        checked = sum(1 for event in events if event.kind == "reflected")
+        entry = self._to_check(events) if checked < self._reflections else None
+        if entry is None:
+            return None
+        self._log.append(
+            self._event(
+                "reflected",
+                seq=_next_seq(events),
+                state=entry.state,
+                about=entry.about,
+                text=entry.text,
+                to=entry.to,
+                turn=entry.turn,
+            )
+        )
+        return Move("reflect", entry.state, entry.about, reflection(entry.text))
+
+    def _question(self, events: list[Event]) -> Move | None:
+        """The question ``policy.next_probe`` picks, carrying the reading it follows from (``_carried``), logged; None
+        when there is none or the questions are spent."""
+        counts = Counter(
+            key
+            for event in events
+            if event.kind == "asked" and (key := self._asked_key(event)) is not None
+        )
+        key = next_probe(self._state, counts, self._budget)
+        if key is None:
+            return None
+        entry = self._carried(key)
+        words, turn = (entry.text, entry.turn) if entry is not None else (None, None)
+        self._log.append(
+            self._event(
+                "asked",
+                seq=_next_seq(events),
+                state=key[0],
+                about=key[1],
+                text=words,
+                turn=turn,
+            )
+        )
+        return Move("ask", key[0], key[1], quote=words)
+
+    def _carried(self, key: Key) -> Fill | None:
+        """The entry a question about ``key`` carries: the current entry of the key it hangs under, unless it was
+        rejected (``reopened``); None for the meaning, which hangs under nothing."""
+        parent = parent_key(self._state.topic, key)
+        if parent is None:
+            return None
+        entry = self._state.current(*parent)
+        if entry is None or entry.status == "reopened":
+            return None
+        return entry
+
+    def _recap_or_close(self, events: list[Event]) -> Move:
+        """The recap due (module docstring), logged, or else the close (``closed`` logged once per session)."""
+        recaps = [event for event in events if event.kind == "recap"]
+        again = (
+            bool(recaps)
+            and len(recaps) < MAX_RECAPS
+            and self._named(events, recaps[-1])
+        )
+        listed = recap_lines(self._state) if again or not recaps else ()
+        if listed:
+            self._log.append(self._event("recap", seq=_next_seq(events), lines=listed))
+            return Move("recap", text=recap_text(listed), lines=listed)
+        if not any(event.kind == "closed" for event in events):
+            self._log.append(self._event("closed", seq=_next_seq(events)))
+        return Move("close", text=CLOSING_LINE)
+
+    def _named(self, events: list[Event], recap: Event) -> bool:
+        """Whether the turn that answered ``recap`` named a line (a correction or a rejection: ``recap.verdicts``)."""
+        answers, _ = paired(events)
+        said = next(
+            (
+                event
+                for event in reversed(events)
+                if event.kind == "said"
+                and (answered := answers.get(event.seq)) is not None
+                and answered.seq == recap.seq
+            ),
+            None,
+        )
+        if said is None:
+            return False
+        text = said.text or ""
+        found = verdicts(recap.lines or (), self._read(text, None), text, self._topic)
+        return any(verdict not in YESES for _, verdict in found)
+
+    def _to_check(self, events: list[Event]) -> Fill | None:
+        """The proposed entry not yet checked in this session that needs a check (the agent read it, or a form on
+        trial did: its receipt is on trial), from the most recent turn, earliest arrival within that turn; None when
+        there is none."""
         reflected = {
             self._identity(e.state, e.about or "", e.turn, e.text or "", e.to)
             for e in events
@@ -700,7 +863,12 @@ class Harness:
         waiting = [
             fill
             for fill in self._entries()
-            if fill.status == "proposed" and identity(fill) not in reflected
+            if fill.status == "proposed"
+            and identity(fill) not in reflected
+            and (
+                fill.source == "agent"
+                or (fill.receipt is not None and fill.receipt.trial)
+            )
         ]
         if not waiting:
             return None

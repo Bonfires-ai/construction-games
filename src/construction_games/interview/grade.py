@@ -1,9 +1,11 @@
-"""How a person's reply to a reflection grades the constructions behind it, and the ledger that keeps the count.
+"""How a person's reply to words put to them (a check, a question's carried reading, a recap line) grades the
+constructions behind them, and the ledger that keeps the count. Which replies credit and which debit is the harness's
+(``harness.reply_grades``: only a recap line's yes credits).
 
-``grade`` is pure: the reads of the answering turn, the key the reflection asked about and the words (and a link's
-target) it reflected give one of four grades, or None when the turn holds no reply. It judges a correction exactly as
-the state fold does: a "no" with other words (or, for a link, another target) for the reflected key corrects, a meaning
-being keyed by the topic; a "no" that only repeats the refused words is a plain refusal.
+``grade`` is pure: the reads of the answering turn, the key the words were put under and the words (and a link's
+target) give one of four grades, or None when the turn holds no reply. It judges a correction exactly as the state
+fold does: a "no" with other words (or, for a link, another target) for that key corrects, a meaning being keyed by the
+topic; a "no" that only repeats the refused words is a plain refusal.
 
 ``Standing`` is a small persistent ledger, per construction name: how often each grade was recorded and which persons
 said yes. ``fold_grades`` builds one from a log's ``graded`` events, the grades the harness logged when they were given
@@ -179,7 +181,8 @@ class Standing:
 
 def fold_grades(events: Iterable[Event], standing: Standing) -> None:
     """Record in ``standing`` every ``graded`` event of ``events``, in their order: its grade against the construction
-    names it credited (none for a reply to the agent's reading, which records nothing), for the event's person. Nothing
+    names it credited or debited (none for a yes to a check or a reply to the agent's reading, which records nothing),
+    for the event's person. Nothing
     is read and no reply is graded again. A log written before grades were logged has no ``graded`` event and gives no
     standing. ``ValueError`` for a ``graded`` event without a grade from ``GRADES``."""
     for event in events:

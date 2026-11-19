@@ -24,9 +24,11 @@ from construction_games.interview.policy import (
     UNAVAILABLE_LINE,
     reflection,
 )
+from construction_games.interview.recap import RECAP_OPENING, recap_text
 from tests.interview.test_harness import (
     FakeReader,
     BECAUSE,
+    FRAGILE,
     HOLD,
     MEANING,
     TOPIC,
@@ -109,21 +111,26 @@ def s(tmp_path: Path) -> Session:
 
 
 def test_template_agent_runs_a_whole_session(s: Session):
+    """No echo: each question carries the words it follows from, and the recap confirms them all at the end."""
     agent = TemplateAgent()
-    script = [None, MEANING, "yes", HOLD, "yes", BECAUSE, "yes", UNREAD, "yes"]
+    script = [None, MEANING, HOLD, BECAUSE, UNREAD, "yes", "yes"]
     said = [agent.reply(s.harness, text) for text in script]
     assert said == [
-        QUESTIONS["meaning"].format(about=TOPIC),
-        reflection("nobody owns it"),
-        QUESTIONS["position"].format(about=TOPIC),
-        reflection("too slow"),
-        QUESTIONS["reason"].format(about=TOPIC),
-        reflection("handoffs"),
-        QUESTIONS["example"].format(about=TOPIC),
+        "What does decentralization mean to you?",
+        "When you say “nobody owns it”, what is your view on decentralization?",
+        "When you say “too slow”, why do you see decentralization that way?",
+        "When you say “handoffs”, what is an example of why you see decentralization that way?",
+        recap_text(
+            (
+                ("meaning", TOPIC, 2, "nobody owns it", None),
+                ("position", TOPIC, 4, "too slow", None),
+                ("reason", TOPIC, 6, "handoffs", None),
+            )
+        ),
         CLOSING_LINE,
         CLOSING_LINE,
     ]
-    assert not any(e.kind == "agent_fill" for e in s.events())
+    assert not any(e.kind in ("agent_fill", "reflected") for e in s.events())
     state = s.harness.state()
     assert [
         state.status(name, TOPIC) for name in ("meaning", "position", "reason")
@@ -176,13 +183,56 @@ def test_model_agent_words_the_question_it_is_given(s: Session):
 
 def test_model_agent_says_the_reflection_whatever_the_model_writes(s: Session):
     _ = s.opened()
-    model = ScriptedModel(says("Wonderful! So you feel nobody owns it. Tell me more."))
-    assert model.agent().reply(s.harness, MEANING) == reflection("nobody owns it")
+    _ = s.exchange(MEANING)
+    model = ScriptedModel(says("Wonderful! So you feel it is fragile. Tell me more."))
+    # a trial form read it: the check is said exactly, and the model is not asked to word it
+    assert model.agent().reply(s.harness, FRAGILE) == reflection("too fragile")
     [request] = model.requests
     assert [tool["function"]["name"] for tool in request["tools"]] == ["propose_fill"]
     system = request["messages"][0]["content"]
-    assert "nobody owns it" in system  # the new reading is in the system block
-    assert request["messages"][1] == {"role": "user", "content": MEANING}
+    assert "too fragile" in system  # the new reading is in the system block
+    assert request["messages"][1] == {"role": "user", "content": FRAGILE}
+
+
+def test_model_agent_words_a_question_that_carries_the_persons_words(s: Session):
+    _ = s.opened()
+    _ = s.exchange(MEANING)
+    worded = "When you say “too slow”, what makes you hold that?"
+    model = ScriptedModel(says(None), says(f"  {worded} "))
+    assert model.agent().reply(s.harness, HOLD) == worded
+    asked = model.requests[-1]["messages"][-1]["content"]
+    assert "“too slow”" in asked and "exactly" in asked
+
+
+@pytest.mark.parametrize(
+    "worded", ["Why do you think it is slow?", "When you say “Too slow”, why?"]
+)
+def test_model_agent_falls_back_when_its_wording_drops_the_carried_words(
+    s: Session, worded: str, caplog: pytest.LogCaptureFixture
+):
+    caplog.set_level(logging.WARNING)
+    _ = s.opened()
+    _ = s.exchange(MEANING)
+    model = ScriptedModel(says(None), says(worded))
+    assert model.agent().reply(s.harness, HOLD) == (
+        "When you say “too slow”, why do you see decentralization that way?"
+    )
+    assert caplog.records and all("slow" not in r.getMessage() for r in caplog.records)
+
+
+def test_both_agents_say_the_recap_exactly(tmp_path: Path):
+    template = Session(tmp_path / "template")
+    agent = TemplateAgent()
+    for text in (None, MEANING, HOLD, BECAUSE):
+        _ = agent.reply(template.harness, text)
+    recap = agent.reply(template.harness, UNREAD)
+    assert recap.startswith(RECAP_OPENING) and "“too slow”" in recap
+    model_session = Session(tmp_path / "model")
+    for text in (None, MEANING, HOLD, BECAUSE):
+        _ = agent.reply(model_session.harness, text)
+    model = ScriptedModel(says("Let me sum up in my own words..."))
+    assert model.agent().reply(model_session.harness, UNREAD) == recap
+    assert len(model.requests) == 1  # the tool loop; the recap is not worded
 
 
 def test_model_agent_relays_a_refusal_to_the_model(s: Session):
@@ -530,13 +580,16 @@ def test_the_model_sees_the_categories_the_persons_words_echoed(tmp_path: Path):
         cited=lambda _fill: [echoed],
     )
     model = ScriptedModel(
-        says("What does it mean to you?"), *[says(None)] * 2, *[says("Why?")] * 2
+        says("What does it mean to you?"),
+        says(None),
+        says("And what does decentralization mean to you?"),
+        says(None),
+        says("Why?"),
     )
     agent = model.agent()
     _ = agent.reply(harness, None)
-    assert agent.reply(harness, HOLD) == reflection(
-        "too slow"
-    )  # read by a construction
+    # read by a construction (a seed form's: no check), and the meaning is still open
+    assert agent.reply(harness, HOLD) == "And what does decentralization mean to you?"
     system = model.requests[1]["messages"][0]["content"]
     for part in (echoed.label, echoed.work, echoed.passage, echoed.claim):
         assert part in system
@@ -544,5 +597,5 @@ def test_the_model_sees_the_categories_the_persons_words_echoed(tmp_path: Path):
     assert echoed.quote not in system
     # a turn that brings no entry cites nothing
     _ = agent.reply(harness, UNREAD)
-    quiet = model.requests[2]["messages"][0]["content"]
+    quiet = model.requests[3]["messages"][0]["content"]
     assert echoed.label not in quiet and echoed.work not in quiet
