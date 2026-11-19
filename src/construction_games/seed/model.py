@@ -114,6 +114,25 @@ def structural_problems(seed: Seed) -> list[str]:
     return [sentence for structural, sentence in _checks(seed, None) if structural]
 
 
+def form_problems(form: Form, categories: Mapping[str, Category]) -> list[str]:
+    """Every problem of ``form`` taken on its own, structural or not, one plain sentence each: no steps, an unknown
+    tool, args not naming the tool's parameters, an unknown category or one of another state than its step's tool, a
+    slot used but not written or written but not used, and the answer-form rules. ``categories`` maps the ids its
+    steps may name. Whether it duplicates another form is not checked here."""
+    return [sentence for _, sentence in _form_checks([form], categories)]
+
+
+def term_problems(term: Term, categories: Mapping[str, Category]) -> list[str]:
+    """Every problem of ``term`` taken on its own, one plain sentence each: not one word, an unknown topic, a category
+    that is unknown or not a meaning. ``categories`` maps the ids it may name."""
+    return [sentence for _, sentence in _term_checks([term], categories)]
+
+
+def quote_sha256(quote: str) -> str:
+    """What a category's ``quote_sha256`` must be: the sha256 (hex) of ``squash(quote)``."""
+    return _sha256(quote)
+
+
 def lookup_key(text: str) -> str:
     """``text`` as the term lookup compares it: lowercased, every run of whitespace, hyphens and en dashes one space,
     ends trimmed ("Re-use" and "re  use" are both "re use")."""
