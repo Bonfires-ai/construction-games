@@ -15,7 +15,7 @@ from typing import Literal
 
 import pytest
 
-from construction_games.analysis.findings import divides
+from construction_games.analysis.findings import divides, grounded_or_bare
 from construction_games.analysis.statements import spans, standing, statements
 from construction_games.analysis.table import Edge, Session, Shape, Table, build_table
 from construction_games.interview.log import Event
@@ -230,6 +230,59 @@ def reopened_beside_confirmed() -> tuple[Session, dict[str, str]]:
     return session(events, script), {NEUTRAL: "p-neutral", CAPTURE: "p-captured"}
 
 
+SHORT, LONG = "it is neutral", "it is neutral though miners capture it"
+
+
+def one_reading_of_two_sentences() -> tuple[Session, dict[str, str]]:
+    """One form reads the same words in both sentences; the fold keeps one entry, with the first sentence's receipt.
+    The person confirms those words, and a longer reading of the second sentence holds them."""
+    turn = f"They say {SHORT}. Honestly {LONG}."
+    second = (len(f"They say {SHORT}.") + 1, len(turn))
+    events = [
+        *position_turn(turn),
+        event("reflected", 4, "position", AB, SHORT, 3),
+        said("s-1", 5, "yes"),
+    ]
+    script: Script = {
+        turn: [
+            ((0, second[0] - 1), [("hold", AB, SHORT)]),
+            (second, [("hold", AB, SHORT), ("hold", AB, LONG)]),
+        ]
+    }
+    return session(events, script), {SHORT: "p-neutral", LONG: "p-captured"}
+
+
+def agent_read_twice() -> tuple[Session, dict[str, str]]:
+    """The agent reads the same words at both places they occur; the person confirms; a form's reading overlaps only
+    the second place."""
+    turn = f"{SHORT}, and {LONG}"
+    at = turn.index(SHORT, 1)
+    events = [
+        *position_turn(turn),
+        agent(4, "position", AB, (0, len(SHORT))),
+        agent(5, "position", AB, (at, at + len(SHORT))),
+        event("reflected", 6, "position", AB, SHORT, 3),
+        said("s-1", 7, "yes"),
+    ]
+    script = {turn: whole(turn, ("hold", AB, LONG))}
+    return session(events, script), {SHORT: "p-neutral", LONG: "p-captured"}
+
+
+def reply_on_an_agent_entry_elsewhere() -> tuple[Session, dict[str, str]]:
+    """The confirmation lands on the agent's entry at the second place the words occur; a form's reading overlaps
+    only the first."""
+    turn = f"{LONG}, they say {SHORT}"
+    at = turn.index(SHORT, 1)
+    events = [
+        *position_turn(turn),
+        agent(4, "position", AB, (at, at + len(SHORT))),
+        event("reflected", 5, "position", AB, SHORT, 3),
+        said("s-1", 6, "yes"),
+    ]
+    script = {turn: whole(turn, ("hold", AB, LONG))}
+    return session(events, script), {SHORT: "p-neutral", LONG: "p-captured"}
+
+
 def two_keys() -> tuple[Session, dict[str, str]]:
     """The reread comes under another key of the same place: the noun-phrase cut dropped the determiner."""
     form = "it is neutral though miners capture it"
@@ -245,6 +298,9 @@ def two_keys() -> tuple[Session, dict[str, str]]:
         repeated_words,
         nested_words,
         across_a_sentence_boundary,
+        one_reading_of_two_sentences,
+        agent_read_twice,
+        reply_on_an_agent_entry_elsewhere,
         reopened_beside_confirmed,
         two_keys,
     ],
@@ -252,9 +308,10 @@ def two_keys() -> tuple[Session, dict[str, str]]:
 def test_one_confirmed_statement_is_one_cell_and_nobody_is_on_both_sides(
     case: Callable[[], tuple[Session, dict[str, str]]],
 ):
-    """Five turns built to split one confirmed statement in two: repeated words, nested words, a confirmed span across
-    a sentence boundary, a reopened reading beside the confirmed one, and the same words under two keys. Each gives p1
-    one position cell, the confirmed one, and the divide has nobody on both sides."""
+    """Turns built to split one confirmed statement in two: repeated words, nested words, a confirmed span across a
+    sentence boundary, one reading the fold made of two sentences, the agent reading the same words twice, a reply
+    landing on an agent entry at another place, a reopened reading beside the confirmed one, and the same words under
+    two keys. Each gives p1 one position cell, the confirmed one, and the divide has nobody on both sides."""
     p1, found = case()
     table = with_sides(p1, found)
     assert held(table, "position") == {"p-neutral": "confirmed"}
@@ -456,9 +513,10 @@ def test_a_reply_entry_whose_words_occur_in_two_sentences_is_one_statement_with_
     assert table.shapes[("p1", (E, "position", "p-fair"))].breadth == 1
 
 
-def test_an_agent_reading_made_twice_is_where_the_fold_keeps_it():
-    """The agent read "is cheap" in the first sentence, then the same words in the second: the fold keeps the first
-    event's entry, and so does the table. Confirmed, it stands for the first sentence's reading, not the second's."""
+def test_an_agent_reading_made_twice_is_one_statement_with_both_places():
+    """The agent read "is cheap" in the first sentence, then the same words in the second. The fold keeps one entry,
+    and the person's yes does not say which place was meant: the entry is at both, so it is one statement with the
+    reading of each sentence."""
     events = [
         *reason_turn(FORK),
         agent(4, "reason", "fees", (3, 11)),
@@ -466,22 +524,101 @@ def test_an_agent_reading_made_twice_is_where_the_fold_keeps_it():
         event("reflected", 6, "reason", "fees", "is cheap", 3),
         said("s-1", 7, "yes"),
     ]
-    table = build_table({"s": session(events, FORK_READ)}, by_words(CHEAP))
-    assert held(table, "reason") == {"r-agent": "confirmed", "r-fork": "holds"}
+    p1 = session(events, FORK_READ)
+    (entry_,) = [f for f in p1.state.entries("reason", "fees") if f.source == "agent"]
+    assert spans(p1.state, p1.events)[entry_] == ((3, 11), (16, 24))
+    table = build_table({"s": p1}, by_words(CHEAP))
+    assert held(table, "reason") == {"r-agent": "confirmed"}
+
+
+def test_words_that_recur_in_a_turn_are_found_whatever_their_case_and_spacing():
+    """The fold makes one entry of two readings whose words differ only in case and spacing. The table finds both
+    places, though the entry keeps the first reading's words."""
+    turn = "Nobody owns it. Really,  NOBODY  owns it now."
+    script: Script = {
+        turn: [
+            ((0, 15), [("ground", "fees", "Nobody owns it")]),
+            ((16, len(turn)), [("ground", "fees", "NOBODY  owns it")]),
+        ]
+    }
+    p1 = session(reason_turn(turn), script)
+    (entry_,) = p1.state.entries("reason", "fees")
+    assert spans(p1.state, p1.events)[entry_] == ((0, 14), (25, 40))
 
 
 def test_an_uncounted_reading_is_offered_unless_a_counted_reading_overlaps_it():
     """Each uncounted reading is judged alone against the counted ones: the agent's unconfirmed reading of the second
     sentence overlaps none, so it stands for the proposer, though another unconfirmed reading runs from the first
     sentence into it."""
+    turn = "It is cheap. Nobody can fork it."
     events = [
-        *reason_turn(FORK),
-        agent(4, "reason", "fees", (13, len(FORK) - 1)),
-        agent(5, "reason", "fees", (6, 16)),
+        *reason_turn(turn),
+        agent(4, "reason", "fees", (13, len(turn) - 1)),
+        agent(5, "reason", "fees", (6, 19)),
     ]
     script: Script = {
-        FORK: [((0, 12), [("ground", "fees", "it is cheap")]), ((13, len(FORK)), [])]
+        turn: [((0, 12), [("ground", "fees", "it is cheap")]), ((13, len(turn)), [])]
     }
     p1 = session(events, script)
     offered = standing(p1.state, p1.events)[("reason", "fees")]
-    assert [fill.text for fill in offered] == ["it is cheap", "It is cheap to fork"]
+    assert [fill.text for fill in offered] == ["it is cheap", "Nobody can fork it"]
+
+
+# -- breadth: a child statement is one branch, however often its position was stated ---------------------------------
+
+ENOUGH = "honestly, it is fair enough"
+USERS = "It is fair. Users are treated well."
+LOW = "the fees are low"
+NEUTRAL_HELD = {
+    MEANS: "m-tool",
+    FAIR: "p-neutral",
+    "it is fair enough": "p-neutral",
+    "It is fair": "p-neutral",
+    "Users are treated well": "p-neutral",
+    OWNS: "r-open",
+    LOW: "r-open",
+}
+RESTATED: Script = {
+    OWNS: whole(OWNS, ("ground", "fees", OWNS)),
+    LOW: whole(LOW, ("ground", "fees", LOW)),
+    ENOUGH: whole(ENOUGH, ("hold", "fees", "it is fair enough")),
+    USERS: [
+        ((0, 11), [("hold", "fees", "It is fair")]),
+        ((12, len(USERS)), [("hold", "fees", "Users are treated well")]),
+    ],
+}
+
+
+def restated(*turns: str) -> Table:
+    """p1 says the meaning, then ``turns``, read by ``RESTATED``; every position is p-neutral, every reason r-open."""
+    events = [said("s-1", n, turn) for n, turn in enumerate((MEANS, *turns), start=1)]
+    return build_table({"s": session(events, RESTATED)}, by_words(NEUTRAL_HELD))
+
+
+@pytest.mark.parametrize(
+    ("turns", "breadth"),
+    [
+        ((FAIR, OWNS, ENOUGH), 1),  # the position restated in a later turn
+        ((USERS, OWNS), 1),  # two sentences of one answer, the same position
+        ((FAIR, OWNS, ENOUGH, LOW), 2),  # restated, two reasons
+    ],
+)
+def test_a_restated_position_counts_each_child_statement_once(
+    turns: tuple[str, ...], breadth: int
+):
+    """One key, one category, the position stated twice: two position statements share the cell and the children.
+    Breadth is the number of distinct child statements, not that number once per position statement."""
+    table = restated(*turns)
+    position = (E, "position", "p-neutral")
+    assert table.shapes[("p1", position)] == Shape(2, breadth, ("reason",))
+    assert len([e for e in table.edges if e.parent == position]) == breadth
+
+
+def test_the_grounded_finding_carries_the_breadth_of_distinct_child_statements():
+    table = restated(FAIR, OWNS, ENOUGH, LOW)
+    (found,) = [
+        f
+        for f in grounded_or_bare(table, SEED, CATEGORIES)
+        if f.id == "grounded_or_bare:ethereum:p-neutral"
+    ]
+    assert found.text_slots["breadth"] == 2

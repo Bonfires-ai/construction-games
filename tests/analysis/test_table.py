@@ -327,8 +327,9 @@ def test_a_confirmed_reply_entry_and_a_later_reading_inside_its_words_are_one_ce
 
 def test_two_reasons_of_one_answer_are_two_cells_through_the_fold():
     """Two reasons read from one sentence whose words do not overlap, and two reasons from two sentences of one
-    answer: each is a cell with its edge. Two sentences are two statements even when one's words hold the other's
-    ("It is cheap. It is cheap to fork.")."""
+    answer: each is a cell with its edge. When the first sentence's words are said again inside the second's reading
+    ("It is cheap. It is cheap to fork."), nothing says which place a later yes would mean: one statement, the last
+    reading (an undercount)."""
     sentence = "it is fair because nobody owns it and the fees are low"
     answer = "Nobody owns it. The fees are low."
     again = "It is cheap. It is cheap to fork."
@@ -398,21 +399,10 @@ def test_two_reasons_of_one_answer_are_two_cells_through_the_fold():
             "it is cheap to fork": "r-fork",
         },
     )
-    assert (
-        table.cells[("p1", (E, "reason", "r-cheap"))],
-        table.cells[("p1", (E, "reason", "r-fork"))],
-    ) == (
-        "holds",
-        "holds",
-    )
+    assert table.cells[("p1", (E, "reason", "r-fork"))] == "holds"
+    assert (E, "reason", "r-cheap") not in table.columns
 
 
-CHEAP = "It is cheap. Nobody says it is cheap to run."
-#: the second sentence of ``CHEAP`` read by a form; the first read by nothing
-CHEAP_READ: dict[str, str | list[Sentence]] = {
-    **OPENING,
-    CHEAP: [((0, 12), []), ((13, len(CHEAP)), [("ground", "fees", "nobody says it is cheap to run")])],
-}  # fmt: skip
 CHEAP_FOUND = {
     "a shared computer": "m1",
     "it is fair": "p-fair",
@@ -424,38 +414,35 @@ CHEAP_FOUND = {
 
 
 def test_two_sentences_of_one_answer_are_two_cells_when_one_is_the_agents_or_a_reply():
-    """One answer, two sentences: the agent read the first ("It is cheap"), confirmed, and a form the second, which
-    holds those words again: the agent's span says which were read. In another session a reply entry holds the first
-    sentence's confirmed words, which the current grammar no longer reads and the second sentence does not repeat.
-    Their words do not overlap the form's: two cells and two edges each. (A reply entry whose words the other sentence
-    repeats is one statement with it: ``test_statements``.)"""
-    opening = [said("s-1", 1, "a shared computer"), said("s-1", 2, "it is fair")]
+    """One answer, two sentences: the agent read the first ("It is cheap"), confirmed, and a form the second. In
+    another session a reply entry holds the first sentence's confirmed words, which the current grammar no longer
+    reads. The second sentence does not say those words again, so they do not overlap the form's: two cells and two
+    edges each. (An entry whose words the other sentence repeats is one statement with it: ``test_statements``.)"""
+    plain = "It is cheap. Nobody says the fees are low to run."
+    opening = [
+        said("s-1", 1, "a shared computer"),
+        said("s-1", 2, "it is fair"),
+        said("s-1", 3, plain),
+    ]
+    read: dict[str, str | list[Sentence]] = {
+        **OPENING,
+        plain: [
+            ((0, 12), []),
+            ((13, len(plain)), [("ground", "fees", "nobody says the fees are low to run")]),
+        ],
+    }  # fmt: skip
     by_agent = folded(
         [
             *opening,
-            said("s-1", 3, CHEAP),
-            agent_fill(4, CHEAP, "It is cheap"),
+            agent_fill(4, plain, "It is cheap"),
             reflected(5, "It is cheap", 3),
             said("s-1", 6, "yes"),
         ],
-        CHEAP_READ,
+        read,
     )
-    plain = "It is cheap. Nobody says the fees are low to run."
     by_reply = folded(
-        [
-            *opening,
-            said("s-1", 3, plain),
-            reflected(4, "it is cheap", 3),
-            said("s-1", 5, "yes"),
-        ],
-        {
-            **OPENING,
-            plain: [
-                ((0, 12), []),
-                ((13, len(plain)), [("ground", "fees", "nobody says the fees are low to run")]),
-            ],
-        },
-    )  # fmt: skip
+        [*opening, reflected(4, "it is cheap", 3), said("s-1", 5, "yes")], read
+    )
     assert [f.source for f in by_reply.state.entries("reason", "fees")] == [
         "construction",
         "reply",
@@ -500,16 +487,16 @@ def test_a_reading_inside_another_of_its_sentence_is_one_cell():
 
 
 def test_an_unconfirmed_agent_reading_never_removes_a_counted_cell():
-    """ "It is cheap. It is cheap to fork.", each sentence read by a form, and an unconfirmed agent reading, "is cheap",
-    whose words lie inside both readings. The agent's reading does not count, so it takes no part in deciding rivals: it
-    joins nothing and displaces nothing, both counted cells stand, and the place is not pending (it has counted
-    entries)."""
-    again = "It is cheap. It is cheap to fork."
+    """ "It is cheap. Nobody can fork it.", each sentence read by a form, and an unconfirmed agent reading, "cheap.
+    Nobody", whose words run from one reading into the other. The agent's reading does not count, so it takes no part
+    in deciding rivals: it joins nothing and displaces nothing, both counted cells stand, and the place is not pending
+    (it has counted entries)."""
+    again = "It is cheap. Nobody can fork it."
     read = {
         **OPENING,
         again: [
             ((0, 12), [("ground", "fees", "it is cheap")]),
-            ((13, len(again)), [("ground", "fees", "it is cheap to fork")]),
+            ((13, len(again)), [("ground", "fees", "nobody can fork it")]),
         ],
     }
     opening = [
@@ -517,7 +504,7 @@ def test_an_unconfirmed_agent_reading_never_removes_a_counted_cell():
         said("s-1", 2, "it is fair"),
         said("s-1", 3, again),
     ]
-    session = folded([*opening, agent_fill(4, again, "is cheap")], read)
+    session = folded([*opening, agent_fill(4, again, "cheap. Nobody")], read)
     assert len(session.state.entries("reason", "fees")) == 3
     table = table_of(
         {"s-1": session},
@@ -525,8 +512,8 @@ def test_an_unconfirmed_agent_reading_never_removes_a_counted_cell():
             "a shared computer": "m1",
             "it is fair": "p-fair",
             "it is cheap": "r-cheap",
-            "it is cheap to fork": "r-fork",
-            "is cheap": "r-agent",
+            "nobody can fork it": "r-fork",
+            "cheap. Nobody": "r-agent",
         },
     )
     reasons = {c[2]: v for (_, c), v in table.cells.items() if c[1] == "reason"}

@@ -16,8 +16,9 @@ which rival stands, and what that undercounts). In short:
 
 * **One statement, one cell.** Two entries of one place and one turn whose words overlap in the turn's text are one
   statement, whatever their keys. Of its entries the last confirmed stands, else the last. Where an entry's words
-  could be in more than one place, it is taken to be in all of them: the table undercounts, it never counts one
-  statement twice.
+  could be in more than one place of its turn, it is taken to be in all of them, so the table undercounts cells. The
+  one shape known to give two cells for one confirmed statement is named in ``statements`` (a form's literal text,
+  not in the turn, read from two sentences).
 * **A statement keeps every key its entries were read under.** Its parents are the statements of those keys' parent
   keys, and its children the statements of their child keys.
 * **Only entries that count decide.** An entry that does not count (an unconfirmed agent reading, a provisional,
@@ -76,9 +77,10 @@ Beyond the counts:
   is (``findings`` gives opaque ids).
 * ``shapes``: each position cell's depth and breadth, categorised children or not.
   - Depth is the longest filled chain under it: the position, a reason, the reason's example.
-  - Breadth is the number of independent branches: the counted statements of its children (reasons, objections,
-    conditions, links), under any of its keys.
-  - When two statements share a cell, the larger depth stands and their branches add up.
+  - Breadth is the number of independent branches: the distinct counted statements of its children (reasons,
+    objections, conditions, links) under any key of any position statement the session has in the cell. A child
+    statement is one branch however often its position was stated.
+  - When two sessions of one row share a cell, the larger depth stands and their branches add up.
 * ``targets``: each link cell's targets, kept only when they are one of the topics. Any other target is a person's
   words.
 
@@ -245,9 +247,10 @@ def _value(fill: Fill) -> Cell:
     return "confirmed" if fill.status == "confirmed" else "holds"
 
 
-def _shape(position: Statement, under: Mapping[Key, list[int]]) -> Shape:
-    """A position statement's shape: the child statements under any of its keys, each counted once."""
-    abouts = [about for _, about in position.keys]
+def _shape(abouts: Iterable[str], under: Mapping[Key, list[int]]) -> Shape:
+    """One session's shape of a position cell whose statements have the about keys ``abouts``: the child statements
+    under any of them, each counted once however many of the cell's statements it sits under."""
+    abouts = sorted(set(abouts))
     branches = {
         state: {at for about in abouts for at in under.get((state, about), ())}
         for state in _CHILDREN
@@ -261,7 +264,8 @@ def _shape(position: Statement, under: Mapping[Key, list[int]]) -> Shape:
 
 
 def _merged(parts: Iterable[Shape]) -> Shape:
-    """One cell's shape from the shapes of the keys it holds: the largest depth, the branches added up."""
+    """One cell's shape from its shape in each session of the row: the largest depth, the branches added up (two
+    sessions share no statement)."""
     shapes = list(parts)
     children = tuple(
         s for s in _CHILDREN if any(s in shape.children for shape in shapes)
@@ -312,7 +316,7 @@ class _Building:
     asked: dict[Place, set[str]] = field(default_factory=dict)
     uncategorised: dict[Place, Counter[str]] = field(default_factory=dict)
     edges: list[Edge] = field(default_factory=list)
-    shapes: dict[At, dict[tuple[str, int], Shape]] = field(default_factory=dict)
+    shapes: dict[At, dict[str, Shape]] = field(default_factory=dict)
     targets: dict[At, set[str]] = field(default_factory=dict)
 
 
@@ -325,6 +329,7 @@ def _add(b: _Building, sid: str, session: Session, categorise: Categorise) -> No
     counted = _counted(session)
     under = _under(counted)
     category = [categorise(statement.fill, topic) for statement in counted]
+    positions: dict[At, list[str]] = {}
     for state, about in graph.fills:
         if graph.entries(state, about):
             b.live.setdefault((topic, state), set()).add(row)
@@ -351,9 +356,11 @@ def _add(b: _Building, sid: str, session: Session, categorise: Categorise) -> No
         for cat in sorted(c for c in above if c is not None):
             b.edges.append(Edge(row, (topic, PARENT[state] or "", cat), at[1]))
         if state == "position":
-            b.shapes.setdefault(at, {})[(sid, n)] = _shape(statement, under)
+            positions.setdefault(at, []).extend(about for _, about in statement.keys)
         if state == "link":
             b.targets.setdefault(at, set()).update(_target(fill))
+    for at, abouts in positions.items():
+        b.shapes.setdefault(at, {})[sid] = _shape(abouts, under)
     for state, _ in graph.asked_empty:
         b.asked.setdefault((topic, state), set()).add(row)
 

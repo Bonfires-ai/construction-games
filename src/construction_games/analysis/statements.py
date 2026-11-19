@@ -4,7 +4,7 @@ rival stands. ``table`` counts the statements that count; the category proposer 
 Three things hold, and the rules below are there for them:
 
 1. One confirmed statement is one cell. It never puts a person in two categories of a place, so never on both sides
-   of a divide.
+   of a divide. (One shape is left open: see the end of "Where an entry's words are".)
 2. An entry that does not count never removes, moves or merges a counted statement. It does not count when it is the
    agent's and unconfirmed, on trial (provisional), reopened or withdrawn.
 3. Where the data cannot say which of two things happened, the two are taken as one statement: an undercount, never
@@ -12,17 +12,24 @@ Three things hold, and the rules below are there for them:
 
 **Where an entry's words are** (``spans``). Each placed entry has one or more spans of characters in its turn's text.
 They depend on that entry and on the session's events alone: never on another entry, and so never on the order in
-which entries arrived.
+which entries arrived. Words are found case and spacing aside, as the fold compares them.
 
-* A construction reading: every place its words occur (case aside) in the sentence its receipt spans. A receipt does
-  not say which occurrence was read, so the reading has them all. When the words do not occur there as written (a
-  form's literal text), or the turn's text is not known, it has the sentence's span.
-* An agent reading: the span its ``agent_fill`` event gives. Of two such events with one identity it is the first,
-  the one whose entry the fold keeps. A construction reading the agent also made has that span as well.
+* **Words said more than once in the turn: every place they occur in the turn**, whatever kind of entry it is. An
+  entry is one identity (key, turn, words), and the fold makes one entry of the same words read at two places: two
+  sentences read by one form, the agent reading them twice, or a reply landing on the entry at one of them. Nothing
+  says which place the person confirmed, so the entry is at all of them.
+* A construction reading, besides: where its words occur in the sentence its receipt spans. When they do not occur
+  there (a form's literal text), or the turn's text is not known, the sentence's span.
+* An agent reading, besides: the span of each ``agent_fill`` event that gave it. A construction reading the agent
+  also made has those spans as well.
 * A reply entry (confirmed or refused words the current grammar no longer gives): every place its words occur in
   the turn they were read from. A reflection names a turn, not a place in it.
 * An agent or reply entry whose words cannot be found in its turn, or whose turn's text is not known (a state built
   by hand, with no events), has the whole turn.
+
+The shape left open under rule 1: a form's literal text that occurs nowhere in the turn, read from two sentences of
+it. The fold keeps one entry with the first sentence's receipt, so it has the first sentence's span alone, and a
+reading of the second sentence is a separate statement.
 
 **Rivals.** Two live entries of one state and one turn are rivals, readings of one statement, when any span of the
 one overlaps any span of the other. Their keys may differ: "the base layer" and "base layer" are two keys, and one
@@ -47,7 +54,8 @@ group stands. They feed ``pending`` and the proposer, and nothing else.
 * a reading whose words also occur elsewhere in its sentence, inside another reading ("nobody owns it" read once,
   beside "if nobody owns it nobody fixes it");
 * a reading whose words are not found in its sentence, with every reading of that state in the sentence;
-* a reply entry whose words occur in two sentences of its turn, with the readings of both;
+* any entry whose words occur in two sentences of its turn, with the readings of both that overlap them ("It is
+  cheap. It is cheap to fork.": the first sentence's reading is one statement with the second's);
 * an agent's confirmed span that crosses a sentence boundary, with the readings of both sentences;
 * the same or overlapping words read under two keys of one state in one turn (also two links of the same words to
   two targets: the standing one's target is kept);
@@ -57,6 +65,7 @@ group stands. They feed ``pending`` and the proposer, and nothing else.
 
 from __future__ import annotations
 
+import re
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -91,27 +100,22 @@ def counts(fill: Fill) -> bool:
     return fill.source != "agent" or fill.status == "confirmed"
 
 
-def _occurrences(words: str, text: str, offset: int) -> tuple[Span, ...]:
-    """Every place ``words`` occur in ``text`` (case aside), as spans offset by ``offset``."""
-    for needle, hay in ((words.lower(), text.lower()), (words, text)):
-        if not needle or len(hay) != len(text) or len(needle) != len(words):
-            continue  # lower-casing changed a length: compare as written
-        found: list[Span] = []
-        at = hay.find(needle)
-        while at >= 0:
-            found.append((offset + at, offset + at + len(needle)))
-            at = hay.find(needle, at + 1)
-        if found:
-            return tuple(found)
-    return ()
+def _occurrences(words: str, text: str) -> tuple[Span, ...]:
+    """Every place ``words`` occur in ``text``, case and spacing aside (as the fold compares words: ``squash``),
+    overlapping places included."""
+    parts = words.split()
+    if not parts:
+        return ()
+    run = r"\s+".join(re.escape(part) for part in parts)
+    return tuple(m.span(1) for m in re.finditer(f"(?=({run}))", text, re.IGNORECASE))
 
 
 def _agent_spans(
     topic: str, ordered: Sequence[Event]
-) -> dict[tuple[str, str, int, str], Span]:
-    """The span of each sound ``agent_fill`` event, by the identity of the entry the fold makes of it (state, about
-    key, turn, squashed words): the first event's when two have one identity."""
-    found: dict[tuple[str, str, int, str], Span] = {}
+) -> dict[tuple[str, str, int, str], tuple[Span, ...]]:
+    """The spans of the sound ``agent_fill`` events, by the identity of the entry the fold makes of them (state,
+    about key, turn, squashed words): one entry, and every place the agent read it."""
+    found: dict[tuple[str, str, int, str], tuple[Span, ...]] = {}
     last: Event | None = None
     for event in ordered:
         if event.kind == "said":
@@ -123,7 +127,8 @@ def _agent_spans(
             if not (0 <= start < end <= len(text) and words):
                 continue  # the fold skips it
             about = topic if event.state == "meaning" else squash(event.about or "")
-            _ = found.setdefault((event.state, about, last.seq, words), (start, end))
+            same = (event.state, about, last.seq, words)
+            found[same] = (*found.get(same, ()), (start, end))
     return found
 
 
@@ -136,20 +141,20 @@ def spans(graph: SessionState, events: Sequence[Event]) -> dict[Fill, tuple[Span
     for key, entries in graph.fills.items():
         for fill in entries:
             text = turns.get(fill.turn)
-            read = agent.get((key[0], key[1], fill.turn, squash(fill.text)))
+            found = _occurrences(fill.text, text) if text is not None else ()
+            read = agent.get((key[0], key[1], fill.turn, squash(fill.text)), ())
             if fill.receipt is not None:
                 start, end = fill.receipt.span
-                found = (
-                    _occurrences(fill.text, text[start:end], start)
-                    if text is not None
-                    else ()
-                ) or ((start, end),)
-                out[fill] = (*found, read) if fill.also_agent and read else found
-            elif fill.source == "agent" and read is not None:
-                out[fill] = (read,)
+                inside = tuple(s for s in found if start <= s[0] and s[1] <= end)
+                base = inside or ((start, end),)
+                if fill.also_agent:
+                    base += read
+            elif fill.source == "agent" and read:
+                base = read
             else:
-                found = _occurrences(fill.text, text, 0) if text is not None else ()
-                out[fill] = found or (_TURN,)
+                base = found or (_TURN,)
+            # words said more than once in the turn: the entry is at every place they occur
+            out[fill] = tuple(sorted({*base, *(found if len(found) > 1 else ())}))
     return out
 
 
