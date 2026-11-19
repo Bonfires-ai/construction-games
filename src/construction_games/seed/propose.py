@@ -8,8 +8,9 @@ breaks) and asks ``proposer.propose(work, chunk, topics)`` for each one's propos
 * a category whose topic is asked for, whose state is known, whose label, claim, passage and quote are non-empty
   strings within their caps (``model.MAX_LABEL``, ``MAX_PASSAGE``, ``MAX_CLAIM``; ``texts.MAX_QUOTE``), whose
   quotation is in the whole work's text (``texts.verify_quote``) and substantial (``texts.quote_is_substantial``), and
-  whose label, claim and passage copy no run of the work's words (``texts.copies_text``): only the quotation carries the
-  work's words. Its id is ``<work>.<topic>.<state>.<slug of label>``, with ``-2``, ``-3`` … only for the same id with
+  whose label, passage and claim, joined, hold no run of ``texts.COPY_RUN`` (12) or more consecutive words of the work
+  (``texts.copies_text``). The quotation is where the work's words belong; a shorter run in another field passes this
+  check, and what such runs add up to is bounded per chunk (``MAX_COVERED``, below). Its id is ``<work>.<topic>.<state>.<slug of label>``, with ``-2``, ``-3`` … only for the same id with
   another quotation; the same id with the same squashed quotation is the same category proposed again (the first kept,
   oppositions joined);
 * the oppositions between kept categories of one chunk, marked ``inferred``, made symmetric (a key naming a dropped,
@@ -42,10 +43,17 @@ categories, forms and terms of one chunk are looked at, the rest dropped. A cate
 passage and claim, joined, hold ``texts.COPY_RUN`` (12) consecutive words of the work; a form when its text or a literal
 argument holds ``FORM_COPY_RUN`` (8); a form has at most ``model.MAX_STEPS`` steps.
 
+Before the first request, and before any cache file is read, the costly local checks are run once on a built-in sample
+(``_preflight``: the skeleton of a form, which loads the parser, and the four checks of ``texts``); when any of them
+raises, nothing is asked and no file is touched: ``SeedError``, ``CHECKS_CANNOT_RUN`` with the error's type only.
+
 Every cap (label, passage, claim, quotation, form text, literal argument, term, steps, entries per chunk) is checked
 before anything that normalises text, runs the parser, searches the work or touches the kernel. Each chunk is assembled
 in its own ``try``: whatever raises while one chunk's entries are checked or kept takes that chunk back whole
-(``UNPROCESSABLE``) and leaves every other chunk's entries as they were. After its entries have passed their own checks,
+(``UNPROCESSABLE``) and leaves every other chunk's entries as they were. When ``BREAKER_RUN`` (3) chunks in a row are
+taken back this way, the fault is not in a proposal: the run stops with ``SeedError`` (``BREAKER``) and asks for nothing
+more. A chunk that assembles starts the count again; a chunk dropped because its proposer failed or its proposal was
+not acceptable data neither counts nor starts it again. After its entries have passed their own checks,
 a chunk is weighed as a whole: when the words its kept entries put into the seed (labels, passages, claims, form texts,
 literal arguments, terms) cover more than ``MAX_COVERED`` word positions of the work with runs of ``texts.COVER_RUN``
 (5) shared words, the whole chunk is dropped (``CHUNK_COPIES``). The command line prints, per work, how many word
@@ -59,9 +67,12 @@ committed.
 
 The cache. With a ``cache_dir``, each chunk's proposal is kept as ``<work id>/<chunk>.json`` beside the model id that
 made it, the sha256 of the chunk's text and the sha256 of the instructions it was asked with, once the chunk has been
-assembled without an exception (a chunk whose entries were dropped by the ordinary checks is kept; one that could not
-be assembled is not, and is forgotten if it was read from the cache, so a resume asks for it again). A later run reads
-it back instead of asking again when all three match (anything else, a corrupt file included, is asked again and
+assembled without an exception (a chunk whose entries were dropped by the ordinary checks is kept). A proposal that
+could not be assembled is quarantined, never deleted: a fresh one is written, in the same format, as
+``<work id>/<chunk>.unprocessable.json``, and one read from the cache is renamed to that (a name already taken is left
+alone: ``<chunk>.unprocessable-2.json`` and so on; a file that cannot be renamed stays where it is). A quarantined file
+is never read back, so a resume asks for that chunk again. A later run reads a proposal back instead of asking again
+when all three match (anything else, a file that cannot be parsed for any reason included, is asked again and
 replaced). A cache that cannot be written, for any reason, loses no proposal: the run goes on and logs
 ``CACHE_WARNING`` once.
 """
@@ -116,7 +127,11 @@ from construction_games.seed.model import (
     term_problems,
 )
 from construction_games.seed.texts import (
+    CONTENT_LETTERS,
     MAX_QUOTE,
+    MIN_CONTENT_WORDS,
+    MIN_QUOTE_CHARS,
+    MIN_QUOTE_WORDS,
     WORK_ID,
     SeedError,
     Work,
@@ -251,6 +266,11 @@ CACHE_WARNING = "the proposal cache could not be written; the run goes on withou
 ENGINE_FAILED = "the kernel raised an error on every form (its engine may have stopped), so no seed was written"
 #: what the command line says, after writing the seed, when the kernel raised an error on some forms but not all
 KERNEL_WARNING = "the kernel raised an error on some forms, which were dropped; the seed was written without them"
+#: why a run asks for nothing (``SeedError``, followed by the error's type): a local check raised on the built-in sample
+CHECKS_CANNOT_RUN = "the local checks cannot run"
+#: this many chunks in a row that could not be assembled stop the run (``SeedError``, ``BREAKER``, which says the number)
+BREAKER_RUN = 3
+BREAKER = "three chunks in a row could not be processed; stopping"
 #: the model id the cache records for a proposer that has none
 UNNAMED_PROPOSER = "a proposer with no model id"
 
@@ -341,7 +361,7 @@ def chunks(text: str, size: int = 6000) -> list[str]:
 #: term's ``categories`` name keys of the same proposal
 PROPOSAL_SHAPE = """{"categories": [{"key": "c1", "topic": "<topic>", "state": "<state>", "label": "<a short name>",
                  "claim": "<what the work says, compressed>", "passage": "<chapter, page or section>",
-                 "quote": "<copied character for character from the chunk, at most 300 characters>",
+                 "quote": "<copied character for character from the chunk>",
                  "opposes": ["c2"]}],
  "forms": [{"text": "{X} is a means, not an end",
             "steps": [{"tool": "hold", "args": {"about": "{X}", "text": "a means, not an end"}, "category": "c1"}],
@@ -984,54 +1004,84 @@ class _Cache:
     def _path(self, work: Work, number: int) -> Path:
         return self.directory / work.id / f"{number}.json"
 
-    def read(
-        self, work: Work, number: int, chunk: str
-    ) -> dict[str, list[dict[str, Any]]] | None:
-        """The proposal kept for this chunk by this model with these instructions, or None (absent, corrupt, another
-        model, chunk or instructions, characters not allowed, or not of the shape)."""
-        try:
-            data: object = json.loads(
-                self._path(work, number).read_text(encoding="utf-8")
-            )
-        except (OSError, UnicodeDecodeError, ValueError):
-            return None
-        if not isinstance(data, dict):
-            return None
-        entry = cast(dict[str, object], data)
-        if (
-            entry.get("model") != self.model
-            or entry.get("chunk_sha256") != _sha256(chunk)
-            or entry.get("instructions_sha256") != self.instructions_sha256
-        ):
-            return None
-        try:
-            return _received(entry.get("proposal"))
-        except (ProposalError, RecursionError):
-            return None
+    def _quarantine_path(self, work: Work, number: int) -> Path:
+        """The first free quarantine name for this chunk: ``<number>.unprocessable.json``, then
+        ``<number>.unprocessable-2.json`` and so on, so that a proposal quarantined earlier is never written over."""
+        folder = self.directory / work.id
+        path, n = folder / f"{number}.unprocessable.json", 1
+        while path.exists():
+            n += 1
+            path = folder / f"{number}.unprocessable-{n}.json"
+        return path
 
-    def forget(self, work: Work, number: int) -> None:
-        """Remove what is kept for this chunk, if anything (a failure to remove it is ignored)."""
-        try:
-            self._path(work, number).unlink(missing_ok=True)
-        except OSError:
-            pass
-
-    def write(
-        self, work: Work, number: int, chunk: str, proposal: Mapping[str, Any]
-    ) -> None:
-        """Keep ``proposal``; on any failure, log ``CACHE_WARNING`` once and go on (the proposal is not lost)."""
+    def _entry(self, chunk: str, proposal: Mapping[str, Any]) -> str:
+        """A file's content: ``proposal`` beside what made it."""
         entry = {
             "model": self.model,
             "chunk_sha256": _sha256(chunk),
             "instructions_sha256": self.instructions_sha256,
             "proposal": proposal,
         }
+        return json.dumps(entry, ensure_ascii=False)
+
+    def _warn(self) -> None:
+        if not self.failed:
+            log.warning(CACHE_WARNING)
+        self.failed = True
+
+    def read(
+        self, work: Work, number: int, chunk: str
+    ) -> dict[str, list[dict[str, Any]]] | None:
+        """The proposal kept for this chunk by this model with these instructions, or None (absent, another model,
+        chunk or instructions, characters not allowed, not of the shape, or a file that cannot be read or parsed for
+        any reason, one nested too deeply included). Only ``<number>.json`` is read: never a quarantined file."""
         try:
-            _write(self._path(work, number), json.dumps(entry, ensure_ascii=False))
+            data: object = json.loads(
+                self._path(work, number).read_text(encoding="utf-8")
+            )
+            if not isinstance(data, dict):
+                return None
+            entry = cast(dict[str, object], data)
+            if (
+                entry.get("model") != self.model
+                or entry.get("chunk_sha256") != _sha256(chunk)
+                or entry.get("instructions_sha256") != self.instructions_sha256
+            ):
+                return None
+            return _received(entry.get("proposal"))
+        except (
+            Exception
+        ):  # whatever a file on disk holds, it is a miss and never a failed run
+            return None
+
+    def write(
+        self, work: Work, number: int, chunk: str, proposal: Mapping[str, Any]
+    ) -> None:
+        """Keep ``proposal``; on any failure, log ``CACHE_WARNING`` once and go on (the proposal is not lost)."""
+        try:
+            _write(self._path(work, number), self._entry(chunk, proposal))
         except Exception:  # a cache is a convenience: no failure of it may stop a run
-            if not self.failed:
-                log.warning(CACHE_WARNING)
-            self.failed = True
+            self._warn()
+
+    def quarantine(
+        self,
+        work: Work,
+        number: int,
+        chunk: str,
+        proposal: Mapping[str, Any],
+        fresh: bool,
+    ) -> None:
+        """Set aside a proposal that could not be assembled, under a name ``read`` never opens: a ``fresh`` one is
+        written there (the format of a cache file), one that was read from the cache is renamed. Nothing is deleted:
+        on any failure the cached file stays where it is, and ``CACHE_WARNING`` is logged once."""
+        try:
+            target = self._quarantine_path(work, number)
+            if fresh:
+                _write(target, self._entry(chunk, proposal))
+            else:
+                os.replace(self._path(work, number), target)
+        except Exception:  # as for a write: no failure of the cache may stop a run
+            self._warn()
 
 
 def _failure(exc: Exception) -> str:
@@ -1078,6 +1128,29 @@ def _problem_kind(sentence: str) -> str:
     return "other"
 
 
+#: what the preflight runs the local checks on: an invented sentence, a quotation of it and a form
+_SAMPLE_TEXT = (
+    "The gardeners count every basket twice before the market opens in the morning."
+)
+_SAMPLE_QUOTE = "count every basket twice before the market"
+_SAMPLE_FORM = "{X} counts every basket"
+
+
+def _preflight() -> None:
+    """Run the costly local checks once on the built-in sample: the skeleton of a form (which loads the parser), and
+    ``verify_quote``, ``quote_is_substantial``, ``copies_text`` and ``covered_words``. ``SeedError`` when any of them
+    raises, with ``CHECKS_CANNOT_RUN`` and the error's type, never its message: a fault of the environment (a parser
+    that cannot load) would otherwise fail every chunk after it was paid for."""
+    try:
+        _ = skeleton(_SAMPLE_FORM)
+        _ = verify_quote(_SAMPLE_TEXT, _SAMPLE_QUOTE)
+        _ = quote_is_substantial(_SAMPLE_TEXT, _SAMPLE_QUOTE)
+        _ = copies_text(_SAMPLE_TEXT, _SAMPLE_QUOTE)
+        _ = covered_words(_SAMPLE_TEXT, [_SAMPLE_QUOTE])
+    except Exception as exc:
+        raise SeedError(f"{CHECKS_CANNOT_RUN}: {type(exc).__name__}") from None
+
+
 def _propose(
     works: Sequence[Work],
     proposer: Proposer,
@@ -1105,6 +1178,7 @@ def _propose(
             raise SeedError(f"no text is given for the works {missing}")
     if limit_chunks is not None and limit_chunks < 0:
         raise ValueError(f"limit_chunks must not be negative, got {limit_chunks}")
+    _preflight()  # before any request and before any cache file is read
     read: dict[str, str] = {}
 
     def text_of(work: Work) -> str:
@@ -1118,6 +1192,7 @@ def _propose(
         if cache_dir is not None
         else None
     )
+    in_a_row = 0  # the chunks just before this one that could not be assembled
     for work, number, chunk in _requests(works, text_of, limit_chunks):
         proposal = cache.read(work, number, chunk) if cache is not None else None
         fresh = proposal is None
@@ -1132,13 +1207,18 @@ def _propose(
         try:
             reason = assembly.add(work, number, proposal)
         # nothing in one chunk's proposal may stop the run or touch another chunk's entries; a proposal that cannot be
-        # assembled is not kept in the cache, so a resume asks for it again rather than meeting it again
+        # assembled is quarantined (never deleted, never read back), so a resume asks for it again
         except Exception:
             assembly.restore(state)
             assembly.drop(work.id, number, "chunk", "", UNPROCESSABLE)
             if cache is not None:
-                cache.forget(work, number)
+                cache.quarantine(work, number, chunk, proposal, fresh)
+            in_a_row += 1
+            if in_a_row >= BREAKER_RUN:
+                # the same failure chunk after chunk is a fault here, not in the proposals: ask for nothing more
+                raise SeedError(BREAKER) from None
             continue
+        in_a_row = 0
         if reason is not None:
             assembly.restore(state)
             assembly.drop(work.id, number, "chunk", "", reason)
@@ -1168,7 +1248,9 @@ def propose_seed(
     """The seed ``proposer`` proposes from ``works`` (see the module docstring), and what was dropped, in the order
     met. ``texts`` maps a work's id to its text (when None, ``load_text`` reads each work); at most ``limit_chunks``
     chunks in all are read. ``SeedError`` for a topic outside ``TOPICS``, a work id that is not lowercase letters,
-    digits and hyphens, a work listed twice or a work with no text, before any chunk is read."""
+    digits and hyphens, a work listed twice or a work with no text, before any chunk is read; when the local checks
+    cannot run on a built-in sample (``CHECKS_CANNOT_RUN``), before any request and before any cache file is read; and
+    when ``BREAKER_RUN`` chunks in a row could not be assembled (``BREAKER``), with no further request."""
     seed, dropped, _ = _propose(
         works, proposer, engine, texts, topics, limit_chunks, cache_dir
     )
@@ -1215,8 +1297,9 @@ Reply with JSON only, no prose, in this shape:
 
 Rules:
 - A category is one thing the work says on a topic, in one state. Its quote must be copied character for character
-  from the chunk, at most 300 characters, from within one paragraph, at least 20 characters and
-  at least four whole words, three of them of four letters or more (never part of a word).
+  from the chunk, at most {MAX_QUOTE} characters, from within one paragraph, at least {MIN_QUOTE_CHARS} characters and
+  at least {MIN_QUOTE_WORDS} whole words, {MIN_CONTENT_WORDS} of them of {CONTENT_LETTERS} letters or more (never part
+  of a word).
   Its key is yours (c1, c2, ...); opposes names the keys of categories in this reply that it stands against.
 - The quote is the only place the work's words may appear: write the label (at most {MAX_LABEL} characters), the
   passage (at most {MAX_PASSAGE} characters) and the claim (at most {MAX_CLAIM} characters) in your own words.

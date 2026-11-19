@@ -1092,10 +1092,10 @@ def test_model_proposer_sends_one_request_per_chunk(offline: list[str]):
     assert "300 characters" in prompt and "JSON" in prompt
     # the caps, the copy rule and the substantial quotation, as the checks apply them
     assert all(f"at most {n} characters" in prompt for n in (80, 120, 400, 40))
-    assert "in your own words" in prompt and "at least four whole words" in prompt
+    assert "in your own words" in prompt and "at least 4 whole words" in prompt
     assert (
         "at least 20 characters" in prompt
-        and "three of them of four letters or more" in prompt
+        and "3 of them of 4 letters or more" in prompt
     )
     assert "at most 3 steps" in prompt and "a literal argument at most 80" in prompt
     assert "at most 12 categories, 12 forms and 12 terms" in prompt
@@ -2166,7 +2166,7 @@ def test_an_enormous_form_text_cannot_abort_a_run_or_its_resume(tmp_path: Path):
     assert resume.calls == []  # the chunk was cached, and reading it back completes too
 
 
-def test_a_chunk_whose_checking_raises_is_dropped_alone_and_not_cached(
+def test_a_chunk_whose_checking_raises_is_dropped_alone_and_quarantined(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     real = propose.verify_quote
@@ -2191,8 +2191,11 @@ def test_a_chunk_whose_checking_raises_is_dropped_alone_and_not_cached(
     ]  # "ledger" went with its chunk
     assert dropped == [Dropped("w-alpha", 1, "chunk", "", propose.UNPROCESSABLE)]
     assert not (tmp_path / "w-alpha" / "1.json").exists()
+    first = tmp_path / "w-alpha" / "1.unprocessable.json"
+    assert first.is_file()  # set aside, not lost
     assert (tmp_path / "w-beta" / "1.json").is_file()
-    # a cached proposal whose checking raises is forgotten too, so a resume asks again
+    # a cached proposal whose checking raises is renamed (never deleted), so a resume asks again; the name taken by
+    # the proposal quarantined above is left alone
     monkeypatch.setattr(propose, "verify_quote", real)
     _ = propose_seed(
         [ALPHA],
@@ -2202,6 +2205,9 @@ def test_a_chunk_whose_checking_raises_is_dropped_alone_and_not_cached(
         cache_dir=tmp_path,
     )
     assert (tmp_path / "w-alpha" / "1.json").is_file()
+    cached = (tmp_path / "w-alpha" / "1.json").read_bytes()
+    earlier = first.read_bytes()
+    assert cached != earlier
     monkeypatch.setattr(propose, "verify_quote", breaks_on_channels)
     resume = Scripted()
     _, dropped = propose_seed([ALPHA], resume, None, texts=TEXTS, cache_dir=tmp_path)
@@ -2209,16 +2215,18 @@ def test_a_chunk_whose_checking_raises_is_dropped_alone_and_not_cached(
         Dropped("w-alpha", 1, "chunk", "", propose.UNPROCESSABLE)
     ]
     assert not (tmp_path / "w-alpha" / "1.json").exists()
+    assert first.read_bytes() == earlier
+    assert (tmp_path / "w-alpha" / "1.unprocessable-2.json").read_bytes() == cached
 
 
 def test_an_entry_over_a_cap_reaches_no_costly_check(monkeypatch: pytest.MonkeyPatch):
     from construction_games.seed import model
 
-    seen: list[str] = []
+    seen: list[tuple[str, tuple[Any, ...]]] = []
 
     def spy(name: str, real: Any) -> Any:
         def wrapper(*args: Any) -> Any:
-            seen.append(f"{name}:{max(len(a) for a in args if isinstance(a, str))}")
+            seen.append((name, args))
             return real(*args)
 
         return wrapper
@@ -2239,7 +2247,11 @@ def test_an_entry_over_a_cap_reaches_no_costly_check(monkeypatch: pytest.MonkeyP
         ("category", propose.TOO_LONG),
         ("form", propose.TOO_LONG),
     ]
-    assert seen == []  # neither entry reached skeleton, verify_quote or copies_text
+    # neither entry reached skeleton, verify_quote or copies_text: the only calls are the preflight's, on its
+    # built-in sample, never on the work's text or on anything the proposal holds
+    proposed = {ALPHA_TEXT, LEDGER, "ledger", long_claim, text}
+    assert seen and not any(arg in proposed for _, args in seen for arg in args)
+    assert all(len(arg) < 100 for _, args in seen for arg in args)
 
 
 def cover_word(n: int) -> str:
@@ -2355,3 +2367,356 @@ def test_the_command_line_warns_and_exits_3_when_the_kernel_raised_on_some_forms
     assert [f.text for f in load_seed(out).forms] == [
         "{X} keeps one ledger"
     ]  # written without the form
+
+
+# -- fix round 4: a preflight, quarantine instead of deletion, a circuit breaker -------------------------------------
+
+SIX = work("w-six")
+#: six paragraphs, each a chunk of its own (no two fit in 6,000 characters)
+SIX_TEXT = "\n\n".join(paragraph(20 + n, 380) for n in range(6))
+SIX_CHUNKS = chunks(SIX_TEXT)
+SIX_TEXTS = {SIX.id: SIX_TEXT}
+
+
+def opening(chunk: str) -> str:
+    """The first five words of an invented chunk: a quotation no other chunk of its work holds."""
+    return " ".join(chunk.split()[:5])
+
+
+def readings(pieces: Sequence[str]) -> list[dict[str, Any]]:
+    """One proposal per chunk: a category quoting the chunk's opening, labelled ``chunk <number>``."""
+    return [
+        proposal(cat("c", opening(piece), label=f"chunk {number}"))
+        for number, piece in enumerate(pieces, start=1)
+    ]
+
+
+def breaking_on(*quotes: str) -> Any:
+    """``verify_quote`` raising for ``quotes`` only (so the preflight's sample passes)."""
+    real = propose.verify_quote
+
+    def check(text: str, quote: str) -> bool:
+        if quote in quotes:
+            raise RuntimeError("a check broke on " + quote)
+        return real(text, quote)
+
+    return check
+
+
+def files(directory: Path) -> dict[str, bytes]:
+    """Every file under ``directory``, by its path relative to it."""
+    return {
+        path.relative_to(directory).as_posix(): path.read_bytes()
+        for path in sorted(directory.rglob("*"))
+        if path.is_file()
+    }
+
+
+def never(*_: object, **__: object) -> Any:
+    raise AssertionError("called, and it must not be")
+
+
+def test_a_parser_that_cannot_load_stops_the_run_before_it_costs_anything(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from construction_games.seed import model
+
+    replies = readings(LONG_CHUNKS)
+    seed, dropped = propose_seed(
+        [LONG_WORK], Scripted(*replies), None, texts=TEXTS, cache_dir=tmp_path
+    )
+    assert len(seed.categories) == 3 and dropped == []
+    before = files(tmp_path)
+    assert sorted(before) == ["w-long/1.json", "w-long/2.json", "w-long/3.json"]
+
+    def cannot_load(*_: object, **__: object) -> Any:
+        raise OSError("the parser's model, named in " + SECRET + ", cannot be loaded")
+
+    monkeypatch.setattr(model, "normalised_form", cannot_load)
+    monkeypatch.setattr(propose._Cache, "read", never)  # pyright: ignore[reportPrivateUsage]
+    model.skeleton.cache_clear()
+    resume = Scripted(*replies)
+    try:
+        with pytest.raises(SeedError) as raised:
+            _ = propose_seed([LONG_WORK], resume, None, texts=TEXTS, cache_dir=tmp_path)
+    finally:
+        model.skeleton.cache_clear()
+    assert str(raised.value) == "the local checks cannot run: OSError"
+    assert str(raised.value) == f"{propose.CHECKS_CANNOT_RUN}: OSError"
+    assert (
+        raised.value.__cause__ is None and raised.value.__suppress_context__
+    )  # the error's own words are not carried
+    assert resume.calls == []  # nothing was requested
+    assert files(tmp_path) == before  # and no cache file was read, removed or changed
+
+
+@pytest.mark.parametrize(
+    "name", ["verify_quote", "quote_is_substantial", "copies_text", "covered_words"]
+)
+def test_any_local_check_that_raises_on_the_sample_stops_the_run_first(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    def broken(*_: object, **__: object) -> Any:
+        raise ValueError("a check broke on " + SECRET)
+
+    monkeypatch.setattr(propose, name, broken)
+    proposer = Scripted(proposal())
+    with pytest.raises(SeedError) as raised:
+        _ = propose_seed([ALPHA], proposer, None, texts=TEXTS, cache_dir=tmp_path)
+    assert str(raised.value) == "the local checks cannot run: ValueError"
+    assert proposer.calls == [] and files(tmp_path) == {}
+
+
+def test_three_unprocessable_chunks_in_a_row_stop_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    assert len(SIX_CHUNKS) == 6
+    real = propose.verify_quote
+    monkeypatch.setattr(
+        propose, "verify_quote", breaking_on(*map(opening, SIX_CHUNKS[1:4]))
+    )
+    replies = readings(SIX_CHUNKS)
+    proposer = Named(MODEL, *replies)
+    with pytest.raises(SeedError) as raised:
+        _ = propose_seed([SIX], proposer, None, texts=SIX_TEXTS, cache_dir=tmp_path)
+    assert str(raised.value) == propose.BREAKER
+    assert propose.BREAKER == "three chunks in a row could not be processed; stopping"
+    assert propose.BREAKER_RUN == 3
+    # chunks 5 and 6 were never requested
+    assert [chunk for _, chunk, _ in proposer.calls] == SIX_CHUNKS[:4]
+    kept = files(tmp_path)
+    assert sorted(kept) == [
+        "w-six/1.json",
+        "w-six/2.unprocessable.json",
+        "w-six/3.unprocessable.json",
+        "w-six/4.unprocessable.json",
+    ]
+    # a quarantined proposal is whole, in the format of a cache file
+    for number in (2, 3, 4):
+        entry = json.loads(kept[f"w-six/{number}.unprocessable.json"])
+        assert entry == {
+            "model": MODEL,
+            "chunk_sha256": hashlib.sha256(
+                SIX_CHUNKS[number - 1].encode("utf-8")
+            ).hexdigest(),
+            "instructions_sha256": hashlib.sha256(
+                propose.instructions(TOPICS).encode("utf-8")
+            ).hexdigest(),
+            "proposal": replies[number - 1],
+        }
+    assert json.loads(kept["w-six/1.json"])["proposal"] == replies[0]
+    # once the fault is mended, a resume asks for chunks 2 to 6 only, and the quarantined files stay
+    monkeypatch.setattr(propose, "verify_quote", real)
+    resume = Named(MODEL, *replies[1:])
+    seed, dropped = propose_seed(
+        [SIX], resume, None, texts=SIX_TEXTS, cache_dir=tmp_path
+    )
+    assert [chunk for _, chunk, _ in resume.calls] == SIX_CHUNKS[1:]
+    assert [c.label for c in seed.categories] == [f"chunk {n}" for n in range(1, 7)]
+    assert dropped == []
+    after = files(tmp_path)
+    assert all(after[name] == data for name, data in kept.items())
+    assert sorted(set(after) - set(kept)) == [f"w-six/{n}.json" for n in range(2, 7)]
+
+
+def test_one_unprocessable_chunk_is_quarantined_and_a_resume_asks_only_for_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    real = propose.verify_quote
+    monkeypatch.setattr(propose, "verify_quote", breaking_on(opening(LONG_CHUNKS[1])))
+    replies = readings(LONG_CHUNKS)
+    seed, dropped = propose_seed(
+        [LONG_WORK], Scripted(*replies), None, texts=TEXTS, cache_dir=tmp_path
+    )
+    assert [c.label for c in seed.categories] == ["chunk 1", "chunk 3"]
+    assert dropped == [Dropped("w-long", 2, "chunk", "", propose.UNPROCESSABLE)]
+    kept = files(tmp_path)
+    assert sorted(kept) == [
+        "w-long/1.json",
+        "w-long/2.unprocessable.json",
+        "w-long/3.json",
+    ]
+    assert json.loads(kept["w-long/2.unprocessable.json"])["proposal"] == replies[1]
+    monkeypatch.setattr(propose, "verify_quote", real)
+    resume = Scripted(replies[1])
+    seed, dropped = propose_seed(
+        [LONG_WORK], resume, None, texts=TEXTS, cache_dir=tmp_path
+    )
+    assert [chunk for _, chunk, _ in resume.calls] == [LONG_CHUNKS[1]]
+    assert [c.label for c in seed.categories] == ["chunk 1", "chunk 2", "chunk 3"]
+    assert dropped == []
+    after = files(tmp_path)
+    assert sorted(after) == sorted([*kept, "w-long/2.json"])
+    assert all(after[name] == data for name, data in kept.items())
+
+
+def test_a_quarantined_file_is_never_read_as_a_hit(tmp_path: Path):
+    reply = proposal(cat("a", LEDGER, label="ledger"))
+    _ = propose_seed([ALPHA], Scripted(reply), None, texts=TEXTS, cache_dir=tmp_path)
+    cached = tmp_path / "w-alpha" / "1.json"
+    quarantined = tmp_path / "w-alpha" / "1.unprocessable.json"
+    cached.rename(
+        quarantined
+    )  # a file a run could have read back, now under the quarantine name
+    again = Scripted(reply)
+    seed, dropped = propose_seed([ALPHA], again, None, texts=TEXTS, cache_dir=tmp_path)
+    assert len(again.calls) == 1  # asked again: the quarantined file was not a hit
+    assert [c.label for c in seed.categories] == ["ledger"] and dropped == []
+    assert cached.is_file() and quarantined.is_file()
+
+
+def test_a_cached_proposal_that_cannot_be_moved_to_quarantine_is_left_where_it_is(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+):
+    """Not decided by the rulings: decided so that no paid-for proposal is lost."""
+    reply = proposal(cat("b", CHANNELS, label="channels"))
+    _ = propose_seed([ALPHA], Scripted(reply), None, texts=TEXTS, cache_dir=tmp_path)
+    before = files(tmp_path)
+    assert sorted(before) == ["w-alpha/1.json"]
+
+    def refuses(*_: object, **__: object) -> None:
+        raise OSError("the file cannot be moved")
+
+    monkeypatch.setattr(propose.os, "replace", refuses)
+    monkeypatch.setattr(propose, "verify_quote", breaking_on(CHANNELS))
+    caplog.set_level(logging.WARNING)
+    resume = Scripted()
+    _, dropped = propose_seed([ALPHA], resume, None, texts=TEXTS, cache_dir=tmp_path)
+    assert resume.calls == [] and dropped == [
+        Dropped("w-alpha", 1, "chunk", "", propose.UNPROCESSABLE)
+    ]
+    assert files(tmp_path) == before  # neither moved nor removed
+    assert [r.getMessage() for r in caplog.records if r.name == propose.__name__] == [
+        propose.CACHE_WARNING
+    ]
+
+
+def test_a_proposer_failure_between_unprocessable_chunks_neither_counts_nor_resets(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Not decided by the rulings: only a chunk that assembles shows the local checks work, so only it resets the
+    count; a chunk the proposer failed on says nothing either way."""
+    quotes = [opening(piece) for piece in SIX_CHUNKS]
+    replies = readings(SIX_CHUNKS)
+    monkeypatch.setattr(
+        propose, "verify_quote", breaking_on(quotes[0], quotes[2], quotes[3])
+    )
+    proposer = Scripted(
+        replies[0], RuntimeError("the proposer broke"), replies[2], replies[3]
+    )
+    with pytest.raises(SeedError) as raised:
+        _ = propose_seed([SIX], proposer, None, texts=SIX_TEXTS)
+    assert str(raised.value) == propose.BREAKER
+    assert len(proposer.calls) == 4  # stopped at chunk 4: chunks 5 and 6 never asked
+
+
+def test_a_chunk_that_assembles_resets_the_count_of_unprocessable_chunks(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    quotes = [opening(piece) for piece in SIX_CHUNKS]
+    monkeypatch.setattr(
+        propose,
+        "verify_quote",
+        breaking_on(quotes[0], quotes[1], quotes[3], quotes[4]),
+    )
+    proposer = Scripted(*readings(SIX_CHUNKS))
+    seed, dropped = propose_seed([SIX], proposer, None, texts=SIX_TEXTS)
+    assert len(proposer.calls) == 6  # two in a row, twice: the run completes
+    assert [c.label for c in seed.categories] == ["chunk 3", "chunk 6"]
+    assert dropped == [
+        Dropped("w-six", n, "chunk", "", propose.UNPROCESSABLE) for n in (1, 2, 4, 5)
+    ]
+
+
+def test_the_command_line_exits_non_zero_and_writes_no_seed_when_the_local_checks_cannot_run(
+    cli: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    def broken(*_: object, **__: object) -> Any:
+        raise OSError("a check broke on " + SECRET)
+
+    model = ScriptedModel()
+    scripted_cli(monkeypatch, model)
+    monkeypatch.setattr(propose, "covered_words", broken)
+    out = tmp_path / "seed.json"
+    assert propose.main(["--out", str(out), "--model", MODEL]) != 0
+    printed = capsys.readouterr()
+    assert "the local checks cannot run: OSError" in printed.err
+    assert SECRET not in printed.out + printed.err
+    assert model.requests == [] and not out.exists() and files(cli) == {}
+    assert FakeEngine.built[-1].stopped == 1
+
+
+def test_the_command_line_exits_non_zero_and_writes_no_seed_when_the_breaker_trips(
+    cli: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    # w-alpha's one chunk, then w-long's first two: three in a row, across works
+    pieces = [ALPHA_TEXT, *LONG_CHUNKS[:2]]
+    replies = readings(pieces)
+    model = ScriptedModel(*[replying(json.dumps(reply)) for reply in replies])
+    scripted_cli(monkeypatch, model)
+    monkeypatch.setattr(
+        propose, "verify_quote", breaking_on(*[opening(piece) for piece in pieces])
+    )
+    out = tmp_path / "seed.json"
+    assert propose.main(["--out", str(out), "--model", MODEL]) != 0
+    assert propose.BREAKER in capsys.readouterr().err
+    assert len(model.requests) == 3 and not out.exists()  # w-long's third: not asked
+    assert sorted(files(cli)) == [
+        "w-alpha/1.unprocessable.json",
+        "w-long/1.unprocessable.json",
+        "w-long/2.unprocessable.json",
+    ]
+    assert FakeEngine.built[-1].stopped == 1
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "MAX_QUOTE",
+        "MIN_QUOTE_CHARS",
+        "MIN_QUOTE_WORDS",
+        "MIN_CONTENT_WORDS",
+        "CONTENT_LETTERS",
+        "MAX_LABEL",
+        "MAX_PASSAGE",
+        "MAX_CLAIM",
+        "MAX_STEPS",
+        "MAX_FORM_TEXT",
+        "MAX_LITERAL",
+        "MAX_TERM",
+        "MAX_PER_CHUNK",
+    ],
+)
+def test_the_prompt_states_each_limit_from_its_constant(
+    name: str, monkeypatch: pytest.MonkeyPatch
+):
+    before = propose.instructions(TOPICS)
+    old = getattr(propose, name)
+    assert isinstance(old, int) and "7777" not in before
+    monkeypatch.setattr(propose, name, 7777)
+    after = propose.instructions(TOPICS)
+    assert "7777" in after and after != before
+    # the number is the only thing that changed
+    assert after.replace("7777", str(old)) == before
+
+
+def test_a_cache_file_nested_too_deeply_to_parse_is_a_miss(tmp_path: Path):
+    entry = tmp_path / "w-alpha" / "1.json"
+    entry.parent.mkdir(parents=True)
+    _ = entry.write_text("[" * 100_000 + "]" * 100_000, encoding="utf-8")
+    proposer = Scripted(proposal(cat("a", LEDGER, label="ledger")))
+    seed, dropped = propose_seed(
+        [ALPHA], proposer, None, texts=TEXTS, cache_dir=tmp_path
+    )
+    assert len(proposer.calls) == 1  # a miss: asked again
+    assert [c.label for c in seed.categories] == ["ledger"] and dropped == []
+    replaced = json.loads(entry.read_text(encoding="utf-8"))
+    assert replaced["proposal"]["categories"][0]["label"] == "ledger"

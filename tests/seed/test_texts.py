@@ -65,11 +65,11 @@ def test_quote_over_300_chars_is_refused() -> None:
 
 def test_empty_quote_is_refused() -> None:
     assert not verify_quote("anything", "")
-    assert not verify_quote("anything", " ­​ \n")
+    assert not verify_quote("anything", " \u00ad\u200b \n")
 
 
 def test_soft_hyphen_and_hyphenated_line_break() -> None:
-    assert squash("exam­ple") == "example"
+    assert squash("exam\u00adple") == "example"
     assert squash("well-known") == "well-known"
     assert squash("exam-\nple here") == "exam- ple here"
 
