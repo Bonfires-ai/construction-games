@@ -36,7 +36,7 @@ from construction_games.seed.model import (
     structural_problems,
 )
 from construction_games.seed.propose import Dropped, ModelProposer, chunks, propose_seed
-from construction_games.seed.texts import SeedError, Work
+from construction_games.seed.texts import SeedError, Work, load_bibliography
 
 
 def _no_space(text: str) -> str:
@@ -1162,6 +1162,19 @@ def test_model_proposer_never_logs_or_raises_with_the_chunk(
     assert SECRET not in caplog.text
 
 
+def test_an_http_error_drops_its_chunk_with_its_status():
+    model = ScriptedModel(
+        httpx.Response(401, json={"error": {"message": f"bad key: {SECRET}"}}),
+        httpx.ReadTimeout(SECRET),
+    )
+    seed, dropped = propose_seed([ALPHA, BETA], model.proposer(), None, texts=TEXTS)
+    assert seed.categories == ()
+    assert dropped == [
+        Dropped("w-alpha", 1, "chunk", "", "the proposer failed (HTTPStatusError 401)"),
+        Dropped("w-beta", 1, "chunk", "", "the proposer failed (ReadTimeout)"),
+    ]
+
+
 # -- the command line ------------------------------------------------------------------------------------------------
 
 KEY = "sk-or-invented-secret-value"
@@ -1182,6 +1195,17 @@ def bibliography(tmp_path: Path) -> Path:
     manifest = tmp_path / "bibliography.toml"
     _ = manifest.write_text("\n".join(rows), encoding="utf-8")
     return manifest
+
+
+def test_without_texts_each_work_is_read_from_its_file(tmp_path: Path):
+    works = load_bibliography(bibliography(tmp_path))
+    proposer = Scripted(proposal(cat("c", LEDGER, label="ledger")), *[proposal()] * 3)
+    seed, dropped = propose_seed(works, proposer, None)
+    assert [c.work for c in seed.categories] == ["w-alpha"] and dropped == []
+    assert [work for work, _, _ in proposer.calls] == ["w-alpha", *["w-long"] * 3]
+    _ = (tmp_path / "w-long.txt").write_text("a changed work", encoding="utf-8")
+    with pytest.raises(SeedError, match="sha256"):
+        _ = propose_seed(works, Scripted(*[proposal()] * 4), None)
 
 
 class Untouchable:

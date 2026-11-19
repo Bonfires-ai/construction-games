@@ -521,6 +521,14 @@ def _write(path: Path, text: str) -> None:
     os.replace(partial, path)
 
 
+def _failure(exc: Exception) -> str:
+    """What a reason may show of what a proposer raised: its type, and an HTTP error's status code (a bad key or model
+    id is then told from a rate limit), never its message, which may hold the chunk's text."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"{type(exc).__name__} {exc.response.status_code}"
+    return type(exc).__name__
+
+
 def _proposal(
     proposer: Proposer,
     work: Work,
@@ -593,10 +601,9 @@ def propose_seed(
             except ProposalError as exc:
                 assembly.drop(work.id, number, "chunk", "", str(exc))
                 continue
-            # the proposer is not trusted: nothing it raises stops the run, and only its type is reported (a message
-            # may hold the chunk's text)
+            # the proposer is not trusted: nothing it raises stops the run
             except Exception as exc:
-                reason = f"the proposer failed ({type(exc).__name__})"
+                reason = f"the proposer failed ({_failure(exc)})"
                 assembly.drop(work.id, number, "chunk", "", reason)
                 continue
             assembly.add(work, number, proposal)
