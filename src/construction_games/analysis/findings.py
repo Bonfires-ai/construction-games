@@ -55,8 +55,9 @@ The kinds:
   (``held``: it can be 0, a cluster aligned on no common column) and, of those, the ones no one outside holds. When
   the people are too sparse or too few to separate, one ``viewpoints_not_separable`` finding instead.
 * ``same_position_different_meaning``: a position two of whose holders mean different things by the topic: their
-  meaning categories have none in common. A person who restated the meaning counts under each of their meanings, so
-  the per-meaning counts can add up past n.
+  meaning categories have none in common. This is the conservative reading: holders whose meanings overlap pairwise
+  but share nothing all together ({A, B}, {B, C}, {C, A}) give no finding. A person who restated the meaning counts
+  under each of their meanings, so the per-meaning counts can add up past n.
 * ``grounded_or_bare``: each position: how many holders gave it a counted reason (categorised or not), and how many
   none.
 * ``conditions``: each condition category, with the positions it sits under.

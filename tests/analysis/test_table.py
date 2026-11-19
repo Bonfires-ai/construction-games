@@ -204,7 +204,7 @@ def reader(script: Mapping[str, str | list[Sentence]]) -> ReadFn:
                     for tool, about, words in effects
                 ),
                 None,
-                False,
+                not effects,
             )
             for (start, end), effects in spec
         ]
@@ -229,9 +229,26 @@ OPENING = {
 }
 
 
+def folded(events: list[Event], script: Mapping[str, str | list[Sentence]]) -> Session:
+    """p1's session: ``events`` folded with the scripted reader, the events kept beside the state (the table finds
+    each entry's words in them)."""
+    return Session("p1", fold(events, reader(script)), events=tuple(events))
+
+
+def agent_fill(seq: int, text: str, words: str, about: str = "fees") -> Event:
+    """The agent's reason about ``about``, the span of ``words`` in the turn ``text`` just said."""
+    start = text.index(words)
+    return Event("agent_fill", "s-1", "p1", E, seq, state="reason", about=about,
+                 span=(start, start + len(words)), model="m-test")  # fmt: skip
+
+
+def reflected(seq: int, words: str, turn: int, about: str = "fees") -> Event:
+    return Event("reflected", "s-1", "p1", E, seq, state="reason", about=about, text=words, turn=turn)  # fmt: skip
+
+
 def test_a_confirmed_agent_reading_and_a_live_forms_reread_of_its_sentence_are_one_cell():
     """The agent read "fees are too high" and the person confirmed it. After a batch, a live form reads the whole
-    sentence as "the fees are too high for me": its words contain the agent's, so the two are rival readings of one
+    sentence as "the fees are too high for me": the two readings' words overlap in the turn, so they are rivals, one
     statement, and the confirmed one alone is a cell."""
     words = "honestly the fees are too high for me"
     events = [
@@ -247,13 +264,13 @@ def test_a_confirmed_agent_reading_and_a_live_forms_reread_of_its_sentence_are_o
         **OPENING,
         words: one(words, ("ground", "fees", "the fees are too high for me")),
     }
-    graph = fold(events, reader(grown))
-    assert [(f.source, f.status) for f in graph.entries("reason", "fees")] == [
+    session = folded(events, grown)
+    assert [(f.source, f.status) for f in session.state.entries("reason", "fees")] == [
         ("construction", "proposed"),
         ("agent", "confirmed"),
     ]
     table = table_of(
-        {"s-1": Session("p1", graph)},
+        {"s-1": session},
         {
             "a shared computer": "m1",
             "it is fair": "p-fair",
@@ -268,8 +285,9 @@ def test_a_confirmed_agent_reading_and_a_live_forms_reread_of_its_sentence_are_o
 
 def test_a_confirmed_reply_entry_and_a_later_reading_inside_its_words_are_one_cell():
     """Under the first grammar a form read "nobody owns it really" and the person confirmed it. Under a later one the
-    sentence reads as "nobody owns it": the fold re-creates the confirmed words as a reply entry (no receipt), and the
-    new reading's words are inside them. One statement, one cell: the confirmed one."""
+    sentence reads as "nobody owns it": the fold re-creates the confirmed words as a reply entry (no receipt; its words
+    are found in the turn they were read from), and the new reading's words overlap them. One statement, one cell: the
+    confirmed one."""
     words = "nobody owns it really"
     events = [
         said("s-1", 1, "a shared computer"),
@@ -289,13 +307,13 @@ def test_a_confirmed_reply_entry_and_a_later_reading_inside_its_words_are_one_ce
         said("s-1", 5, "yes"),
     ]
     later = {**OPENING, words: one(words, ("ground", "fees", "nobody owns it"))}
-    graph = fold(events, reader(later))
-    assert [(f.source, f.status) for f in graph.entries("reason", "fees")] == [
+    session = folded(events, later)
+    assert [(f.source, f.status) for f in session.state.entries("reason", "fees")] == [
         ("construction", "proposed"),
         ("reply", "confirmed"),
     ]
     table = table_of(
-        {"s-1": Session("p1", graph)},
+        {"s-1": session},
         {
             "a shared computer": "m1",
             "it is fair": "p-fair",
@@ -308,9 +326,9 @@ def test_a_confirmed_reply_entry_and_a_later_reading_inside_its_words_are_one_ce
 
 
 def test_two_reasons_of_one_answer_are_two_cells_through_the_fold():
-    """Two reasons read from one sentence, whose words do not contain each other, and two reasons from two sentences
-    of one answer: each is a cell with its edge. Two sentences are two statements even when one's words hold the
-    other's ("It is cheap. It is cheap to fork.")."""
+    """Two reasons read from one sentence whose words do not overlap, and two reasons from two sentences of one
+    answer: each is a cell with its edge. Two sentences are two statements even when one's words hold the other's
+    ("It is cheap. It is cheap to fork.")."""
     sentence = "it is fair because nobody owns it and the fees are low"
     answer = "Nobody owns it. The fees are low."
     again = "It is cheap. It is cheap to fork."
@@ -331,16 +349,16 @@ def test_two_reasons_of_one_answer_are_two_cells_through_the_fold():
             ((16, len(answer)), [("ground", "fees", "the fees are low")]),
         ],
     }
-    in_one = fold(
-        [said("s-1", 1, "a shared computer"), said("s-1", 2, sentence)], reader(both)
+    in_one = folded(
+        [said("s-1", 1, "a shared computer"), said("s-1", 2, sentence)], both
     )
-    in_two = fold(
+    in_two = folded(
         [
             said("s-2", 1, "a shared computer"),
             said("s-2", 2, "it is fair"),
             said("s-2", 3, answer),
         ],
-        reader(both),
+        both,
     )
     found = {
         "a shared computer": "m1",
@@ -348,8 +366,8 @@ def test_two_reasons_of_one_answer_are_two_cells_through_the_fold():
         "nobody owns it": "r-owner",
         "the fees are low": "r-low",
     }
-    for graph in (in_one, in_two):
-        table = table_of({"s": Session("p1", graph)}, found)
+    for session in (in_one, in_two):
+        table = table_of({"s": session}, found)
         p, owner, low = (
             (E, "position", "p-fair"),
             (E, "reason", "r-owner"),
@@ -363,16 +381,16 @@ def test_two_reasons_of_one_answer_are_two_cells_through_the_fold():
             Edge("p1", p, low),
             Edge("p1", p, owner),
         ]
-    in_two_sentences = fold(
+    in_two_sentences = folded(
         [
             said("s-3", 1, "a shared computer"),
             said("s-3", 2, "it is fair"),
             said("s-3", 3, again),
         ],
-        reader(both),
+        both,
     )
     table = table_of(
-        {"s": Session("p1", in_two_sentences)},
+        {"s": in_two_sentences},
         {
             "a shared computer": "m1",
             "it is fair": "p-fair",
@@ -387,6 +405,143 @@ def test_two_reasons_of_one_answer_are_two_cells_through_the_fold():
         "holds",
         "holds",
     )
+
+
+CHEAP = "It is cheap. Nobody says it is cheap to run."
+#: the second sentence of ``CHEAP`` read by a form; the first read by nothing
+CHEAP_READ: dict[str, str | list[Sentence]] = {
+    **OPENING,
+    CHEAP: [((0, 12), []), ((13, len(CHEAP)), [("ground", "fees", "nobody says it is cheap to run")])],
+}  # fmt: skip
+CHEAP_FOUND = {
+    "a shared computer": "m1",
+    "it is fair": "p-fair",
+    "It is cheap": "r-cheap",
+    "it is cheap": "r-cheap",
+    "nobody says it is cheap to run": "r-run",
+}
+
+
+def test_two_sentences_of_one_answer_are_two_cells_when_one_is_the_agents_or_a_reply():
+    """One answer, two sentences: the agent read the first ("It is cheap"), confirmed, and a form the second. In
+    another session a reply entry holds the first sentence's confirmed words, which the current grammar no longer
+    reads. Their words do not overlap the form's: two cells and two edges each."""
+    opening = [
+        said("s-1", 1, "a shared computer"),
+        said("s-1", 2, "it is fair"),
+        said("s-1", 3, CHEAP),
+    ]
+    by_agent = folded(
+        [
+            *opening,
+            agent_fill(4, CHEAP, "It is cheap"),
+            reflected(5, "It is cheap", 3),
+            said("s-1", 6, "yes"),
+        ],
+        CHEAP_READ,
+    )
+    by_reply = folded(
+        [*opening, reflected(4, "it is cheap", 3), said("s-1", 5, "yes")], CHEAP_READ
+    )
+    assert [f.source for f in by_reply.state.entries("reason", "fees")] == [
+        "construction",
+        "reply",
+    ]
+    for session in (by_agent, by_reply):
+        table = table_of({"s-1": session}, CHEAP_FOUND)
+        assert table.cells[("p1", (E, "reason", "r-cheap"))] == "confirmed"
+        assert table.cells[("p1", (E, "reason", "r-run"))] == "holds"
+        assert (
+            len([e for e in table.edges if e.parent == (E, "position", "p-fair")]) == 2
+        )
+
+
+def test_a_reading_inside_another_of_its_sentence_is_one_cell():
+    """One grammar reads one sentence as two reasons, the first's words inside the second's: their spans overlap, so
+    they are one statement and the latest stands. This undercounts a person who meant two things, knowingly."""
+    words = "nobody owns it and that is fine"
+    session = folded(
+        [
+            said("s-1", 1, "a shared computer"),
+            said("s-1", 2, "it is fair"),
+            said("s-1", 3, words),
+        ],
+        {
+            **OPENING,
+            words: one(
+                words, ("ground", "fees", "nobody owns it"), ("ground", "fees", words)
+            ),
+        },
+    )
+    table = table_of(
+        {"s-1": session},
+        {
+            "a shared computer": "m1",
+            "it is fair": "p-fair",
+            "nobody owns it": "r-part",
+            words: "r-whole",
+        },
+    )
+    assert table.cells[("p1", (E, "reason", "r-whole"))] == "holds"
+    assert (E, "reason", "r-part") not in table.columns
+
+
+def test_an_unconfirmed_agent_reading_never_removes_a_counted_cell():
+    """ "It is cheap. It is cheap to fork.", each sentence read by a form, and an unconfirmed agent reading, "is cheap",
+    whose words lie inside both readings. The agent's reading does not count, so it takes no part in deciding rivals: it
+    joins nothing and displaces nothing, both counted cells stand, and the place is not pending (it has counted
+    entries)."""
+    again = "It is cheap. It is cheap to fork."
+    read = {
+        **OPENING,
+        again: [
+            ((0, 12), [("ground", "fees", "it is cheap")]),
+            ((13, len(again)), [("ground", "fees", "it is cheap to fork")]),
+        ],
+    }
+    opening = [
+        said("s-1", 1, "a shared computer"),
+        said("s-1", 2, "it is fair"),
+        said("s-1", 3, again),
+    ]
+    session = folded([*opening, agent_fill(4, again, "is cheap")], read)
+    assert len(session.state.entries("reason", "fees")) == 3
+    table = table_of(
+        {"s-1": session},
+        {
+            "a shared computer": "m1",
+            "it is fair": "p-fair",
+            "it is cheap": "r-cheap",
+            "it is cheap to fork": "r-fork",
+            "is cheap": "r-agent",
+        },
+    )
+    reasons = {c[2]: v for (_, c), v in table.cells.items() if c[1] == "reason"}
+    assert reasons == {"r-cheap": "holds", "r-fork": "holds"}
+    assert table.shapes[("p1", (E, "position", "p-fair"))].breadth == 2
+    assert table.pending == {}
+
+
+def test_an_entry_with_no_span_is_a_rival_only_of_the_same_words():
+    """With no events beside the state, an agent entry has no span: it is the rival of a reading of the same words
+    (case and marks aside), never of one of other words."""
+    same = entry("reason", "It is cheap.", turn=5, agent=True, status="confirmed")
+    reading = entry("reason", "it is cheap", turn=5, span=(0, 12))
+    other = entry(
+        "reason", "it is cheap to fork", turn=5, agent=True, status="confirmed"
+    )
+    graph = state(E, entry("position", "it is fair"), reading, same, other)
+    table = table_of(
+        {"s-1": Session("p1", graph)},
+        {
+            "it is fair": "p-fair",
+            "it is cheap": "r-read",
+            "It is cheap.": "r-same",
+            "it is cheap to fork": "r-fork",
+        },
+    )
+    reasons = {c[2]: v for (_, c), v in table.cells.items() if c[1] == "reason"}
+    assert reasons == {"r-same": "confirmed", "r-fork": "confirmed"}
 
 
 def test_two_sessions_of_one_row_on_one_topic_give_one_cell():
@@ -804,12 +959,13 @@ def test_a_link_cell_keeps_the_topics_it_links_to():
 
 
 def test_sessions_of_takes_each_row_from_its_events():
+    """Each replayed session is its person's, its events kept beside the state (the table finds its words in them)."""
     graph = state(E, entry("meaning", "a computer"))
     said = Event("said", "s-1", "p-7", E, 1, text="a computer")
     found = sessions_of(
         {"s-1": Replayed((said,), graph, ()), "s-2": Replayed((), SessionState(), ())}
     )
-    assert found == {"s-1": Session("p-7", graph)}
+    assert found == {"s-1": Session("p-7", graph, events=(said,))}
 
 
 def test_the_cell_entries_are_what_the_table_categorises():

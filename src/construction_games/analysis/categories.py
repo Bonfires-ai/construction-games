@@ -36,13 +36,13 @@ again. A caller saves each store's root (``versions.root(seed)``, ``seed_categor
 
 ``category_base(store, seed)`` is the set a batch grows: the store's head, or the root when the store is empty.
 ``add_categories``, called by ``run_batch`` after the child's replay, once every read under the interview grammar is
-done, grows it. It takes the entries that stand under each placed key of every session (``table.standing``, the
-table's own selection: each turn's reading of each statement, never a withdrawn one, and an agent's reading not yet
-confirmed among them), grouped by (topic, state) in order of first appearance, and keeps the uncategorised ones. So
-every fill the table tallies as uncategorised is offered. For a group
-with stored phrasings it builds that group's category grammar to know which. A group of at least ``MIN_TEXTS`` such
-fills is offered to the ``CategoryProposer`` once, with one text per fill, in log order (so the identical words of two
-fills are two texts). Each proposed (label, phrasings) is checked, in order:
+done, grows it. It takes the entries that stand under each placed key of every session (``table.standing`` with the
+replay's events, the table's own selection: each turn's reading of each statement, never a withdrawn one, and an
+agent's reading not yet confirmed among them where no counted reading of its words stands), grouped by (topic, state)
+in order of first appearance, and keeps the uncategorised ones. So every fill the table tallies as uncategorised is
+offered. For a group with stored phrasings it builds that group's category grammar to know which. A group of at least
+``MIN_TEXTS`` such fills is offered to the ``CategoryProposer`` once, with one text per fill, in session, key and turn
+order (so the identical words of two fills are two texts). Each proposed (label, phrasings) is checked, in order:
 
 - a label with phrasings, within the length caps of a seed's (``MALFORMED``). A phrasing's trailing marks are dropped
   first, as a text's are before it is read (K3), and of the phrasings one kernel skeleton holds (``model.skeleton``:
@@ -90,13 +90,13 @@ from construction_games.analysis.category_grammar import (
     as_planned,
     build_categories,
 )
+from construction_games.analysis.table import standing
+from construction_games.analysis.words import shares_run, words
 from construction_games.growth.versions import root, write_atomically
 from construction_games.interview.reader import KERNEL_MARKS
 from construction_games.interview.schema import STATES, TOPICS
 from construction_games.interview.state import Fill, squash
 from construction_games.seed.model import MAX_FORM_TEXT, MAX_LABEL, Seed, skeleton
-from construction_games.analysis.table import standing
-from construction_games.analysis.words import shares_run, words
 from construction_games.seed.texts import SeedError
 
 if TYPE_CHECKING:
@@ -332,7 +332,7 @@ def _groups(replays: Mapping[str, Replayed]) -> dict[tuple[str, str], list[Fill]
     groups: dict[tuple[str, str], list[Fill]] = {}
     for found in replays.values():
         topic = found.state.topic
-        for fills in standing(found.state).values():
+        for fills in standing(found.state, found.events).values():
             for fill in fills:
                 groups.setdefault((topic, fill.state), []).append(fill)
     return groups

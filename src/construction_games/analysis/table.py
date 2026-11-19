@@ -12,24 +12,37 @@ lookup.
 
 Which entries count. A key's live entries (``SessionState.entries``: placed, not withdrawn) are taken turn by turn.
 
-* **Rival readings.** Two entries of one turn are rivals, readings of one statement, when one's words hold the
-  other's as a run of whole words (``words``: lower-cased letters and digits).
-  - When both carry a receipt, their sentence spans must also overlap. A receipt's span is its sentence's, not its
-    words'.
-  - Rivals of rivals are rivals too.
-  - So a confirmed agent reading ("fees are too high") and a grown form's reread of its sentence ("the fees are too
-    high for me") are one statement. So are a reply entry the fold re-created for confirmed words and a later reading
-    of words inside them. Equal words never come as two entries: the fold merges them.
-* **Which rival stands.** Of each group of rivals one stands, as ``SessionState.current`` settles it: the last counted
-  confirmed one, else the last counted one (the latest), else the last.
-* **Separate contributions.** Entries whose words hold neither the other's are separate, whether they come from one
+* **Where an entry's words are.** Every entry has the character span of its words in its turn's text, found in the
+  session's events (``Session.events``):
+  - a construction reading: where its words sit in the sentence its receipt spans (case aside; of several
+    occurrences, the first not already taken by another entry of that sentence), else the sentence's span;
+  - an agent reading: the span its ``agent_fill`` event gives, else where its words sit in the turn;
+  - a reply entry (confirmed words the current grammar no longer gives): where they sit in the turn they were read
+    from (the first occurrence), else no span.
+
+  A hand-built state with no events gives a construction reading its sentence's span and the others no span.
+* **Rival readings.** Two entries of one key and one turn are rivals, readings of one statement, when their word
+  spans overlap. An entry with no span is a rival only of an entry of exactly the same words (``words``). Rivals of
+  rivals are rivals too.
+  - So a confirmed agent reading and a grown form's reread of its sentence are one statement when their words overlap,
+    even if each runs past the other at one end ("honestly it is neutral" against "it is neutral though miners
+    capture it").
+  - Two sentences of one answer never overlap, whoever read them.
+  - One reading's words inside another's in the same sentence are one statement (an undercount of a person who meant
+    two things).
+* **Only entries that could count decide.** Rivals are decided among the entries that count. An entry that does not
+  count (an unconfirmed agent reading, a provisional or a rejected one) takes no part: it never displaces a counted
+  entry and never joins two groups. It stands, uncounted, only where no counted entry of its turn is its rival, and
+  then it feeds ``pending`` and the category proposer.
+* **Which rival stands.** Of each group of rivals one stands: the last confirmed, else the last (the latest).
+* **Separate contributions.** Entries of one key whose spans do not overlap are separate, whether they come from one
   sentence, from two sentences of one answer, or from two turns. Each is a cell in its own category's column and keeps
   its edge.
 * **Nothing hides an earlier entry.** A provisional entry never hides an earlier counted one. A correction withdraws
   the entry it corrects, so it is gone.
 
-``standing(graph)`` gives these entries. It is the one definition of a session's contributions: the table counts
-those that count, and the category proposer is offered all of them.
+``standing(graph, events)`` gives these entries. It is the one definition of a session's contributions: the table
+counts those that count, and the category proposer is offered all of them.
 
 An entry *counts* when it is:
 
@@ -99,11 +112,12 @@ and construction names, and never a person's words in any other field.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
-from construction_games.analysis.words import within, words
+from construction_games.analysis.words import words
+from construction_games.interview.log import Event
 from construction_games.interview.schema import PARENT, STATES, TOPICS
 from construction_games.interview.state import Fill, Key, SessionState, squash
 
@@ -135,6 +149,8 @@ Column = tuple[str, str, str]
 Place = tuple[str, str]
 #: a cell's address: (row, column)
 At = tuple[str, Column]
+#: a span of characters in a turn's text: (start, end)
+Span = tuple[int, int]
 #: a fill's category id, given the fill and its session's topic, or None
 Categorise = Callable[[Fill, str], "str | None"]
 
@@ -147,11 +163,13 @@ _CHILDREN = tuple(state for state in STATES if PARENT.get(state) == "position")
 
 @dataclass(frozen=True)
 class Session:
-    """One session's state graph and the row it belongs to."""
+    """One session's state graph, the row it belongs to, and the events it was folded from (where each entry's words
+    are found: none for a hand-built state)."""
 
     row: str
     state: SessionState
     kind: RowKind = "person"
+    events: tuple[Event, ...] = ()
 
 
 @dataclass(frozen=True, order=True)
@@ -214,62 +232,139 @@ def _counts(fill: Fill) -> bool:
     return fill.source != "agent" or fill.status == "confirmed"
 
 
-def _rivals(a: Fill, b: Fill) -> bool:
-    """Whether two entries of one key and turn read one statement: one's words hold the other's as a run of whole
-    words (``words.within``), and, when both carry a receipt, their sentence spans overlap."""
-    if a.receipt is not None and b.receipt is not None:
-        (s1, e1), (s2, e2) = a.receipt.span, b.receipt.span
-        if not (s1 < e2 and s2 < e1):
-            return False
-    return within(words(a.text), words(b.text))
+def _found(words_: str, text: str, offset: int, taken: set[Span]) -> Span | None:
+    """Where ``words_`` sit in ``text`` (case aside), as a span offset by ``offset``: the first occurrence not in
+    ``taken``, else the first; None when they do not occur."""
+    for needle, hay in ((words_.lower(), text.lower()), (words_, text)):
+        if not needle or len(hay) != len(text) or len(needle) != len(words_):
+            continue  # lower-casing changed a length: compare as written
+        spans: list[Span] = []
+        at = hay.find(needle)
+        while at >= 0:
+            spans.append((offset + at, offset + at + len(needle)))
+            at = hay.find(needle, at + 1)
+        if spans:
+            return next((s for s in spans if s not in taken), spans[0])
+    return None
 
 
-def _groups(fills: list[Fill]) -> list[list[Fill]]:
-    """``fills`` (one key's, one turn's) in groups of rival readings (rivals of rivals included), each in order of
-    arrival, the groups in order of their first entry."""
+def _word_spans(
+    graph: SessionState, events: Sequence[Event]
+) -> dict[Fill, Span | None]:
+    """The span of each placed entry's words in its turn's text (see the module docstring), or None."""
+    ordered = sorted(events, key=lambda event: event.seq)
+    turns = {e.seq: e.text or "" for e in ordered if e.kind == "said"}
+    agent: dict[tuple[str, str, int, str], Span] = {}
+    last: Event | None = None
+    for event in ordered:
+        if event.kind == "said":
+            last = event
+        elif (
+            event.kind == "agent_fill"
+            and last is not None
+            and event.span
+            and event.state
+        ):
+            start, end = event.span
+            about = (
+                graph.topic if event.state == "meaning" else squash(event.about or "")
+            )
+            agent[
+                (event.state, about, last.seq, squash((last.text or "")[start:end]))
+            ] = (start, end)
+    taken: dict[tuple[int, Span], set[Span]] = {}
+    out: dict[Fill, Span | None] = {}
+    for key, entries in graph.fills.items():
+        for fill in entries:
+            text = turns.get(fill.turn)
+            if fill.receipt is not None:
+                sentence = fill.receipt.span
+                held = taken.setdefault((fill.turn, sentence), set())
+                inside = text[sentence[0] : sentence[1]] if text is not None else None
+                found = (
+                    None
+                    if inside is None
+                    else _found(fill.text, inside, sentence[0], held)
+                )
+                span = found or sentence
+                out[fill] = span
+                held.add(span)
+            elif fill.source == "agent":
+                exact = agent.get((key[0], key[1], fill.turn, squash(fill.text)))
+                out[fill] = exact or (
+                    None if text is None else _found(fill.text, text, 0, set())
+                )
+            else:
+                out[fill] = None if text is None else _found(fill.text, text, 0, set())
+    return out
+
+
+def _rivals(a: Fill, b: Fill, spans: Mapping[Fill, Span | None]) -> bool:
+    """Whether two entries of one key and turn read one statement: their word spans overlap. An entry with no span is
+    the rival of an entry of the same words only (``words``)."""
+    sa, sb = spans.get(a), spans.get(b)
+    if sa is None or sb is None:
+        return bool(words(a.text)) and words(a.text) == words(b.text)
+    return sa[0] < sb[1] and sb[0] < sa[1]
+
+
+def _groups(fills: list[Fill], spans: Mapping[Fill, Span | None]) -> list[list[Fill]]:
+    """``fills`` (one key's, one turn's) in groups of rivals (rivals of rivals included), each in order of arrival."""
     groups: list[list[Fill]] = []
     for fill in fills:
-        joined = [g for g in groups if any(_rivals(fill, other) for other in g)]
+        joined = [g for g in groups if any(_rivals(fill, other, spans) for other in g)]
         merged = [e for g in joined for e in g] + [fill]
         groups = [g for g in groups if g not in joined]
         groups.append(sorted(merged, key=fills.index))
-    return sorted(groups, key=lambda g: fills.index(g[0]))
+    return groups
 
 
-def _stands(entries: list[Fill]) -> list[Fill]:
-    """Of a key's live entries, the ones that stand, by turn: of each group of rival readings in a turn, the last
-    counted confirmed entry, else its last counted one, else its last."""
+def _stands(entries: list[Fill], spans: Mapping[Fill, Span | None]) -> list[Fill]:
+    """Of a key's live entries, the ones that stand, by turn, in order of arrival. Rivals are decided among the
+    entries that count: of each group, the last confirmed, else the last. An entry that does not count takes no part:
+    it stands, uncounted, only where no counted entry of its turn is its rival (its own rivals grouped likewise)."""
     by_turn: dict[int, list[Fill]] = {}
     for fill in entries:
         by_turn.setdefault(fill.turn, []).append(fill)
     out: list[Fill] = []
     for _, fills in sorted(by_turn.items()):
-        for rivals in _groups(fills):
-            counted = [fill for fill in rivals if _counts(fill)]
-            confirmed = [fill for fill in counted if fill.status == "confirmed"]
-            out.append((confirmed or counted or rivals)[-1])
+        counted = [fill for fill in fills if _counts(fill)]
+        others = [fill for fill in fills if not _counts(fill)]
+        stand: list[Fill] = []
+        for group in _groups(counted, spans):
+            confirmed = [fill for fill in group if fill.status == "confirmed"]
+            stand.append((confirmed or group)[-1])
+        for group in _groups(others, spans):
+            if not any(_rivals(a, b, spans) for a in group for b in counted):
+                stand.append(group[-1])
+        out.extend(sorted(stand, key=fills.index))
     return out
 
 
-def standing(graph: SessionState) -> dict[Key, list[Fill]]:
-    """The entries that stand under each placed key of ``graph`` (keys with no live entry left out), in key order:
-    the one definition of a session's contributions, shared by the table (which counts those that ``count``) and the
-    category proposer (``categories``, which is offered every one of them, as Task 11 offers every fill not
-    withdrawn)."""
+def standing(
+    graph: SessionState, events: Sequence[Event] = ()
+) -> dict[Key, list[Fill]]:
+    """The entries that stand under each placed key of ``graph`` (keys with no live entry left out), in key order,
+    their words found in ``events`` (the session's, as folded): the one definition of a session's contributions,
+    shared by the table (which counts those that ``count``) and the category proposer (``categories``, which is offered
+    every one of them, as Task 11 offers every fill not withdrawn)."""
+    spans = _word_spans(graph, events)
     out: dict[Key, list[Fill]] = {}
     for key in graph.fills:
         found = graph.entries(*key)
         if found:
-            out[key] = _stands(found)
+            out[key] = _stands(found, spans)
     return out
 
 
-def _read(graph: SessionState) -> tuple[dict[Key, list[Fill]], set[str]]:
+def _read(
+    graph: SessionState, events: Sequence[Event]
+) -> tuple[dict[Key, list[Fill]], set[str]]:
     """The counted entries that stand under each placed key of ``graph`` (keys with none left out), in key order, and
     the states that have a live entry."""
     counted: dict[Key, list[Fill]] = {}
     live: set[str] = set()
-    for key, stands in standing(graph).items():
+    for key, stands in standing(graph, events).items():
         live.add(key[0])
         kept = [fill for fill in stands if _counts(fill)]
         if kept:
@@ -328,7 +423,7 @@ def cell_entries(sessions: Mapping[str, Session]) -> dict[Place, list[Fill]]:
         topic = session.state.topic
         if not topic:
             continue
-        counted, _ = _read(session.state)
+        counted, _ = _read(session.state, session.events)
         for fills in counted.values():
             for fill in fills:
                 out.setdefault((topic, fill.state), []).append(fill)
@@ -339,7 +434,7 @@ def sessions_of(replays: Mapping[str, Replayed]) -> dict[str, Session]:
     """Each replayed session as its person's (the person its events name), by session id; a session with no events
     is left out."""
     return {
-        sid: Session(found.events[0].person, found.state)
+        sid: Session(found.events[0].person, found.state, events=found.events)
         for sid, found in replays.items()
         if found.events
     }
@@ -364,7 +459,7 @@ def _add(b: _Building, sid: str, session: Session, categorise: Categorise) -> No
     topic = graph.topic
     if not topic:
         return
-    counted, live = _read(graph)
+    counted, live = _read(graph, session.events)
     category = {
         fill: categorise(fill, topic) for fills in counted.values() for fill in fills
     }

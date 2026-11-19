@@ -39,13 +39,13 @@ from construction_games.analysis.categories import (
     seed_categories,
     set_hash,
 )
-from construction_games.analysis.table import Session, build_table
 from construction_games.analysis.category_grammar import (
     REFUSED_BY_KERNEL,
     CategoryGrammar,
     CategoryReader,
     build_categories,
 )
+from construction_games.analysis.table import Session, build_table
 from construction_games.growth.batch import BatchError, run_batch
 from construction_games.growth.replay import Replayed, cached, replay, sessions
 from construction_games.growth.versions import Versions, build_version, root
@@ -54,6 +54,7 @@ from construction_games.interview.log import Event, InputLog
 from construction_games.interview.reader import EngineUnavailable, Reader
 from construction_games.interview.state import Fill, Read, Receipt, identity
 from construction_games.seed.model import skeleton
+from tests.analysis.test_table import E, entry, state
 from tests.growth.test_batch import (
     FEE_TURN,
     MEANING,
@@ -73,7 +74,6 @@ from tests.growth.test_batch import (
     replayed,
     said,
 )
-from tests.analysis.test_table import E, entry, state
 from tests.growth.test_versions import UntouchableEngine, category, grammar_with
 from tests.interview.test_reader import HOLD_STEP, StubRuntime, Walk, claimed
 
@@ -622,9 +622,10 @@ def test_a_label_that_copies_four_words_of_its_texts_is_refused(
     four or more consecutive words with a text it was proposed from is refused, counted under a fixed reason and never
     logged. Words are compared as lower-cased runs of letters and digits, so case, a full stop, a comma or a hyphen
     inside the run, and the text's own commas, change nothing; and they are compared whole, so "his" is not "this".
-    Three shared words are not refused."""
+    Both sides are NFKC-normalised and case-folded first, so a fullwidth label or one whose accents are combining
+    marks is still caught. Three shared words are not refused."""
     texts = [
-        "honestly it takes forever to ship anything, fees, delays and outages",
+        "honestly it takes forever to ship anything, fees, delays and outages, a naïve plan",
         "this is too slow, it takes forever to ship",
     ]
     replays = {f"s-{n}": agent_meaning(f"s-{n}", text) for n, text in enumerate(texts)}
@@ -634,6 +635,8 @@ def test_a_label_that_copies_four_words_of_its_texts_is_refused(
         ("Takes forever, to ship", list(texts)),
         ("takes-forever-to-ship", list(texts)),
         ("fees delays and outages", list(texts)),
+        ("Ｔａｋｅｓ ｆｏｒｅｖｅｒ ｔｏ ｓｈｉｐ", list(texts)),  # fullwidth
+        ("outages, a naïve plan", list(texts)),  # "naïve" as i + a combining diaeresis
         ("his is too slow", list(texts)),
         ("forever to ship", ["forever to ship"]),
     )
@@ -642,7 +645,7 @@ def test_a_label_that_copies_four_words_of_its_texts_is_refused(
         replays, grammar_with({}), seed_categories(SEED), proposer, NO_ENGINE, SINCE
     )
     # the three-word label is not a copy: it is refused only for reading neither text
-    assert added.refused == {COPIES_TEXT: 5, READS_TOO_FEW: 1}
+    assert added.refused == {COPIES_TEXT: 7, READS_TOO_FEW: 1}
     assert added.new == 1
     assert added.categories.categories[-1].label == "his is too slow"
     assert "orever" not in caplog.text and "outages" not in caplog.text

@@ -402,45 +402,42 @@ def test_a_holder_under_two_meanings_is_no_difference_by_itself():
     ]
 
 
-def test_one_confirmed_statement_never_puts_a_person_on_both_sides():
-    """The agent read "it is neutral" (p-neutral) and the person confirmed it. After a batch a live form reads the
-    whole sentence, which a category of the other side reads (p-captured, set against p-neutral in the seed). It is one
-    statement: the person is on the confirmed side alone, and the divide has nobody on both."""
-    words = "it is neutral though miners capture it"
+@pytest.mark.parametrize(
+    ("said_words", "agent_words", "form_words"),
+    [
+        # the form's reading holds the agent's words
+        ("it is neutral though miners capture it", "it is neutral", "it is neutral though miners capture it"),
+        # each runs past the other at one end (a hedge word the agent kept and the form left out)
+        (
+            "honestly it is neutral though miners capture it",
+            "honestly it is neutral",
+            "it is neutral though miners capture it",
+        ),
+    ],
+)  # fmt: skip
+def test_one_confirmed_statement_never_puts_a_person_on_both_sides(
+    said_words: str, agent_words: str, form_words: str
+):
+    """The agent read a position (p-neutral) and the person confirmed it. After a batch a live form reads that sentence
+    with other bounds, words a category of the other side reads (p-captured, set against p-neutral in the seed). Their
+    words overlap in the turn: one statement. The person is on the confirmed side alone, and the divide has nobody on
+    both."""
     about = "the base layer"
+    start = said_words.index(agent_words)
     events = [
         said("s-1", 1, "a shared computer"),
         Event("asked", "s-1", "p1", E, 2, state="position", about=about),
-        said("s-1", 3, words),
-        Event(
-            "agent_fill",
-            "s-1",
-            "p1",
-            E,
-            4,
-            state="position",
-            about=about,
-            span=(0, 13),
-            model="m-test",
-        ),
-        Event(
-            "reflected",
-            "s-1",
-            "p1",
-            E,
-            5,
-            state="position",
-            about=about,
-            text="it is neutral",
-            turn=3,
-        ),
+        said("s-1", 3, said_words),
+        Event("agent_fill", "s-1", "p1", E, 4, state="position", about=about,
+              span=(start, start + len(agent_words)), model="m-test"),
+        Event("reflected", "s-1", "p1", E, 5, state="position", about=about, text=agent_words, turn=3),
         said("s-1", 6, "yes"),
-    ]
+    ]  # fmt: skip
     grown = {
         "a shared computer": one_sentence(
             "a shared computer", ("mean", E, "a shared computer")
         ),
-        words: one_sentence(words, ("hold", about, words)),
+        said_words: one_sentence(said_words, ("hold", about, form_words)),
         "yes": "yes",
     }
     graph = fold(events, reader(grown))
@@ -448,14 +445,14 @@ def test_one_confirmed_statement_never_puts_a_person_on_both_sides():
         len(graph.entries("position", about)) == 2
     )  # the confirmed reading and the form's reread
     sessions = {
-        "s-1": Session("p1", graph),
+        "s-1": Session("p1", graph, events=tuple(events)),
         "s-2": Session("p2", state(E, entry("position", "it is neutral, plain"))),
         "s-3": Session("p3", state(E, entry("position", "it is captured, plain"))),
     }
     found = {
         "a shared computer": "m-tool",
-        "it is neutral": "p-neutral",
-        words: "p-captured",
+        agent_words: "p-neutral",
+        form_words: "p-captured",
         "it is neutral, plain": "p-neutral",
         "it is captured, plain": "p-captured",
     }
