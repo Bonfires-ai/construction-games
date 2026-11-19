@@ -644,7 +644,7 @@ def test_a_reading_through_an_orphan_answer_row_is_unread_unless_asked(
     runtime = StubRuntime(walk=Walk(GROUND_ASKED, applied=(ORPHAN, "np-the")))
     short = "because of the handoffs"
     assert read_asked(runtime, short, None, answer_specs) == [
-        Read(short, (), None, True)
+        Read(short, (), None, True, True)
     ]
     [found] = read_asked(runtime, short, ("reason", "onboarding"), answer_specs)
     assert [(e.tool, e.about, e.text) for e in found.effects] == [

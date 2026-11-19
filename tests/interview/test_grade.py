@@ -277,14 +277,18 @@ def test_no_reply_is_no_grade():
 
 
 def test_the_first_reply_decides():
-    """The reply is the first read that is one, after only wholly unread reads (``state.reply_of``): a read that is
-    anything else (a reading) ends the search, so a later "No" ("No one …", which the reader peels as a "no") replies
-    nothing."""
+    """The reply is the first read that is one, after only leading sentences the kernel applied no root to
+    (``state.reply_of``): a read that is anything else ends the search, so a later "No" ("No one …", which the reader
+    peels as a "no") replies nothing. A sentence a root read, though it gave no effect (an answer form the asked state
+    gates off, a plan that did not end answered), ends it too: only the kernel reading nothing at all is skipped."""
     assert grade([reply("no"), reply("yes")], ASKED) == "rejection"
     assert grade([UNREAD, reply("yes"), reply("no")]) == "bare_yes"
     assert (
         grade([said(("ground", "onboarding", "handoffs")), reply("no")], ASKED) is None
     )
+    rooted = Read("because of the handoffs", (), None, True, rooted=True)
+    assert grade([rooted, reply("no")], ASKED) is None
+    assert grade([UNREAD, rooted, reply("yes")]) is None
 
 
 # -- standing -------------------------------------------------------------------------------------------------------

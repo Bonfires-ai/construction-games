@@ -39,6 +39,7 @@ from construction_games.interview.state import (
     SessionState,
     fold,
     paired,
+    reply_of,
 )
 
 TOPIC = "decentralization"
@@ -1379,5 +1380,59 @@ def test_the_demonstration_grammar_reads_a_meaning_and_an_asked_reason(
         _ = harness.turn("yes")
         assert harness.next() == Move("close", text=CLOSING_LINE)
         assert Standing(tmp_path / "standing.json").tally(form)["bare_yes"] == 1
+    finally:
+        reader.close()
+
+
+@pytest.mark.needs_fcg
+def test_a_no_after_a_sentence_a_root_read_is_no_reply_at_a_check_or_the_recap(
+    interview_engine: Any, tmp_path: Path
+):
+    """On the demonstration grammar, "Because of the handoffs. No one coordinates them." at a check of a position and
+    at the recap: the answer form ``because of {Y}`` reads the first sentence (a root applied) and the asked state
+    gates it off, so it is unread but rooted, and the "No" peeled off "No one" after it is no reply. Nothing is
+    rejected or graded: the checked reading stays proposed, and the recap is given again."""
+    from construction_games.interview.chat import DEMO_SEED
+    from construction_games.seed.build import build_grammar
+
+    text = "Because of the handoffs. No one coordinates them."
+    reader = build_grammar(DEMO_SEED, interview_engine).reader()
+    try:
+        for asked in (("position", TOPIC), None):
+            reads = reader.read(text, asked)
+            assert [(r.unread, r.rooted, r.reply) for r in reads[:2]] == [
+                (True, True, None),
+                (False, False, "no"),
+            ], asked
+            assert reply_of(reads) is None
+        log = InputLog(tmp_path / "log.jsonl")
+        standing = Standing(tmp_path / "standing.json")
+        harness = Harness(PERSON, TOPIC, reader, log, standing, budget=2)
+        _ = harness.start()
+        assert harness.next() == Move("ask", "meaning", TOPIC)
+        _ = harness.turn("decentralization means nobody can switch it off")
+        assert harness.next().kind == "ask"
+        quote = "the docs are a mess"
+        _ = harness.turn(f"Honestly {quote}.")
+        added = harness.propose_fill("position", TOPIC, quote, "model-a")
+        assert isinstance(added, Fill)
+        assert harness.next() == Move("reflect", "position", TOPIC, reflection(quote))
+        _ = harness.turn(text)  # at the check
+        entry = harness.state().current("position", TOPIC)
+        assert entry is not None and (entry.text, entry.status) == (quote, "proposed")
+        recap = harness.next()
+        assert recap.kind == "recap"
+        assert [line[3] for line in recap.lines] == ["nobody can switch it off", quote]
+        _ = harness.turn(text)  # at the recap
+        assert harness.next().kind == "recap"
+        events = log.events()
+        assert not any(e.kind == "graded" for e in events)
+        assert [(e.reply, e.answers) for e in events if e.kind == "answered"][-2:] == [
+            (None, ()),
+            (None, ()),
+        ]
+        assert {f.status for fs in harness.state().fills.values() for f in fs} == {
+            "proposed"
+        }
     finally:
         reader.close()

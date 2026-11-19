@@ -6,6 +6,7 @@ Every test runs without the engine, on the harness tests' fake reader and invent
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import override
@@ -52,6 +53,7 @@ from construction_games.interview.state import (
     fold,
     identity,
     paired,
+    squash,
 )
 from tests.interview.test_harness import (
     BECAUSE,
@@ -77,7 +79,9 @@ from tests.interview.test_harness import (
 
 NO_QUOTE = "No. Nobody owns it is not what I said."
 YES_SLOW = "Yes. Decentralization is too slow."
-#: the reader peels "No" off "No one …" as a reply token (``reader._reply``); here it opens the second sentence
+#: the reader peels "No" off "No one …" as a reply token (``reader._reply``); here it opens the second sentence, after a
+#: sentence the answer form ``because of {Y}`` reads (a root applied): as a reason when one was asked, else gated off
+#: and unread, as the real reader gives it (``_no_one_reason``)
 NO_ONE_REASON = "Because of the handoffs. No one coordinates them."
 THATS_RIGHT = "That's right. No one asked me before."
 YES_NO_ONE = "Yes. No one asked me before."
@@ -94,6 +98,16 @@ ROLLUPS = "Rollups are the way forward."
 NOT_QUITE = "No, not “too slow”."
 NOT_QUITE_BECAUSE = "No, not “too slow”. Decentralization is too costly."
 OKAY_YES = "Okay. Yes."
+#: a reason whose words hold the position's ("too slow"), and what a page's per-line buttons send at a recap listing
+#: both (``test_a_quoted_line_names_exactly_that_line``)
+SMALL = "Decentralization is too slow for small teams."
+NOT_SMALL = "No, not “too slow for small teams”."
+#: a correction of the reason in the demo grammar's one full reason form, which says the position's words again
+NOT_HANDOFFS = "No, not “handoffs”. Decentralization is too slow because of the fees."
+#: a quote of words no line has, then a reading under the position's key
+NOT_FAST = "No, not “too fast”. Decentralization is too costly."
+#: a line quoted with a final mark inside the quotes
+NOT_SLOW_MARKED = "No, not “too slow.”"
 #: a second reason, an example given after it, and a no that quotes the reason (``test_recap_layout_resumes_the_same``)
 FEES = "The fees matter."
 GAS = "Gas spikes, for example."
@@ -104,8 +118,19 @@ def _no_token() -> Read:
     return Read("No", (), "no", False)
 
 
+def _no_one_reason(asked: tuple[str, str] | None) -> list[Read]:
+    """``NO_ONE_REASON`` as the real reader reads it: its first sentence through the answer form, read as a reason only
+    when a reason was asked; with anything else asked (a check of a position) or nothing (the recap), the form's root
+    applied and its effects gated off, so the sentence is unread but rooted. Then the peeled "No", then the rest."""
+    rest = [_no_token(), unread("one coordinates them.")]
+    if asked is not None and asked[0] == "reason":
+        ground = effect("ground", asked[1], "handoffs", NO_ONE_REASON)
+        return [read_of("Because of the handoffs.", ground), *rest]
+    return [Read("Because of the handoffs.", (), None, True, rooted=True), *rest]
+
+
 #: the replies these tests give, beside the harness tests' table
-REPLIES: dict[str, list[Read]] = {
+REPLIES: dict[str, list[Read] | Callable[[tuple[str, str] | None], list[Read]]] = {
     NO_QUOTE: [reply("no"), unread("Nobody owns it is not what I said.")],
     YES_SLOW: [
         reply("yes"),
@@ -114,14 +139,7 @@ REPLIES: dict[str, list[Read]] = {
             effect("hold", "decentralization", "too slow", YES_SLOW),
         ),
     ],
-    NO_ONE_REASON: [
-        read_of(
-            "Because of the handoffs.",
-            effect("ground", "decentralization", "handoffs", NO_ONE_REASON),
-        ),
-        _no_token(),
-        unread("one coordinates them."),
-    ],
+    NO_ONE_REASON: _no_one_reason,
     THATS_RIGHT: [unread("That's right."), _no_token(), unread("one asked me before.")],
     YES_NO_ONE: [reply("yes"), _no_token(), unread("one asked me before.")],
     SLUGGISH: [
@@ -152,6 +170,31 @@ REPLIES: dict[str, list[Read]] = {
     FEES: [read_of(FEES, effect("ground", "decentralization", "the fees", FEES))],
     GAS: [read_of(GAS, effect("exemplify", "decentralization", "gas spikes", GAS))],
     NO_FEES: [reply("no"), unread("The fees is not it.")],
+    SMALL: [
+        read_of(
+            SMALL,
+            effect("ground", "decentralization", "too slow for small teams", SMALL),
+        )
+    ],
+    NOT_SMALL: [_no_token(), unread("not “too slow for small teams”.")],
+    NOT_HANDOFFS: [
+        _no_token(),
+        unread("not “handoffs”."),
+        read_of(
+            "Decentralization is too slow because of the fees.",
+            effect("hold", "decentralization", "too slow", NOT_HANDOFFS),
+            effect("ground", "decentralization", "the fees", NOT_HANDOFFS),
+        ),
+    ],
+    NOT_FAST: [
+        _no_token(),
+        unread("not “too fast”."),
+        read_of(
+            "Decentralization is too costly.",
+            effect("hold", "decentralization", "too costly", NOT_FAST),
+        ),
+    ],
+    NOT_SLOW_MARKED: [_no_token(), unread("not “too slow.”")],
 }
 
 
@@ -314,8 +357,10 @@ def test_uptake_changes_no_status_and_logs_no_credit(s: Session):
 def test_a_no_after_a_sentence_that_reads_as_something_else_is_not_a_reply(
     tmp_path: Path,
 ):
-    """The reply is the first sentence the reader reads as a reply, after only wholly unread ones: a leading sentence
-    that reads as anything else (here a reason) ends the search, so a later "No" ("No one …") rejects nothing."""
+    """The reply is the first sentence the reader reads as a reply, after only sentences the kernel applied no root
+    to: a leading sentence a root read ends the search, so a later "No" ("No one …") rejects nothing. That holds for a
+    reason read at a carried question, and for the same sentence gated off (unread, but rooted) at a check of a
+    position and at the recap, where it rejects no line, not even the one it is about."""
     s = Session(tmp_path / "carried")
     _ = s.opened()
     _ = s.exchange(MEANING, HOLD)  # the reason question carries "too slow"
@@ -330,6 +375,15 @@ def test_a_no_after_a_sentence_that_reads_as_something_else_is_not_a_reply(
     [fragile] = checked.harness.state().fills[("position", TOPIC)]
     assert (fragile.status, fragile.replied) == ("proposed", None)
     assert graded_events(checked) == [] and not checked.standing_path.exists()
+    recapped = Session(tmp_path / "recapped")
+    _ = to_the_recap(recapped)
+    [again] = recapped.exchange(NO_ONE_REASON)
+    assert again.kind == "recap" and again.lines == THREE  # no reply: the recap again
+    assert recap_records(recapped) == [(None, ())]
+    assert graded_events(recapped) == []
+    assert {f.status for fs in recapped.harness.state().fills.values() for f in fs} == {
+        "proposed"
+    }
 
 
 @pytest.mark.parametrize(
@@ -872,6 +926,59 @@ def test_the_words_a_page_sends_for_a_line_that_is_not_quite_right(
     assert [f.status for f in s.harness.state().fills[("meaning", TOPIC)]] == [
         "proposed"
     ]
+
+
+@pytest.mark.parametrize(
+    ("sent", "named", "credited"),
+    [
+        # the button for the reason, whose words hold the position's: that line alone
+        (
+            NOT_SMALL,
+            ["too slow for small teams"],
+            [("rejection", ("cxn.test.ground",))],
+        ),
+        # a correction of the reason that says the position's words again: the reason alone, corrected
+        (NOT_HANDOFFS, ["handoffs"], [("correction", ("cxn.test.ground",))]),
+        # a quote of no line's words names none, though a reading falls under a line's key: which one, then
+        (NOT_FAST, [], []),
+        # a final mark inside the quotes
+        (NOT_SLOW_MARKED, ["too slow"], [("rejection", ("cxn.test.hold",))]),
+    ],
+)
+def test_a_quoted_line_names_exactly_that_line(
+    tmp_path: Path, sent: str, named: list[str], credited: list[object]
+):
+    """When the reply quotes (curly quotes), a line is named only when a quoted text is that line's words (case,
+    spacing and the marks at either end aside), and in no other way: not because its words occur elsewhere in the
+    reply, nor because a reading of the reply falls under its key. So the page's per-line button rejects that line and
+    no other, and a correction says what replaces it."""
+    s = Session(tmp_path)
+    if sent == NOT_SMALL:
+        recap = [s.opened(), *s.exchange(MEANING, HOLD, SMALL, UNREAD)][-1]
+    else:
+        recap = to_the_recap(s)
+    assert [line[3] for line in recap.lines][1:] == (
+        ["too slow", "too slow for small teams"]
+        if sent == NOT_SMALL
+        else ["too slow", "handoffs"]
+    )
+    [again] = s.exchange(sent)
+    assert credits(s) == credited
+    [(reply_word, answers)] = recap_records(s)
+    assert reply_word == "no"
+    assert [recap.lines[at][3] for at, _, _ in answers] == named
+    state = s.harness.state()
+    for line in recap.lines:
+        [entry] = [
+            f
+            for f in state.fills.get(
+                (line[0], squash(line[1]) if line[0] != "meaning" else TOPIC), []
+            )
+            if (f.turn, f.text) == (line[2], line[3])
+        ]
+        assert (entry.status == "proposed") == (line[3] not in named), line
+    assert again.kind == "recap"
+    assert again.text is not None and again.text.startswith(RECAP_WHICH) == (not named)
 
 
 def test_three_non_replies_at_the_recap_close_with_nothing_confirmed(s: Session):
@@ -1437,8 +1544,8 @@ def test_live_and_replay_agree(s: Session):
 
 
 def test_reply_grades_names_what_a_turn_answers(s: Session):
-    """``reply_grades`` gives nothing for uptake, the names behind the carried entry for a no to it, and one grade
-    per line for a reply to the recap."""
+    """``reply_grades`` gives nothing for uptake and the names behind the carried entry for a no to it (a recap reply's
+    grades come from its record: ``test_reply_grades_leaves_a_recap_reply_to_its_record``)."""
     _ = s.opened()
     _ = s.exchange(MEANING)
     before = s.events()
@@ -1484,9 +1591,10 @@ def test_the_first_of_two_records_for_one_turn_is_the_record(s: Session):
 
 
 def test_the_recap_closing_line_invites_a_yes():
-    """One sentence that asks for the words the grammar reads: a yes, or which part is not right."""
+    """One sentence that asks for the words the grammar reads: yes if this is the person's view, or no and which part
+    is not right (a "no" first: only "yes" and "no" are replies, ledger K12)."""
     assert RECAP_CLOSING.count(".") + RECAP_CLOSING.count("?") == 1
-    assert "say yes" in RECAP_CLOSING and "which part" in RECAP_CLOSING
+    assert "say yes" in RECAP_CLOSING and "say no and which part" in RECAP_CLOSING
 
 
 def test_verdicts_follow_the_reply():

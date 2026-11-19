@@ -53,6 +53,12 @@ engine holds, loads that same store on its first plan). A resume never touches t
 unresolved result reads the memory reader once (the kernel's fallback ``recall``): a read, never a write, and the
 sentence is then unread.
 
+Every read says whether the kernel applied a root to its sentence (``Read.rooted``: the plan's ``reading["root"]``),
+whatever came of it: a sentence a root read that is unread all the same (an answer form the asked state gates off, a
+refused step, a plan that did not end answered) is rooted; a sentence never planned (a question, kernel marks), one
+whose planning raised and one no construction read are not. The reply rule skips only the unrooted
+(``state.reply_of``); a turn's gaps and unread sentences are its unread reads, rooted or not.
+
 Failures. An exception from splitting, normalising, planning or resuming one sentence makes that sentence unread,
 logged at WARNING with the exception type and no text from the turn. An engine failure is not a reading: a plan whose
 diagnostics carry the kernel's engine-failure marker, or a ``RuntimeEngineError`` out of ``plan``, raises
@@ -218,8 +224,9 @@ def _kernel_reply(plan: TurnPlan) -> Literal["yes", "no"] | None:
     return None
 
 
-def _unread(sentence: str) -> Read:
-    return Read(sentence=sentence, effects=(), reply=None, unread=True)
+def _unread(sentence: str, rooted: bool = False) -> Read:
+    """``sentence`` read as nothing; ``rooted`` when the kernel applied a root to it all the same (``Read.rooted``)."""
+    return Read(sentence=sentence, effects=(), reply=None, unread=True, rooted=rooted)
 
 
 #: one tool step as the reader records it: the tool and its arguments
@@ -493,6 +500,9 @@ class Reader:
             raise self._engine_failed(RuntimeEngineError.__name__)
         if job.reply is not None:
             return self._replied(job, job.reply, walk.first)
+        rooted = (
+            walk.first.reading.get("root") is not None
+        )  # a root read it, whatever came of it
         constructions = tuple(walk.first.reading.get("applied") or ())
         receipt = Receipt(
             constructions=constructions,
@@ -505,14 +515,21 @@ class Reader:
         if effects and walk.first.reading.get("root") in self._answer_specs:
             effects = self._answered(effects, asked)
         if not effects:
-            return _unread(job.sentence)
-        return Read(sentence=job.sentence, effects=effects, reply=None, unread=False)
+            return _unread(job.sentence, rooted)
+        return Read(
+            sentence=job.sentence,
+            effects=effects,
+            reply=None,
+            unread=False,
+            rooted=rooted,
+        )
 
     def _replied(self, job: _Job, token: Literal["yes", "no"], plan: TurnPlan) -> Read:
         """A sentence that is only a reply: the reply the kernel read it as (``_kernel_reply``); else, when the kernel
         left it unread and only a run of two or more final marks follows its token (``_reply_final_marks``), the
         token's; else unread. Its ``sentence`` is the token as written."""
         reply = _kernel_reply(plan)
+        rooted = plan.reading.get("root") is not None
         if (
             reply is None
             and plan.status == "unread"
@@ -520,9 +537,13 @@ class Reader:
         ):
             reply = token
         if reply is None:
-            return _unread(job.sentence)
+            return _unread(job.sentence, rooted)
         return Read(
-            sentence=job.sentence[: len(token)], effects=(), reply=reply, unread=False
+            sentence=job.sentence[: len(token)],
+            effects=(),
+            reply=reply,
+            unread=False,
+            rooted=rooted,
         )
 
     def _answered(

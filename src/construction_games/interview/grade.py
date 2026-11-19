@@ -46,8 +46,8 @@ def grade(
 ) -> Grade | None:
     """The grade of the answering turn ``reads`` to the reflection of ``words`` (and, for a link, its target ``to``)
     under the key ``asked``. The turn's reply word decides the answer (``state.reply_of``: the first read that is a
-    reply, after only wholly unread ones); with none, None, whatever a later sentence holds. "yes" with any effect anywhere in the turn is ``elaborated_yes``, without one
-    ``bare_yes``. "no" with at least one effect on the asked key that differs from what was reflected is a
+    reply, after only leading sentences the kernel applied no root to); with none, None, whatever a later sentence
+    holds. "yes" with any effect anywhere in the turn is ``elaborated_yes``, without one ``bare_yes``. "no" with at least one effect on the asked key that differs from what was reflected is a
     ``correction``; any other "no" is a ``rejection``.
 
     Compared through ``state.squash`` (the fold applies the grade this gives, as recorded): an effect

@@ -48,8 +48,8 @@ leaves no asked-empty mark, and the question, check or recap that was pending be
 for the next turn to answer. Whatever else it says is read into ordinary proposed entries.
 
 The reply word (``reply_of``) is the harness's, when it decides a record: that of a turn's first sentence read as a
-reply, after only wholly unread ones ("Okay. Yes." is a yes; in "Because of the handoffs. No one …" the reason ends
-the search, so the "No" replies nothing).
+reply, after only leading sentences the kernel applied no root to ("Okay. Yes." is a yes; in "Because of the handoffs.
+No one …" a root read the first sentence, whatever was asked, so the "No" replies nothing).
 """
 
 from __future__ import annotations
@@ -97,12 +97,16 @@ class Effect:
 
 @dataclass(frozen=True)
 class Read:
-    """One sentence of a turn as the reader saw it: its effects, a yes/no reply, or nothing (``unread``)."""
+    """One sentence of a turn as the reader saw it: its effects, a yes/no reply, or nothing (``unread``). ``rooted``:
+    the kernel applied a root (any root) to the sentence, whatever came of it, so an unread read may still be rooted
+    (an answer form the asked state gates off, a plan that did not end answered, a refused step); a sentence never
+    planned (a question, kernel marks), one whose planning raised, and one no construction read are not."""
 
     sentence: str
     effects: tuple[Effect, ...]
     reply: Literal["yes", "no"] | None
     unread: bool
+    rooted: bool = False
 
 
 ReadFn = Callable[[str, tuple[str, str] | None], list[Read]]
@@ -626,13 +630,15 @@ def _answered(
 
 def reply_of(reads: Sequence[Read]) -> Literal["yes", "no"] | None:
     """The reply word a turn read as ``reads`` gives: that of the first read that is a reply, skipping only leading
-    reads that are wholly unread (no reply, no effect: "Okay.", "Hmm."). A read that is anything else (a reading)
-    ends the search, so a reply token the reader peels off a sentence after it ("Because of the handoffs. No one …")
-    replies nothing. None when no read qualifies."""
+    reads the kernel applied no root to (unread and not ``rooted``: "Okay.", "Hmm.", a question, a sentence whose
+    planning raised). Any other read ends the search: a reading, and a sentence a root read that gave no effect (an
+    answer form gated off by the asked state, a plan that did not end answered). So a reply token the reader peels off
+    a sentence after it ("Because of the handoffs. No one …", whatever was asked) replies nothing. None when no read
+    qualifies."""
     for read in reads:
         if read.reply is not None:
             return read.reply
-        if not read.unread:
+        if not read.unread or read.rooted:
             return None
     return None
 

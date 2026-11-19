@@ -22,17 +22,21 @@ under another line. The words are the person's own (the bound span), with no lab
 (the agent gives a link's target without quoting the turn).
 
 The reply (``recap_answers``, graded by ``verdicts``). The reply turn is read like any other turn, with no asked state.
-Its reply word is that of its first sentence read as a reply, after only wholly unread ones (``state.reply_of``):
+Its reply word is that of its first sentence read as a reply, after only leading sentences the kernel applied no root
+to (``state.reply_of``):
 
 * ``yes``: every line is confirmed. A line is ``elaborated_yes`` when a reading of the reply hangs under it (the
   reading's parent key is the line's key: a position under the meaning, a reason under a position, an example under a
   reason), else ``bare_yes``. A reading that only says a listed line's words again (its key, words and target) adds
   nothing. Every line of the parent key is elaborated, as the tree hangs a child under its parent's key.
-* ``no``: the lines the reply names are answered, and no other. A reply names a line when its text holds the line's
-  words as whole words (case and spacing aside: ``state.squash``), or when its reading fills the line's key with other
-  words (or, for a link, another target) and no other line has that key. A named line is a ``correction`` when the
-  reply fills its key with other words, else a ``rejection``: ``grade.grade``'s rule for a check. A no that names no
-  line answers nothing (the harness then gives a recap that asks which line is wrong).
+* ``no``: the lines the reply names are answered, and no other. When the reply holds text in curly quotes (“…”, as a
+  page's per-line button sends a line's words), a line is named only when a quoted text is exactly that line's words
+  (case, spacing, and the punctuation at either end aside), and in no other way, so a quoted line names that line and
+  no other, even when one line's words hold another's. With no quoted text, a reply names a line when its text holds
+  the line's words as whole words (case and spacing aside: ``state.squash``), or when its reading fills the line's key
+  with other words (or, for a link, another target) and no other line has that key. A named line is a ``correction``
+  when the reply fills its key with other words, else a ``rejection``: ``grade.grade``'s rule for a check. A no that
+  names no line answers nothing (the harness then gives a recap that asks which line is wrong).
 * no reply word: nothing is answered (the harness gives the recap again, within ``MAX_RECAPS``).
 
 What the added words of a yes can attach to. The reply is read with no asked state (a recap asks about no one state),
@@ -44,10 +48,10 @@ Not handled. Each of these answers less than the person meant: a line named by i
 paraphrase of its words; a correction of a key two lines share that quotes neither; a yes that takes part of a line
 back ("yes, but not the last part"); a yes the grammar does not read as one ("Yeah.", "Correct.": only "yes" and "no"
 are replies, ledger K12, and a sentence like "That's right." is skipped as unread; such a turn gets the recap again).
-And two answer a line the person did not mean:
-a no that quotes a line in order to keep it ("no, too slow is right, the rest is not") rejects that line, and a
-sentence the reader opens with "No" ("No one asked me"), first or after unread ones ("That's right. No one asked me
-before."), is a no.
+And two answer a line the person did not mean: a no that names a line in order to keep it ("no, too slow is right,
+the rest is not") rejects that line; and a sentence that opens with "No" the reader peels off as a reply, first or
+after sentences no root read, is a no (ledger K11): "No one asked me", "No team owns the handoffs", "That's right. No
+one asked me before.", and "Hmm. No, wait. <the view restated>", which rejects the restated lines.
 """
 
 from __future__ import annotations
@@ -91,8 +95,11 @@ MAX_RECAPS = 3
 RECAP_OPENING = (
     "Before we finish, here is what I took from what you said, in your own words:"
 )
-#: one sentence that invites the words the grammar reads: a yes, or which part is not right (and with what)
-RECAP_CLOSING = "If this is your view, say yes; if not, say which part is not right and what you meant."
+#: one sentence that asks for the words the grammar reads: yes if this is the person's view, or no and which part is
+#: not right (only "yes" and "no" are replies: ledger K12)
+RECAP_CLOSING = (
+    "If this is your view, say yes; if not, say no and which part is not right."
+)
 #: the opening of a recap given after a no that named no line: it asks which line is wrong
 RECAP_WHICH = "Which of these did I get wrong? Here is again what I took from what you said, in your own words:"
 
@@ -260,13 +267,34 @@ def recap_answers(
     keys = [_key(topic, line[0], line[1]) for line in listed]
     shared = Counter(keys)
     effects = [effect for read in reads for effect in read.effects]
+    quotes = {_bare(span) for span in _QUOTED.findall(text)} - {""}
     named: list[tuple[int, Literal["yes", "no"]]] = []
     for at, (line, key) in enumerate(zip(listed, keys, strict=True)):
+        if (
+            quotes
+        ):  # the reply quotes: a line is named by its words quoted, and in no other way
+            if _bare(line[3]) in quotes:
+                named.append((at, "no"))
+            continue
         words = squash(line[3])
-        quoted = bool(words) and re.search(rf"(?<!\w){re.escape(words)}(?!\w)", said)
-        if quoted or (shared[key] == 1 and _fills_otherwise(topic, effects, key, line)):
+        contained = bool(words) and re.search(rf"(?<!\w){re.escape(words)}(?!\w)", said)
+        if contained or (
+            shared[key] == 1 and _fills_otherwise(topic, effects, key, line)
+        ):
             named.append((at, "no"))
     return tuple(named)
+
+
+#: a span of a reply in curly quotes, as a page's per-line button quotes a line's words
+_QUOTED = re.compile(r"“([^“”]*)”")
+#: punctuation and whitespace at either end of words, which naming a line by quotation sets aside
+_EDGES = re.compile(r"^[\W_]+|[\W_]+$")
+
+
+def _bare(words: str) -> str:
+    """``words`` squashed (``state.squash``), without the punctuation and whitespace at either end: what a quoted span
+    and a line's words are compared as ("too slow." and "too slow" are the same words)."""
+    return _EDGES.sub("", squash(words))
 
 
 def _fills_otherwise(

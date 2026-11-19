@@ -36,9 +36,10 @@ The agent understands talk the grammar cannot read yet, but it never writes the 
    read, it is the fixed failure line. The unavailable close (below) logs nothing: that session did not finish.
 
 What a reply answers and credits (``answered``: ``reply_grades`` for a check or a carried reading,
-``recap_answered`` for the recap). A turn's reply is its first sentence read as a reply, after only wholly unread ones
-(``state.reply_of``): "Okay. Yes." is a yes, while in "Because of the handoffs. No one …" the reason ends the search
-and the "No" the reader peels off "No one" replies nothing. Uptake (a turn that answers a question, a "yes" included)
+``recap_answered`` for the recap). A turn's reply is its first sentence read as a reply, after only leading sentences
+the kernel applied no root to (``state.reply_of``): "Okay. Yes." is a yes, while in "Because of the handoffs. No one
+…" a root read the first sentence (as a reason when one was asked; else through the answer form, gated off), which
+ends the search, so the "No" the reader peels off "No one" replies nothing. Uptake (a turn that answers a question, a "yes" included)
 changes no status and is not graded. A "no" to a question's carried reading, to a check or to a recap line debits the
 constructions that read those words (a correction or a rejection), when it is given. A yes to a check confirms the
 words for the table and credits no construction. Only a recap line the reply confirms credits the constructions that
