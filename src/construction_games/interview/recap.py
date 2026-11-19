@@ -33,7 +33,7 @@ Its reply word is that of its first sentence read as a reply, after only wholly 
   words (or, for a link, another target) and no other line has that key. A named line is a ``correction`` when the
   reply fills its key with other words, else a ``rejection``: ``grade.grade``'s rule for a check. A no that names no
   line answers nothing (the harness then gives a recap that asks which line is wrong).
-* no reply word: nothing is answered.
+* no reply word: nothing is answered (the harness gives the recap again, within ``MAX_RECAPS``).
 
 What the added words of a yes can attach to. The reply is read with no asked state (a recap asks about no one state),
 so an answer form (a form that reads only when its state was asked, such as ``because of {Y}``) never reads there: "yes,
@@ -43,7 +43,8 @@ matters because of the handoffs") can hang a reading under a line and make that 
 Not handled. Each of these answers less than the person meant: a line named by its place ("the second one") or by a
 paraphrase of its words; a correction of a key two lines share that quotes neither; a yes that takes part of a line
 back ("yes, but not the last part"); a yes the grammar does not read as one ("Yeah.", "Correct.": only "yes" and "no"
-are replies, and a sentence like "That's right." is skipped as unread). And two answer a line the person did not mean:
+are replies, ledger K12, and a sentence like "That's right." is skipped as unread; such a turn gets the recap again).
+And two answer a line the person did not mean:
 a no that quotes a line in order to keep it ("no, too slow is right, the rest is not") rejects that line, and a
 sentence the reader opens with "No" ("No one asked me"), first or after unread ones ("That's right. No one asked me
 before."), is a no.

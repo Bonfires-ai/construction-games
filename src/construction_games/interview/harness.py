@@ -26,11 +26,13 @@ The agent understands talk the grammar cannot read yet, but it never writes the 
    * the recap (``recap``, logged as ``recap`` with its lines: ``recap.lines``), when the session holds a line;
    * the closing line (``closed``, logged once per session: a later close in the same session logs nothing).
 
-   Once a recap was given the move is another recap, while the reply to the last one said no (its record: below) and
-   fewer than ``MAX_RECAPS`` were given, else the close: no question or check follows a recap. A no that named a line
-   corrected or rejected it, and the next recap lists the lines again without it; a no that named none gets a recap
-   that asks which line is wrong (``recap.RECAP_WHICH``). After a turn that could not be read, it is the fixed failure
-   line. The unavailable close (below) logs nothing: that session did not finish.
+   Once a recap was given the move is another recap, while the reply to the last one was anything but a yes (its
+   record: below) and fewer than ``MAX_RECAPS`` were given, else the close: no question or check follows a recap. A
+   no that named a line corrected or rejected it, and the next recap lists the lines again without it; a no that named
+   none gets a recap that asks which line is wrong (``recap.RECAP_WHICH``); a turn that is no reply at all ("Yeah":
+   the grammar cannot add ways of saying yes, ledger K12) is read like any turn and gets the recap again, listing the
+   lines as they now stand. At the bound the session closes with nothing confirmed. After a turn that could not be
+   read, it is the fixed failure line. The unavailable close (below) logs nothing: that session did not finish.
 
 What a reply answers and credits (``reply_grades``). A turn's reply is its first sentence read as a reply, after only
 wholly unread ones (``state.reply_of``): "Okay. Yes." is a yes, while in "Because of the handoffs. No one …" the reason
@@ -994,8 +996,11 @@ class Harness:
         """The recap due (module docstring), logged, or else the close (``closed`` logged once per session)."""
         recaps = [event for event in events if event.kind == "recap"]
         record = _record_of(events, recaps[-1]) if recaps else None
-        # another recap after a reply that said no: it named a line, or it named none (then it asks which)
-        again = record is not None and len(recaps) < MAX_RECAPS and record.reply == "no"
+        # another recap after any reply but a yes: a no that named a line, a no that named none (then it asks which),
+        # or a turn that is no reply at all ("Yeah": the lines are given again, the closing line asking for a yes)
+        again = (
+            record is not None and len(recaps) < MAX_RECAPS and record.reply != "yes"
+        )
         listed = recap_lines(self._state) if again or not recaps else ()
         if listed:
             event = self._event(

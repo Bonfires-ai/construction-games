@@ -85,6 +85,12 @@ SLUGGISH = "No. Nobody owns it is not it. Decentralization is sluggish."
 NO_SLUGGISH = "No. Decentralization is sluggish."
 #: a filler sentence the grammar reads as nothing, then the reply
 OKAY_NO = "Okay. No, decentralization is too costly."
+#: a turn that is no reply but fills a position
+ROLLUPS = "Rollups are the way forward."
+#: what a page's per-line "not quite" sends for the line "too slow": the no first, then the line's words quoted whole;
+#: with the person's own words after it, read into the line's key, it is a correction of that line
+NOT_QUITE = "No, not “too slow”."
+NOT_QUITE_BECAUSE = "No, not “too slow”. Decentralization is too costly."
 OKAY_YES = "Okay. Yes."
 #: a second reason, an example given after it, and a no that quotes the reason (``test_recap_layout_resumes_the_same``)
 FEES = "The fees matter."
@@ -131,6 +137,16 @@ REPLIES: dict[str, list[Read]] = {
         ),
     ],
     OKAY_YES: [unread("Okay."), reply("yes")],
+    ROLLUPS: [read_of(ROLLUPS, effect("hold", "rollups", "the way forward", ROLLUPS))],
+    NOT_QUITE: [_no_token(), unread("not “too slow”.")],
+    NOT_QUITE_BECAUSE: [
+        _no_token(),
+        unread("not “too slow”."),
+        read_of(
+            "Decentralization is too costly.",
+            effect("hold", "decentralization", "too costly", NOT_QUITE_BECAUSE),
+        ),
+    ],
     FEES: [read_of(FEES, effect("ground", "decentralization", "the fees", FEES))],
     GAS: [read_of(GAS, effect("exemplify", "decentralization", "gas spikes", GAS))],
     NO_FEES: [reply("no"), unread("The fees is not it.")],
@@ -774,17 +790,86 @@ def test_a_no_one_opener_at_the_recap_asks_which_line(s: Session):
     assert graded_events(s) == []
 
 
-@pytest.mark.parametrize("answer", [UNREAD])
-def test_a_reply_that_names_no_line_closes_with_nothing_confirmed(
-    s: Session, answer: str
+def test_a_turn_that_is_no_reply_gets_the_recap_again(s: Session):
+    """ "Yeah" is no reply the grammar reads (ledger K12): the turn is read like any other and the recap is given again,
+    listing the lines as they now stand, its closing line asking for a yes; then a "yes" confirms every line and
+    credits each once. Live, replay and resume agree at every turn."""
+    first = to_the_recap(s)
+    moves: list[Move] = []
+    for text in ("Yeah", "yes"):
+        moves += s.exchange(text)
+        assert s.harness.state() == replayed(s)
+        resumed = s.new_harness()
+        _ = resumed.start()
+        assert resumed.state() == s.harness.state()
+    assert moves == [first, Move("close", text=CLOSING_LINE)]
+    assert first.text is not None and first.text.endswith(RECAP_CLOSING)
+    assert [(e.reply, e.answers) for e in s.events() if e.kind == "answered"][0] == (
+        None,
+        (),
+    )
+    assert credits(s) == [
+        ("bare_yes", ("cxn.test.mean",)),
+        ("bare_yes", ("cxn.test.hold",)),
+        ("bare_yes", ("cxn.test.ground",)),
+    ]
+    assert {f.status for fills in s.harness.state().fills.values() for f in fills} == {
+        "confirmed"
+    }
+
+
+def test_a_non_reply_is_read_like_any_turn_and_the_next_recap_lists_what_it_filled(
+    s: Session,
 ):
+    """A non-reply at the recap that fills something: what it filled is added, and the recap given again lists it."""
     _ = to_the_recap(s)
-    assert s.exchange(answer) == [Move("close", text=CLOSING_LINE)]
+    [again] = s.exchange(ROLLUPS)
+    assert again.kind == "recap" and again.lines[: len(THREE)] == THREE
+    rollups = ("position", "rollups", said_seq(s, ROLLUPS), "the way forward", None)
+    assert rollups in again.lines
+    assert graded_events(s) == []
+
+
+@pytest.mark.parametrize(
+    ("sent", "grade", "status"),
+    [
+        (NOT_QUITE, "rejection", "reopened"),
+        (NOT_QUITE_BECAUSE, "correction", "withdrawn"),
+    ],
+)
+def test_the_words_a_page_sends_for_a_line_that_is_not_quite_right(
+    s: Session, sent: str, grade: str, status: str
+):
+    """A per-line "not quite" is read as such only in the grammar's words: a no first, then the line's words quoted
+    whole. It rejects that line and no other; the person's words after it, read into the line's key, correct it."""
+    _ = to_the_recap(s)
+    [again] = s.exchange(sent)
+    assert again.kind == "recap"
+    assert credits(s) == [(grade, ("cxn.test.hold",))]
+    [slow] = [
+        f for f in s.harness.state().fills[("position", TOPIC)] if f.text == "too slow"
+    ]
+    assert slow.status == status
+    assert [f.status for f in s.harness.state().fills[("meaning", TOPIC)]] == [
+        "proposed"
+    ]
+
+
+def test_three_non_replies_at_the_recap_close_with_nothing_confirmed(s: Session):
+    _ = to_the_recap(s)
+    moves = s.exchange(UNREAD, "Yeah", "Hmm")
+    assert [m.kind for m in moves] == ["recap", "recap", "close"]
+    assert [e.kind for e in s.events()].count("recap") == MAX_RECAPS
+    assert [e.kind for e in s.events()].count("closed") == 1
     assert graded_events(s) == [] and not s.standing_path.exists()
     for state in (s.harness.state(), replayed(s)):
         assert {f.status for fills in state.fills.values() for f in fills} == {
             "proposed"
         }
+    resumed = s.new_harness()
+    _ = resumed.start()
+    assert resumed.state() == s.harness.state()
+    assert resumed.next() == Move("close", text=CLOSING_LINE)
 
 
 def test_an_abandoned_session_credits_nothing(tmp_path: Path):
