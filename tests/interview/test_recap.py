@@ -15,6 +15,7 @@ import pytest
 from construction_games.interview.grade import Standing
 from construction_games.interview.harness import (
     Harness,
+    HarnessError,
     Move,
     SessionGrammarChanged,
     reply_grades,
@@ -23,7 +24,6 @@ from construction_games.interview.harness import (
 from construction_games.interview.log import Event, InputLog
 from construction_games.interview.policy import (
     CLOSING_LINE,
-    FAILED_LINE,
     UNAVAILABLE_LINE,
     reflection,
 )
@@ -950,10 +950,18 @@ def _on(s: Session, log: InputLog, reader: FakeReader | None = None) -> Harness:
     )
 
 
+class SameHashOtherNames(LaterHead):
+    """``LaterHead``'s reads under the session's grammar hash: a resume under it is allowed (``session_grammar``), and
+    whatever it would name the meaning by (``cxn.later.mean``) shows whether a grade was taken from the record or read
+    again."""
+
+    grammar: str = FakeReader.grammar
+
+
 def test_a_resume_completes_the_grades_of_a_recap_reply_from_its_record(s: Session):
     """The process wrote the reply's record but only the first of its three grades: the session's resume logs the
-    other two from the record (lines, grades and names as given), after it, in line order, even under a grammar that
-    would name other constructions, and logs nothing twice."""
+    other two from the record (lines, grades and names as given), after it, in line order, never from the resuming
+    reader's reading (here one that would name other constructions), and logs nothing twice."""
     _ = to_the_recap(s)
     harness = _on(s, GradeFails(s.log.path, allowed=1))
     _ = harness.start()
@@ -961,7 +969,7 @@ def test_a_resume_completes_the_grades_of_a_recap_reply_from_its_record(s: Sessi
     with pytest.raises(OSError):
         _ = harness.turn("yes")
     assert len(graded_events(s)) == 1
-    later = _on(s, s.log, LaterHead())
+    later = _on(s, s.log, SameHashOtherNames())
     _ = later.start()
     yes = said_seq(s, "yes")
     assert credits(s) == [
@@ -1036,37 +1044,73 @@ def _cut_after_a_reply(s: Session, cut: str) -> str:
     return text
 
 
+def _refused_under_another_grammar(s: Session, text: str) -> None:
+    """Under another grammar the session is not continued, and nothing is read or logged: ``start()`` raises (each time
+    a harness tries), and so does a ``turn()`` given with no ``start()``; the harness then gives the unavailable close
+    (never "send that again"), logs nothing, and refuses any later turn or fill."""
+    logged = s.log.path.read_bytes()
+    for begin in ("start", "start", "turn"):
+        head = LaterHead()
+        later = _on(s, s.log, head)
+        with pytest.raises(SessionGrammarChanged) as raised:
+            _ = later.start() if begin == "start" else later.turn(text)
+        assert str(raised.value) == str(
+            SessionGrammarChanged()
+        )  # a fixed message: no words of the session
+        assert head.calls == []
+        assert later.next() == Move("close", text=UNAVAILABLE_LINE)
+        with pytest.raises(HarnessError):
+            _ = later.turn(text)
+        with pytest.raises(HarnessError):
+            _ = later.propose_fill("meaning", TOPIC, text, "model-a")
+        assert s.log.path.read_bytes() == logged
+
+
 @pytest.mark.parametrize("cut", ["recap", "check", "carried"])
-def test_a_resume_under_another_grammar_does_not_decide_a_reply(
+def test_a_session_cut_off_after_a_reply_is_not_continued_under_another_grammar(
     tmp_path: Path, cut: str
 ):
-    """A reply the process stopped before deciding, to a recap, a check or a carried reading, is decided only under the
-    grammar that put the move to the person: a resume under another grammar raises before logging anything (and gives
-    the failure line), and a resume under the same grammar completes it."""
+    """A session lives under the grammar it was started under (its first move's): a reply the process stopped before
+    deciding, to a recap, a check or a carried reading, is never decided under another grammar, nor is the reply sent
+    again; a resume under the session's grammar completes it."""
     s = Session(tmp_path)
-    _ = _cut_after_a_reply(s, cut)
-    logged = s.log.path.read_bytes()
-    later = _on(s, s.log, LaterHead())
-    with pytest.raises(SessionGrammarChanged) as raised:
-        _ = later.start()
-    assert str(raised.value) == str(
-        SessionGrammarChanged()
-    )  # a fixed message: no words of the session
-    assert s.log.path.read_bytes() == logged
-    assert later.next() == Move("failed", text=FAILED_LINE)
-    assert s.log.path.read_bytes() == logged
+    text = _cut_after_a_reply(s, cut)
+    _refused_under_another_grammar(s, text)
     same = s.new_harness()
     _ = same.start()
     assert len(graded_events(s)) == {"recap": 3, "check": 1, "carried": 1}[cut]
 
 
-def test_a_move_logged_with_no_grammar_is_resumed_as_before(tmp_path: Path):
-    """A log written before moves carried their grammar: a resume under any grammar decides the reply as it did."""
+@pytest.mark.parametrize("left", ["recap", "check", "closed", "closed first"])
+def test_a_move_is_never_given_again_under_another_grammar(tmp_path: Path, left: str):
+    """A session left at an unanswered recap or check, or after its close, is not given that move again under another
+    grammar (its reply would be decided there): nothing is reissued and nothing logged. Under its own grammar it is.
+    A close that is the session's first move (nothing to ask) names the grammar too."""
+    s = Session(tmp_path, budget=0 if left == "closed first" else 4)
+    if left == "check":
+        _ = s.opened()
+        last = s.exchange(MEANING, FRAGILE)[-1]
+    elif left == "closed first":
+        last = s.opened()
+        assert [(e.kind, e.grammar) for e in s.events()] == [("closed", "g-fake")]
+    else:
+        last = to_the_recap(s)
+        if left == "closed":
+            [last] = s.exchange("yes")
+    _refused_under_another_grammar(s, "yes")
+    same = s.new_harness()
+    _ = same.start()
+    assert same.next() == last
+
+
+def test_a_log_whose_moves_carry_no_grammar_is_resumed_as_before(tmp_path: Path):
+    """A log written before moves carried their grammar names no grammar for its session: a resume under any grammar
+    goes on as it did."""
     s = Session(tmp_path)
     _ = _cut_after_a_reply(s, "recap")
     old = InputLog(tmp_path / "old.jsonl")
     for event in s.events():
-        old.append(replace(event, grammar=None) if event.kind == "recap" else event)
+        old.append(replace(event, grammar=None))
     resumed = _on(s, old, LaterHead())
     _ = resumed.start()
     assert [e.kind for e in old.events()].count("graded") == 3
@@ -1097,8 +1141,9 @@ def test_a_record_with_no_grade_written_leaves_the_turn_failed(s: Session):
 def test_what_a_recap_reply_answered_is_never_recomputed(s: Session):
     """The review's probe: live, the reply quotes the meaning and nothing else names a line, so only the meaning is
     rejected. A later head reads its last sentence as another position on decentralization, which would name the
-    position's line. Replayed (and resumed) under that head the same lines are answered, nothing is ungraded, and
-    live, replay and resume agree on every recap line."""
+    position's line. Replayed under that head (a batch's) the same lines are answered and nothing is ungraded; a
+    resume is under the session's grammar only (a resume under that head raises), and live, replay and resume agree on
+    every recap line."""
     _ = to_the_recap(s)
     assert s.exchange(SLUGGISH) == [
         Move("recap", text=recap_text(THREE[1:]), lines=THREE[1:])
@@ -1106,7 +1151,9 @@ def test_what_a_recap_reply_answered_is_never_recomputed(s: Session):
     assert credits(s) == [("rejection", ("cxn.test.mean",))]
     later = LaterHead()
     head = replay(s.events(), later.read_fn)
-    resumed = _on(s, s.log, later)
+    with pytest.raises(SessionGrammarChanged):
+        _ = _on(s, s.log, later).start()
+    resumed = _on(s, s.log, SameHashOtherNames())
     _ = resumed.start()
     assert resumed.state() == head.state
 

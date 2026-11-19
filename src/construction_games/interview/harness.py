@@ -85,6 +85,15 @@ session was not resumed; the batch counts such a reply and promotes no trial for
 ``turn()`` writes it before logging its own turn. A failure in ``propose_fill`` marks nothing on the log: that turn
 was read and graded.
 
+One grammar per session. Every move (``MOVES``) logs the grammar hash of the reader that gave it, and a session lives
+under the grammar of its first logged move (``session_grammar``). ``start()`` on a log begun under another grammar, or a
+``turn()`` given with no ``start()`` on one, raises ``SessionGrammarChanged`` before reading or logging anything, every
+time a harness tries: no move of it is given again under the new grammar, no reply of it is decided there, and no later
+turn is accepted. That harness's ``next()`` gives the unavailable close and logs nothing (never "send that again"), and
+its ``turn()`` and ``propose_fill()`` raise ``HarnessError``. A session cut off across a grammar change is not
+continued: the caller starts a new session for the person. A log whose first move logged no grammar (written before
+moves carried it) names none, and is resumed whatever the reader.
+
 Resuming. When the log a harness starts from still holds an unanswered ``asked``, ``reflected`` or ``recap`` event (it
 ends in it, or only failed turns follow it), the first ``next()`` after ``start()`` gives that same move again, rebuilt
 from the logged event, and appends nothing: the person's answer is then paired with the original event. A log that
@@ -100,9 +109,10 @@ could not be is marked ``failed`` like any turn with no grade: it answers nothin
 sent again answers the recap.
 
 Errors. ``start()``, ``turn()`` and ``propose_fill()`` mark the turn failed before raising anything other than
-``EngineUnavailable`` (which gives a failed context), a log that cannot be read (``OSError``, or ``ValueError`` for a
-malformed line) included, so a following ``next()`` gives the failure line, computes no stale move and appends
-nothing. ``next()`` itself gives the failure line, without raising, when it cannot read the log.
+``EngineUnavailable`` (which gives a failed context) and ``SessionGrammarChanged`` (above), a log that cannot be read
+(``OSError``, or ``ValueError`` for a malformed line) included, so a following ``next()`` gives the failure line,
+computes no stale move and appends nothing. ``next()`` itself gives the failure line, without raising, when it cannot
+read the log.
 
 Choices the rulings left open, made to keep the agent bounded and the log replayable: ``start()`` is called at most
 once and only before any turn; every ``start()`` or ``turn()`` is answered by exactly one ``next()`` before the next
@@ -209,12 +219,13 @@ class HarnessError(RuntimeError):
 
 
 class SessionGrammarChanged(StaleGrammar):
-    """A resume would have to decide a reply to a move that another grammar put to the person: ``start()`` raises this
-    before logging anything. Resume the session with the grammar the move was put under. A fixed message."""
+    """The session's log was begun under another grammar than this harness's reader's (``session_grammar``):
+    ``start()``, or a ``turn()`` given with no ``start()``, raises this before reading or logging anything. A session
+    lives under one grammar: it is not continued under another; the person starts a new session. A fixed message."""
 
     def __init__(self) -> None:
         super().__init__(
-            "the session's last move was put under another grammar: resume it with that grammar"
+            "the session was begun under another grammar: it is not continued; start a new session"
         )
 
 
@@ -361,19 +372,17 @@ def _recap_move(events: Sequence[Event], recap: Event, state: SessionState) -> M
     return Move("recap", text=text, lines=listed)
 
 
-def _undecided(before: Sequence[Event], after: Sequence[Event]) -> Event | None:
-    """The move a trailing turn (logged after ``before``, followed only by ``after``, its own record and grades) still
-    needs a reader to decide its reply to, when that move logged the grammar it was put under: a recap with neither a
-    record nor a grade of the reply; a check, or a question that carried a reading, with no grade of it. None when
-    there is nothing left to decide, or the move logged no grammar (a log from before moves carried it)."""
-    pending = _pending(before)
-    if pending is None or pending.grammar is None or after:
-        return None
-    if pending.kind == "recap" or pending.kind == "reflected":
-        return pending
-    if pending.kind == "asked" and carried(pending, pending.topic) is not None:
-        return pending
-    return None
+#: the interviewer's events: each logs the grammar hash of the reader that gave it
+MOVES: tuple[EventKind, ...] = ("asked", "reflected", "recap", "closed")
+
+
+def session_grammar(events: Iterable[Event]) -> str | None:
+    """The grammar hash the session ``events`` (one session's) was begun under: that of its first move (``MOVES``, in
+    ``seq`` order). None when it has no move yet, or its first move logged none (a log from before moves carried it)."""
+    first = min(
+        (e for e in events if e.kind in MOVES), key=lambda e: e.seq, default=None
+    )
+    return first.grammar if first is not None else None
 
 
 def _key_in(topic_key: str, state: str, about: str) -> Key:
@@ -554,6 +563,8 @@ class Harness:
         self._pending: bool = False  # a start or turn waits for its move
         self._fillable: bool = False  # a turn was read and next() has not run
         self._failed: bool = False  # the waiting start or turn could not be read
+        # the log was begun under another grammar (``SessionGrammarChanged``): nothing more is read, logged or accepted
+        self._stale: bool = False
         # the unanswered move the log ended in, given again by the first next() after start()
         self._reissue: Move | None = None
         self._failures: int = 0  # failed turns in a row, in this harness's lifetime
@@ -571,21 +582,18 @@ class Harness:
         trailing: Event | None = None
         try:
             events = self._events()
+            self._same_grammar(events)
             found = _trailing(events)
             if found is not None:
                 # the process stopped before this turn was read, or before its record or all its grades were logged:
                 # read it and log what it lacks now, before anything is issued
                 before, trailing, after = found
-                move = _undecided(before, after)
-                if move is not None and move.grammar != self._reader.grammar:
-                    raise SessionGrammarChanged  # nothing logged: only the move's grammar may decide the reply
                 _ = self._read(trailing.text or "", pending_asked(before, self._topic))
                 if self._grade(before, trailing, after):
                     events = self._events()
             self._state = self._fold(events)
         except SessionGrammarChanged:
-            self._fail()  # no marker: the turn is left for a harness on the move's grammar
-            raise
+            raise  # nothing read or logged, and nothing will be: next() gives the unavailable close
         except EngineUnavailable:
             self._fail_turn(trailing)
             return _failed_context()
@@ -610,10 +618,15 @@ class Harness:
             raise HarnessError(
                 "turn: the previous turn has no move yet; call next() first"
             )
+        if self._stale:
+            raise HarnessError(
+                "turn: the session was begun under another grammar; start a new session"
+            )
         self._began, self._pending, self._fillable = True, True, False
         said: Event | None = None
         try:
             before = self._events()
+            self._same_grammar(before)
             if self._unmarked is not None:
                 # a failed turn whose marker could not be written: it is written before the next turn is logged
                 self._mark_failed(before, self._unmarked)
@@ -627,6 +640,8 @@ class Harness:
             logged = self._grade(before, said, [])
             if any(e.kind == "answered" for e in logged):  # applied from its record
                 state = self._fold([*before, said, *logged])
+        except SessionGrammarChanged:
+            raise  # raised before the turn was logged: nothing read or logged, next() gives the unavailable close
         except EngineUnavailable:
             self._fail_turn(said)
             return _failed_context()
@@ -705,6 +720,10 @@ class Harness:
             raise HarnessError("next: no turn is waiting for a move")
         self._pending = self._fillable = False
         reissue, self._reissue = self._reissue, None
+        if self._stale:
+            # the session is not continued under this grammar: no move of it is given, nothing is logged, and the
+            # person is not asked to send anything again
+            return Move("close", text=UNAVAILABLE_LINE)
         if self._failed:
             return self._failure_move()
         if reissue is not None:
@@ -729,6 +748,14 @@ class Harness:
         return self._state
 
     # -- failure ------------------------------------------------------------------------------------------------------
+
+    def _same_grammar(self, events: Iterable[Event]) -> None:
+        """Raise ``SessionGrammarChanged``, and leave this harness refusing everything after it, when the session
+        ``events`` were begun under another grammar than the reader's (``session_grammar``); else nothing."""
+        begun = session_grammar(events)
+        if begun is not None and begun != self._reader.grammar:
+            self._stale, self._fillable = True, False
+            raise SessionGrammarChanged
 
     def _fail(self) -> None:
         """Mark the waiting turn failed (no fill may follow) and count it among the failed turns in a row."""
@@ -1012,7 +1039,11 @@ class Harness:
             self._log.append(event)
             return _recap_move([*events, event], event, self._state)
         if not any(event.kind == "closed" for event in events):
-            self._log.append(self._event("closed", seq=_next_seq(events)))
+            self._log.append(
+                self._event(
+                    "closed", seq=_next_seq(events), grammar=self._reader.grammar
+                )
+            )
         return Move("close", text=CLOSING_LINE)
 
     def _to_check(self, events: list[Event]) -> Fill | None:

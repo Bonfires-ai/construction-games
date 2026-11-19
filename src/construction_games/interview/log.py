@@ -22,7 +22,8 @@ Nine kinds of event are logged:
 * ``agent_fill``: a fill the interviewing agent read itself: ``state``, ``about``, the ``span`` (start, end) of the text
   of the session's most recent preceding ``said`` event, the agent's ``model`` and, for a link, its target ``to``.
 * ``closed``: the interviewer gave the session's closing line; logged once per session and carrying nothing beyond the
-  fields every event has (no text). It changes no state; the batch counts closed sessions (``growth.batch.due``).
+  fields every event has and its ``grammar`` (no text). It changes no state; the batch counts closed sessions
+  (``growth.batch.due``).
 * ``graded``: the harness graded a reply when it was given: the ``grade``, the construction names it credited or
   debited (``constructions``, possibly none: a yes to a check, and any reply to the agent's reading, names none), the
   ``grammar`` hash the turn was read under and the ``turn`` (the reply's ``seq``); no text. One is logged for a reply
@@ -31,6 +32,10 @@ Nine kinds of event are logged:
   (``grade.fold_grades``), so a grade is never recomputed under another grammar.
 * ``failed``: the harness could not read a turn when it was given: ``turn`` is the ``seq`` of that ``said`` event; no
   text. The turn answers nothing, live and on replay (``state.paired``): what was pending before it stays pending.
+
+Each of the interviewer's moves (``asked``, ``reflected``, ``recap``, ``closed``) carries the ``grammar`` hash of the
+reader that gave it; a session lives under the grammar of its first move (``harness.session_grammar``) and is never
+continued under another.
 
 Everything derived (fills, statuses) is recomputed from these by ``state.fold``. Torn means one thing to the reader
 and the writer: the bytes after the file's last newline, which only a crash in the middle of ``append`` leaves (it
