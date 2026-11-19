@@ -392,7 +392,8 @@ def reply_grades(
     * a check (``reflected``): one grade (``grade.grade`` against the checked words); a yes names no construction;
     * a question that carried a reading (``state.carried``): one grade for a "no" (a correction or a rejection of the
       carried words); none for anything else, a "yes" included (uptake);
-    * the recap: one grade per line its record answers (``recap_answered``), in line order;
+    * the recap: one grade per line the reply would be recorded as answering (``recap_answered``, computed afresh
+      here; the harness logs the record once and grades from it), in line order;
     * anything else, or a turn that holds no reply: none.
 
     A no and a recap line name the constructions on the receipt of the answered entry, as the fold of ``before`` with
@@ -839,13 +840,19 @@ class Harness:
         """Log what the turn ``said`` (appended after ``before``; ``after`` are its record and grades already on the
         log) lacks, right after it, and return what was appended. A reply to the recap: its ``answered`` record
         (``recap_answered``), unless it is there, then one ``graded`` event per recorded answer, taken from the record
-        alone. Any other turn: each grade ``reply_grades`` gives it. Grades already logged are not logged again; each
-        one logged is recorded against its names in the standing ledger (nothing when there are none)."""
+        alone; nothing at all when grades of it are logged with no record before them (a log from before replies were
+        recorded: what it answered is not known). Any other turn: each grade ``reply_grades`` gives it. Grades already
+        logged are not logged again; each one logged is recorded against its names in the standing ledger (nothing when
+        there are none)."""
         appended: list[Event] = []
         found: list[tuple[tuple[str, ...], Grade]]
         pending = _pending(before)
         if pending is not None and pending.kind == "recap":
             record = next((e for e in after if e.kind == "answered"), None)
+            if record is None and after:
+                # grades with no record before them (a log from before replies were recorded): what the reply answered
+                # is not known, so nothing is added; it answers nothing and the batch counts it ungraded
+                return appended
             if record is None:
                 text = said.text or ""
                 reply, answers = recap_answered(before, text, self._read, self._topic)

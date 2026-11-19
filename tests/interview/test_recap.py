@@ -766,6 +766,39 @@ def test_a_resume_completes_the_grades_of_a_recap_reply_from_its_record(s: Sessi
     assert len(graded_events(s)) == 3
 
 
+def test_a_resume_adds_nothing_to_a_recap_reply_with_grades_but_no_record(s: Session):
+    """A log written before replies were recorded can end in a recap reply that has grades and no record: a resume
+    appends nothing (no grade recomputed under its reader, no record behind the grades), the fold applies nothing to
+    that reply, and the batch counts it as ungraded, with every listed line's names."""
+    _ = to_the_recap(s)
+    yes = max(e.seq for e in s.events()) + 1
+    s.log.append(Event("said", SESSION, PERSON, TOPIC, yes, text="yes"))
+    s.log.append(
+        Event(
+            "graded",
+            SESSION,
+            PERSON,
+            TOPIC,
+            yes + 1,
+            turn=yes,
+            grade="bare_yes",
+            constructions=("cxn.test.mean",),
+            grammar="g-fake",
+        )
+    )
+    logged = s.events()
+    resumed = s.new_harness()
+    _ = resumed.start()
+    assert s.events() == logged
+    assert {f.status for fills in resumed.state().fills.values() for f in fills} == {
+        "proposed"
+    }
+    assert _ungraded({SESSION: replay(s.events(), s.reader.read_fn)}) == (
+        1,
+        {"cxn.test.mean", "cxn.test.hold", "cxn.test.ground"},
+    )
+
+
 def test_a_record_with_no_grade_written_leaves_the_turn_failed(s: Session):
     """The record was written and its first grade could not be: the turn is marked failed, so it answers nothing (the
     record is ignored, live and on replay) and the person's reply sent again answers the recap."""
