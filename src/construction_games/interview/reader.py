@@ -385,6 +385,11 @@ class Reader:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
 
+    @property
+    def grammar(self) -> str:
+        """The grammar version's hash this reader's receipts carry."""
+        return self._grammar
+
     def read(self, text: str, asked: tuple[str, str] | None = None) -> list[Read]:
         """The ``Read``s of the turn ``text``, sentence by sentence, in order. ``asked`` is the ``(state, about_key)``
         the interviewer asked before the turn, or None; its state goes on every receipt, and only with it does a

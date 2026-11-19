@@ -141,6 +141,9 @@ class FakeReader:
     raises ``EngineUnavailable`` while ``fail`` is set, and ``error`` while it is set; runs ``before`` (if set) on
     every call first."""
 
+    #: the grammar hash a grade is logged with (``Reader.grammar``)
+    grammar: str = "g-fake"
+
     def __init__(self) -> None:
         self.calls: list[tuple[str, tuple[str, str] | None]] = []
         self.fail: bool = False
@@ -908,6 +911,55 @@ def test_resuming_after_an_unanswered_question_reissues_it(tmp_path: Path):
     assert s.reader.calls[-1] == (MEANING, ("meaning", TOPIC))
     assert resumed.next().kind == "reflect"
     assert [e.kind for e in s.events()].count("asked") == 1
+
+
+def graded_events(s: Session) -> list[Event]:
+    return [e for e in s.events() if e.kind == "graded"]
+
+
+def test_a_grade_is_logged_once_with_names_and_grammar_hash(s: Session):
+    """A graded reply appends one ``graded`` event: the grade, the construction names credited, the reader's grammar
+    hash and the reply's turn, no text. A reply to the agent's reading is logged too, crediting no construction."""
+    _ = s.opened()
+    _ = s.exchange(MEANING, "yes")
+    [logged] = graded_events(s)
+    yes = said_seq(s, "yes")
+    assert (logged.grade, logged.constructions, logged.grammar, logged.turn) == (
+        "bare_yes",
+        ("cxn.test.mean",),
+        "g-fake",
+        yes,
+    )
+    assert (logged.seq, logged.session, logged.person) == (yes + 1, SESSION, PERSON)
+    assert (logged.text, logged.state, logged.about, logged.span) == (None,) * 4
+    assert s.standing().tally("cxn.test.mean")["bare_yes"] == 1
+    # the agent's reading: graded and logged, no construction credited, the ledger untouched
+    _ = s.harness.turn(UNREAD)
+    _ = s.harness.propose_fill("position", TOPIC, "mostly about trust", "model-a")
+    assert s.harness.next().kind == "reflect"
+    _ = s.harness.turn("no")
+    agent = graded_events(s)[-1]
+    assert (agent.grade, agent.constructions, agent.turn) == (
+        "rejection",
+        (),
+        said_seq(s, "no"),
+    )
+    assert s.standing().tally("cxn.test.mean")["rejection"] == 0
+    assert len(graded_events(s)) == 2
+
+
+def test_a_resume_does_not_log_a_grade_twice(s: Session):
+    _ = s.opened()
+    _ = s.exchange(MEANING, "yes")
+    logged = graded_events(s)
+    assert len(logged) == 1
+    resumed = s.new_harness()
+    _ = resumed.start()
+    _ = resumed.next()
+    _ = resumed.turn(HOLD)
+    _ = resumed.next()
+    assert graded_events(s) == logged  # the earlier reply is not graded again
+    assert s.standing().tally("cxn.test.mean")["bare_yes"] == 1
 
 
 def test_close_is_logged_once_across_a_resume(tmp_path: Path):

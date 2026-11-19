@@ -6,7 +6,8 @@ the state fold does: a "no" with other words (or, for a link, another target) fo
 being keyed by the topic; a "no" that only repeats the refused words is a plain refusal.
 
 ``Standing`` is a small persistent ledger, per construction name: how often each grade was recorded and which persons
-said yes. A later step reads it to decide when a trial form goes live (``ready``) or is withdrawn (``failing``). The
+said yes. ``fold_grades`` builds one from a log's ``graded`` events, the grades the harness logged when they were given
+(the batch's standing: a grade is never recomputed under another grammar). A later step reads it to decide when a trial form goes live (``ready``) or is withdrawn (``failing``). The
 file is JSON, rewritten atomically on every ``record``; it lives under the git-ignored ``data/interview/``.
 
 The two thresholds are written once, as ``ready_counts`` and ``failing_counts`` over grade counts and persons:
@@ -23,6 +24,7 @@ from collections.abc import Set as AbstractSet
 from pathlib import Path
 from typing import Literal, cast, get_args
 
+from construction_games.interview.log import Event
 from construction_games.interview.schema import TOOL_STATE
 from construction_games.interview.state import Read, squash
 
@@ -173,6 +175,20 @@ class Standing:
         except BaseException:
             Path(temporary).unlink(missing_ok=True)
             raise
+
+
+def fold_grades(events: Iterable[Event], standing: Standing) -> None:
+    """Record in ``standing`` every ``graded`` event of ``events``, in their order: its grade against the construction
+    names it credited (none for a reply to the agent's reading, which records nothing), for the event's person. Nothing
+    is read and no reply is graded again. A log written before grades were logged has no ``graded`` event and gives no
+    standing. ``ValueError`` for a ``graded`` event without a grade from ``GRADES``."""
+    for event in events:
+        if event.kind != "graded":
+            continue
+        if event.grade not in GRADES:
+            raise ValueError(f"graded event {event.seq} carries no known grade")
+        if event.constructions:
+            standing.record(event.constructions, event.grade, event.person)
 
 
 def ready_counts(counts: Mapping[Grade, int], people: AbstractSet[str]) -> bool:

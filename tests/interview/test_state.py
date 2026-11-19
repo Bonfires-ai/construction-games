@@ -324,6 +324,38 @@ def test_fold_ignores_closed():
     assert plain.status("reason", "ethereum") == "open"
 
 
+def test_fold_ignores_graded():
+    """A logged grade changes no state, wherever it falls: right after the reply it grades, and before the next turn."""
+    script = Script()
+    _ = script.said(MEANING)
+    turn = script.said(HOLD)
+    script.reflected("position", "ethereum", "too slow", turn)
+    _ = script.said("yes")
+    _ = script.said(GROUND)
+    events = [
+        replace(e, seq=e.seq * 10, turn=None if e.turn is None else e.turn * 10)
+        for e in script.events
+    ]
+    grades = [
+        Event(
+            "graded",
+            SESSION,
+            PERSON,
+            TOPIC,
+            seq,
+            grade="bare_yes",
+            constructions=("cxn.test.hold",),
+            grammar="g-test",
+            turn=40,
+        )
+        for seq in (45, 47)
+    ]
+    plain = fold(events, FakeRead(TABLE))
+    assert fold([*events, *grades], FakeRead(TABLE)) == plain
+    position = plain.current("position", "ethereum")
+    assert position is not None and position.status == "confirmed"
+
+
 HOLD_TURN = 2  # the seq of HOLD in `held()`
 
 

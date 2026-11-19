@@ -258,8 +258,8 @@ def fold(
 ) -> SessionState:
     """Fold the events of ONE session, in ``seq`` order, into its state graph. Pure given a pure ``read``: the same
     events and reader give an equal state, in whatever order the events are passed. ``topic`` names the session's
-    topic when there are no events; with events it must equal theirs. A ``closed`` event changes nothing (its
-    ``seq`` still counts among the session's). Raises ``ValueError`` for more than one
+    topic when there are no events; with events it must equal theirs. A ``closed`` or ``graded`` event changes
+    nothing (its ``seq`` still counts among the session's). Raises ``ValueError`` for more than one
     session, two events with one ``seq``, an unknown event kind, a ``reflected`` event missing ``state``, ``about``,
     ``text`` or ``turn``, and an effect of a tool outside the catalogue."""
     ordered = sorted(events, key=lambda event: event.seq)
@@ -326,12 +326,12 @@ class _Collected:
 
 def _collect(ordered: list[Event], read: ReadFn, topic: str) -> _Collected:
     """Walk the events once. ``pending`` is the last ``asked`` or ``reflected`` event, cleared by the next turn. A
-    ``closed`` event changes nothing."""
+    ``closed`` or ``graded`` event changes nothing."""
     out = _Collected()
     pending: Event | None = None
     last_said: Event | None = None
     for event in ordered:
-        if event.kind == "closed":
+        if event.kind in ("closed", "graded"):
             continue
         if event.kind == "asked":
             pending = event

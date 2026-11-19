@@ -1,6 +1,6 @@
 """The input log: what an interview session cannot recompute, one JSON object per line, append-only.
 
-Five kinds of event are logged:
+Six kinds of event are logged:
 
 * ``said``: a person's turn (``text``).
 * ``asked``: an open question the interviewer asked about ``state`` and ``about`` before the next turn.
@@ -11,6 +11,11 @@ Five kinds of event are logged:
   of the session's most recent preceding ``said`` event, the agent's ``model`` and, for a link, its target ``to``.
 * ``closed``: the interviewer gave the session's closing line; logged once per session and carrying nothing beyond the
   fields every event has (no text). It changes no state; the batch counts closed sessions (``growth.batch.due``).
+* ``graded``: the harness graded a reply to a reflection when it was given: the ``grade``, the construction names it
+  credited (``constructions``, possibly none: a reply to the agent's reading credits none), the ``grammar`` hash the
+  turn was read under and the ``turn`` (the reply's ``seq``); no text. Logged once per graded reply, it changes no
+  state; standing is the fold of these events (``grade.fold_grades``), so a grade is never recomputed under another
+  grammar.
 
 Everything derived (fills, statuses) is recomputed from these by ``state.fold``. Torn means one thing to the reader
 and the writer: the bytes after the file's last newline, which only a crash in the middle of ``append`` leaves (it
@@ -27,8 +32,15 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal, cast
 
-EventKind = Literal["said", "asked", "reflected", "agent_fill", "closed"]
-KINDS: tuple[EventKind, ...] = ("said", "asked", "reflected", "agent_fill", "closed")
+EventKind = Literal["said", "asked", "reflected", "agent_fill", "closed", "graded"]
+KINDS: tuple[EventKind, ...] = (
+    "said",
+    "asked",
+    "reflected",
+    "agent_fill",
+    "closed",
+    "graded",
+)
 
 
 @dataclass(frozen=True)
@@ -45,6 +57,9 @@ class Event:
     model: str | None = None
     to: str | None = None
     turn: int | None = None
+    grade: str | None = None
+    constructions: tuple[str, ...] | None = None
+    grammar: str | None = None
 
 
 def _str(row: dict[str, object], name: str) -> str:
@@ -74,6 +89,17 @@ def _span(row: dict[str, object]) -> tuple[int, int] | None:
     return (_int(start, "span"), _int(end, "span"))
 
 
+def _names(row: dict[str, object]) -> tuple[str, ...] | None:
+    value = row.get("constructions")
+    if value is None:
+        return None
+    if not isinstance(value, list) or not all(
+        isinstance(name, str) for name in cast(list[object], value)
+    ):
+        raise ValueError("event field 'constructions' is not a list of strings")
+    return tuple(cast(list[str], value))
+
+
 def _event(row: dict[str, object]) -> Event:
     kind = _str(row, "kind")
     if kind not in KINDS:
@@ -91,6 +117,9 @@ def _event(row: dict[str, object]) -> Event:
         model=_optional_str(row, "model"),
         to=_optional_str(row, "to"),
         turn=None if row.get("turn") is None else _int(row.get("turn"), "turn"),
+        grade=_optional_str(row, "grade"),
+        constructions=_names(row),
+        grammar=_optional_str(row, "grammar"),
     )
 
 

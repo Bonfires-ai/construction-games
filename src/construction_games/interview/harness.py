@@ -4,7 +4,8 @@ The agent understands talk the grammar cannot read yet, but it never writes the 
 
 1. ``turn(text)`` appends the ``said`` event to the input log before anything is read, folds the whole session
    (``state.fold``) and, when the turn answers a reflection, grades it (``grade.grade``) and records the grade in the
-   standing ledger against the constructions that read the reflected entry. ``start()`` instead begins a session (new or
+   standing ledger against the constructions that read the reflected entry, after logging it as a ``graded`` event (the
+   grade, the names credited, the reader's grammar hash, the reply's turn). ``start()`` instead begins a session (new or
    resumed from its log), appending nothing.
 2. The agent may call ``propose_fill``. A fill is admitted only for a reachable key (``state.admit_agent_fill``), a
    quote found word for word in the person's last turn that is not a bare reply word (``yes`` or ``no``), and while
@@ -32,12 +33,14 @@ event after the previous ``said``, the meaning keyed by the topic.
 Grading and standing follow the fold's pairing of a turn with the interviewer's event before it. A turn is graded
 only when the event just before it, with no other ``said`` between, is a ``reflected`` one, and only the turn being
 appended is graded: a reply that arrives in a turn the engine could not read is applied by the fold when that turn is
-read again, but it is not graded live. The grade is recorded only when the reflected entry, in the fold as it stood
-when it was reflected, has a receipt (a construction read it) and no ``agent_fill`` event also produced it; an
-agent-read entry records nothing, nor does a construction reading the agent also made word for word. Standing is
-therefore a live tally that can undercount; it can be recomputed from the input logs, which hold every reflection and
-reply: the batch (``growth.batch``) does, with the same function, ``reply_grade``, and reads each turn with the
-``asked`` ``pending_asked`` gives, as the harness does.
+read again, but it is never graded. Every grade is logged when it is given, as one ``graded`` event right after the
+reply, with the construction names it credits: those of the reflected entry, in the fold as it stood when it was
+reflected, when it has a receipt (a construction read it) and no ``agent_fill`` event also produced it; none for an
+agent-read entry, or a construction reading the agent also made word for word (``reply_grade``). A resume never grades
+an earlier turn again, so each reply is logged at most once. The standing ledger records the same grade against the
+same names (nothing when there are none). The batch's standing is the fold of the logged grades
+(``grade.fold_grades``): a grade is a fact about what the person said to what was reflected under the grammar of that
+moment, and is never recomputed under another.
 
 Resuming. When the log a harness starts from ends in an ``asked`` or ``reflected`` event (the person never answered),
 the first ``next()`` after ``start()`` gives that same move again, rebuilt from the logged event, and appends nothing:
@@ -227,10 +230,9 @@ def reply_grade(
     constructions behind the entry a reflection put to the person: the names on that entry's receipt, as the fold of
     ``before`` with ``read`` holds the entry, and the grade (``grade.grade`` of the turn read with ``pending_asked``).
     None when the event just before the turn, with no other ``said`` between, is no ``reflected`` one, when the turn
-    holds no reply, when the entry has no receipt (an agent-read entry, or words no reading gave), and when an
-    ``agent_fill`` event also produced it (``Fill.also_agent``): the person answered the agent's reading, so no
-    construction is credited with it, not even the form a batch grew from that very fill. The one rule by which the
-    harness records standing live and the batch recomputes it from the logs."""
+    holds no reply. The names are none when the entry has no receipt (an agent-read entry, or words no reading gave)
+    and when an ``agent_fill`` event also produced it (``Fill.also_agent``): the person answered the agent's reading,
+    so no construction is credited with it, not even the form a batch grew from that very fill."""
     pending = _pending(before)
     if pending is None or pending.kind != "reflected":
         return None
@@ -254,7 +256,10 @@ def reply_grade(
         None,
     )
     if entry is None or entry.receipt is None or entry.also_agent:
-        return None  # the agent's reading (or words no reading gave): no construction earned the reply
+        return (
+            (),
+            verdict,
+        )  # the agent's reading (or words no reading gave): no construction earned the reply
     return entry.receipt.constructions, verdict
 
 
@@ -342,7 +347,7 @@ class Harness:
             asked = pending_asked(before, self._topic)
             state = self._fold([*before, said])
             reads = self._read(text, asked)
-            self._grade(before, text)
+            self._grade(before, said)
         except EngineUnavailable:
             self._fail()
             return _failed_context()
@@ -510,6 +515,9 @@ class Harness:
         model: str | None = None,
         to: str | None = None,
         turn: int | None = None,
+        grade: str | None = None,
+        constructions: tuple[str, ...] | None = None,
+        grammar: str | None = None,
     ) -> Event:
         return Event(
             kind=kind,
@@ -524,6 +532,9 @@ class Harness:
             model=model,
             to=to,
             turn=turn,
+            grade=grade,
+            constructions=constructions,
+            grammar=grammar,
         )
 
     # -- keys and identities ------------------------------------------------------------------------------------------
@@ -581,12 +592,25 @@ class Harness:
 
     # -- grading ------------------------------------------------------------------------------------------------------
 
-    def _grade(self, before: list[Event], text: str) -> None:
-        """When the turn ``text`` answers a reflection, record its grade against the constructions behind the
-        reflected entry, as it stood in the fold of ``before`` (the events up to the reflection): ``reply_grade``."""
-        found = reply_grade(before, text, self._read, self._topic)
-        if found is not None:
-            constructions, verdict = found
+    def _grade(self, before: list[Event], said: Event) -> None:
+        """When the turn ``said`` (just appended after ``before``) answers a reflection, log its grade as a ``graded``
+        event (the grade, the names ``reply_grade`` credits, the reader's grammar hash, the turn) and record it against
+        those names in the standing ledger (nothing when there are none)."""
+        found = reply_grade(before, said.text or "", self._read, self._topic)
+        if found is None:
+            return
+        constructions, verdict = found
+        self._log.append(
+            self._event(
+                "graded",
+                seq=said.seq + 1,
+                turn=said.seq,
+                grade=verdict,
+                constructions=constructions,
+                grammar=self._reader.grammar,
+            )
+        )
+        if constructions:
             self._standing.record(constructions, verdict, self._person)
 
     # -- the move -----------------------------------------------------------------------------------------------------
