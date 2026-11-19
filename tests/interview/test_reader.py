@@ -1124,7 +1124,10 @@ def test_a_bare_reply_is_read_by_the_kernel(reader: Reader):
         ("Yes...", "yes"),
     )
     for text, reply in cases:
-        assert reader.read(text) == [Read(text[: len(reply)], (), reply, False)], text
+        # a base reply row is a root (rooted); the reader's own rule for a run of marks reads no root
+        rooted = text not in ("yes!!", "Yes...")
+        expected = Read(text[: len(reply)], (), reply, False, rooted)
+        assert reader.read(text) == [expected], text
     for text in ("no —", "yes,", "No?"):
         assert reader.read(text) == [Read(text, (), None, True)], text
 
@@ -1228,7 +1231,8 @@ def test_empty_whitespace_and_oversize_turns(reader: Reader):
     run = "x" * 5000
     assert reader.read(run) == [Read(run, (), None, True)]
     oversize = "y" * 210 + " is too slow"
-    assert reader.read(oversize) == [Read(oversize, (), None, True)]
+    # a root read it, incomplete (the slot takes at most 200 characters): unread, and rooted
+    assert reader.read(oversize) == [Read(oversize, (), None, True, True)]
 
 
 @pytest.mark.needs_fcg
@@ -1341,7 +1345,8 @@ def test_because_reads_only_when_reason_was_asked(make_runtime: Any):
     [because] = specs
     reader = Reader(runtime, GRAMMAR, specs)
     try:
-        assert reader.read(SHORT) == [Read(SHORT, (), None, True)]
+        # not asked: the answer form's root read it, gated off (unread, and rooted)
+        assert reader.read(SHORT) == [Read(SHORT, (), None, True, True)]
         [read] = reader.read(SHORT, ("reason", "onboarding"))
         [effect] = read.effects
         assert (read.sentence, read.reply, read.unread) == (SHORT, None, False)
@@ -1385,7 +1390,9 @@ def test_an_answer_form_for_another_state_stays_unread(make_runtime: Any):
     reader = Reader(runtime, GRAMMAR, specs)
     try:
         for asked in (("objection", "onboarding"), ("position", "onboarding")):
-            assert reader.read(SHORT, asked) == [Read(SHORT, (), None, True)], asked
+            # gated off: unread, and rooted (so a "No" after it is no reply)
+            expected = [Read(SHORT, (), None, True, True)]
+            assert reader.read(SHORT, asked) == expected, asked
     finally:
         reader.close()
 

@@ -379,9 +379,10 @@ def test_an_answer_form_reads_only_when_its_state_was_asked(interview_engine: An
     assert grammar.answer_specs == frozenset(grammar.forms[ANSWER.text]) != frozenset()
     assert grammar.answer_specs <= {s.id for s in grammar.runtime.store.live()}
     short = "because of the handoffs"
-    assert read(grammar, short) == [Read(short, (), None, True)]
+    # gated off, not asked or another state asked: unread, though the answer form's root read it (rooted)
+    assert read(grammar, short) == [Read(short, (), None, True, True)]
     assert read(grammar, short, ("position", "onboarding")) == [
-        Read(short, (), None, True)
+        Read(short, (), None, True, True)
     ]
     [found] = read(grammar, short, ("reason", "onboarding"))
     [effect] = found.effects
@@ -475,9 +476,10 @@ def test_a_longer_answer_form_wins_a_sentence_a_main_form_also_reads(
     assert structural_problems(both) == []
     grammar = build_grammar(both, interview_engine)
     assert grammar.refused == []
-    assert read(grammar, sentence) == [Read(sentence, (), None, True)]
+    # the answer form's root read it, gated off: unread, and rooted
+    assert read(grammar, sentence) == [Read(sentence, (), None, True, True)]
     assert read(grammar, sentence, ("position", "onboarding")) == [
-        Read(sentence, (), None, True)
+        Read(sentence, (), None, True, True)
     ]
     [found] = read(grammar, sentence, ("reason", "onboarding"))
     assert [(e.tool, e.about, e.text) for e in found.effects] == [

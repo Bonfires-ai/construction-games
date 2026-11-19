@@ -302,7 +302,8 @@ def test_a_reason_of_marks_alone_is_unread(
         "onboarding is too slow because",
         "onboarding is too slow because.",
     ):
-        assert reader.read(sentence) == [Read(sentence, (), None, True)], sentence
+        # a root read it (the retry's), so the read is rooted though unread
+        assert reader.read(sentence) == [Read(sentence, (), None, True, True)], sentence
     # the control: with a reason the same form reads
     assert _effects(reader, "onboarding is too slow because nobody owns it") == [
         ("ground", "onboarding", "nobody owns it")
@@ -377,7 +378,8 @@ def test_a_short_reason_reads_through_the_answer_form(
             sentence
         )
     unasked = "because nobody owns it"
-    assert reader.read(unasked) == [Read(unasked, (), None, True)]
+    # the answer form's root read it, gated off: unread, and rooted
+    assert reader.read(unasked) == [Read(unasked, (), None, True, True)]
 
 
 # -- greedy slots: which form wins a sentence two forms read ----------------------------------------------------------
