@@ -33,7 +33,8 @@ appended is graded: a reply that arrives in a turn the engine could not read is 
 read again, but it is not graded live. The grade is recorded only when the reflected entry, in the fold as it stood
 when it was reflected, has a receipt (a construction read it); an agent-read entry records nothing. Standing is
 therefore a live tally that can undercount; it can be recomputed from the input logs, which hold every reflection and
-reply (a later task does this in the batch).
+reply: the batch (``growth.batch``) does, with the same function, ``reply_grade``, and reads each turn with the
+``asked`` ``pending_asked`` gives, as the harness does.
 
 Resuming. When the log a harness starts from ends in an ``asked`` or ``reflected`` event (the person never answered),
 the first ``next()`` after ``start()`` gives that same move again, rebuilt from the logged event, and appends nothing:
@@ -63,7 +64,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from construction_games.interview.grade import Standing, grade
+from construction_games.interview.grade import Grade, Standing, grade
 from construction_games.interview.log import Event, EventKind, InputLog
 from construction_games.interview.policy import (
     CLOSING_LINE,
@@ -78,6 +79,7 @@ from construction_games.interview.state import (
     Fill,
     Identity,
     Read,
+    ReadFn,
     Refused,
     SessionState,
     admit_agent_fill,
@@ -178,6 +180,76 @@ def _reissued(event: Event) -> Move | None:
     return None
 
 
+def _key_in(topic_key: str, state: str, about: str) -> Key:
+    """As the fold keys it: the meaning by the topic (``topic_key``, squashed), anything else by its squashed
+    ``about``."""
+    return (state, topic_key) if state == "meaning" else (state, squash(about))
+
+
+def _asked_in(topic_key: str, event: Event) -> Key | None:
+    """The ``asked`` the fold reads the turn after ``event`` with: None for a state outside the schema."""
+    if event.state not in PARENT:
+        return None
+    return _key_in(topic_key, event.state, event.about or "")
+
+
+def _identity_in(
+    topic_key: str, state: str, about: str, turn: int, text: str, to: str | None
+) -> Identity:
+    """An entry's identity as ``state.identity`` computes it, from its parts."""
+    target = to if state == "link" else None
+    return (
+        *_key_in(topic_key, state, about),
+        turn,
+        squash(text),
+        squash(target or "") or None,
+    )
+
+
+def pending_asked(before: Sequence[Event], topic: str) -> Key | None:
+    """The ``asked`` a turn logged after ``before`` (its session's events, in ``seq`` order) is read with, as the fold
+    pairs them: the key of the last ``asked`` or ``reflected`` event after the last ``said``, the meaning keyed by the
+    topic; None when there is none or its state is outside the schema."""
+    pending = _pending(before)
+    return _asked_in(squash(topic), pending) if pending is not None else None
+
+
+def reply_grade(
+    before: Sequence[Event], text: str, read: ReadFn, topic: str
+) -> tuple[tuple[str, ...], Grade] | None:
+    """How the turn ``text``, logged after ``before`` (its session's events, in ``seq`` order), grades the
+    constructions behind the entry a reflection put to the person: the names on that entry's receipt, as the fold of
+    ``before`` with ``read`` holds the entry, and the grade (``grade.grade`` of the turn read with ``pending_asked``).
+    None when the event just before the turn, with no other ``said`` between, is no ``reflected`` one, when the turn
+    holds no reply, and when the entry has no receipt (an agent-read entry, or words no reading gave). The one rule by
+    which the harness records standing live and the batch recomputes it from the logs."""
+    pending = _pending(before)
+    if pending is None or pending.kind != "reflected":
+        return None
+    topic_key = squash(topic)
+    asked = _asked_in(topic_key, pending)
+    verdict = grade(read(text, asked), asked=asked, words=pending.text, to=pending.to)
+    if verdict is None or pending.state is None or pending.turn is None:
+        return None
+    same = _identity_in(
+        topic_key,
+        pending.state,
+        pending.about or "",
+        pending.turn,
+        pending.text or "",
+        pending.to,
+    )
+    then = fold(before, read, topic)
+    placed = [fill for fills in then.fills.values() for fill in fills]
+    entry = next(
+        (fill for fill in [*placed, *then.unattached] if identity(fill) == same),
+        None,
+    )
+    if entry is None or entry.receipt is None:
+        return None  # an agent-read entry (or words no reading gave) has no receipt
+    return entry.receipt.constructions, verdict
+
+
 class Harness:
     """One person's session on one topic (see the module docstring). ``session`` names the session in ``log`` (a new
     id when None); ``budget`` is the number of questions asked on the topic, and ``reflections`` the number of
@@ -257,14 +329,12 @@ class Harness:
         self._began, self._pending, self._fillable = True, True, False
         try:
             before = self._events()
-            pending = _pending(before)
             said = self._event("said", seq=_next_seq(before), text=text)
             self._log.append(said)  # before anything is read
-            asked = self._asked_key(pending) if pending is not None else None
+            asked = pending_asked(before, self._topic)
             state = self._fold([*before, said])
             reads = self._read(text, asked)
-            if pending is not None and pending.kind == "reflected":
-                self._grade(before, pending, reads, asked)
+            self._grade(before, text)
         except EngineUnavailable:
             self._fail()
             return _failed_context()
@@ -448,29 +518,15 @@ class Harness:
 
     # -- keys and identities ------------------------------------------------------------------------------------------
 
-    def _key(self, state: str, about: str) -> Key:
-        """As the fold keys it: the meaning by the topic, anything else by its squashed ``about``."""
-        return (
-            (state, self._topic_key) if state == "meaning" else (state, squash(about))
-        )
-
     def _asked_key(self, event: Event) -> Key | None:
         """The ``asked`` the fold reads the turn after ``event`` with: None for a state outside the schema."""
-        if event.state not in PARENT:
-            return None
-        return self._key(event.state, event.about or "")
+        return _asked_in(self._topic_key, event)
 
     def _identity(
         self, state: str, about: str, turn: int, text: str, to: str | None
     ) -> Identity:
         """An entry's identity as ``state.identity`` computes it, from its parts."""
-        target = to if state == "link" else None
-        return (
-            *self._key(state, about),
-            turn,
-            squash(text),
-            squash(target or "") or None,
-        )
+        return _identity_in(self._topic_key, state, about, turn, text, to)
 
     def _entries(self) -> list[Fill]:
         """Every entry of the latest fold: the placed ones by key, then the unattached ones."""
@@ -515,30 +571,13 @@ class Harness:
 
     # -- grading ------------------------------------------------------------------------------------------------------
 
-    def _grade(
-        self, before: list[Event], pending: Event, reads: list[Read], asked: Key | None
-    ) -> None:
-        """Grade the turn that answers the reflection ``pending`` and record the grade against the constructions
-        behind the reflected entry, as it stood in the fold of ``before`` (the events up to the reflection)."""
-        verdict = grade(reads, asked=asked, words=pending.text, to=pending.to)
-        if verdict is None or pending.state is None or pending.turn is None:
-            return
-        same = self._identity(
-            pending.state,
-            pending.about or "",
-            pending.turn,
-            pending.text or "",
-            pending.to,
-        )
-        then = self._fold(before)
-        placed = [fill for fills in then.fills.values() for fill in fills]
-        entry = next(
-            (fill for fill in [*placed, *then.unattached] if identity(fill) == same),
-            None,
-        )
-        if entry is None or entry.receipt is None:
-            return  # an agent-read entry (or words no reading gave) has no receipt
-        self._standing.record(entry.receipt.constructions, verdict, self._person)
+    def _grade(self, before: list[Event], text: str) -> None:
+        """When the turn ``text`` answers a reflection, record its grade against the constructions behind the
+        reflected entry, as it stood in the fold of ``before`` (the events up to the reflection): ``reply_grade``."""
+        found = reply_grade(before, text, self._read, self._topic)
+        if found is not None:
+            constructions, verdict = found
+            self._standing.record(constructions, verdict, self._person)
 
     # -- the move -----------------------------------------------------------------------------------------------------
 
@@ -574,8 +613,7 @@ class Harness:
         if index is None:
             return []
         said = events[index]
-        pending = _pending(events[:index])
-        asked = self._asked_key(pending) if pending is not None else None
+        asked = pending_asked(events[:index], self._topic)
         text = said.text or ""
         out: list[Identity] = []
         for read in self._read(text, asked):
