@@ -1377,6 +1377,12 @@ def test_a_run_writes_the_seed_prints_counts_per_work_and_stops_the_engine(
                     LEDGER_VIEW,
                     meaning("m", COSMO_A),
                     cat("gone", "a sentence the work never says", label="unverified"),
+                    cat(
+                        "s",
+                        DEPOTS,
+                        label="slow",
+                        claim="it keeps one ledger for every grower, it says",  # five words: "grower," is not "grower.",
+                    ),
                     forms=[
                         form(
                             "{X} keeps one ledger",
@@ -1406,7 +1412,7 @@ def test_a_run_writes_the_seed_prints_counts_per_work_and_stops_the_engine(
         == 0
     )
     seed = load_seed(out)
-    assert len(seed.categories) == 2 and len(seed.forms) == 1 and len(seed.terms) == 1
+    assert len(seed.categories) == 3 and len(seed.forms) == 1 and len(seed.terms) == 1
     assert (
         len(model.requests) == 1
         and model.requests[0].headers["authorization"] == f"Bearer {KEY}"
@@ -1417,7 +1423,10 @@ def test_a_run_writes_the_seed_prints_counts_per_work_and_stops_the_engine(
     printed = capsys.readouterr()
     assert KEY not in printed.out + printed.err
     assert LEDGER not in printed.out  # counts and reasons, never a quotation
-    assert "  w-alpha: 2 categories, 1 forms, 1 terms" in printed.out
+    assert (
+        "  w-alpha: 3 categories, 1 forms, 1 terms; 5 words of the work outside quotations"
+        in printed.out
+    )
     assert f"    1  category: {NOT_FOUND}" in printed.out
 
     def failing(*_: object, **__: object) -> Any:
@@ -2075,7 +2084,7 @@ def test_the_characters_a_chunk_is_cleaned_of_are_those_a_proposal_may_not_hold(
         assert propose.allowed_characters(char) == (propose.clean_text(char) == char), (
             repr(char)
         )
-    assert propose.clean_text("a\x00b\u202ec\td\ne\rf\x0cg") == "a bc\td\ne\rf\ng"
+    assert propose.clean_text("a\x00b\u202ec\td\ne\rf\x0cg") == "a bc\td\ne\rf g"
 
 
 def test_the_dry_run_counts_the_cleaned_text(
@@ -2108,7 +2117,7 @@ def test_a_removed_control_character_leaves_whitespace_not_a_glued_word():
         "The left\x00right channel is shared by every grower, and they go\x1bon sharing it."
     )
     across_the_page = (
-        "keeps every word\nnext season the growers"  # copied from the chunk
+        "keeps every word next season the growers"  # copied from the chunk
     )
     across_the_nul = "The left right channel is shared"
     across_the_escape = "they go on sharing it"
@@ -2121,7 +2130,7 @@ def test_a_removed_control_character_leaves_whitespace_not_a_glued_word():
     )
     seed, dropped = propose_seed([GLUE], proposer, None, texts={GLUE.id: text})
     [(_, chunk, _)] = proposer.calls
-    assert "word\nnext" in chunk and "left right" in chunk and "go on" in chunk
+    assert "word next" in chunk and "left right" in chunk and "go on" in chunk
     assert verify_quote(text, across_the_page)  # a form feed is whitespace to squash
     assert [c.label for c in seed.categories] == ["pages"]
     # a quotation across a NUL or an ESC of the work's text does not verify: dropped, the safe direction
@@ -2129,3 +2138,220 @@ def test_a_removed_control_character_leaves_whitespace_not_a_glued_word():
         ("nul", propose.NOT_FOUND),
         ("escape", propose.NOT_FOUND),
     ]
+
+
+# -- fix round 3: caps before costly checks, a chunk in its own try, copying bounded per chunk -----------------------
+
+
+def test_an_enormous_form_text_cannot_abort_a_run_or_its_resume(tmp_path: Path):
+    huge = "{X} " + "a" * 999_999
+    assert len(huge) == 1_000_003
+    proposer = Scripted(
+        proposal(cat("c", LEDGER, label="ledger"), forms=[form(huge, step("hold"))]),
+        proposal(cat("v", VILLAGE, label="village")),
+    )
+    seed, dropped = propose_seed(
+        [ALPHA, BETA], proposer, None, texts=TEXTS, cache_dir=tmp_path
+    )
+    assert [c.label for c in seed.categories] == [
+        "ledger",
+        "village",
+    ]  # the next chunk's entries are kept
+    assert [(d.kind, d.reason) for d in dropped] == [("form", propose.TOO_LONG)]
+    dump_seed(seed, tmp_path / "seed.json")
+    resume = Scripted()
+    assert propose_seed(
+        [ALPHA, BETA], resume, None, texts=TEXTS, cache_dir=tmp_path
+    ) == (seed, dropped)
+    assert resume.calls == []  # the chunk was cached, and reading it back completes too
+
+
+def test_a_chunk_whose_checking_raises_is_dropped_alone_and_not_cached(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    real = propose.verify_quote
+
+    def breaks_on_channels(text: str, quote: str) -> bool:
+        if quote == CHANNELS:
+            raise RuntimeError("a check broke")
+        return real(text, quote)
+
+    monkeypatch.setattr(propose, "verify_quote", breaks_on_channels)
+    proposer = Scripted(
+        proposal(
+            cat("a", LEDGER, label="ledger"), cat("b", CHANNELS, label="channels")
+        ),
+        proposal(cat("v", VILLAGE, label="village")),
+    )
+    seed, dropped = propose_seed(
+        [ALPHA, BETA], proposer, None, texts=TEXTS, cache_dir=tmp_path
+    )
+    assert [c.label for c in seed.categories] == [
+        "village"
+    ]  # "ledger" went with its chunk
+    assert dropped == [Dropped("w-alpha", 1, "chunk", "", propose.UNPROCESSABLE)]
+    assert not (tmp_path / "w-alpha" / "1.json").exists()
+    assert (tmp_path / "w-beta" / "1.json").is_file()
+    # a cached proposal whose checking raises is forgotten too, so a resume asks again
+    monkeypatch.setattr(propose, "verify_quote", real)
+    _ = propose_seed(
+        [ALPHA],
+        Scripted(proposal(cat("b", CHANNELS, label="channels"))),
+        None,
+        texts=TEXTS,
+        cache_dir=tmp_path,
+    )
+    assert (tmp_path / "w-alpha" / "1.json").is_file()
+    monkeypatch.setattr(propose, "verify_quote", breaks_on_channels)
+    resume = Scripted()
+    _, dropped = propose_seed([ALPHA], resume, None, texts=TEXTS, cache_dir=tmp_path)
+    assert resume.calls == [] and dropped == [
+        Dropped("w-alpha", 1, "chunk", "", propose.UNPROCESSABLE)
+    ]
+    assert not (tmp_path / "w-alpha" / "1.json").exists()
+
+
+def test_an_entry_over_a_cap_reaches_no_costly_check(monkeypatch: pytest.MonkeyPatch):
+    from construction_games.seed import model
+
+    seen: list[str] = []
+
+    def spy(name: str, real: Any) -> Any:
+        def wrapper(*args: Any) -> Any:
+            seen.append(f"{name}:{max(len(a) for a in args if isinstance(a, str))}")
+            return real(*args)
+
+        return wrapper
+
+    monkeypatch.setattr(model, "skeleton", spy("skeleton", model.skeleton))
+    monkeypatch.setattr(propose, "skeleton", spy("skeleton", propose.skeleton))
+    monkeypatch.setattr(propose, "verify_quote", spy("verify", propose.verify_quote))
+    monkeypatch.setattr(propose, "copies_text", spy("copies", propose.copies_text))
+    text = "{X} " + "b" * 49_996
+    long_claim = "c" * 401
+    _, dropped = run(
+        proposal(
+            cat("c", LEDGER, label="ledger", claim=long_claim),
+            forms=[form(text, step("hold"))],
+        )
+    )
+    assert [(d.kind, d.reason) for d in dropped] == [
+        ("category", propose.TOO_LONG),
+        ("form", propose.TOO_LONG),
+    ]
+    assert seen == []  # neither entry reached skeleton, verify_quote or copies_text
+
+
+def cover_word(n: int) -> str:
+    """An invented four-letter word, distinct for each ``n`` under 17,576."""
+    return "".join(chr(97 + (n // 26**k) % 26) for k in range(3)) + "o"
+
+
+COVER = work("w-cover")
+COVER_WORDS = [cover_word(n) for n in range(1000)]
+COVER_TEXT = " ".join(COVER_WORDS) + "."
+COVER_QUOTE = " ".join(COVER_WORDS[990:995])
+
+
+def test_fragments_spread_over_a_chunks_entries_are_dropped_as_a_chunk():
+    assert chunks(COVER_TEXT) == [COVER_TEXT]
+
+    def run_of(
+        k: int,
+    ) -> str:  # eleven words, at 25-word steps: no two runs adjacent in the work
+        return " ".join(COVER_WORDS[25 * k : 25 * k + 11])
+
+    rows = [
+        cat(
+            f"c{n}",
+            COVER_QUOTE,
+            label=run_of(3 * n),
+            passage=run_of(3 * n + 1),
+            claim=run_of(3 * n + 2),
+        )
+        for n in range(12)
+    ]
+    seed, dropped = propose_seed(
+        [COVER], Scripted(proposal(*rows)), None, texts={COVER.id: COVER_TEXT}
+    )
+    assert seed.categories == ()
+    assert dropped == [Dropped("w-cover", 1, "chunk", "", propose.CHUNK_COPIES)]
+
+
+def test_honest_paraphrases_sharing_a_few_short_phrases_are_kept():
+    seed, dropped = run(
+        proposal(
+            cat(
+                "a",
+                LADDERS,
+                label="sharing pays",
+                claim="A grower gains more than she lends, the work says.",
+            ),
+            cat(
+                "b",
+                CHANNELS,
+                label="water is common",
+                claim="Nobody should own the channels of the valley.",
+            ),
+            cat(
+                "c",
+                DEPOTS,
+                label="central repair is slow",
+                claim="Repairs take long when the depots are central.",
+            ),
+            cat(
+                "d",
+                LEDGER,
+                label="one ledger",
+                claim="Every grower is written in one shared ledger.",
+            ),
+            forms=[
+                form(
+                    "{X} keeps one ledger",
+                    step("hold", text="one ledger", category="d"),
+                )
+            ],
+        )
+    )
+    assert len(seed.categories) == 4 and len(seed.forms) == 1 and dropped == []
+
+
+def test_the_sentences_that_state_a_limit_are_built_from_its_constant():
+    from construction_games.seed import model
+
+    assert propose.TOO_MANY_STEPS == f"the form has more than {model.MAX_STEPS} steps"
+    assert (
+        propose.QUOTE_TOO_LONG
+        == f"the quotation is longer than {texts.MAX_QUOTE} characters"
+    )
+
+
+def test_the_command_line_warns_and_exits_3_when_the_kernel_raised_on_some_forms(
+    cli: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    reply = proposal(
+        LEDGER_VIEW,
+        forms=[
+            form("{X} keeps one ledger", step("hold", text="one ledger")),
+            form("{X} is fine", step("hold")),
+        ],
+    )
+    scripted_cli(monkeypatch, ScriptedModel(replying(json.dumps(reply))))
+
+    class RaisingOnOne:
+        refused: list[tuple[str, str]] = [
+            ("{X} is fine", build.KERNEL_RAISED + "RuntimeEngineError")
+        ]
+
+    monkeypatch.setattr(propose, "build_grammar", lambda seed, engine: RaisingOnOne())
+    out = tmp_path / "seed.json"
+    assert (
+        propose.main(["--out", str(out), "--model", MODEL, "--works", "w-alpha"]) == 3
+    )
+    assert propose.KERNEL_WARNING in capsys.readouterr().err.splitlines()
+    assert [f.text for f in load_seed(out).forms] == [
+        "{X} keeps one ledger"
+    ]  # written without the form

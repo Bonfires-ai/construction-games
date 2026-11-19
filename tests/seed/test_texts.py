@@ -16,6 +16,7 @@ from construction_games.seed.texts import (
     _Opf,
     _spine_members,
     copies_text,
+    covered_words,
     quote_is_substantial,
     squash,
     verify_quote,
@@ -475,3 +476,40 @@ def test_a_works_readings_are_prepared_once() -> None:
             (True, False, False),
         ]
     )
+
+
+COVER_WORK = (
+    "The orchard cooperative keeps one ledger for every grower and the ledger is read aloud each spring "
+    "so that nobody forgets who planted which row of the old valley."
+)
+
+
+@pytest.mark.parametrize(
+    ("strings", "covered"),
+    [
+        (["a claim in other words entirely"], 0),
+        (["it says one ledger for every grower here"], 5),  # one run of five words
+        (
+            ["one ledger for every grower", "for every grower and the"],
+            7,
+        ),  # overlapping runs, counted once
+        (["one ledger for every grower; and"], 0),  # punctuation is part of a word
+        (
+            ["one led" + chr(0xAD) + "ger for every grower"],
+            5,
+        ),  # a soft hyphen hides nothing
+        (["one ledger for every"], 0),  # four words are not a run
+        (["keeps one ledger", "for every grower"], 0),  # two short runs, not one
+        (["the old valley.", "nobody forgets who planted which row"], 6),
+    ],
+)
+def test_covered_words_counts_the_work_positions_runs_of_five_share(
+    strings: list[str], covered: int
+) -> None:
+    assert covered_words(COVER_WORK, strings) == covered
+
+
+def test_covered_words_reads_a_hyphenated_line_break_both_ways() -> None:
+    work = "a well-\nknown rule says the ledger is read aloud"
+    assert covered_words(work, ["a well-known rule says the"]) == 5
+    assert covered_words(work, ["a wellknown rule says the"]) == 5

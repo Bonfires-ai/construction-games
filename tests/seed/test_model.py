@@ -534,3 +534,19 @@ def test_an_unknown_key_raises(tmp_path: Path):
     step["categroy"] = step.pop("category")
     with pytest.raises(SeedError, match="categroy"):
         _ = load_seed(_write(tmp_path, data))
+
+
+def test_skeleton_never_hands_the_kernel_a_text_over_the_form_cap(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from construction_games.seed import model
+
+    def refuse(*_: object, **__: object) -> object:
+        raise AssertionError("an over-cap text reached the kernel's normaliser")
+
+    monkeypatch.setattr(model, "normalised_form", refuse)
+    model.skeleton.cache_clear()
+    long = "{X} is " + "very " * 30 + "slow"
+    assert len(long) > model.MAX_FORM_TEXT
+    assert model.skeleton(long) == ("{} is " + "very " * 30 + "slow",)
+    model.skeleton.cache_clear()

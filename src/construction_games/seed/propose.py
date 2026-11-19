@@ -31,8 +31,8 @@ or a term's text) is cut to ``MAX_WHAT`` characters. Nothing here logs a work's 
 reply.
 
 Each work's text is cleaned (``clean_text``) of the characters a proposal may not hold before it is chunked, hashed for
-the cache and sent, so a model that copies faithfully cannot be made to emit one: a control character becomes
-whitespace (a form feed a line feed), so no two words are glued, and a format character is deleted. Quotations are
+the cache and sent, so a model that copies faithfully cannot be made to emit one: a control character becomes a space
+(a form feed too), so no two words are glued, and a format character is deleted. Quotations are
 still verified against the text as given (``squash`` reads a form feed as whitespace and drops format characters on
 both sides; a quotation across a NUL, an ESC or another control character that is not whitespace does not verify and is
 dropped: the safe direction). A proposal is first checked for its characters (``allowed_characters``:
@@ -42,16 +42,28 @@ categories, forms and terms of one chunk are looked at, the rest dropped. A cate
 passage and claim, joined, hold ``texts.COPY_RUN`` (12) consecutive words of the work; a form when its text or a literal
 argument holds ``FORM_COPY_RUN`` (8); a form has at most ``model.MAX_STEPS`` steps.
 
-What remains possible, and why it is accepted: a phrase shorter than those runs may coincide with the work (a
-position's wording often does, and forbidding it would forbid saying what the work says), and it is bounded by the caps,
-by three steps a form and by twelve entries of each kind a chunk; a paraphrase that changes one word in every run is not
-detected (a copy check compares words, not meaning). The quotation stays the one place the work's words are meant to be.
+Every cap (label, passage, claim, quotation, form text, literal argument, term, steps, entries per chunk) is checked
+before anything that normalises text, runs the parser, searches the work or touches the kernel. Each chunk is assembled
+in its own ``try``: whatever raises while one chunk's entries are checked or kept takes that chunk back whole
+(``UNPROCESSABLE``) and leaves every other chunk's entries as they were. After its entries have passed their own checks,
+a chunk is weighed as a whole: when the words its kept entries put into the seed (labels, passages, claims, form texts,
+literal arguments, terms) cover more than ``MAX_COVERED`` word positions of the work with runs of ``texts.COVER_RUN``
+(5) shared words, the whole chunk is dropped (``CHUNK_COPIES``). The command line prints, per work, how many word
+positions of it the kept seed covers outside quotations.
+
+What this is and is not. These checks bound accidental or careless copying by a model that is trying to follow its
+instructions: long runs, fragments spread over many entries, and copies disguised by format characters or by hyphenated
+line breaks. They do not defend against a model deliberately encoding a text, for example with look-alike letters from
+another script or by changing one word in every five, and they need not: the seed is read by a person before it is
+committed.
 
 The cache. With a ``cache_dir``, each chunk's proposal is kept as ``<work id>/<chunk>.json`` beside the model id that
-made it, the sha256 of the chunk's text and the sha256 of the instructions it was asked with, once its characters and
-shape are checked; a later run reads it back instead of asking again when all three match (anything else, a corrupt
-file included, is asked again and replaced). A cache that cannot be written, for any reason, loses no proposal: the run
-goes on and logs ``CACHE_WARNING`` once.
+made it, the sha256 of the chunk's text and the sha256 of the instructions it was asked with, once the chunk has been
+assembled without an exception (a chunk whose entries were dropped by the ordinary checks is kept; one that could not
+be assembled is not, and is forgotten if it was read from the cache, so a resume asks for it again). A later run reads
+it back instead of asking again when all three match (anything else, a corrupt file included, is asked again and
+replaced). A cache that cannot be written, for any reason, loses no proposal: the run goes on and logs
+``CACHE_WARNING`` once.
 """
 
 from __future__ import annotations
@@ -109,6 +121,7 @@ from construction_games.seed.texts import (
     SeedError,
     Work,
     copies_text,
+    covered_words,
     load_bibliography,
     load_text,
     quote_is_substantial,
@@ -148,7 +161,7 @@ UNKNOWN_TOPIC = "unknown topic"
 UNKNOWN_STATE = "unknown state"
 KEY_TWICE = "its key is used by more than one category of the chunk"
 NO_ID = "the label gives no id (it has no letter or digit)"
-QUOTE_TOO_LONG = "the quotation is longer than 300 characters"
+QUOTE_TOO_LONG = f"the quotation is longer than {MAX_QUOTE} characters"
 NOT_FOUND = "the quotation is not found in the work"
 NOT_SUBSTANTIAL = "the quotation is too short or cuts a word"
 COPIES = "the label, claim or passage copies the work"
@@ -162,7 +175,7 @@ STEP_STATE = "a step's category belongs to another state"
 ANSWER_FORM = "the answer form is malformed"
 FORM_PROBLEM = "the form has another problem"
 SAME_FORM = "duplicates a kept form"
-TOO_MANY_STEPS = "the form has more than 3 steps"
+TOO_MANY_STEPS = f"the form has more than {MAX_STEPS} steps"
 FORM_COPIES = "the form copies the work"
 OTHER_KIND = "shares its text with a kept form of the other kind"
 KERNEL_REFUSED = "the kernel refused the form"
@@ -176,6 +189,9 @@ OTHER_TOPIC = "the term is already kept under another topic"
 TERM_PROBLEM = "the term has another problem"
 # any entry
 TOO_MANY = "too many entries in one chunk"
+# a chunk, after its entries
+UNPROCESSABLE = "the proposal could not be processed"
+CHUNK_COPIES = "the proposal copies the work"
 
 #: every reason a ``Dropped`` may give; ``Dropped.reason`` is always one of them
 REASONS: tuple[str, ...] = (
@@ -226,11 +242,15 @@ REASONS: tuple[str, ...] = (
     OTHER_TOPIC,
     TERM_PROBLEM,
     TOO_MANY,
+    UNPROCESSABLE,
+    CHUNK_COPIES,
 )
 #: the one warning a run may give (the command line prints it): a proposal received is never lost to the cache
 CACHE_WARNING = "the proposal cache could not be written; the run goes on without it"
 #: what the command line says, and why it writes no seed, when the kernel raised an error on every form it checked
 ENGINE_FAILED = "the kernel raised an error on every form (its engine may have stopped), so no seed was written"
+#: what the command line says, after writing the seed, when the kernel raised an error on some forms but not all
+KERNEL_WARNING = "the kernel raised an error on some forms, which were dropped; the seed was written without them"
 #: the model id the cache records for a proposer that has none
 UNNAMED_PROPOSER = "a proposer with no model id"
 
@@ -350,8 +370,9 @@ def check_proposal(raw: object) -> dict[str, list[dict[str, Any]]]:
 @lru_cache(maxsize=1)
 def _forbidden() -> dict[int, str | None]:
     """The characters a proposal may not hold and a chunk is cleaned of, defined once for both, as a ``str.translate``
-    table: every control character but tab, line feed and carriage return (``Cc``) becomes whitespace, a form feed a
-    line feed and any other a space, so that removing it never glues two words; every format character (``Cf``: soft
+    table: every control character but tab, line feed and carriage return (``Cc``) becomes a space, so that removing it
+    never glues two words (a form feed too: ``pdftotext`` ends a page with a line feed and a form feed, and a page
+    break is no paragraph break); every format character (``Cf``: soft
     hyphens, zero-width marks, bidirectional marks, the byte-order mark) and every surrogate (``Cs``, which no UTF-8
     can encode) is deleted, since it sits inside or between words. Built once."""
     table: dict[int, str | None] = {}
@@ -359,15 +380,15 @@ def _forbidden() -> dict[int, str | None]:
         char = chr(point)
         kind = unicodedata.category(char)
         if kind == "Cc" and char not in "\t\n\r":
-            table[point] = "\n" if char == "\x0c" else " "
+            table[point] = " "
         elif kind in ("Cf", "Cs"):
             table[point] = None
     return table
 
 
 def clean_text(text: str) -> str:
-    """``text`` without the characters a proposal may not hold (``_forbidden``): a control character becomes
-    whitespace, a format character or a surrogate is deleted. It is what a work's text becomes before it is chunked,
+    """``text`` without the characters a proposal may not hold (``_forbidden``): a control character becomes a
+    space, a format character or a surrogate is deleted. It is what a work's text becomes before it is chunked,
     hashed for the cache and sent, so that a model copying faithfully cannot emit one. A quotation copied across a
     former form feed or a deleted format character still verifies against the work's text (``squash`` reads a form feed
     as whitespace and drops format characters); one across a former NUL, ESC or other control character that is not
@@ -488,10 +509,38 @@ def _term_reason(sentence: str, term: Term) -> str:
 
 
 _CAPS = (("label", MAX_LABEL), ("passage", MAX_PASSAGE), ("claim", MAX_CLAIM))
+
+
+def _over_a_cap(form: Form) -> str | None:
+    """The fixed reason when ``form`` is over a cap (its text, its number of steps, a literal argument), checked before
+    anything that normalises, parses or searches it; else None."""
+    if len(form.text) > MAX_FORM_TEXT:
+        return TOO_LONG
+    if len(form.steps) > MAX_STEPS:
+        return TOO_MANY_STEPS
+    if any(
+        len(value) > MAX_LITERAL and step_slot(value) is None
+        for step in form.steps
+        for value in step.args.values()
+    ):
+        return TOO_LONG
+    return None
+
+
+def _strings(form: Form) -> list[str]:
+    """What of ``form`` enters the seed as words: its text and its literal arguments."""
+    return [form.text] + [
+        v for step in form.steps for v in step.args.values() if step_slot(v) is None
+    ]
+
+
 #: the most categories, forms and terms kept from one chunk, in the order proposed (the rest are ``TOO_MANY``)
 MAX_PER_CHUNK = 12
 #: a form whose text or literal argument holds this many consecutive words of the work copies it
 FORM_COPY_RUN = 8
+#: the most word positions of the work the entries kept from one chunk may cover with runs of ``texts.COVER_RUN``
+#: shared words, outside quotations; above it, the whole chunk is ``CHUNK_COPIES``
+MAX_COVERED = 60
 
 
 class _Assembly:
@@ -513,6 +562,8 @@ class _Assembly:
         self.terms: dict[str, Term] = {}
         self.term_works: dict[str, list[str]] = {}
         self.dropped: list[Dropped] = []
+        # the words a chunk's newly kept entries put into the seed (its coverage budget is measured on them)
+        self.chunk_strings: list[str] = []
 
     def drop(
         self, work: str, chunk: int, kind: Kind, what: object, reason: str
@@ -525,14 +576,52 @@ class _Assembly:
 
     def add(
         self, work: Work, chunk: int, proposal: Mapping[str, list[dict[str, Any]]]
-    ) -> None:
+    ) -> str | None:
         """Keep what the chunk's proposal can keep: at most ``MAX_PER_CHUNK`` entries of each kind are looked at, in the
-        order proposed, and the rest are dropped as ``TOO_MANY``."""
+        order proposed, and the rest are dropped as ``TOO_MANY``. Then the entries kept from it are weighed together:
+        when the words they put into the seed cover more than ``MAX_COVERED`` word positions of the work
+        (``texts.covered_words``), ``CHUNK_COPIES`` is returned and the caller takes the whole chunk back
+        (``restore``); else None."""
+        self.chunk_strings = []
         keys = self._categories(work, chunk, proposal["categories"])
         self._forms(work, chunk, proposal["forms"][:MAX_PER_CHUNK], keys)
         self._too_many(work, chunk, "form", proposal["forms"], "text")
         self._terms(work, chunk, proposal["terms"][:MAX_PER_CHUNK], keys)
         self._too_many(work, chunk, "term", proposal["terms"], "text")
+        if covered_words(self.texts[work.id], self.chunk_strings) > MAX_COVERED:
+            return CHUNK_COPIES
+        return None
+
+    def snapshot(self) -> tuple[Any, ...]:
+        """What ``restore`` brings back: everything kept and dropped so far (taken before each chunk)."""
+        return (
+            dict(self.categories),
+            dict(self.squashed),
+            {id: set(ids) for id, ids in self.opposes.items()},
+            list(self.forms),
+            dict(self.origins),
+            {kind: set(found) for kind, found in self.skeletons.items()},
+            {kind: set(found) for kind, found in self.texts_of.items()},
+            dict(self.terms),
+            {key: list(works) for key, works in self.term_works.items()},
+            len(self.dropped),
+        )
+
+    def restore(self, state: tuple[Any, ...]) -> None:
+        """Take back everything one chunk kept or dropped, to ``state`` (a ``snapshot``)."""
+        (
+            self.categories,
+            self.squashed,
+            self.opposes,
+            self.forms,
+            self.origins,
+            self.skeletons,
+            self.texts_of,
+            self.terms,
+            self.term_works,
+            dropped,
+        ) = state
+        del self.dropped[dropped:]
 
     def _too_many(
         self, work: Work, chunk: int, kind: Kind, rows: list[dict[str, Any]], name: str
@@ -589,6 +678,8 @@ class _Assembly:
             return FIELD_MISSING
         if any(len(cast(str, row[name])) > cap for name, cap in _CAPS):
             return TOO_LONG
+        if len(cast(str, row["quote"])) > MAX_QUOTE:
+            return QUOTE_TOO_LONG
         topic, state, quote = (
             row.get("topic"),
             row.get("state"),
@@ -603,8 +694,6 @@ class _Assembly:
             return KEY_TWICE
         if not _slug(cast(str, row["label"])):
             return NO_ID
-        if len(quote) > MAX_QUOTE:
-            return QUOTE_TOO_LONG
         if not verify_quote(text, quote):
             return NOT_FOUND
         if not quote_is_substantial(text, quote):
@@ -640,6 +729,13 @@ class _Assembly:
             quote_sha256=quote_sha256(quote),
         )
         self.squashed[candidate] = squashed
+        self.chunk_strings.extend(
+            (
+                label.strip(),
+                cast(str, row["passage"]).strip(),
+                cast(str, row["claim"]).strip(),
+            )
+        )
         return candidate
 
     # -- forms and terms ----------------------------------------------------------------------------------------------
@@ -659,6 +755,7 @@ class _Assembly:
                 self.drop(work.id, chunk, "form", row.get("text"), built)
                 continue
             answer = built.answers is not None
+            self.chunk_strings.extend(_strings(built))
             self.forms.append(built)
             self.origins[built.text] = (work.id, chunk)
             self.skeletons[answer].add(skeleton(built.text))
@@ -700,7 +797,11 @@ class _Assembly:
     def _form_problem(self, work: Work, form: Form) -> str | None:
         """Why ``form`` cannot be kept: a problem of its own (``model.form_problems``, the first one's fixed reason),
         its text or a literal argument copies ``FORM_COPY_RUN`` words of the work, the kernel would take it for a kept
-        form of its kind, or a kept form of the other kind has its text."""
+        form of its kind, or a kept form of the other kind has its text. The caps come first: a form over one never
+        reaches ``form_problems`` (and its ``skeleton``) or ``copies_text``."""
+        cap = _over_a_cap(form)
+        if cap is not None:
+            return cap
         problems = form_problems(form, self.categories)
         if problems:
             return _form_reason(problems[0], form)
@@ -738,6 +839,7 @@ class _Assembly:
                 continue
             if kept is None:
                 self.terms[key] = built
+                self.chunk_strings.append(built.text)
             else:
                 added = tuple(
                     ref for ref in built.categories if ref not in kept.categories
@@ -761,6 +863,8 @@ class _Assembly:
             or not topic.strip()
         ):
             return FIELD_MISSING
+        if len(text) > MAX_TERM:
+            return TOO_LONG
         if topic not in self.topics:
             return UNKNOWN_TOPIC
         refs: list[str] = []
@@ -806,15 +910,25 @@ class _Assembly:
 
     def kept_per_work(self) -> dict[str, Counter[str]]:
         """Per work id, how many categories, forms and terms were kept from it (a term merged from several works
-        counts for each)."""
+        counts for each), and under ``covered`` how many word positions of the work those entries' words cover outside
+        quotations (``texts.covered_words``)."""
         kept: dict[str, Counter[str]] = {}
+        words: dict[str, list[str]] = {}
         for category in self.categories.values():
             kept.setdefault(category.work, Counter())["category"] += 1
+            words.setdefault(category.work, []).extend(
+                (category.label, category.passage, category.claim)
+            )
         for form in self.forms:
-            kept.setdefault(self.origins[form.text][0], Counter())["form"] += 1
-        for works in self.term_works.values():
+            work = self.origins[form.text][0]
+            kept.setdefault(work, Counter())["form"] += 1
+            words.setdefault(work, []).extend(_strings(form))
+        for key, works in self.term_works.items():
             for work in works:
                 kept.setdefault(work, Counter())["term"] += 1
+                words.setdefault(work, []).append(self.terms[key].text)
+        for work, counts in kept.items():
+            counts["covered"] = covered_words(self.texts[work], words.get(work, []))
         return kept
 
 
@@ -894,6 +1008,13 @@ class _Cache:
             return _received(entry.get("proposal"))
         except (ProposalError, RecursionError):
             return None
+
+    def forget(self, work: Work, number: int) -> None:
+        """Remove what is kept for this chunk, if anything (a failure to remove it is ignored)."""
+        try:
+            self._path(work, number).unlink(missing_ok=True)
+        except OSError:
+            pass
 
     def write(
         self, work: Work, number: int, chunk: str, proposal: Mapping[str, Any]
@@ -999,6 +1120,7 @@ def _propose(
     )
     for work, number, chunk in _requests(works, text_of, limit_chunks):
         proposal = cache.read(work, number, chunk) if cache is not None else None
+        fresh = proposal is None
         if proposal is None:
             try:
                 proposal = _ask(proposer, work, chunk, topics)
@@ -1006,9 +1128,22 @@ def _propose(
             except Exception as exc:
                 assembly.drop(work.id, number, "chunk", "", _failure(exc))
                 continue
+        state = assembly.snapshot()
+        try:
+            reason = assembly.add(work, number, proposal)
+        # nothing in one chunk's proposal may stop the run or touch another chunk's entries; a proposal that cannot be
+        # assembled is not kept in the cache, so a resume asks for it again rather than meeting it again
+        except Exception:
+            assembly.restore(state)
+            assembly.drop(work.id, number, "chunk", "", UNPROCESSABLE)
             if cache is not None:
-                cache.write(work, number, chunk, proposal)
-        assembly.add(work, number, proposal)
+                cache.forget(work, number)
+            continue
+        if reason is not None:
+            assembly.restore(state)
+            assembly.drop(work.id, number, "chunk", "", reason)
+        if fresh and cache is not None:
+            cache.write(work, number, chunk, proposal)
     if engine is not None:
         assembly.kernel_check(engine)
     seed = assembly.seed()
@@ -1267,7 +1402,8 @@ def _report(
     print("kept per work:")
     for work, counts in sorted(kept.items()):
         print(
-            f"  {work}: {counts['category']} categories, {counts['form']} forms, {counts['term']} terms"
+            f"  {work}: {counts['category']} categories, {counts['form']} forms, {counts['term']} terms; "
+            + f"{counts['covered']} words of the work outside quotations"
         )
     print("dropped per work:")
     for (work, kind), n in sorted(Counter((d.work, d.kind) for d in dropped).items()):
@@ -1349,6 +1485,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         out.parent.mkdir(parents=True, exist_ok=True)
         dump_seed(seed, out)
         _report(seed, dropped, kept, out)
+        if any(d.kind == "form" and d.reason == KERNEL_ERROR for d in dropped):
+            print(KERNEL_WARNING, file=sys.stderr)
+            return 3
     finally:
         log.removeHandler(warnings)
         try:

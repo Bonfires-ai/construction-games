@@ -14,6 +14,7 @@ import sys
 import tomllib
 import unicodedata
 import zipfile
+from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import lru_cache
 from html.parser import HTMLParser
@@ -373,3 +374,55 @@ def copies_text(text: str, words: str, run: int = COPY_RUN) -> bool:
         ):
             return True
     return False
+
+
+#: a run of this many consecutive words shared with a work counts towards how much of its wording a text carries
+COVER_RUN = 5
+
+
+@lru_cache(maxsize=8)
+def _word_index(text: str, run: int) -> tuple[dict[str, int], tuple[list[str], ...]]:
+    """The work's words in the two readings of a hyphen at a line break that keep words at the same positions (the
+    hyphen dropped, the hyphen kept), and each ``run``-word window of them mapped to its first position. Built once per
+    work, in time linear in its length."""
+    s = (
+        unicodedata.normalize("NFKC", text)
+        .translate(_QUOTES)
+        .translate(_format_characters())
+    )
+    readings = tuple(
+        squash(_BREAK_DROP.sub(joint, s)).split(" ") for joint in ("", "-")
+    )
+    index: dict[str, int] = {}
+    for tokens in readings:
+        for at in range(len(tokens) - run + 1):
+            _ = index.setdefault(" ".join(tokens[at : at + run]), at)
+    return index, readings
+
+
+def covered_words(text: str, strings: Iterable[str], run: int = COVER_RUN) -> int:
+    """How many distinct word positions of the work ``text`` are covered by runs of ``run`` or more consecutive words
+    that ``strings`` share with it, compared as ``verify_quote`` compares (after ``squash``, case kept, a hyphen at a
+    line break read both ways, in the work and in the strings). A run the work holds more than once is counted once:
+    at the occurrence that continues the string's previous run, else at its first. Linear in the work's length (its
+    windows are indexed once) and in the strings' words. Never raises."""
+    index, readings = _word_index(text, run)
+    covered: set[int] = set()
+    for value in strings:
+        for reading in _readings(value):
+            tokens = reading.split(" ")
+            previous: int | None = None
+            for at in range(len(tokens) - run + 1):
+                key = " ".join(tokens[at : at + run])
+                start = index.get(key)
+                if start is None:
+                    previous = None
+                    continue
+                if previous is not None and any(
+                    " ".join(words[previous + 1 : previous + 1 + run]) == key
+                    for words in readings
+                ):
+                    start = previous + 1
+                covered.update(range(start, start + run))
+                previous = start
+    return len(covered)

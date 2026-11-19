@@ -164,7 +164,10 @@ def skeleton(text: str) -> tuple[str, ...]:
     """A form's literal skeleton as the kernel compares forms at teach time: each literal normalised by the kernel's
     public ``normalised_form`` (lowercased, verbs as marked lemmas, spacing as tokens), every slot ``{}`` whatever its
     name, so "{X} is too slow", "{Y} Is too  slow" and "{X} are too slow" are one skeleton. A text the kernel's
-    compiler refuses falls back to the text with its slots renamed."""
+    compiler refuses, or one longer than ``MAX_FORM_TEXT`` (never handed to the kernel's normaliser and its parser),
+    falls back to the text with its slots renamed."""
+    if len(text) > MAX_FORM_TEXT:
+        return (_SLOT.sub("{}", text),)
     parts: list[str | dict[str, str]] = []
     at = 0
     for match in [*_SLOT.finditer(text), None]:
