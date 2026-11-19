@@ -33,7 +33,12 @@ from construction_games.interview.grade import Grade, Standing
 from construction_games.interview.log import Event
 from construction_games.interview.reader import ASKED_ABOUT
 from construction_games.interview.state import Fill, SessionState, fold
-from construction_games.seed.build import Grammar, build_grammar, grammar_hash
+from construction_games.seed.build import (
+    KERNEL_RAISED,
+    Grammar,
+    build_grammar,
+    grammar_hash,
+)
 from construction_games.seed.model import (
     Category,
     Form,
@@ -262,12 +267,20 @@ def test_extend_judges_candidates_in_order():
         (renamed(C, "R"), ALREADY_KNOWN),
     )
     assert (child.parent, child.live, child.withdrawn) == (HELD.hash, (B,), (MEANS,))
-    # a candidate refused as malformed still makes a later one of its form a known one (judged against every earlier
-    # candidate, as written); a later call takes it
+    # only an accepted candidate is known: a refused one holds nothing
     broken = replace(D, steps=(Step("plant", {"about": "{X}", "text": "x"}),))
     child, refused = extend(HELD, SEED, [broken, D])
-    assert (child, refused) == (HELD, ((broken, MALFORMED), (D, ALREADY_KNOWN)))
-    assert extend(HELD, SEED, [D])[1] == ()
+    assert refused == ((broken, MALFORMED),)
+    assert child == version(HELD.hash, trial=(A, D), live=(B,), withdrawn=(MEANS,))
+    # so a second renamed copy of a withdrawn form is withdrawn earlier too, not already known
+    copies = [
+        Form("{A} means {B}", (Step("mean", {"about": "{A}", "text": "{B}"}),)),
+        Form("{P} means {Q}", (Step("mean", {"about": "{P}", "text": "{Q}"}),)),
+    ]
+    assert extend(HELD, SEED, copies) == (
+        HELD,
+        tuple((copy, WITHDRAWN_EARLIER) for copy in copies),
+    )
 
 
 def test_extend_of_another_seed_raises():
@@ -613,11 +626,17 @@ def test_build_version_refuses_a_broken_version_without_quoting_it():
 # -- drop_refused ------------------------------------------------------------------------------------------------------
 
 
+#: what the kernel reports for a form it examined and refused (an ordinary refusal), and a kernel fault
+EXAMINED = "the form has no literal word"
+FAULT = f"{KERNEL_RAISED}TimeoutError"
+
+
 def test_drop_refused_withdraws_a_trial_form_the_kernel_refused():
     v = version(root(SEED).hash, trial=(A, B, D), live=(C,), withdrawn=(MEANS,))
     built = grammar_with(
         {SLOW.text: ("s",), A.text: ("a",), C.text: ("c",), D.text: ("d",)},
         hash=v.hash,
+        refused=[(B.text, EXAMINED)],
     )
     child = drop_refused(v, built)
     assert (child.parent, child.trial, child.live, child.withdrawn) == (
@@ -628,8 +647,101 @@ def test_drop_refused_withdraws_a_trial_form_the_kernel_refused():
     )
     assert child.hash == version_hash(v.hash, v.seed_hash, (A, D), (C,), (MEANS, B))
     # two refused: appended in trial order
-    both = drop_refused(v, grammar_with({C.text: ("c",), A.text: ("a",)}, hash=v.hash))
+    both = drop_refused(
+        v,
+        grammar_with(
+            {C.text: ("c",), A.text: ("a",)},
+            hash=v.hash,
+            refused=[(D.text, EXAMINED), (B.text, EXAMINED)],
+        ),
+    )
     assert both.withdrawn == (MEANS, B, D) and both.trial == (A,)
+
+
+@pytest.mark.parametrize(
+    "forms, refused",
+    [
+        ({A.text: ("a",), C.text: ("c",)}, [(B.text, FAULT)]),  # a trial form: a fault
+        (  # one ordinary refusal and one fault: nothing is withdrawn
+            {C.text: ("c",)},
+            [(A.text, EXAMINED), (B.text, FAULT)],
+        ),
+        ({A.text: ("a",), C.text: ("c",)}, []),  # absent from forms and refused alike
+        ({A.text: ("a",), B.text: ("b",)}, [(C.text, FAULT)]),  # a live form: a fault
+        ({A.text: ("a",), B.text: ("b",)}, []),  # a live form absent from both
+    ],
+    ids=[
+        "trial-fault",
+        "a-refusal-and-a-fault",
+        "trial-absent-from-both",
+        "live-fault",
+        "live-absent-from-both",
+    ],
+)
+def test_drop_refused_stops_when_the_build_did_not_finish(
+    forms: dict[str, tuple[str, ...]], refused: list[tuple[str, str]]
+):
+    """A fault is something to stop on and build again after, never a verdict on a form."""
+    v = version(root(SEED).hash, trial=(A, B), live=(C,))
+    with pytest.raises(SeedError) as raised:
+        _ = drop_refused(v, grammar_with(forms, hash=v.hash, refused=refused))
+    message = str(raised.value)
+    assert "build again" in message and v.hash in message
+    assert not any(word in message for word in ("alpha", "beta", "gamma", "{"))
+
+
+class _Draft:
+    """What the kernel's ``teach`` gives for a form it accepts (no problems)."""
+
+    def __init__(self, text: str) -> None:
+        self.problems: list[str] = []
+        self.draft_id: str = f"draft-{text}"
+
+
+class _Spec:
+    def __init__(self, id: str) -> None:
+        self.id: str = id
+
+
+def test_an_engine_fault_while_teaching_a_trial_form_withdraws_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """The reviewer's sequence: teaching raises ``TimeoutError`` once on one trial form. ``drop_refused`` stops and the
+    version keeps the form on trial; after a clean rebuild, ``drop_refused`` returns the version itself."""
+    from contextlib import nullcontext
+
+    from construction_games.seed import build
+
+    faults = [D.text]  # the teaching of D raises once
+
+    def teach(_store: object, _engine: object, request: Any, **_: object) -> _Draft:
+        [text] = request.forms
+        if text in faults:
+            faults.remove(text)
+            raise TimeoutError("the engine was slow")
+        return _Draft(text)
+
+    def confirm(
+        _store: object, _engine: object, draft_id: str, **_: object
+    ) -> list[_Spec]:
+        return [_Spec(f"{draft_id}.0")]
+
+    def unlocked(_runtime: object) -> nullcontext[None]:
+        return nullcontext()
+
+    monkeypatch.setattr(build, "reading_with", unlocked)
+    monkeypatch.setattr(build, "teach", teach)
+    monkeypatch.setattr(build, "confirm", confirm)
+    v = grown(root(SEED), [A, D])
+    faulty = build_version(SEED, v, object())  # pyright: ignore[reportArgumentType]
+    assert faulty.refused == [(D.text, f"{KERNEL_RAISED}TimeoutError")]
+    assert D.text not in faulty.forms
+    with pytest.raises(SeedError, match="build again"):
+        _ = drop_refused(v, faulty)
+    assert v.trial == (A, D) and v.withdrawn == ()
+    clean = build_version(SEED, v, object())  # pyright: ignore[reportArgumentType]
+    assert clean.refused == [] and D.text in clean.forms
+    assert drop_refused(v, clean) is v
 
 
 def test_drop_refused_returns_v_when_the_kernel_refused_none():
@@ -653,7 +765,9 @@ def test_drop_refused_needs_this_versions_build():
 def test_drop_refused_stops_on_a_live_form_the_kernel_no_longer_accepts():
     v = version(root(SEED).hash, trial=(A,), live=(C,))
     with pytest.raises(SeedError) as raised:
-        _ = drop_refused(v, grammar_with({A.text: ("a",)}, hash=v.hash))
+        _ = drop_refused(
+            v, grammar_with({A.text: ("a",)}, hash=v.hash, refused=[(C.text, EXAMINED)])
+        )
     assert "gamma" not in str(raised.value) and "live" in str(raised.value)
 
 

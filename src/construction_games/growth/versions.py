@@ -15,8 +15,8 @@ are taught in the same order. ``version_hash`` depends on that order.
 * ``root(seed)``: the version with no parent and no forms.
 * ``extend(v, seed, forms)``: a child with the acceptable forms appended to ``trial`` (``v`` itself when none is), and
   the refused ones with a fixed reason: ``ALREADY_KNOWN`` (one form, to the kernel, with a seed, trial or live form or
-  an earlier candidate), ``WITHDRAWN_EARLIER`` (a withdrawn form does not come back, even with its slots renamed) or
-  ``MALFORMED`` (it adds a structural problem). So a version ``extend`` made always builds.
+  an earlier accepted candidate), ``WITHDRAWN_EARLIER`` (a withdrawn form does not come back, even with its slots
+  renamed) or ``MALFORMED`` (it adds a structural problem). So a version ``extend`` made always builds.
 * ``promote(v, standing, names)``: each trial form is judged over all its names together (summed grade counts, the
   union of the persons), with the ledger's one rule (``grade.failing_counts``, ``grade.ready_counts``): withdrawn when
   failing, else live when ready, else it stays on trial. Live, withdrawn and seed forms are never touched. ``v`` itself
@@ -25,8 +25,11 @@ are taught in the same order. ``version_hash`` depends on that order.
   ones (a trial form never comes before a live one in teaching order); its hash is the version's, so every receipt
   names the version, and its ``trial`` holds the spec ids of the forms on trial. ``SeedError`` for another seed, and
   (with a fixed sentence) for structural problems.
-* ``drop_refused(v, grammar)``: a trial form the kernel refused at build time (not in ``grammar.forms``) is withdrawn,
-  so it cannot stay on trial forever; a live form the kernel refuses is a fault (``SeedError``).
+* ``drop_refused(v, grammar)``: a trial form the kernel examined and refused at build time (not in ``grammar.forms``,
+  its reason the kernel's problems) is withdrawn, so it cannot stay on trial forever. A form the kernel raised on
+  while teaching it (a reason beginning with ``build.KERNEL_RAISED``), or missing with no reason, means the build did
+  not finish: ``SeedError`` and nothing withdrawn, since a fault is never a verdict on a form. A live form the kernel
+  refuses is a fault too (``SeedError``).
 
 The directory. ``Versions(dir)`` keeps one file per version, ``<hash>.json``, and ``HEAD``, which holds the head's
 hash. Each is written atomically (a temporary file in the same directory, flushed and fsynced, renamed, then the
@@ -60,7 +63,12 @@ from construction_games.interview.grade import (
     failing_counts,
     ready_counts,
 )
-from construction_games.seed.build import Grammar, build_grammar, grammar_hash
+from construction_games.seed.build import (
+    KERNEL_RAISED,
+    Grammar,
+    build_grammar,
+    grammar_hash,
+)
 from construction_games.seed.model import (
     Form,
     Seed,
@@ -86,6 +94,9 @@ MALFORMED = "malformed"
 #: message quotes forms, and a trial form can hold an interviewee's words)
 UNBUILDABLE = "cannot be built with its seed: a form of it has structural problems"
 LIVE_REFUSED = "a live form is no longer accepted by the kernel"
+BUILD_UNFINISHED = (
+    "the build did not finish: the kernel raised while teaching a form; build again"
+)
 
 
 @dataclass(frozen=True)
@@ -186,10 +197,11 @@ def extend(
 ) -> tuple[GrammarVersion, tuple[tuple[Form, str], ...]]:
     """A child of ``v`` with the acceptable ``forms`` appended to ``trial`` (``v`` itself when none is), and the forms
     refused, each with its reason. Candidates are judged in the order given, by their kernel ``skeleton``: one equal to
-    a seed form's, a trial or live form's, or an earlier candidate's of this call is ``ALREADY_KNOWN``; one equal to a
-    withdrawn form's is ``WITHDRAWN_EARLIER``; one that adds a structural problem to the seed's forms, the live and
-    trial forms and the candidates accepted so far is ``MALFORMED``. So the build of the child never fails for a
-    structural reason. ``SeedError`` when ``seed`` is not the seed ``v`` grows from."""
+    a seed form's, a trial or live form's, or an earlier accepted candidate's of this call is ``ALREADY_KNOWN`` (a
+    refused candidate holds nothing); one equal to a withdrawn form's is ``WITHDRAWN_EARLIER``; one that adds a
+    structural problem to the seed's forms, the live and trial forms and the candidates accepted so far is
+    ``MALFORMED``. So the build of the child never fails for a structural reason. ``SeedError`` when ``seed`` is not
+    the seed ``v`` grows from."""
     _check_seed(seed, v)
     known = {skeleton(form.text) for form in (*seed.forms, *v.trial, *v.live)}
     gone = {skeleton(form.text) for form in v.withdrawn}
@@ -204,8 +216,8 @@ def extend(
             reason = WITHDRAWN_EARLIER
         elif _adds_problems(seed, (*v.live, *v.trial, *accepted), form):
             reason = MALFORMED
-        known.add(shape)  # an earlier candidate, accepted or refused
         if reason is None:
+            known.add(shape)  # only an accepted candidate is known
             accepted.append(form)
         else:
             refused.append((form, reason))
@@ -216,13 +228,26 @@ def extend(
 
 
 def drop_refused(v: GrammarVersion, grammar: Grammar) -> GrammarVersion:
-    """A child of ``v`` with every trial form the kernel refused in ``grammar`` (its text is not a key of
-    ``grammar.forms``) moved to the end of ``withdrawn``, in trial order; ``v`` itself when there is none.
-    ``ValueError`` when ``grammar`` is not this version's build (``grammar.hash != v.hash``); ``SeedError`` when a
-    live form is missing from it (a live form the kernel no longer accepts is a fault to stop on). Live forms never
-    move."""
+    """A child of ``v`` with every trial form the kernel examined and refused in ``grammar`` (its text is not a key of
+    ``grammar.forms``, and its reasons in ``grammar.refused`` are the kernel's problems) moved to the end of
+    ``withdrawn``, in trial order; ``v`` itself when there is none. Live forms never move.
+
+    ``ValueError`` when ``grammar`` is not this version's build (``grammar.hash != v.hash``). ``SeedError``, with
+    nothing withdrawn, when a trial or live form missing from ``grammar.forms`` has a reason that begins with
+    ``build.KERNEL_RAISED`` or no entry in ``grammar.refused`` (``BUILD_UNFINISHED``: a fault is something to stop on
+    and build again after, never a verdict on a form), and when a live form the kernel examined is refused
+    (``LIVE_REFUSED``: a live form the kernel no longer accepts is a fault to stop on)."""
     if grammar.hash != v.hash:
         raise ValueError(f"the grammar is not the build of version {v.hash}")
+    reasons: dict[str, list[str]] = {}
+    for text, reason in grammar.refused:
+        reasons.setdefault(text, []).append(reason)
+    for form in (*v.trial, *v.live):
+        if form.text in grammar.forms:
+            continue
+        found = reasons.get(form.text, [])
+        if not found or any(reason.startswith(KERNEL_RAISED) for reason in found):
+            raise SeedError(f"version {v.hash}: {BUILD_UNFINISHED}")
     if any(form.text not in grammar.forms for form in v.live):
         raise SeedError(f"version {v.hash}: {LIVE_REFUSED}")
     dropped = [form for form in v.trial if form.text not in grammar.forms]
