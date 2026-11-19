@@ -316,33 +316,18 @@ def test_a_bare_reply_is_the_reply_the_kernel_reads():
     ]
 
 
-def test_a_reply_the_kernel_leaves_unread_for_its_final_marks_falls_back():
-    """K3: the kernel's reply rows cover one final "." or "!", not a run of them ("yes!!", "Yes..."). A bare reply the
-    kernel leaves unread (an unread plan with no reply frame) whose token is followed by a run of two or more final
-    marks alone is read by the reader's own rule; with one mark or none, the kernel's rows decide."""
-    cases: tuple[tuple[str, Literal["yes", "no"]], ...] = (
-        ("yes!!", "yes"),
-        ("Yes...", "yes"),
-        ("no!.", "no"),
-        ("no .!", "no"),
-    )
-    for text, reply in cases:
+def test_a_bare_reply_the_kernel_leaves_unread_is_unread_whatever_its_marks():
+    """The reader has no reply rule of its own for a bare reply (kernel 2.0.2 reads one under any run of final marks,
+    K3): whatever marks follow the token, a bare reply the kernel leaves unread (an unread plan with no reply frame)
+    is unread, and it is planned as written."""
+    for text in ("yes!!", "Yes...", "no!.", "no .!", "No.", "yes!", "YES !"):
         runtime = StubRuntime(replies=False)
-        assert read_with(runtime, text) == [Read(text[: len(reply)], (), reply, False)]
+        assert read_with(runtime, text) == [Read(text, (), None, True)], text
         assert [turn.text for turn, _ in runtime.calls] == [text]  # asked as written
-    for text in (
-        "No.",
-        "yes!",
-        "YES !",
-    ):  # one mark: the fallback never overrides the kernel
-        assert read_with(StubRuntime(replies=False), text) == [
-            Read(text, (), None, True)
-        ]
 
 
 def test_a_bare_reply_with_other_marks_is_unread_unless_the_kernel_reads_it():
-    """Only a run of final marks falls back: a reply word followed by other punctuation alone is what the kernel makes
-    of it (here, nothing)."""
+    """A reply word followed by other punctuation alone is what the kernel makes of it (here, nothing)."""
     for text in ("No —", "yes,", "yes :)", "no ;"):
         runtime = StubRuntime()
         assert read_with(runtime, text) == [Read(text, (), None, True)], text
@@ -356,8 +341,7 @@ def test_a_bare_reply_with_other_marks_is_unread_unless_the_kernel_reads_it():
 
 def test_a_bare_reply_is_planned_and_never_walked():
     """A bare reply's plan is read for its reply frame only: whatever the plan pends, nothing is resumed and no effect
-    is read from it. The fallback applies only to a plan the kernel left unread, so a plan that needs tools leaves the
-    reply unread even after a run of marks."""
+    is read from it, so a plan that needs tools leaves the reply unread, a run of marks after it or not."""
     runtime = StubRuntime(walk=Walk(HOLD_STEP), replies=False)
     for text in ("No!!", "No.", "No"):
         # a root read it (the walk's): unread, and rooted
@@ -401,7 +385,7 @@ def test_a_joiner_makes_the_token_part_of_a_word(stub_reader: Reader):
         assert [r.reply for r in stub_reader.read(text)][0] == "no", text
 
 
-def test_a_reply_peels_off_and_the_rest_is_planned_without_its_mark(
+def test_a_reply_peels_off_and_the_rest_is_planned_as_written(
     stub: StubRuntime, stub_reader: Reader
 ):
     reads = stub_reader.read("No, it is too slow.")
@@ -410,17 +394,19 @@ def test_a_reply_peels_off_and_the_rest_is_planned_without_its_mark(
         Read("it is too slow.", (), None, True),
     ]
     [(turn, window)] = stub.calls
-    assert turn.text == "it is too slow"
+    assert turn.text == "it is too slow."
     assert window == 0
 
 
-def test_the_planned_turn_is_fixed_and_has_no_final_marks(
+def test_the_planned_turn_is_fixed_and_as_written(
     stub: StubRuntime, stub_reader: Reader
 ):
+    """The text handed to the kernel is the sentence as written, its final marks included: the kernel reads a sentence
+    without them (2.0.2, K3), so the reader never strips them."""
     _ = stub_reader.read("Onboarding is too slow!.  \nthe docs.")
     assert [(turn.text, window) for turn, window in stub.calls] == [
-        ("Onboarding is too slow", 0),
-        ("the docs", 0),
+        ("Onboarding is too slow!.", 0),
+        ("the docs.", 0),
     ]
     for turn, _ in stub.calls:
         assert (turn.speaker, turn.chat_id, turn.participants) == (
@@ -733,7 +719,7 @@ UNREAD_WALKS: dict[str, Walk] = {
         HOLD_STEP, ("ground", {"about": "onboarding", "text": "  "})
     ),
     "an empty target": Walk(("link", {**HOLD_ARGS, "to": " "})),
-    # K3b: the kernel's own " ?" retry (or a final mark) can be all a trailing slot takes
+    # K3b's residual: kernel 2.0.2 keeps the final marks out of a slot, but a slot away from them can hold marks alone
     "a text of marks alone": Walk(("ground", {"about": "onboarding", "text": "?"})),
     "a text of a final mark alone": Walk(
         ("ground", {"about": "onboarding", "text": " . "})
@@ -826,8 +812,8 @@ def test_an_answer_form_reading_counts_when_asked():
         False,
         True,
     )
-    # the stripped sentence, planned once on the fixed turn
-    assert [(turn.text, window) for turn, window in runtime.calls] == [(SHORT, 0)]
+    # the sentence as written, planned once on the fixed turn
+    assert [(turn.text, window) for turn, window in runtime.calls] == [(SHORT + ".", 0)]
     assert runtime.calls[0][0].speaker == "person"
 
 
@@ -1112,9 +1098,9 @@ def test_a_reply_with_more_words_gives_two_reads(reader: Reader):
 
 @pytest.mark.needs_fcg
 def test_a_bare_reply_is_read_by_the_kernel(reader: Reader):
-    """A sentence that is only a reply is read by the kernel's base reply rows, alone or with one final mark. A run of
-    final marks the rows do not cover falls back to the reader's rule (K3). A reply word followed by other punctuation
-    alone is what the kernel makes of it, here nothing; a question is never planned."""
+    """A sentence that is only a reply is read by the kernel's base reply rows, alone, with one final mark or with a
+    run of them (kernel 2.0.2, K3). A reply word followed by other punctuation alone is what the kernel makes of it,
+    here nothing; a question is never planned."""
     cases: tuple[tuple[str, Literal["yes", "no"]], ...] = (
         ("yes", "yes"),
         ("No.", "no"),
@@ -1124,9 +1110,8 @@ def test_a_bare_reply_is_read_by_the_kernel(reader: Reader):
         ("Yes...", "yes"),
     )
     for text, reply in cases:
-        # a base reply row is a root (rooted); the reader's own rule for a run of marks reads no root
-        rooted = text not in ("yes!!", "Yes...")
-        expected = Read(text[: len(reply)], (), reply, False, rooted)
+        # a base reply row is a root: rooted
+        expected = Read(text[: len(reply)], (), reply, False, True)
         assert reader.read(text) == [expected], text
     for text in ("no —", "yes,", "No?"):
         assert reader.read(text) == [Read(text, (), None, True)], text
@@ -1363,7 +1348,7 @@ def test_because_reads_only_when_reason_was_asked(make_runtime: Any):
             (0, len(SHORT)),
             "reason",
         )
-        # the reply rule and the final-mark strip hold for an answer as for any read
+        # the reply rule, and the kernel's reading of a final mark, hold for an answer as for any read
         reply, rest = reader.read("No, because of the handoffs.", ("reason", "pricing"))
         assert reply == Read("No", (), "no", False)
         assert [(e.tool, e.about, e.text) for e in rest.effects] == [

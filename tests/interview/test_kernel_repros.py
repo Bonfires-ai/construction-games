@@ -267,8 +267,8 @@ def test_a_taught_form_ending_in_the_reason_reads_a_sentence(
     """Candidate (a), the seed's rule. ``{X} is too slow because {Y}`` is taught with the body ``ground(about={X},
     text={Y})``. ``{Y}`` is an np slot at the form's end, so a noun-phrase filler takes the rest of the sentence,
     verbs and all: ``np-bare`` for most reasons, ``np-the`` for one that starts with "the". The text is the reason as
-    written, without a leading determiner ("team is small"). A final "." or "!" never reaches it, because the reader
-    strips the mark (K3)."""
+    written, without a leading determiner ("team is small"). A final "." or "!" never reaches it: the kernel reads the
+    sentence without it (K3, kernel 2.0.2)."""
     runtime = _taught(make_runtime)
     complete, applied, slots, left = _reading(runtime, OPENING + "nobody owns it")
     assert (complete, applied[1:], left) == (True, ("np-the", "np-bare"), ())
@@ -293,17 +293,18 @@ def test_a_taught_form_ending_in_the_reason_reads_a_sentence(
 def test_a_reason_of_marks_alone_is_unread(
     make_runtime: Any, reader_for: Callable[..., Reader]
 ):
-    """K3b. A sentence that stops at "because" draws no root, so the kernel reads it again with " ?" appended, and the
-    trailing slot takes the "?" as its whole text (``test_kernel_shims.test_mark_only_effect_still_needed``). With a
-    final "." the reader plans the same text. The reader refuses an effect whose about, text or target is marks alone,
-    so neither records the reason "?"."""
+    """K3b, closed by kernel 2.0.2 for the sentence's final marks. A sentence that stops at "because" draws no root;
+    the kernel's retry with " ?" appended is refused when the mark would only fill the trailing slot, and a written
+    final mark never fills it (``test_kernel_shims.test_the_retry_mark_never_fills_a_slot``). So neither records the
+    reason "?" or ".", and no root read either: unread, and not rooted."""
     reader = reader_for(_taught(make_runtime))
     for sentence in (
         "onboarding is too slow because",
         "onboarding is too slow because.",
     ):
-        # a root read it (the retry's), so the read is rooted though unread
-        assert reader.read(sentence) == [Read(sentence, (), None, True, True)], sentence
+        assert reader.read(sentence) == [Read(sentence, (), None, True, False)], (
+            sentence
+        )
     # the control: with a reason the same form reads
     assert _effects(reader, "onboarding is too slow because nobody owns it") == [
         ("ground", "onboarding", "nobody owns it")
@@ -347,8 +348,9 @@ def test_the_rules_limits(make_runtime: Any, reader_for: Callable[..., Reader]):
     assert _effects(reader, OPENING + LONG_REASON) == []
     reads = reader.read(OPENING + "Mr. Smith left")
     assert [r.sentence for r in reads] == [OPENING + "Mr.", "Smith left"]
+    # the slot's text is the kernel's: the abbreviation keeps its "." (one token with it, so no final mark)
     assert _effects(reader, OPENING + "Mr. Smith left") == [
-        ("ground", "onboarding", "Mr")
+        ("ground", "onboarding", "Mr.")
     ]
 
 
@@ -441,21 +443,21 @@ def test_the_longer_taught_form_wins_a_sentence_both_forms_read(
 
 
 @pytest.mark.needs_fcg
-def test_a_filler_whose_word_alone_is_a_verb_never_applies(make_runtime: Any):
-    """K1. The kernel compiles a filler from its literal alone, so a word the tagger reads as a verb on its own
-    ("stigmergy") compiles to the verb-marked pattern ``⟪stigmergy⟫``. In a sentence the word is not a verb
-    ("stigmergy is too slow" is ``⟦ stigmergy be too slow ⟧``), so the filler never applies: the base ``np-bare``
-    fills the slot instead. The kernel worktree's fix (an as-written alternate) is unreleased; the demo builds no term
-    fillers and cites terms by lookup (``seed.build.terms_in``)."""
+def test_a_filler_whose_word_alone_is_a_verb_applies(make_runtime: Any):
+    """K1, closed by kernel 2.0.2. The kernel compiles a filler from its literal alone, so a word the tagger reads as
+    a verb on its own ("stigmergy") compiles to the verb-marked pattern ``⟪stigmergy⟫``, which never matches the word
+    in a sentence ("stigmergy is too slow" is ``⟦ stigmergy be too slow ⟧``). The released fix also compiles the
+    plain word as an alternate: ``concept.stigmergy#v0`` (marked) and ``#v1`` (plain), which applies, and ``spec_id``
+    maps it back. The demo still builds no term fillers and cites terms by lookup (``seed.build.terms_in``; K9)."""
     spec = term_filler("stigmergy")
-    [cxn] = compile_spec(spec).cxns
-    assert "⟪stigmergy⟫" in json.dumps(cxn.conditional_pole, ensure_ascii=False)
+    marked, plain = compile_spec(spec).cxns
+    assert (marked.name, plain.name) == ("concept.stigmergy#v0", "concept.stigmergy#v1")
+    assert "⟪stigmergy⟫" in json.dumps(marked.conditional_pole, ensure_ascii=False)
+    plain_pole = json.dumps(plain.conditional_pole, ensure_ascii=False)
+    assert "stigmergy" in plain_pole and "⟪" not in plain_pole
     runtime = make_runtime(
         CATALOGUE, spec
     )  # "{X} is too slow" and the filler, stored as a live row
     complete, applied, slots, _ = _reading(runtime, "stigmergy is too slow")
     assert complete and slots == {"x": "stigmergy"}
-    assert "np-bare" in applied
-    assert "concept.stigmergy" not in applied, (
-        "the kernel now applies a verb-tagged one-word filler in a sentence: K1 is released, update the ledger"
-    )
+    assert "concept.stigmergy" in applied

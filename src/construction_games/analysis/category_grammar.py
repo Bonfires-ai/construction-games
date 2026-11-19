@@ -18,7 +18,7 @@ tense and number of a verb             read: "took forever", "taking forever", "
 case and spacing                       read: "Takes Forever"; but a capitalised "Took" at the start is tagged with
                                        the lemma "took", so "Took forever" is a skeleton of its own (the tagger, K9)
 number of a noun                       unread: "the teams are small" against "the team is small"
-a final mark                           the kernel leaves "takes forever." unread (K3); the reader strips the mark first
+a final mark                           read: kernel 2.0.2 reads "takes forever." without its mark (K3; 2.0.1 did not)
 a determiner clause                    "the team is small" reads as itself; "team is small" does not
 a clause with a pronoun                "nobody owns it" reads as itself (no window repair: "it" is a literal there)
 one word                               "slow" reads; "slower" does not
@@ -40,9 +40,10 @@ and the build goes on. The kernel's ``RuntimeEngineError`` ends the build. A gra
 topic and state (the caller groups them), and like every grammar it is valid until another grammar is built on its
 engine: the interview grammar built before it is stale from then on, and it is stale once another is built (K5).
 
-``CategoryReader.read(text)`` gives the category ``text`` reads as, or None. The text is planned once, on a fixed turn
-(speaker ``person``, chat ``categories``, an empty window), without its trailing run of ``.``, ``!`` and whitespace
-(the reader's K3 shim, ``strip_final_mark``); one holding a kernel mark (``reader.KERNEL_MARKS``) is never planned. The
+``CategoryReader.read(text)`` gives the category ``text`` reads as, or None. The text is planned once, as written, on a
+fixed turn (speaker ``person``, chat ``categories``, an empty window); a text that is blank once its trailing run of
+``.``, ``!`` and whitespace is dropped (``reader.without_final_marks``, the project's rule for what it sends) or that
+holds a kernel mark (``reader.KERNEL_MARKS``) is never planned. The
 plan is walked the kernel's own way: its pending ``categorise`` step is resumed as committed with the value None until
 the plan ends, and the text reads only when it ends ``answered``. A read runs inside ``kernel_shims.engine_held``
 (``StaleGrammar`` when the engine holds another grammar now), never writes standing, and never loads a grammar. An
@@ -85,7 +86,7 @@ from construction_games.interview.reader import (
     MAX_RESUMES,
     SPEAKER,
     EngineUnavailable,
-    strip_final_mark,
+    without_final_marks,
 )
 
 if TYPE_CHECKING:
@@ -139,11 +140,6 @@ CHAT = "categories"
 #: why a build refused a category: fixed sentences that quote nothing from it
 REFUSED_BY_KERNEL = "a phrasing of it was refused by the kernel"
 KERNEL_RAISED = "the kernel raised while teaching a phrasing of it"
-
-
-def as_planned(text: str) -> str:
-    """``text`` as a category grammar plans it: without its trailing run of ``.``, ``!`` and whitespace (K3)."""
-    return strip_final_mark(text)
 
 
 @dataclass
@@ -298,11 +294,12 @@ class CategoryReader:
         # the walk, or the type name of the engine's error
         result: tuple[TurnPlan, str | None] | str
         with engine_held(self._runtime):
-            planned = as_planned(text)
-            if not planned.strip() or any(char in KERNEL_MARKS for char in planned):
+            if not without_final_marks(text).strip() or any(
+                char in KERNEL_MARKS for char in text
+            ):
                 return None
             try:
-                result = self._run(_walk(self._runtime, planned, self._cited))
+                result = self._run(_walk(self._runtime, text, self._cited))
             except concurrent.futures.CancelledError:
                 raise  # the reader's own worker stopped under a read: plumbing, not a text
             except RuntimeEngineError as exc:

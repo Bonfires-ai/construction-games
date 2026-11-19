@@ -44,10 +44,11 @@ offered. For a group with stored phrasings it builds that group's category gramm
 ``MIN_TEXTS`` such fills is offered to the ``CategoryProposer`` once, with one text per fill, in session, key and turn
 order (so the identical words of two fills are two texts). Each proposed (label, phrasings) is checked, in order:
 
-- a label with phrasings, within the length caps of a seed's (``MALFORMED``). A phrasing's trailing marks are dropped
-  first, as a text's are before it is read (K3), and of the phrasings one kernel skeleton holds (``model.skeleton``:
-  "takes forever", "took forever" and "Takes forever" are one) only the first is kept, since the kernel would refuse
-  the others as the same root;
+- a label with phrasings, within the length caps of a seed's (``MALFORMED``). A phrasing's trailing run of ``.``,
+  ``!`` and whitespace is dropped first (``reader.without_final_marks``: the project's rule for a phrasing's identity,
+  not a kernel workaround; the kernel reads a marked text through the unmarked root), and of the phrasings one kernel
+  skeleton holds (``model.skeleton``: "takes forever", "took forever" and "Takes forever" are one) only the first is
+  kept, since the kernel would refuse the others as the same root;
 - a label that shares no run of ``LABEL_RUN`` (four) consecutive words with a text it was proposed from, words being
   lower-cased runs of letters and digits compared whole (``analysis.words``: case, full stops, commas and hyphens
   aside) (``COPIES_TEXT``: a label is shown to the group agent in its findings, so it must not quote a person);
@@ -87,13 +88,12 @@ from construction_games.analysis.category_grammar import (
     Category,
     CategoryReader,
     Source,
-    as_planned,
     build_categories,
 )
 from construction_games.analysis.statements import standing
 from construction_games.analysis.words import shares_run, words
 from construction_games.growth.versions import root, write_atomically
-from construction_games.interview.reader import KERNEL_MARKS
+from construction_games.interview.reader import KERNEL_MARKS, without_final_marks
 from construction_games.interview.schema import STATES, TOPICS
 from construction_games.interview.state import Fill, squash
 from construction_games.seed.model import MAX_FORM_TEXT, MAX_LABEL, Seed, skeleton
@@ -407,7 +407,7 @@ def _candidate(proposal: object, topic: str, state: str, since: str) -> Category
     forms = cast(Sequence[object], given)
     if not forms or not all(isinstance(form, str) for form in forms):
         return None
-    planned = [as_planned(cast(str, f)).strip() for f in forms]
+    planned = [without_final_marks(cast(str, f)).strip() for f in forms]
     if any(
         not p or len(p) > MAX_FORM_TEXT or any(char in KERNEL_MARKS for char in p)
         for p in planned

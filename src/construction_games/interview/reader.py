@@ -7,23 +7,24 @@ punctuation other than a joiner (``-``, ``‐``, ``‑``, ``'``, ``’``) follow
 reply. What follows the token goes through the same path again (a second reply token is a second reply). A sentence
 that is only a reply (its token followed by punctuation and whitespace alone) is the kernel's to read: it is planned
 as written, and its reply is the one the plan's reply frame names (the kernel's base reply rows read "yes", "no",
-either alone or with one final ``.`` or ``!``). When the kernel leaves it unread (an unread plan with no reply frame)
-and only a run of two or more final marks follows the token ("yes!!", "Yes...", "no!."), the reader's own rule gives
-the token's reply (K3); any other bare reply the kernel leaves unread ("yes,", "No —") is unread. A reply's
-``sentence`` is its token as written.
+alone, with one final ``.`` or ``!``, or with a run of them: "yes!!", "Yes...", kernel 2.0.2). A bare reply the
+kernel leaves unread (an unread plan with no reply frame: "yes,", "No —") is unread. A reply's ``sentence`` is its
+token as written.
 
-This project has statement forms only. A sentence that, once its trailing run of ``.``, ``!`` and whitespace is
-stripped, ends in ``?`` is a question: it is unread and never handed to the kernel (the same for what follows a reply
-token, and for a bare reply: "No?" is unread). A sentence holding one of the kernel's sentinel or verb-mark characters
-(``⟦ ⟧ ⟪ ⟫``) is unread and never planned, as is one of marks alone.
+This project has statement forms only. A sentence that ends in ``?`` once its trailing run of ``.``, ``!`` and
+whitespace is dropped (``without_final_marks``: the project's rule for what it sends, never applied to the text sent)
+is a question: it is unread and never handed to the kernel (the same for what follows a reply token, and for a bare
+reply: "No?" is unread). A sentence holding one of the kernel's sentinel or verb-mark characters (``⟦ ⟧ ⟪ ⟫``) is
+unread and never planned, as is one of ``.``, ``!`` and whitespace alone.
 
 Every other sentence is planned once by the runtime grammar (``Runtime.plan``), on a fixed turn (speaker ``person``,
 chat ``interview``, an empty turn window), so a reading never depends on who spoke or on earlier reads. One runtime
 holds the whole grammar, and one engine holds one grammar: a read runs inside ``kernel_shims.engine_held`` (K5), which
 raises ``kernel_shims.StaleGrammar`` when another grammar was loaded into the engine since this reader's (a grammar is
-valid until another one is built on its engine; nothing reloads it). The text handed to ``plan`` is the sentence
-without its trailing run of ``.``, ``!`` and whitespace (K3: a taught root does not read a sentence that ends in a mark,
-and a trailing slot takes the mark into its text). ``Read.sentence`` and ``Receipt.span`` keep the sentence as written.
+valid until another one is built on its engine; nothing reloads it). The text handed to ``plan`` is the sentence as
+written: the kernel reads a sentence without its final marks when no root reads it with them, and never lets a slot
+take them (kernel 2.0.2, K3). ``Read.sentence`` and ``Receipt.span`` keep the sentence as written too; an effect's text
+is the kernel's ("Mr." keeps the dot the tagger reads as part of the word).
 
 Answer forms. A short answer to a follow-up names no topic ("because of the handoffs"). Answer forms (``AnswerForm``,
 taught with ``teach_answer_forms``) are taught in the same runtime as every other form, each a one-step body calling
@@ -43,7 +44,8 @@ complete, the reader records the pending step's tool and arguments and resumes i
 with the value None, until the plan ends. It is read when the plan ends ``answered``; a plan that ends in any other
 status, or still waits after ``MAX_RESUMES`` resumes, leaves it unread. Every argument of every step must be a
 non-blank string, every step must have an ``about`` and a ``text``, and none of its ``about``, ``text`` and ``to`` may
-be punctuation and whitespace alone (K3b: the kernel's own " ?" retry can be all a trailing slot takes): a step the
+be punctuation and whitespace alone (K3b's residual: kernel 2.0.2 keeps the sentence's final marks out of every slot,
+but a slot away from them can still hold marks alone, "— is too slow"): a step the
 reader refuses (an argument the kernel left None because it is an earlier tool's result, which the reader never has, a
 blank one, or one of marks alone) leaves the sentence unread, and nothing after it is resumed. The effects are the
 steps, in the order the kernel pended them. A read never writes to a store: the reader turns the runtime's standing
@@ -113,10 +115,8 @@ ENGINE_FAILURE = "runtime engine:"
 KERNEL_MARKS = frozenset({SENTINEL_START, SENTINEL_END, VERB_OPEN, VERB_CLOSE})
 #: a sentence ends at a mark followed by whitespace, or at a newline
 _BOUNDARY = re.compile(r"(?<=[.!?])\s+|\n")
-#: K3: the trailing run stripped from a sentence before it is planned (a ``?`` stays)
-_FINAL_MARKS = re.compile(r"[.!\s]+$")
-#: K3: what may follow a bare reply's token for the reader's own rule to read it: two or more final marks
-_REPLY_MARKS = re.compile(r"\s*[.!](?:\s*[.!])+\s*")
+#: the trailing run ``without_final_marks`` drops (a ``?`` stays)
+_TRAILING_MARKS = re.compile(r"[.!\s]+$")
 #: the literal an answer form's step gives as ``about``; a counted answer carries the asked about key instead
 ASKED_ABOUT = "asked"
 #: who teaches and confirms the answer forms (the kernel's teach names a teacher and a chat)
@@ -192,22 +192,13 @@ def _rest(sentence: str, after: int) -> int | None:
     return None
 
 
-def _strip_final_mark(sentence: str) -> str:
-    """K3 (``SHIMS["strip_final_mark"]``): the text a sentence is planned as, without its trailing run of ``.``, ``!``
-    and whitespace."""
-    return _FINAL_MARKS.sub("", sentence)
-
-
-#: the same K3 shim for the category reader (``analysis.category_grammar``), which plans a fill's text this way
-strip_final_mark = _strip_final_mark
-
-
-def _reply_final_marks(sentence: str, token: str) -> bool:
-    """K3 (``SHIMS["reply_final_marks"]``): whether the bare reply ``sentence`` is its reply ``token`` followed only by
-    a run of ``.``, ``!`` and whitespace that holds two or more marks. The kernel's base reply rows read the token with
-    no final mark or one ("Yes.", "no!", "YES !", "yes ."); a longer run ("yes!!", "Yes...", "no!.") leaves the reply
-    unread, so the reader's own rule reads it, and only then."""
-    return _REPLY_MARKS.fullmatch(sentence[len(token) :]) is not None
+def without_final_marks(text: str) -> str:
+    """``text`` without its trailing run of ``.``, ``!`` and whitespace (a ``?`` stays). This is the project's own rule,
+    not a kernel workaround: the kernel is always handed a text as written. The rule decides what is sent at all (a
+    sentence is a question when this ends in ``?`` and is marks alone when this is empty, ``Reader``; a category text is
+    blank when this is, ``analysis.category_grammar``) and what a proposed category phrasing is (``analysis.categories``:
+    "takes forever." and "takes forever" are one phrasing, taught without the mark)."""
+    return _TRAILING_MARKS.sub("", text)
 
 
 def _kernel_reply(plan: TurnPlan) -> Literal["yes", "no"] | None:
@@ -234,9 +225,9 @@ _Call = tuple[str, dict[str, str]]
 
 
 def _marks_only(value: str) -> bool:
-    """K3b (``SHIMS["mark_only_effect"]``): whether ``value`` is punctuation and whitespace alone. The kernel reads a
-    turn that draws no root again with " ?" appended, and a trailing slot can take that "?" (or a final mark) as its
-    whole text ("onboarding is too slow because" binds the reason "?")."""
+    """K3b's residual (``SHIMS["mark_only_effect"]``): whether ``value`` is punctuation and whitespace alone. Kernel
+    2.0.2 keeps a sentence's final marks out of every slot (its " ?" retry included), so such a value comes from a
+    slot away from them: "— is too slow" binds the about "—", "… because ( )" the text "( )"."""
     return all(char.isspace() or _is_punctuation(char) for char in value)
 
 
@@ -360,12 +351,11 @@ def teach_answer_forms(runtime: Runtime, forms: Sequence[AnswerForm]) -> None:
 
 @dataclass(frozen=True)
 class _Job:
-    """A sentence to plan: as written, its span in the turn, the text handed to ``plan``, and for a sentence that is
+    """A sentence to plan, as written (the text handed to ``plan``), its span in the turn, and for a sentence that is
     only a reply, its reply token (its plan is read for the kernel's reply frame, never walked)."""
 
     sentence: str
     span: tuple[int, int]
-    planned: str
     reply: Literal["yes", "no"] | None = None
 
 
@@ -464,18 +454,18 @@ class Reader:
         span: tuple[int, int],
         reply: Literal["yes", "no"] | None = None,
     ) -> Read | _Job:
-        """``sentence`` as a ``_Job``, or unread when it is never planned. A sentence that is only a reply is planned
-        as written (the kernel's reply rows hold their final marks); any other without its final marks (K3)."""
+        """``sentence`` as a ``_Job`` (planned as written), or unread when it is never planned: a sentence holding a
+        kernel mark, one of ``.``, ``!`` and whitespace alone, or a question (``without_final_marks``)."""
         if any(char in KERNEL_MARKS for char in sentence):
             return _unread(sentence)
-        stripped = _strip_final_mark(sentence)
-        if not stripped or stripped.endswith("?"):
+        bare = without_final_marks(sentence)
+        if not bare or bare.endswith("?"):
             return _unread(sentence)  # marks alone, or a question: never planned
-        return _Job(sentence, span, sentence if reply is not None else stripped, reply)
+        return _Job(sentence, span, reply)
 
     def _plan(self, job: _Job, asked: tuple[str, str] | None) -> Read:
         turn = Turn(
-            text=job.planned,
+            text=job.sentence,
             speaker=SPEAKER,
             addressee=None,
             participants=(SPEAKER,),
@@ -525,17 +515,10 @@ class Reader:
         )
 
     def _replied(self, job: _Job, token: Literal["yes", "no"], plan: TurnPlan) -> Read:
-        """A sentence that is only a reply: the reply the kernel read it as (``_kernel_reply``); else, when the kernel
-        left it unread and only a run of two or more final marks follows its token (``_reply_final_marks``), the
-        token's; else unread. Its ``sentence`` is the token as written."""
+        """A sentence that is only a reply: the reply the kernel read it as (``_kernel_reply``), else unread. Its
+        ``sentence`` is the token as written."""
         reply = _kernel_reply(plan)
         rooted = plan.reading.get("root") is not None
-        if (
-            reply is None
-            and plan.status == "unread"
-            and _reply_final_marks(job.sentence, token)
-        ):
-            reply = token
         if reply is None:
             return _unread(job.sentence, rooted)
         return Read(

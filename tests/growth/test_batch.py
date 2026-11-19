@@ -169,7 +169,8 @@ SPEC = {text: f"form{n}.t{n}.0" for n, text in enumerate(READS)}
 
 
 class ByText(Walk):
-    """The stub's kernel over several forms: each planned sentence is read by its own ``Walk``; any other is unread."""
+    """The stub's kernel over several forms: each planned sentence is read by its own ``Walk``, as written or, as
+    kernel 2.0.2 reads one, without its final run of "." and "!"; any other is unread."""
 
     def __init__(self, walks: dict[str, Walk]) -> None:
         super().__init__()
@@ -178,7 +179,7 @@ class ByText(Walk):
 
     @override
     def plan(self, turn: Turn) -> TurnPlan:
-        walk = self.walks.get(turn.text)
+        walk = self.walks.get(turn.text) or self.walks.get(turn.text.rstrip(".! "))
         if walk is None:
             return unread_plan("stub", turn, ["no construction read the turn"])
         found = walk.plan(turn)

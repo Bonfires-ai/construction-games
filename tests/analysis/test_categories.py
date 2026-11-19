@@ -131,7 +131,10 @@ class ByWords(Walk):
 
     @override
     def plan(self, turn: Turn) -> TurnPlan:
-        walk = self.walks.get(skeleton(turn.text))
+        # as kernel 2.0.2 does, a text no root reads as written is read again without its final run of "." and "!"
+        walk = self.walks.get(skeleton(turn.text)) or self.walks.get(
+            skeleton(turn.text.rstrip(".! "))
+        )
         if walk is None:
             return unread_plan("stub", turn, ["no construction read the turn"])
         found = walk.plan(turn)
@@ -248,7 +251,8 @@ def test_seed_form_fill_gets_its_category():
 
 
 def test_two_phrasings_one_category():
-    """ "takes forever" and "is too slow" land in one category; a final mark does not stop a reading (K3)."""
+    """ "takes forever" and "is too slow" land in one category; a final mark does not stop a reading (the kernel reads
+    a text without it, K3)."""
     slow = batch_category(
         "cat-slow", "slow", ["takes forever", "is too slow"], state="position"
     )
@@ -261,6 +265,23 @@ def test_two_phrasings_one_category():
     finally:
         reader.close()
     assert found == ["cat-slow", "cat-slow", "cat-slow"]
+
+
+def test_a_text_is_planned_as_written():
+    """The category reader hands the kernel a text as written, its final marks included (kernel 2.0.2 reads it without
+    them, K3). A blank text, one of "." and "!" alone, and one holding a kernel mark are never planned."""
+    grammar = grammar_of(
+        batch_category("cat-slow", "slow", ["takes forever"], state="position")
+    )
+    reader = grammar.reader()
+    try:
+        assert getattr(reader.read("takes forever!."), "id", None) == "cat-slow"
+        for text in ("", "  ", "...", "! .", "takes ⟦ forever"):
+            assert reader.read(text) is None, text
+    finally:
+        reader.close()
+    stub = cast(StubRuntime, grammar.runtime)
+    assert [turn.text for turn, _ in stub.calls] == ["takes forever!."]
 
 
 def test_a_reading_the_category_grammar_cannot_vouch_for_is_no_category():
@@ -906,13 +927,13 @@ def test_the_category_grammar_reads_fill_texts_on_the_engine(interview_engine: A
     finally:
         reader.close()
     assert found == expected
-    # K3: the kernel leaves a slotless root unread before a final mark; the reader strips the mark
+    # K3, closed by kernel 2.0.2: the kernel itself reads a slotless root before a final mark (the reader strips nothing)
     import asyncio
 
     turn = Turn("takes forever.", "person", None, ("person",), "categories", None)
     with engine_held(grammar.runtime):
         plan = asyncio.run(grammar.runtime.plan(turn, window=0))
-    assert plan.status == "unread"
+    assert plan.status == "needs_tools"
 
 
 def entries_of(replays: dict[str, Replayed]) -> list[tuple[Any, ...]]:
