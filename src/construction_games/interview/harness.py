@@ -13,7 +13,9 @@ The agent understands talk the grammar cannot read yet, but it never writes the 
 3. The agent calls ``next()`` once. The harness decides what the interviewer may say and logs it: the exact reflection
    of a proposed entry not yet reflected (``reflected``), while the session has fewer than ``reflections`` reflections;
    else a question about the one open key ``policy.next_probe`` picks (``asked``), while fewer than ``budget``
-   questions were asked; else the closing line. After a turn that could not be read, it is the fixed failure line.
+   questions were asked; else the closing line (``closed``, logged once per session: a later close in the same
+   session logs nothing). After a turn that could not be read, it is the fixed failure line. The unavailable close
+   (below) logs nothing: that session did not finish.
 
 The agent is not trusted, so the bounds live here: questions and reflections are both budgeted, so every session
 reaches the closing line whatever fills the agent proposes, and one turn admits at most ``MAX_TURN_FILLS`` fills.
@@ -38,7 +40,8 @@ reply: the batch (``growth.batch``) does, with the same function, ``reply_grade`
 
 Resuming. When the log a harness starts from ends in an ``asked`` or ``reflected`` event (the person never answered),
 the first ``next()`` after ``start()`` gives that same move again, rebuilt from the logged event, and appends nothing:
-the person's answer is then paired with the original event.
+the person's answer is then paired with the original event. A log that ends in ``closed`` gives the close again, and
+appends nothing either.
 
 Errors. ``start()``, ``turn()`` and ``propose_fill()`` mark the turn failed before raising anything other than
 ``EngineUnavailable`` (which gives a failed context), a log that cannot be read (``OSError``, or ``ValueError`` for a
@@ -177,6 +180,8 @@ def _reissued(event: Event) -> Move | None:
         return Move("ask", event.state, event.about)
     if event.kind == "reflected":
         return Move("reflect", event.state, event.about, reflection(event.text or ""))
+    if event.kind == "closed":
+        return Move("close", text=CLOSING_LINE)
     return None
 
 
@@ -452,6 +457,8 @@ class Harness:
                 self._event("asked", seq=_next_seq(events), state=key[0], about=key[1])
             )
             return Move("ask", key[0], key[1])
+        if not any(event.kind == "closed" for event in events):
+            self._log.append(self._event("closed", seq=_next_seq(events)))
         return Move("close", text=CLOSING_LINE)
 
     def state(self) -> SessionState:

@@ -26,6 +26,7 @@ from construction_games.growth.batch import (
     KERNEL_REFUSED,
     BatchError,
     BatchReport,
+    due,
     run_batch,
     should_stop,
 )
@@ -243,6 +244,10 @@ def reflected(
     )
 
 
+def closed(session: str, person: str, seq: int) -> Event:
+    return Event("closed", session, person, TOPIC, seq)
+
+
 def agent(
     session: str,
     person: str,
@@ -270,12 +275,13 @@ def confirmed_agent(
     session: str, person: str, turn_text: str, state: str, about: str, words: str
 ) -> list[Event]:
     """A session in which the agent read ``words`` of the only turn as ``state`` about ``about``, the interviewer
-    reflected them and the person said yes."""
+    reflected them, the person said yes and the session closed."""
     return [
         said(session, person, 1, turn_text),
         agent(session, person, 2, state, about, turn_text, words),
         reflected(session, person, 3, state, about, words, 1),
         said(session, person, 4, "yes"),
+        closed(session, person, 5),
     ]
 
 
@@ -361,6 +367,8 @@ def test_confirmed_agent_fill_becomes_a_trial_form(tmp_path: Path):
         (),
     )
     assert (report.version, report.new_forms, report.proposed) == (child.hash, 1, 1)
+    # every session is replayed, closed (s-stands) or not (s-other)
+    assert report.sessions == ("s-stands", "s-other")
 
 
 def test_replay_turns_an_agent_fill_into_a_construction_fill(
@@ -737,6 +745,31 @@ def test_an_engine_fault_leaves_the_head_unchanged(
     assert sorted(p.name for p in log.path.parent.iterdir()) == [log.path.name]
     if fault == "build":
         assert kernel.builds == [head.hash, *[kernel.builds[1]] * 3]
+
+
+# -- when a batch is due ---------------------------------------------------------------------------------------------
+
+
+def test_due_after_three_closed_sessions(tmp_path: Path):
+    """Two closed sessions and one still open are not due; three closed are; three closed that were all batched are
+    not; a fourth closed one makes three unbatched again."""
+    log = a_log(
+        tmp_path,
+        said("s-1", "p-1", 1, MEANING),
+        closed("s-1", "p-1", 2),
+        said("s-2", "p-2", 1, MEANING),
+        closed("s-2", "p-2", 2),
+        said("s-3", "p-3", 1, MEANING),
+    )
+    assert not due(log, set())
+    log.append(closed("s-3", "p-3", 2))
+    assert due(log, set())
+    assert not due(log, {"s-1", "s-2", "s-3"})
+    assert not due(log, {"s-1"})
+    log.append(said("s-4", "p-4", 1, MEANING))
+    log.append(closed("s-4", "p-4", 2))
+    assert due(log, {"s-1"})
+    assert not due(InputLog(tmp_path / "no-log.jsonl"), set())
 
 
 # -- stopping -----------------------------------------------------------------------------------------------------------

@@ -40,6 +40,11 @@ Privacy. Log lines and exception messages hold no interview text and no form; ``
 state names, session ids and turn numbers, and names a flagged form by its place (``seed:<n>``, ``live:<n>``), because
 a grown form's text, and the construction names the kernel derives from it, can hold a person's words.
 
+When. ``due(log, batched)``: a batch is due once at least ``DUE_AFTER`` sessions of the log have a ``closed`` event
+(the harness logs one when it gives the closing line) and are not in ``batched``. A batch replays every session, closed
+or not (an open session's turns are data too), and names them in ``BatchReport.sessions``, from which the caller keeps
+``batched``. A session a person abandons never closes and never counts.
+
 ``should_stop(reports)``: growth stops when the last two batches added no new category. ``count_new_categories`` is the
 seam Task 11 replaces with categories over fills.
 """
@@ -50,6 +55,7 @@ import logging
 import uuid
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field, replace
 from typing import Protocol, cast
 
@@ -89,6 +95,8 @@ FORM_PROBLEMS = "has problems of its own"
 KERNEL_REFUSED = "refused by the kernel at build time"
 #: how many more times a build the kernel raised in is built again before the batch stops
 REBUILDS = 2
+#: a batch is due once this many closed sessions were not in a batch yet
+DUE_AFTER = 3
 #: the faults that end a batch with the head unchanged
 _FAULTS = (EngineUnavailable, StaleGrammar, RuntimeEngineError, SeedError)
 
@@ -120,7 +128,8 @@ class BatchReport:
     stays current: a sibling). ``flagged``: live and seed forms whose recomputed standing is failing, by place
     (``seed:<n>`` in the seed's forms, ``live:<n>`` in the head's live forms). ``proposed``: requests made;
     ``proposer_errors``: of them, the ones that raised or gave no form; ``skipped``: confirmed agent fills whose span is
-    not within one sentence; ``refused``: proposed forms that did not go on trial, by fixed reason."""
+    not within one sentence; ``refused``: proposed forms that did not go on trial, by fixed reason. ``sessions``: the
+    ids of the sessions this batch replayed (every session of the log, closed or not), in log order."""
 
     version: str
     construction_read_share: float
@@ -136,10 +145,18 @@ class BatchReport:
     refused: dict[str, int] = field(default_factory=dict)
     trial_read: int = 0
     live_read: int = 0
+    sessions: tuple[str, ...] = ()
 
 
 class BatchError(RuntimeError):
     """An engine fault ended the batch; the head is unchanged. The message names the fault's type alone."""
+
+
+def due(log: InputLog, batched: AbstractSet[str]) -> bool:
+    """Whether a batch is due: at least ``DUE_AFTER`` sessions of ``log`` have a ``closed`` event and are not in
+    ``batched`` (the ``sessions`` of the earlier batches' reports)."""
+    closed = {event.session for event in log.events() if event.kind == "closed"}
+    return len(closed - set(batched)) >= DUE_AFTER
 
 
 def should_stop(reports: Sequence[BatchReport]) -> bool:
@@ -256,6 +273,7 @@ def _run(
         proposed=len(requests),
         proposer_errors=errors,
         skipped=skipped,
+        sessions=tuple(logged),
     )
     logger.info(
         "batch: version %s, %d new forms, %d requests, %d proposer errors, %d refused",

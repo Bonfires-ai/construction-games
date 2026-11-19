@@ -280,6 +280,27 @@ def run(script: Script) -> SessionState:
     return fold(script.events, FakeRead(TABLE))
 
 
+def test_fold_ignores_closed():
+    """A session's close changes no state, wherever it falls: after a reflection, before the reply, and at the end."""
+    script = Script()
+    _ = script.said(MEANING)
+    turn = script.said(HOLD)
+    script.reflected("position", "ethereum", "too slow", turn)
+    _ = script.said("yes")
+    script.asked("reason", "ethereum")
+    # room between the seqs for the closes, which the fold must step over
+    events = [
+        replace(e, seq=e.seq * 10, turn=None if e.turn is None else e.turn * 10)
+        for e in script.events
+    ]
+    closes = [Event("closed", SESSION, PERSON, TOPIC, seq) for seq in (35, 55)]
+    plain = fold(events, FakeRead(TABLE))
+    assert fold([*events, *closes], FakeRead(TABLE)) == plain
+    position = plain.current("position", "ethereum")
+    assert position is not None and position.status == "confirmed"
+    assert plain.status("reason", "ethereum") == "open"
+
+
 HOLD_TURN = 2  # the seq of HOLD in `held()`
 
 

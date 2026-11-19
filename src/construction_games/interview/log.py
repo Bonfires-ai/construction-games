@@ -1,6 +1,6 @@
 """The input log: what an interview session cannot recompute, one JSON object per line, append-only.
 
-Four kinds of event are logged:
+Five kinds of event are logged:
 
 * ``said``: a person's turn (``text``).
 * ``asked``: an open question the interviewer asked about ``state`` and ``about`` before the next turn.
@@ -9,6 +9,8 @@ Four kinds of event are logged:
   from (required) and, for a link, ``to`` is the fill's target.
 * ``agent_fill``: a fill the interviewing agent read itself: ``state``, ``about``, the ``span`` (start, end) of the text
   of the session's most recent preceding ``said`` event, the agent's ``model`` and, for a link, its target ``to``.
+* ``closed``: the interviewer gave the session's closing line; logged once per session and carrying nothing beyond the
+  fields every event has (no text). It changes no state; the batch counts closed sessions (``growth.batch.due``).
 
 Everything derived (fills, statuses) is recomputed from these by ``state.fold``. Torn means one thing to the reader
 and the writer: the bytes after the file's last newline, which only a crash in the middle of ``append`` leaves (it
@@ -25,8 +27,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal, cast
 
-EventKind = Literal["said", "asked", "reflected", "agent_fill"]
-KINDS: tuple[EventKind, ...] = ("said", "asked", "reflected", "agent_fill")
+EventKind = Literal["said", "asked", "reflected", "agent_fill", "closed"]
+KINDS: tuple[EventKind, ...] = ("said", "asked", "reflected", "agent_fill", "closed")
 
 
 @dataclass(frozen=True)

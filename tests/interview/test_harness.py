@@ -894,6 +894,35 @@ def test_resuming_after_an_unanswered_question_reissues_it(tmp_path: Path):
     assert [e.kind for e in s.events()].count("asked") == 1
 
 
+def test_close_is_logged_once_across_a_resume(tmp_path: Path):
+    """The closing move logs a ``closed`` event (no words); a resumed closed session gives the close again without
+    logging it, and a later close in the same session is not logged again. (The unavailable close, after failed turns,
+    logs nothing: ``test_failed_turns_are_bounded``.)"""
+    s = Session(tmp_path, budget=0)
+    assert s.opened() == Move("close", text=CLOSING_LINE)
+    [closed] = [e for e in s.events() if e.kind == "closed"]
+    assert (closed.session, closed.person, closed.topic, closed.seq) == (
+        SESSION,
+        PERSON,
+        TOPIC,
+        1,
+    )
+    assert (closed.text, closed.state, closed.about, closed.turn) == (None,) * 4
+    logged = s.events()
+    resumed = s.new_harness(budget=0)
+    _ = resumed.start()
+    assert resumed.next() == Move("close", text=CLOSING_LINE)
+    assert s.events() == logged  # given again, not logged again
+    # the person speaks after the close: the session goes on, and its next close is not logged again
+    _ = resumed.turn(MEANING)
+    assert resumed.next().kind == "reflect"
+    _ = resumed.turn("yes")
+    assert resumed.next() == Move("close", text=CLOSING_LINE)
+    assert [e.kind for e in s.events()].count("closed") == 1
+    entry = resumed.state().current("meaning", TOPIC)
+    assert entry is not None and entry.status == "confirmed"
+
+
 # -- cited categories ------------------------------------------------------------------------------------------------
 
 
