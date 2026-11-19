@@ -441,6 +441,7 @@ def test_one_confirmed_statement_never_puts_a_person_on_both_sides(
               span=(start, start + len(agent_words)), model="m-test"),
         Event("reflected", "s-1", "p1", E, 5, state="position", about=about, text=agent_words, turn=3),
         said("s-1", 6, "yes"),
+        Event("answered", "s-1", "p1", E, 7, turn=6, reply="yes", answers=((0, "bare_yes", ()),)),
     ]  # fmt: skip
     grown = {
         "a shared computer": one_sentence(

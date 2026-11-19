@@ -3,10 +3,11 @@
 The agent understands talk the grammar cannot read yet, but it never writes the state itself. Per person turn:
 
 1. ``turn(text)`` appends the ``said`` event to the input log before anything is read, folds the whole session
-   (``state.fold``) and, when the turn answers something a grade is given for (below), grades it and records each
-   grade in the standing ledger against the names it credits or debits, after logging it as a ``graded`` event (the
-   grade, the names, the reader's grammar hash, the reply's turn). ``start()`` instead begins a session (new or
-   resumed from its log), appending nothing.
+   (``state.fold``) and, when the turn answers a move that put something to the person (``state.put``: a carried
+   reading, a check, the recap), decides what it answered and logs that as its ``answered`` record (below), then
+   logs one ``graded`` event per answer the record holds (the grade, the names, the reader's grammar hash, the
+   reply's turn) and records each grade in the standing ledger against the names it credits or debits. ``start()``
+   instead begins a session (new or resumed from its log), appending nothing.
 2. The agent may call ``propose_fill``. A fill is admitted only for a reachable key (``state.admit_agent_fill``), a
    quote found word for word in the person's last turn that is not a bare reply word (``yes`` or ``no``), and while
    the turn has fewer than ``MAX_TURN_FILLS`` admitted fills; an admitted fill is appended as an ``agent_fill`` event
@@ -34,20 +35,25 @@ The agent understands talk the grammar cannot read yet, but it never writes the 
    lines as they now stand. At the bound the session closes with nothing confirmed. After a turn that could not be
    read, it is the fixed failure line. The unavailable close (below) logs nothing: that session did not finish.
 
-What a reply answers and credits (``reply_grades``). A turn's reply is its first sentence read as a reply, after only
-wholly unread ones (``state.reply_of``): "Okay. Yes." is a yes, while in "Because of the handoffs. No one …" the reason
-ends the search and the "No" the reader peels off "No one" replies nothing. Uptake (a turn that
-answers a question, a "yes" included) changes no status and is not graded. A "no" to a question's carried reading, to
-a check or to a recap line debits the constructions that read those words (a correction or a rejection), when it is
-given. A yes to a check confirms the words for the table and credits no construction. Only a recap line the reply
-confirms credits the constructions that read it (bare, or elaborated when the reply adds a reading under it). A
-session without its recap credits nothing.
+What a reply answers and credits (``answered``: ``reply_grades`` for a check or a carried reading,
+``recap_answered`` for the recap). A turn's reply is its first sentence read as a reply, after only wholly unread ones
+(``state.reply_of``): "Okay. Yes." is a yes, while in "Because of the handoffs. No one …" the reason ends the search
+and the "No" the reader peels off "No one" replies nothing. Uptake (a turn that answers a question, a "yes" included)
+changes no status and is not graded. A "no" to a question's carried reading, to a check or to a recap line debits the
+constructions that read those words (a correction or a rejection), when it is given. A yes to a check confirms the
+words for the table and credits no construction. Only a recap line the reply confirms credits the constructions that
+read it (bare, or elaborated when the reply adds a reading under it). A session without its recap credits nothing.
 
-What a recap reply answered is decided once, when it is given (``recap_answered``, by ``recap.verdicts``), and logged
-right after the reply as its ``answered`` record: the reply word and, per line answered, the line's place, its grade
-and the names it credits or debits. The grades follow it. The fold applies the record and nothing else, the batch
-counts by it and a resume completes from it, so a later grammar that reads the reply otherwise never moves it onto
-other lines.
+What a turn answered is recorded once. For every turn that answers a move that put something to the person
+(``state.put``), the harness decides once, when the turn is given, under the session's one grammar, what it answered
+and how (``answered``), and logs it right after the turn as its ``answered`` record: the reply word and, per thing
+answered, its place among what the move put (a recap's line; 0 for a check's words or a carried reading), its grade
+and the names it credits or debits; an empty record when the turn answered nothing (uptake, a turn that is no
+reply). The grades follow it, taken from it, so the two agree. The fold applies the record and nothing else
+(``state.fold``), the batch counts by it, the next move (another recap, or the close) reads it and a resume completes
+from it: nothing asks a reader again whether a turn was a reply, so a later grammar never revives a rejected line,
+applies a "no" that was never graded, or moves a reply onto other lines. A turn after a move that put nothing (a
+question that carried nothing) has no record and answers nothing.
 
 The agent is not trusted, so the bounds live here: questions, checks and recaps are budgeted, so every session
 reaches the closing line whatever fills the agent proposes, and one turn admits at most ``MAX_TURN_FILLS`` fills.
@@ -63,11 +69,11 @@ event after the previous ``said``, the meaning keyed by the topic (none after a 
 
 Grading and standing follow the fold's pairing of a turn with the interviewer's event before it (``state.paired``),
 and only the turn being appended is graded (or, on a resume, a turn the log ends in: below). Every grade is logged
-when it is given, as ``graded`` events right after the reply (after its record, one per line a recap reply answers, in
-line order), each
-with the construction names it credits or debits: those of the answered entry, in the fold as it stood before the
-reply, when it has a receipt (a construction read it) and no ``agent_fill`` event also produced it; none for an
-agent-read entry, a construction reading the agent also made word for word, and a yes to a check (``reply_grades``).
+when it is given, as ``graded`` events right after the reply's record, one per answer it holds (in line order for a
+recap), each with the construction names it credits or debits: those of the answered entry, in the fold as it stood
+before the reply, when it has a receipt (a construction read it) and no ``agent_fill`` event also produced it; none
+for an agent-read entry, a construction reading the agent also made word for word, and a yes to a check
+(``reply_grades``).
 A resume never grades an earlier turn again, so each reply is logged at most once. The standing ledger records the
 same grade against the same names (nothing when there are none). The batch's standing is the fold of the logged
 grades (``grade.fold_grades``): a grade is a fact about what the person said to what was put to them under the grammar
@@ -77,10 +83,12 @@ A turn that could not be read. When ``turn()`` fails after the ``said`` event is
 unavailable, or anything else raises) and before a grade was logged for it, the harness appends a ``failed`` event
 naming that turn (no text). A failed turn answers nothing, live and on replay (``state.paired``): its reply word
 confirms, corrects and rejects nothing and is never graded, and the question, check or recap that was pending is still
-pending, so the reply the person sends again answers it and is graded as usual. Whatever else the failed turn says is
-read with the next turn into ordinary proposed entries. So every reply the fold applies has its ``graded`` event,
-unless the process stopped, or the log could not be written, between a turn and its grade (or its marker) and the
-session was not resumed; the batch counts such a reply and promotes no trial form over it
+pending, so the reply the person sends again answers it and is graded as usual. A turn is marked so unless a grade of
+it is logged: a turn whose record was written (an empty one included) and that then failed is marked ``failed``, its
+record ignored. Whatever else the failed turn says is read with the next turn into ordinary proposed entries. So
+every reply the fold applies has its ``graded`` events, unless the process stopped, or the log could not be written,
+between a turn and its record, its grades or its marker and the session was not resumed; the batch counts such a
+reply and promotes no trial form over it
 (``growth.batch.BatchReport.ungraded_replies``, ``held_back``). When the marker itself cannot be written, the next
 ``turn()`` writes it before logging its own turn. A failure in ``propose_fill`` marks nothing on the log: that turn
 was read and graded.
@@ -100,13 +108,15 @@ from the logged event, and appends nothing: the person's answer is then paired w
 ends in ``closed`` gives the close again, and appends nothing either. A log that ends in a ``said`` event with nothing
 after it but its own ``answered`` record and ``graded`` events (the process stopped before the turn was read, or
 before its record, all its grades or anything else followed it) has that turn processed by ``start()``, before
-anything is issued. A reply to the recap with its record: the grades the record holds that are not on the log yet
-(those after the ones logged, in their order) are logged from the record alone, whatever the resuming reader reads.
-With no record, or any other turn: it is read, the record is logged when it answers the recap, and the grades it is
-given that are not on the log yet are logged. Each once (a later resume finds them all); when the turn cannot be read
-then, it is marked ``failed``, unless a grade of it is logged. A turn whose record was written but whose first grade
-could not be is marked ``failed`` like any turn with no grade: it answers nothing, its record is ignored, and the reply
-sent again answers the recap.
+anything is issued, under the session's grammar (above). With its record: the grades the record holds that are not on
+the log yet (those after the ones logged, in their order) are logged from the record alone, never from the resuming
+reader's reading. With no record and no grade: it is read, and its record and grades are logged. With grades and no
+record (a log from before every reply was recorded): the record is completed from the grades when they say what was
+answered (one known grade per thing put, all yeses or all noes), logged after them; else nothing is added, and the
+turn answers nothing. Each once (a later resume finds them all); when the turn cannot be read then, it is marked
+``failed``, unless a grade of it is logged. A turn whose record was written but whose first grade could not be is
+marked ``failed`` like any turn with no grade: it answers nothing, its record is ignored, and the reply sent again
+answers the move.
 
 Errors. ``start()``, ``turn()`` and ``propose_fill()`` mark the turn failed before raising anything other than
 ``EngineUnavailable`` (which gives a failed context) and ``SessionGrammarChanged`` (above), a log that cannot be read
@@ -134,7 +144,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, cast
 
-from construction_games.interview.grade import YESES, Grade, Standing, grade
+from construction_games.interview.grade import GRADES, YESES, Grade, Standing, grade
 from construction_games.interview.log import Answer, Event, EventKind, InputLog, Line
 from construction_games.interview.policy import (
     CLOSING_LINE,
@@ -166,8 +176,11 @@ from construction_games.interview.state import (
     fold,
     identity,
     paired,
+    put,
+    records,
     reply_of,
     squash,
+    trailing,
 )
 
 Key = tuple[str, str]
@@ -297,26 +310,6 @@ def _fills_this_turn(events: list[Event]) -> int:
     return count
 
 
-def _trailing(
-    events: Sequence[Event],
-) -> tuple[list[Event], Event, list[Event]] | None:
-    """When the log ``events`` (a session's, in ``seq`` order) ends in a ``said`` event followed by nothing but that
-    turn's ``answered`` record and ``graded`` events: the events before it, the turn and the events after it; else
-    None."""
-    at = next(
-        (i for i in range(len(events) - 1, -1, -1) if events[i].kind == "said"), None
-    )
-    if at is None:
-        return None
-    said, after = events[at], list(events[at + 1 :])
-    if not all(
-        event.kind in ("answered", "graded") and event.turn == said.seq
-        for event in after
-    ):
-        return None
-    return list(events[:at]), said, after
-
-
 def _record_of(events: Sequence[Event], recap: Event) -> Event | None:
     """The ``answered`` record of the turn that answered ``recap`` (``state.paired``), or None when no turn answered
     it or its record is not on the log."""
@@ -331,7 +324,7 @@ def _record_of(events: Sequence[Event], recap: Event) -> Event | None:
     )
     if said is None:
         return None
-    return next((e for e in events if e.kind == "answered" and e.turn == said), None)
+    return records(events).get(said)
 
 
 def _asks_which(events: Sequence[Event], recap: Event) -> bool:
@@ -434,15 +427,15 @@ def asked_of(events: Iterable[Event], topic: str) -> dict[int, Key | None]:
 def reply_grades(
     before: Sequence[Event], text: str, read: ReadFn, topic: str
 ) -> list[tuple[tuple[str, ...], Grade]]:
-    """The grades the turn ``text``, logged after ``before`` (its session's events, in ``seq`` order), is given, in
-    the order they are logged, each with the construction names it credits or debits. The turn is read with
-    ``pending_asked`` and answers the event ``state.paired`` gives it:
+    """The grades the turn ``text``, logged after ``before`` (its session's events, in ``seq`` order), would be given
+    for a check or a carried reading, computed afresh, each with the construction names it credits or debits: what
+    ``answered`` records when the turn is given (the harness logs that record once and grades from it; nothing reads
+    this again). The turn is read with ``pending_asked`` and answers the event ``state.paired`` gives it:
 
     * a check (``reflected``): one grade (``grade.grade`` against the checked words); a yes names no construction;
     * a question that carried a reading (``state.carried``): one grade for a "no" (a correction or a rejection of the
       carried words); none for anything else, a "yes" included (uptake);
-    * the recap: none here. A recap reply's grades come from its ``answered`` record alone (``recap_answered``, logged
-      once by the harness when the reply is given), never from a fresh reading;
+    * the recap: none here (``recap_answered``);
     * anything else, or a turn that holds no reply: none.
 
     A no names the constructions on the receipt of the answered entry, as the fold of ``before`` with ``read`` holds
@@ -503,6 +496,26 @@ def recap_answered(
         for line, verdict in verdicts(listed, reads, text, topic)
     )
     return reply_of(reads), answers
+
+
+def answered(
+    before: Sequence[Event], text: str, read: ReadFn, topic: str
+) -> tuple[Literal["yes", "no"] | None, tuple[Answer, ...]]:
+    """What the turn ``text``, logged after ``before`` (its session's events, in ``seq`` order), answers of what the
+    pending move put to the person (``state.put``), as its ``answered`` record holds it: its reply word
+    (``state.reply_of``) and, per thing it answers, the thing's place among those put, its grade and the construction
+    names that grade credits or debits. The recap's lines as ``recap_answered`` answers them; a check's or a carried
+    reading's one line (place 0) as ``reply_grades`` grades it, so uptake and a turn that is no reply answer nothing.
+    Nothing when the pending move put nothing. The harness decides this once, when the turn is given, and logs it;
+    the fold, the batch and the next move read the record, never this."""
+    pending = _pending(before)
+    if pending is not None and pending.kind == "recap":
+        return recap_answered(before, text, read, topic)
+    if not put(pending, topic):
+        return None, ()
+    reads = read(text, pending_asked(before, topic))
+    graded = reply_grades(before, text, read, topic)
+    return reply_of(reads), tuple((0, verdict, names) for names, verdict in graded)
 
 
 def _names_in(
@@ -579,26 +592,26 @@ class Harness:
         if self._began:
             raise HarnessError("start: the session has already begun in this harness")
         self._began, self._pending, self._fillable = True, True, False
-        trailing: Event | None = None
+        last: Event | None = None
         try:
             events = self._events()
             self._same_grammar(events)
-            found = _trailing(events)
+            found = trailing(events)
             if found is not None:
                 # the process stopped before this turn was read, or before its record or all its grades were logged:
                 # read it and log what it lacks now, before anything is issued
-                before, trailing, after = found
-                _ = self._read(trailing.text or "", pending_asked(before, self._topic))
-                if self._grade(before, trailing, after):
+                before, last, after = found
+                _ = self._read(last.text or "", pending_asked(before, self._topic))
+                if self._grade(before, last, after):
                     events = self._events()
             self._state = self._fold(events)
         except SessionGrammarChanged:
             raise  # nothing read or logged, and nothing will be: next() gives the unavailable close
         except EngineUnavailable:
-            self._fail_turn(trailing)
+            self._fail_turn(last)
             return _failed_context()
         except BaseException:
-            self._fail_turn(trailing)
+            self._fail_turn(last)
             raise
         self._failed, self._failures = False, 0
         self._reissue = _reissued(events, self._state)
@@ -638,7 +651,7 @@ class Harness:
             state = self._fold([*before, said])
             reads = self._read(text, asked)
             logged = self._grade(before, said, [])
-            if any(e.kind == "answered" for e in logged):  # applied from its record
+            if logged:  # what the turn answered is applied from its record
                 state = self._fold([*before, said, *logged])
         except SessionGrammarChanged:
             raise  # raised before the turn was logged: nothing read or logged, next() gives the unavailable close
@@ -908,41 +921,43 @@ class Harness:
         self, before: list[Event], said: Event, after: list[Event]
     ) -> list[Event]:
         """Log what the turn ``said`` (appended after ``before``; ``after`` are its record and grades already on the
-        log) lacks, right after it, and return what was appended. A reply to the recap: its ``answered`` record
-        (``recap_answered``), unless it is there, then one ``graded`` event per recorded answer, taken from the record
-        alone; nothing at all when grades of it are logged with no record before them (a log from before replies were
-        recorded: what it answered is not known). Any other turn: each grade ``reply_grades`` gives it. Grades already
-        logged are not logged again; each one logged is recorded against its names in the standing ledger (nothing when
-        there are none)."""
+        log) lacks, right after it, and return what was appended. Nothing for a turn whose move put nothing to the
+        person (``state.put``): it answers nothing and has no record. Any other turn: its ``answered`` record
+        (``answered``, decided once, here), unless it is there, then one ``graded`` event per recorded answer, taken
+        from the record alone, so the record and the grades agree. Grades logged with no record before them (a log from
+        before every reply was recorded): the record is completed from them when they say what was answered (one grade
+        per thing put, in order, all yeses or all noes: ``_completed``), logged after them; else nothing is added (the
+        turn answers nothing, and the batch counts it while it is the log's last turn). Grades already logged are not
+        logged again; each one logged is recorded against its names in the standing ledger (nothing when there are
+        none)."""
         appended: list[Event] = []
-        found: list[tuple[tuple[str, ...], Grade]]
-        pending = _pending(before)
-        if pending is not None and pending.kind == "recap":
-            record = next((e for e in after if e.kind == "answered"), None)
-            if record is None and after:
-                # grades with no record before them (a log from before replies were recorded): what the reply answered
-                # is not known, so nothing is added; it answers nothing and the batch counts it ungraded
-                return appended
-            if record is None:
-                text = said.text or ""
-                reply, answers = recap_answered(before, text, self._read, self._topic)
-                record = self._event(
-                    "answered",
-                    seq=said.seq + 1,
-                    turn=said.seq,
-                    reply=reply,
-                    answers=answers,
-                )
+        listed = put(_pending(before), self._topic)
+        if not listed:
+            return appended
+        record = next((e for e in after if e.kind == "answered"), None)
+        grades = [event for event in after if event.kind == "graded"]
+        if record is None and grades:
+            record = self._completed(said, listed, grades, _next_seq([said, *after]))
+            if record is not None:
                 self._log.append(record)
                 appended.append(record)
-            found = [
-                (names, cast(Grade, given)) for _, given, names in record.answers or ()
-            ]
-            first = record.seq + 1
-        else:
-            found = reply_grades(before, said.text or "", self._read, self._topic)
-            first = said.seq + 1
-        logged = sum(1 for event in after if event.kind == "graded")
+            return appended  # every answer of a completed record has its grade
+        if record is None:
+            reply, answers = answered(before, said.text or "", self._read, self._topic)
+            record = self._event(
+                "answered",
+                seq=said.seq + 1,
+                turn=said.seq,
+                reply=reply,
+                answers=answers,
+            )
+            self._log.append(record)
+            appended.append(record)
+        found = [
+            (names, cast(Grade, given)) for _, given, names in record.answers or ()
+        ]
+        first = record.seq + 1
+        logged = len(grades)
         for at, (constructions, verdict) in enumerate(found):
             if at < logged:
                 continue
@@ -959,6 +974,32 @@ class Harness:
             if constructions:
                 self._standing.record(constructions, verdict, self._person)
         return appended
+
+    def _completed(
+        self, said: Event, listed: Sequence[Line], grades: Sequence[Event], seq: int
+    ) -> Event | None:
+        """The ``answered`` record of the turn ``said`` that its ``grades`` (logged with no record) say, at ``seq``:
+        when there is one grade per line ``listed`` (what the move put), every grade known and all of them yeses (the
+        reply was a yes) or all noes (a no that answered every line), the answer at each line's place is that line's
+        grade and names, in order. None when the grades do not say it (fewer grades than lines: which lines a no named,
+        or what a yes's missing grades were, is not known)."""
+        given = [event.grade for event in grades]
+        if len(given) != len(listed) or not all(g in GRADES for g in given):
+            return None
+        yes = all(g in YESES for g in given)
+        if not yes and any(g in YESES for g in given):
+            return None
+        answers = tuple(
+            (at, event.grade or "", event.constructions or ())
+            for at, event in enumerate(grades)
+        )
+        return self._event(
+            "answered",
+            seq=seq,
+            turn=said.seq,
+            reply="yes" if yes else "no",
+            answers=answers,
+        )
 
     # -- the move -----------------------------------------------------------------------------------------------------
 

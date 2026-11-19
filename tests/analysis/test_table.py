@@ -246,6 +246,11 @@ def reflected(seq: int, words: str, turn: int, about: str = "fees") -> Event:
     return Event("reflected", "s-1", "p1", E, seq, state="reason", about=about, text=words, turn=turn)  # fmt: skip
 
 
+def yes_recorded(seq: int, turn: int) -> Event:
+    """The record the harness logs right after a yes to a check, at ``turn``: the checked words confirmed."""
+    return Event("answered", "s-1", "p1", E, seq, turn=turn, reply="yes", answers=((0, "bare_yes", ()),))  # fmt: skip
+
+
 def test_a_confirmed_agent_reading_and_a_live_forms_reread_of_its_sentence_are_one_cell():
     """The agent read "fees are too high" and the person confirmed it. After a batch, a live form reads the whole
     sentence as "the fees are too high for me": the two readings' words overlap in the turn, so they are rivals, one
@@ -259,6 +264,7 @@ def test_a_confirmed_agent_reading_and_a_live_forms_reread_of_its_sentence_are_o
               span=(words.index("fees"), words.index(" for")), model="m-test"),
         Event("reflected", "s-1", "p1", E, 5, state="reason", about="fees", text="fees are too high", turn=3),
         said("s-1", 6, "yes"),
+        yes_recorded(7, 6),
     ]  # fmt: skip
     grown = {
         **OPENING,
@@ -305,6 +311,7 @@ def test_a_confirmed_reply_entry_and_a_later_reading_inside_its_words_are_one_ce
             turn=3,
         ),
         said("s-1", 5, "yes"),
+        yes_recorded(6, 5),
     ]
     later = {**OPENING, words: one(words, ("ground", "fees", "nobody owns it"))}
     session = folded(events, later)
@@ -437,11 +444,18 @@ def test_two_sentences_of_one_answer_are_two_cells_when_one_is_the_agents_or_a_r
             agent_fill(4, plain, "It is cheap"),
             reflected(5, "It is cheap", 3),
             said("s-1", 6, "yes"),
+            yes_recorded(7, 6),
         ],
         read,
     )
     by_reply = folded(
-        [*opening, reflected(4, "it is cheap", 3), said("s-1", 5, "yes")], read
+        [
+            *opening,
+            reflected(4, "it is cheap", 3),
+            said("s-1", 5, "yes"),
+            yes_recorded(6, 5),
+        ],
+        read,
     )
     assert [f.source for f in by_reply.state.entries("reason", "fees")] == [
         "construction",
@@ -720,7 +734,10 @@ def test_an_agent_reading_counts_once_confirmed_at_the_recap():
     ]
     carried = Event("asked", "s-1", "p1", E, 5, state="example", about="fees",
                     text="fees are too high", turn=3)  # fmt: skip
-    let_stand = folded([*opening, carried, said("s-1", 6, "it is just so")], OPENING)
+    uptake = Event("answered", "s-1", "p1", E, 7, turn=6, reply=None, answers=())
+    let_stand = folded(
+        [*opening, carried, said("s-1", 6, "it is just so"), uptake], OPENING
+    )
     lines = (
         ("meaning", E, 1, "a shared computer", None),
         ("position", "fees", 2, "it is fair", None),

@@ -14,11 +14,14 @@ Nine kinds of event are logged:
 * ``recap``: the interviewer listed what it took from the session before the close; ``lines`` names each fill listed
   by its identity's parts, as a ``reflected`` event names its fill: ``(state, about, turn, text, to)``, in the order
   listed. It carries nothing else (the line the person was shown is ``recap.recap_text`` of the lines).
-* ``answered``: what a turn's reply to a recap answered, recorded when it was given, right after the turn and before
-  its grades: ``turn`` is the reply's ``seq``, ``reply`` its reply word (``yes``, ``no``, or none) and ``answers``,
-  per line it answered, ``(index, grade, names)``: the line's place in the recap's ``lines``, its grade and the
-  construction names that grade credits or debits; none when it answered no line. No text. The fold, the batch and a
-  resume take what a recap reply answered from this record and from nothing else, so another grammar never moves it.
+* ``answered``: what a turn answered of what the move before it put to the person (``state.put``: a recap's lines, a
+  check's words, the reading a question carried), recorded once, when the turn was given, right after the turn and
+  before its grades: ``turn`` is the turn's ``seq``, ``reply`` its reply word (``yes``, ``no``, or none) and
+  ``answers``, per thing it answered, ``(index, grade, names)``: the thing's place among those put (the line's place
+  in the recap's ``lines``; 0 for a check's words or a carried reading), its grade and the construction names that
+  grade credits or debits; none when it answered nothing (uptake, a turn that is no reply). No text. Logged for every
+  turn that answers a move that put something; none for any other turn. The fold, the batch, the next move and a
+  resume take what a turn answered from this record and from nothing else, so another grammar never moves it.
 * ``agent_fill``: a fill the interviewing agent read itself: ``state``, ``about``, the ``span`` (start, end) of the text
   of the session's most recent preceding ``said`` event, the agent's ``model`` and, for a link, its target ``to``.
 * ``closed``: the interviewer gave the session's closing line; logged once per session and carrying nothing beyond the
@@ -26,10 +29,10 @@ Nine kinds of event are logged:
   (``growth.batch.due``).
 * ``graded``: the harness graded a reply when it was given: the ``grade``, the construction names it credited or
   debited (``constructions``, possibly none: a yes to a check, and any reply to the agent's reading, names none), the
-  ``grammar`` hash the turn was read under and the ``turn`` (the reply's ``seq``); no text. One is logged for a reply
-  to a check, for a no to a carried reading, and one per line a reply to a recap confirms, corrects or rejects (in
-  the recap's line order, right after the reply). It changes no state; standing is the fold of these events
-  (``grade.fold_grades``), so a grade is never recomputed under another grammar.
+  ``grammar`` hash the turn was read under and the ``turn`` (the reply's ``seq``); no text. One is logged per answer
+  of the turn's ``answered`` record, in its order, right after it: for a reply to a check, for a no to a carried
+  reading, and per line a reply to a recap confirms, corrects or rejects. It changes no state; standing is the fold of
+  these events (``grade.fold_grades``), so a grade is never recomputed under another grammar.
 * ``failed``: the harness could not read a turn when it was given: ``turn`` is the ``seq`` of that ``said`` event; no
   text. The turn answers nothing, live and on replay (``state.paired``): what was pending before it stays pending.
 

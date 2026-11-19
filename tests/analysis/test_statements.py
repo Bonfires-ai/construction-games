@@ -104,17 +104,26 @@ def event(kind: Literal["asked", "reflected"], seq: int, state_: str, about: str
     return Event(kind, "s-1", "p1", E, seq, state=state_, about=about, text=text, turn=turn)  # fmt: skip
 
 
+def answered(seq: int, turn: int, grade: str) -> Event:
+    """The record the harness logs right after the reply at ``turn`` to a check: its one answer, ``grade`` (no
+    construction names: the fold applies the grade alone)."""
+    reply = "yes" if grade.endswith("_yes") else "no"
+    return Event("answered", "s-1", "p1", E, seq, turn=turn, reply=reply, answers=((0, grade, ()),))  # fmt: skip
+
+
 def agent(seq: int, state_: str, about: str, span: tuple[int, int]) -> Event:
     return Event("agent_fill", "s-1", "p1", E, seq, state=state_, about=about, span=span, model="m-test")  # fmt: skip
 
 
 def confirmed_by_agent(seq: int, turn: str, words: str, about: str = AB) -> list[Event]:
-    """The agent reads ``words`` of ``turn`` (said at 3) as a position, reflects it, and the person says yes."""
+    """The agent reads ``words`` of ``turn`` (said at 3) as a position, reflects it, and the person says yes (four
+    events, the last the yes's record)."""
     start = turn.index(words)
     return [
         agent(seq, "position", about, (start, start + len(words))),
         event("reflected", seq + 1, "position", about, words, 3),
         said("s-1", seq + 2, "yes"),
+        answered(seq + 3, seq + 2, "bare_yes"),
     ]
 
 
@@ -192,6 +201,7 @@ def nested_words() -> tuple[Session, dict[str, str]]:
         *position_turn(NESTED),
         event("reflected", 4, "position", AB, "it is neutral", 3),
         said("s-1", 5, "yes"),
+        answered(6, 5, "bare_yes"),
     ]
     script: Script = {
         NESTED: [((0, 14), []), ((15, len(NESTED)), [("hold", AB, form)])]
@@ -223,8 +233,9 @@ def reopened_beside_confirmed() -> tuple[Session, dict[str, str]]:
     events = [
         *position_turn(TWICE),
         *confirmed_by_agent(4, TWICE, NEUTRAL),
-        event("reflected", 7, "meaning", E, CAPTURE, 3),
-        said("s-1", 8, "no"),
+        event("reflected", 8, "meaning", E, CAPTURE, 3),
+        said("s-1", 9, "no"),
+        answered(10, 9, "rejection"),
     ]
     script = {TWICE: whole(TWICE, ("mean", E, CAPTURE), ("hold", AB, CAPTURE))}
     return session(events, script), {NEUTRAL: "p-neutral", CAPTURE: "p-captured"}
@@ -242,6 +253,7 @@ def one_reading_of_two_sentences() -> tuple[Session, dict[str, str]]:
         *position_turn(turn),
         event("reflected", 4, "position", AB, SHORT, 3),
         said("s-1", 5, "yes"),
+        answered(6, 5, "bare_yes"),
     ]
     script: Script = {
         turn: [
@@ -263,6 +275,7 @@ def agent_read_twice() -> tuple[Session, dict[str, str]]:
         agent(5, "position", AB, (at, at + len(SHORT))),
         event("reflected", 6, "position", AB, SHORT, 3),
         said("s-1", 7, "yes"),
+        answered(8, 7, "bare_yes"),
     ]
     script = {turn: whole(turn, ("hold", AB, LONG))}
     return session(events, script), {SHORT: "p-neutral", LONG: "p-captured"}
@@ -278,6 +291,7 @@ def reply_on_an_agent_entry_elsewhere() -> tuple[Session, dict[str, str]]:
         agent(4, "position", AB, (at, at + len(SHORT))),
         event("reflected", 5, "position", AB, SHORT, 3),
         said("s-1", 6, "yes"),
+        answered(7, 6, "bare_yes"),
     ]
     script = {turn: whole(turn, ("hold", AB, LONG))}
     return session(events, script), {SHORT: "p-neutral", LONG: "p-captured"}
@@ -359,6 +373,9 @@ def other_key(what: str) -> Session:
         effects.insert(0, ("ground", "fees", OWNS))
         events.append(event("reflected", 4, "reason", "fees", OWNS, 3))
         events.append(said("s-1", 5, "no" if what == "reopened" else CORRECTION))
+        events.append(
+            answered(6, 5, "rejection" if what == "reopened" else "correction")
+        )
         script[CORRECTION] = [
             ((0, 3), [], "no"),
             ((4, len(CORRECTION)), [("ground", "fees", "fees are high")]),
@@ -388,7 +405,7 @@ def test_a_reading_of_another_place_never_moves_a_reread_out_of_the_confirmed_wo
     if what != "absent":
         effects.insert(0, ("mean", E, CAPTURE, what == "provisional"))
     if what == "reopened":
-        events += [event("reflected", 7, "meaning", E, CAPTURE, 3), said("s-1", 8, "no")]  # fmt: skip
+        events += [event("reflected", 8, "meaning", E, CAPTURE, 3), said("s-1", 9, "no"), answered(10, 9, "rejection")]  # fmt: skip
     p1 = session(events, {TWICE: whole(TWICE, *effects)})
     table = with_sides(p1, {NEUTRAL: "p-neutral", CAPTURE: "p-captured"})
     assert held(table, "position") == {"p-neutral": "confirmed"}
@@ -409,6 +426,7 @@ def test_where_words_are_and_which_are_one_statement_hold_for_every_arrival_orde
             *reason_turn(BOTH),
             event("reflected", 4, "meaning", E, OWNS, 3),
             said("s-1", 5, "no"),
+            answered(6, 5, "rejection"),
         ]
         p1 = session(events, {**TWO_ABOUT, BOTH: whole(BOTH, *order)})
         where = spans(p1.state, p1.events)
@@ -501,6 +519,7 @@ def test_a_reply_entry_whose_words_occur_in_two_sentences_is_one_statement_with_
         *reason_turn(RUN),
         event("reflected", 4, "reason", "fees", "it is cheap", 3),
         said("s-1", 5, "yes"),
+        answered(6, 5, "bare_yes"),
     ]
     script: Script = {
         RUN: [
@@ -523,6 +542,7 @@ def test_an_agent_reading_made_twice_is_one_statement_with_both_places():
         agent(5, "reason", "fees", (16, 24)),
         event("reflected", 6, "reason", "fees", "is cheap", 3),
         said("s-1", 7, "yes"),
+        answered(8, 7, "bare_yes"),
     ]
     p1 = session(events, FORK_READ)
     (entry_,) = [f for f in p1.state.entries("reason", "fees") if f.source == "agent"]

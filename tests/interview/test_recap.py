@@ -24,6 +24,7 @@ from construction_games.interview.harness import (
 from construction_games.interview.log import Event, InputLog
 from construction_games.interview.policy import (
     CLOSING_LINE,
+    FAILED_LINE,
     UNAVAILABLE_LINE,
     reflection,
 )
@@ -70,6 +71,7 @@ from tests.interview.test_harness import (
     read_of,
     reply,
     said_seq,
+    trial_effect,
     unread,
 )
 
@@ -205,6 +207,18 @@ def credits(s: Session) -> list[tuple[str | None, tuple[str, ...] | None]]:
     return [(e.grade, e.constructions) for e in graded_events(s)]
 
 
+def recap_records(s: Session) -> list[tuple[str | None, object]]:
+    """The reply word and answers of the record of each turn that answered a recap, in order."""
+    answers, _ = paired(s.events())
+    return [
+        (e.reply, e.answers)
+        for e in s.events()
+        if e.kind == "answered"
+        and (move := answers.get(e.turn or 0)) is not None
+        and move.kind == "recap"
+    ]
+
+
 def replayed(s: Session) -> SessionState:
     return fold(s.events(), s.reader.read_fn, TOPIC)
 
@@ -213,7 +227,7 @@ def replayed(s: Session) -> SessionState:
 THREE = (
     ("meaning", TOPIC, 2, "nobody owns it", None),
     ("position", "decentralization", 4, "too slow", None),
-    ("reason", "decentralization", 6, "handoffs", None),
+    ("reason", "decentralization", 7, "handoffs", None),
 )
 
 
@@ -357,12 +371,18 @@ def test_a_no_to_a_carried_reading_rejects_and_debits_at_once(
     _ = s.exchange(MEANING, HOLD)  # the reason question carries "too slow"
     _ = s.exchange(word)
     no = said_seq(s, word)
+    [record] = [e for e in s.events() if e.kind == "answered" and e.turn == no]
+    assert (record.seq, record.reply, record.answers) == (
+        no + 1,
+        "no",
+        ((0, grade, ("cxn.test.hold",)),),
+    )
     [logged] = graded_events(s)
     assert (logged.grade, logged.constructions, logged.turn, logged.seq) == (
         grade,
         ("cxn.test.hold",),
         no,
-        no + 1,
+        no + 2,
     )
     assert s.standing().tally("cxn.test.hold")[grade] == 1  # pyright: ignore[reportArgumentType]
     for state in (s.harness.state(), replayed(s)):
@@ -476,8 +496,10 @@ def test_the_recap_lists_every_live_fill_once_in_tree_order():
         ev(4, "said", text="t-more"),
         ev(5, "reflected", state="position", about="decentralization", text="too old", turn=4),
         ev(6, "said", text="no"),
-        ev(7, "reflected", state="position", about="rollups", text="the way forward", turn=3),
-        ev(8, "said", text="t-dead"),
+        ev(7, "answered", turn=6, reply="no", answers=((0, "rejection", ()),)),
+        ev(8, "reflected", state="position", about="rollups", text="the way forward", turn=3),
+        ev(9, "said", text="t-dead"),
+        ev(10, "answered", turn=9, reply="no", answers=((0, "correction", ()),)),
     ]  # fmt: skip
     state = fold(events, _tree_read, TOPIC)
     assert [f.text for f in state.unattached] == ["no owner"]
@@ -486,7 +508,7 @@ def test_the_recap_lists_every_live_fill_once_in_tree_order():
         ("position", "decentralization", 2, "too slow", None),
         ("reason", "decentralization", 2, "handoffs", None),
         ("example", "decentralization", 4, "the queue", None),
-        ("position", "rollups", 8, "a dead end", None),
+        ("position", "rollups", 9, "a dead end", None),
         ("reason", "rollups", 4, "the fees", None),
     )
     assert recap_text(lines(state)) == "\n".join(
@@ -542,6 +564,7 @@ def test_the_recap_puts_an_example_under_its_own_reason_and_an_orphan_at_the_top
     events += [
         ev(8, "reflected", state="position", about="rollups", text="the way forward", turn=7),
         ev(9, "said", text="no"),
+        ev(10, "answered", turn=9, reply="no", answers=((0, "rejection", ()),)),
     ]  # fmt: skip
     state = fold(
         events, lambda text, _asked: list(LAYOUT.get(text, [unread(text)])), TOPIC
@@ -580,7 +603,8 @@ def test_an_example_whose_own_reason_is_not_listed_is_at_the_top_level_at_the_en
     events += [
         ev(7, "reflected", state="reason", about="decentralization", text="the fees", turn=5),
         ev(8, "said", text="no"),
-        ev(9, "said", text="t-rollups"),
+        ev(9, "answered", turn=8, reply="no", answers=((0, "rejection", ()),)),
+        ev(10, "said", text="t-rollups"),
     ]  # fmt: skip
     state = fold(
         events, lambda text, _asked: list(LAYOUT.get(text, [unread(text)])), TOPIC
@@ -640,7 +664,7 @@ def test_a_bare_yes_at_the_recap_credits_every_construction_read_line_once(s: Se
     assert s.exchange("yes") == [Move("close", text=CLOSING_LINE)]
     yes = said_seq(s, "yes")
     # what the reply answered is recorded when it is given (line, grade, names), then one grade per line
-    [record] = [e for e in s.events() if e.kind == "answered"]
+    [record] = [e for e in s.events() if e.kind == "answered" and e.turn == yes]
     assert (record.seq, record.turn, record.reply, record.text) == (
         yes + 1,
         yes,
@@ -775,9 +799,7 @@ def test_a_no_that_names_no_line_asks_which_one_until_the_bound(s: Session):
     _ = resumed.turn("no")
     assert resumed.next() == Move("close", text=CLOSING_LINE)
     assert graded_events(s) == [] and not s.standing_path.exists()
-    assert [(e.reply, e.answers) for e in s.events() if e.kind == "answered"] == [
-        ("no", ()),
-    ] * 3
+    assert recap_records(s) == [("no", ())] * 3
 
 
 def test_a_no_one_opener_at_the_recap_asks_which_line(s: Session):
@@ -804,10 +826,7 @@ def test_a_turn_that_is_no_reply_gets_the_recap_again(s: Session):
         assert resumed.state() == s.harness.state()
     assert moves == [first, Move("close", text=CLOSING_LINE)]
     assert first.text is not None and first.text.endswith(RECAP_CLOSING)
-    assert [(e.reply, e.answers) for e in s.events() if e.kind == "answered"][0] == (
-        None,
-        (),
-    )
+    assert recap_records(s)[0] == (None, ())
     assert credits(s) == [
         ("bare_yes", ("cxn.test.mean",)),
         ("bare_yes", ("cxn.test.hold",)),
@@ -1191,6 +1210,199 @@ def test_a_yes_whose_later_sentence_opens_with_no_is_a_yes(s: Session):
         ("bare_yes", ("cxn.test.hold",)),
         ("bare_yes", ("cxn.test.ground",)),
     ]
+
+
+#: a turn whose opener one head reads and another does not, then a no (the review's N1 probe)
+FEES_NO = "Mostly the fees. No."
+
+
+def _fees_no(opener: str) -> list[Read]:
+    """``FEES_NO`` as a head reads it: its opener unread, read by a seed form, or read by a form on trial; then a no."""
+    first = {
+        "unread": unread("Mostly the fees."),
+        "read": read_of(
+            "Mostly the fees.",
+            effect("ground", "decentralization", "the fees", FEES_NO),
+        ),
+        "trial": read_of(
+            "Mostly the fees.",
+            trial_effect("decentralization", "the fees", FEES_NO, tool="ground"),
+        ),
+    }[opener]
+    return [first, reply("no")]
+
+
+@pytest.mark.parametrize("where", ["check", "carried"])
+@pytest.mark.parametrize(("live", "later"), [("unread", "read"), ("trial", "unread")])
+def test_what_a_check_or_a_carried_reply_answered_is_never_recomputed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str, live: str, later: str
+):
+    """Whether the opener ends the search for the reply depends on the grammar. Live, the opener is unread, so the turn
+    is a no (rejected and debited), and a later head reads it; or a form on trial reads it, so the turn is no reply
+    (its record says it answered nothing), and a later head (that form withdrawn) leaves it unread. The fold applies
+    the record: replayed under either head, the line has the status the live harness gave it, and the batch counts
+    nothing ungraded."""
+    from tests.interview import test_harness
+
+    monkeypatch.setitem(test_harness.TABLE, FEES_NO, _fees_no(live))
+    s = Session(tmp_path)
+    _ = s.opened()
+    _ = s.exchange(MEANING, FRAGILE if where == "check" else HOLD)
+    _ = s.exchange(FEES_NO)
+    turn = said_seq(s, FEES_NO)
+    target, name = (
+        ("too fragile", "cxn.test.trial")
+        if where == "check"
+        else ("too slow", "cxn.test.hold")
+    )
+
+    def status(state: SessionState) -> tuple[str, int | None]:
+        [entry] = [f for fs in state.fills.values() for f in fs if f.text == target]
+        return entry.status, entry.replied
+
+    def head(text: str, asked: tuple[str, str] | None) -> list[Read]:
+        return _fees_no(later) if text == FEES_NO else s.reader.read_fn(text, asked)
+
+    no = live == "unread"
+    assert [(e.reply, e.answers) for e in s.events() if e.kind == "answered" and e.turn == turn] == [
+        ("no", ((0, "rejection", (name,)),)) if no else (None, ())
+    ]  # fmt: skip
+    assert credits(s) == ([("rejection", (name,))] if no else [])
+    expected = ("reopened", turn) if no else ("proposed", None)
+    assert status(s.harness.state()) == expected
+    for read in (s.reader.read_fn, head):
+        assert status(fold(s.events(), read, TOPIC)) == expected
+        assert _ungraded({SESSION: replay(s.events(), read)}) == (0, set())
+
+
+def test_every_turn_that_answers_something_records_what_it_answered(s: Session):
+    """A turn after a move that put something to the person (a carried reading, a check) logs its ``answered`` record
+    right after it, before its grade: what it answered and how, or that it answered nothing (uptake, a turn that is no
+    reply). A turn after a question that carried nothing (the meaning's; one whose parent was rejected) logs none."""
+    _ = s.opened()  # the meaning's question carries nothing
+    moves = s.exchange(MEANING, HOLD, "no", FRAGILE, "yes")
+    # after the no, the reason is asked again carrying nothing: "too slow" was rejected
+    assert moves[2] == Move("ask", "reason", TOPIC)
+    assert [(e.turn, e.reply, e.answers) for e in s.events() if e.kind == "answered"] == [
+        (said_seq(s, HOLD), None, ()),  # uptake of the carried "nobody owns it"
+        (said_seq(s, "no"), "no", ((0, "rejection", ("cxn.test.hold",)),)),  # the carried "too slow"
+        (said_seq(s, "yes"), "yes", ((0, "bare_yes", ()),)),  # the check of "too fragile"
+    ]  # fmt: skip
+    for text in ("no", "yes"):
+        turn = said_seq(s, text)
+        assert [(e.kind, e.seq) for e in s.events() if e.turn == turn] == [
+            ("answered", turn + 1),
+            ("graded", turn + 2),
+        ]
+
+
+@pytest.mark.parametrize("cut", ["recap", "check", "carried"])
+def test_a_reply_with_no_record_answers_nothing_until_a_resume_completes_it(
+    tmp_path: Path, cut: str
+):
+    """The process stopped right after the person's reply was logged: the turn has no record, so the fold applies
+    nothing, and the batch counts it as ungraded (it is the log's last turn: what it answers is not known yet) with
+    the names of what its move put to the person. A resume under the session's grammar decides it and logs its record
+    and grades; then the fold applies it and nothing is ungraded."""
+    s = Session(tmp_path)
+    _ = _cut_after_a_reply(s, cut)
+    names = {
+        "recap": {"cxn.test.mean", "cxn.test.hold", "cxn.test.ground"},
+        "check": {"cxn.test.trial"},
+        "carried": {"cxn.test.mean"},
+    }[cut]
+    before = replay(s.events(), s.reader.read_fn)
+    assert all(f.replied is None for f in before.entries())
+    assert _ungraded({SESSION: before}) == (1, names)
+    _ = s.new_harness().start()
+    after = replay(s.events(), s.reader.read_fn)
+    assert any(f.replied is not None for f in after.entries())
+    assert _ungraded({SESSION: after}) == (0, set())
+
+
+class AnsweredThenRaises(InputLog):
+    """An input log whose first ``answered`` append writes the line and then raises ``OSError``."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(path)
+        self.raised: bool = False
+
+    @override
+    def append(self, event: Event) -> None:
+        super().append(event)
+        if event.kind == "answered" and not self.raised:
+            self.raised = True
+            raise OSError("the log could not be synced")
+
+
+def test_a_turn_whose_empty_record_was_written_and_then_failed_answers_nothing(
+    s: Session,
+):
+    """Uptake's record says the turn answered nothing; when the turn fails after it was written, the turn is marked
+    failed like any turn with no grade (the record is ignored), the carried question stays pending, and the same words
+    sent again answer it."""
+    _ = s.opened()
+    _ = s.exchange(MEANING)
+    harness = _on(s, AnsweredThenRaises(s.log.path))
+    _ = harness.start()
+    assert harness.next() == Move("ask", "position", TOPIC, quote="nobody owns it")
+    with pytest.raises(OSError):
+        _ = harness.turn(HOLD)
+    assert [e.kind for e in s.events()][-3:] == ["said", "answered", "failed"]
+    assert harness.next() == Move("failed", text=FAILED_LINE)
+    assert paired(s.events())[1] == [e for e in s.events() if e.kind == "asked"][-1]
+    _ = harness.turn(HOLD)
+    assert harness.next() == Move("ask", "reason", TOPIC, quote="too slow")
+    assert replayed(s) == harness.state()
+
+
+def test_a_reply_with_grades_and_no_record_is_completed_from_its_grades_on_resume(
+    tmp_path: Path,
+):
+    """A log written before every reply was recorded: a check's reply has its grade and no record. As the log's last
+    turn, a resume completes the record from the grade (one grade for the one line put), logged after it, and the fold
+    then applies it; earlier in a log, such a turn answered nothing and lacks no grade."""
+    s = Session(tmp_path)
+    _ = s.opened()
+    _ = s.exchange(MEANING, FRAGILE)
+    no = max(e.seq for e in s.events()) + 1
+    s.log.append(Event("said", SESSION, PERSON, TOPIC, no, text="no"))
+    s.log.append(
+        Event(
+            "graded",
+            SESSION,
+            PERSON,
+            TOPIC,
+            no + 1,
+            turn=no,
+            grade="rejection",
+            constructions=("cxn.test.trial",),
+            grammar="g-fake",
+        )
+    )
+    old = replay(s.events(), s.reader.read_fn)
+    assert all(f.replied is None for f in old.entries())
+    assert _ungraded({SESSION: old}) == (1, {"cxn.test.trial"})
+    _ = s.new_harness().start()
+    [record] = [e for e in s.events() if e.kind == "answered" and e.turn == no]
+    assert (record.seq, record.turn, record.reply, record.answers) == (
+        no + 2,
+        no,
+        "no",
+        ((0, "rejection", ("cxn.test.trial",)),),
+    )
+    assert len(graded_events(s)) == 1
+    [fragile] = [f for f in replayed(s).fills[("position", TOPIC)]]
+    assert (fragile.status, fragile.replied) == ("reopened", no)
+    # earlier in a log (another turn after it), the same reply answers nothing and lacks no grade
+    later = InputLog(tmp_path / "earlier.jsonl")
+    for event in s.events():
+        if not (event.kind == "answered" and event.turn == no):
+            later.append(event)
+    later.append(Event("said", SESSION, PERSON, TOPIC, no + 3, text=UNREAD))
+    earlier = replay(later.events(SESSION), s.reader.read_fn)
+    assert all(f.replied is None for f in earlier.entries())
+    assert _ungraded({SESSION: earlier}) == (0, set())
 
 
 def test_live_and_replay_agree(s: Session):

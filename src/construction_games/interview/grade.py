@@ -3,9 +3,11 @@ constructions behind them, and the ledger that keeps the count. Which replies cr
 (``harness.reply_grades``: only a recap line's yes credits).
 
 ``grade`` is pure: the reads of the answering turn, the key the words were put under and the words (and a link's
-target) give one of four grades, or None when the turn holds no reply. It judges a correction exactly as the state
-fold does: a "no" with other words (or, for a link, another target) for that key corrects, a meaning being keyed by the
-topic; a "no" that only repeats the refused words is a plain refusal.
+target) give one of four grades, or None when the turn holds no reply. A "no" with other words (or, for a link, another
+target) for that key corrects, a meaning being keyed by the topic; a "no" that only repeats the refused words is a
+plain refusal. The harness grades a check's or a carried reading's reply with it once, when the reply is given, and
+records the grade in the turn's ``answered`` record; the state fold applies that grade (a correction withdraws, a
+rejection reopens) and judges nothing itself.
 
 ``Standing`` is a small persistent ledger, per construction name: how often each grade was recorded and which persons
 said yes. ``fold_grades`` builds one from a log's ``graded`` events, the grades the harness logged when they were given
@@ -48,7 +50,7 @@ def grade(
     ``bare_yes``. "no" with at least one effect on the asked key that differs from what was reflected is a
     ``correction``; any other "no" is a ``rejection``.
 
-    As in the state fold (``state._collect_said``, its ``corrected``), compared through ``state.squash``: an effect
+    Compared through ``state.squash`` (the fold applies the grade this gives, as recorded): an effect
     with no words is no reading; an effect is on the asked key when its state (through ``TOOL_STATE``) is ``asked[0]``
     and the state is ``meaning`` (keyed by the topic, whatever the effect's ``about``) or its ``about`` is
     ``asked[1]``; it differs when its text differs from ``words``, or, for a link, its ``to`` from ``to`` (a missing

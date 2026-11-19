@@ -617,7 +617,9 @@ def test_a_turn_logged_before_a_crash_is_processed_on_resume(
     resumed = s.new_harness()
     assert resumed.start().failed is False
     [logged] = graded_events(s)
-    assert (logged.grade, logged.turn, logged.seq) == ("rejection", no, no + 1)
+    # its record first (what it answered), then its grade
+    assert (logged.grade, logged.turn, logged.seq) == ("rejection", no, no + 2)
+    assert [e.kind for e in s.events() if e.turn == no] == ["answered", "graded"]
     assert failed_events(s) == []
     [entry] = resumed.state().entries("meaning", TOPIC)
     assert (entry.status, entry.replied) == ("reopened", no)
@@ -701,7 +703,13 @@ def test_a_marker_that_could_not_be_written_is_written_before_the_next_turn(s: S
     assert failed_events(s) == [] and s.events()[-1].kind == "said"
     s.reader.fail = False
     _ = harness.turn("no")
-    assert [e.kind for e in s.events()][-4:] == ["said", "failed", "said", "graded"]
+    assert [e.kind for e in s.events()][-5:] == [
+        "said",
+        "failed",
+        "said",
+        "answered",
+        "graded",
+    ]
     first, second = [e.seq for e in s.events() if e.kind == "said" and e.text == "no"]
     [marker] = failed_events(s)
     [logged] = graded_events(s)
@@ -1095,9 +1103,9 @@ def test_resuming_a_session_from_its_log(s: Session):
     _ = s.exchange(MEANING)  # the next question carries its words
     _ = s.harness.turn(
         UNREAD
-    )  # answered with no reply, and the harness stopped before its move
+    )  # answered with no reply (its record says so), and the harness stopped before its move
     first_events = s.events()
-    assert first_events[-1].kind == "said"
+    assert [e.kind for e in first_events][-2:] == ["said", "answered"]
     resumed = s.new_harness()
     context = resumed.start()
     assert [(f.state, f.text) for f in context.fills] == [("meaning", "nobody owns it")]
@@ -1108,7 +1116,12 @@ def test_resuming_a_session_from_its_log(s: Session):
     assert resumed.next() == Move("ask", "reason", TOPIC, quote="too slow")
     events = s.events()
     assert events[: len(first_events)] == first_events
-    assert [e.kind for e in events[len(first_events) :]] == ["asked", "said", "asked"]
+    assert [e.kind for e in events[len(first_events) :]] == [
+        "asked",
+        "said",
+        "answered",
+        "asked",
+    ]
     seqs = [e.seq for e in events]
     assert seqs == sorted(set(seqs))
 
@@ -1172,7 +1185,8 @@ def test_a_grade_is_logged_once_with_names_and_grammar_hash(s: Session):
         "g-fake",
         no,
     )
-    assert (logged.seq, logged.session, logged.person) == (no + 1, SESSION, PERSON)
+    # right after the reply's record (what it answered: ``test_recap``)
+    assert (logged.seq, logged.session, logged.person) == (no + 2, SESSION, PERSON)
     assert (logged.text, logged.state, logged.about, logged.span) == (None,) * 4
     assert s.standing().tally("cxn.test.mean")["rejection"] == 1
     # the agent's reading: graded and logged, no construction named, the ledger untouched

@@ -16,6 +16,7 @@ from construction_games.interview.grade import (
     grade,
     ready_counts,
 )
+from construction_games.interview.harness import answered
 from construction_games.interview.log import Event
 from construction_games.interview.state import Effect, Read, Receipt, fold
 
@@ -224,9 +225,12 @@ PARITY: list[
 
 
 @pytest.mark.parametrize("case", PARITY)
-def test_grade_and_the_fold_agree_on_a_correction(
+def test_the_fold_applies_the_correction_the_harness_recorded(
     case: tuple[str, str, str, str | None, list[tuple[str, str, str, str | None]]],
 ):
+    """A no to a check is graded once, when it is given (``harness.answered``, by ``grade``), and recorded; the fold
+    applies the recorded grade and judges nothing: the checked words withdrawn for a correction, reopened for a
+    rejection."""
     state, about, words, to, effects = case
     answer = [reply("no"), heard(*effects)]
     events = [
@@ -243,17 +247,27 @@ def test_grade_and_the_fold_agree_on_a_correction(
             turn=1,
             to=to,
         ),
-        Event("said", "s-1", "p-1", TOPIC, 3, text="the answer"),
     ]
     reads = {"the first turn": [], "the answer": answer}
-    folded = fold(events, lambda text, _: reads[text])
+
+    def read(text: str, _asked: tuple[str, str] | None) -> list[Read]:
+        return reads[text]
+
+    expected = grade(answer, (state, about), words, to)
+    word, answers = answered(events, "the answer", read, TOPIC)
+    assert (word, [given for _, given, _ in answers]) == ("no", [expected])
+    events += [
+        Event("said", "s-1", "p-1", TOPIC, 3, text="the answer"),
+        Event("answered", "s-1", "p-1", TOPIC, 4, turn=3, reply=word, answers=answers),
+    ]
+    folded = fold(events, read)
     entries = [
         *(f for fills in folded.fills.values() for f in fills),
         *folded.unattached,
     ]
     [replied] = [f for f in entries if f.source == "reply"]
     by_fold = {"withdrawn": "correction", "reopened": "rejection"}[replied.status]
-    assert grade(answer, (state, about), words, to) == by_fold
+    assert by_fold == expected
 
 
 def test_no_reply_is_no_grade():

@@ -11,12 +11,14 @@ from typing import cast
 
 import pytest
 
+from construction_games.interview.harness import answered
 from construction_games.interview.log import Event, EventKind, InputLog
 from construction_games.interview.schema import Status
 from construction_games.interview.state import (
     Effect,
     Fill,
     Read,
+    ReadFn,
     Receipt,
     Refused,
     SessionState,
@@ -228,6 +230,28 @@ class Script:
         )
         return self.last.seq
 
+    def reply(self, text: str, read: ReadFn | None = None) -> int:
+        """A turn and, right after it, its ``answered`` record, as the harness logs them: what the turn answered of
+        what the pending move put to the person, decided once under the session's reader (``read``, this module's
+        ``TABLE`` by default) by the harness's own rule (``harness.answered``). The fold applies that record under any
+        reader."""
+        before = list(self.events)
+        turn = self.said(text)
+        reply, answers = answered(before, text, read or FakeRead(TABLE), TOPIC)
+        self.events.append(
+            Event(
+                "answered",
+                SESSION,
+                PERSON,
+                TOPIC,
+                self._seq(),
+                turn=turn,
+                reply=reply,
+                answers=answers,
+            )
+        )
+        return turn
+
     def asked(self, state: str, about: str) -> None:
         self.events.append(
             Event(
@@ -287,7 +311,7 @@ def test_a_confirmed_entry_stays_current_beside_another_reading_of_its_turn():
     script = held()
     turn = script.said(TWO_REASONS)
     script.reflected("reason", "ethereum", A, turn)
-    _ = script.said("yes")
+    _ = script.reply("yes")
     state = run(script)
     current = state.current("reason", "ethereum")
     assert current is not None and (current.text, current.status) == (A, "confirmed")
@@ -310,7 +334,7 @@ def test_fold_ignores_closed():
     _ = script.said(MEANING)
     turn = script.said(HOLD)
     script.reflected("position", "ethereum", "too slow", turn)
-    _ = script.said("yes")
+    _ = script.reply("yes")
     script.asked("reason", "ethereum")
     # room between the seqs for the closes, which the fold must step over
     events = [
@@ -331,7 +355,7 @@ def test_fold_ignores_graded():
     _ = script.said(MEANING)
     turn = script.said(HOLD)
     script.reflected("position", "ethereum", "too slow", turn)
-    _ = script.said("yes")
+    _ = script.reply("yes")
     _ = script.said(GROUND)
     events = [
         replace(e, seq=e.seq * 10, turn=None if e.turn is None else e.turn * 10)
@@ -362,23 +386,23 @@ def failed(seq: int, turn: int | None) -> Event:
 
 
 def test_a_failed_turn_answers_no_reflection():
-    """A "no" in a turn marked failed moves nothing and leaves the reflection pending; the same "no" given again in
-    the next turn reopens the entry, once."""
+    """A "no" in a turn marked failed moves nothing (its record, written before the failure, is ignored) and leaves
+    the reflection pending; the same "no" given again in the next turn reopens the entry, once."""
     script = Script()
     _ = script.said(MEANING)
     turn = script.said(HOLD)
     script.reflected("position", "ethereum", "too slow", turn)
     reflection = script.last
-    no = script.said("no")
+    no = script.reply("no")
     unmarked = run(script).current("position", "ethereum")
     assert unmarked is not None and unmarked.status == "reopened"
-    script.events.append(failed(no + 1, no))
+    script.events.append(failed(script.last.seq + 1, no))
     marked = run(script).current("position", "ethereum")
     assert marked is not None
     assert (marked.status, marked.replied) == ("proposed", None)
     answers, pending = paired(script.events)
     assert answers[no] is None and pending == reflection
-    again = script.said("no")
+    again = script.reply("no")
     entry = run(script).current("position", "ethereum")
     assert entry is not None and (entry.status, entry.replied) == ("reopened", again)
     assert paired(script.events) == (
@@ -562,7 +586,7 @@ def test_a_reply_entry_does_not_move_the_focus() -> None:
     script = held()
     _ = script.said(GROUND)
     script.reflected("position", TOPIC, "too slow", HOLD_TURN)
-    _ = script.said("yes")
+    _ = script.reply("yes")
     for read in (reader(), reader(SLOW), reader(drop=(HOLD,))):
         assert fold(script.events, read).focus == ("reason", TOPIC)
 
@@ -988,7 +1012,7 @@ def test_a_reply_leaves_a_reading_on_trial_provisional_and_a_reply_entry_never_i
     script = held()
     turn = script.said(GROUND_AGAIN)
     script.reflected("reason", TOPIC, A, turn)
-    _ = script.said("yes")
+    _ = script.reply("yes")
     # replied to like any other: confirmed, and still provisional (what leaves it out is not the fold)
     [reason] = fold(script.events, reader(TRIAL_GROUND)).fills[("reason", TOPIC)]
     assert (reason.status, reason.source, reason.provisional) == (
@@ -1060,9 +1084,9 @@ def test_fold_is_pure_and_does_not_depend_on_the_order_of_the_list(
     _ = script.said(GROUND)
     _ = script.said(HOLD)
     script.reflected("position", TOPIC, "too slow", 3)
-    _ = script.said("yes")
+    _ = script.reply("yes")
     script.reflected("reason", TOPIC, A, 2)
-    _ = script.said(NO_WALLETS)
+    _ = script.reply(NO_WALLETS)
     _ = script.said(AGENT_TURN)
     script.agent_fill("objection", TOPIC, (4, 13))
     log = InputLog(tmp_path / "nested" / "input.jsonl")
@@ -1091,7 +1115,7 @@ def test_fold_is_pure_and_does_not_depend_on_the_order_of_the_list(
 def test_yes_confirms_exactly_the_reflected_words() -> None:
     script = held()
     script.reflected("position", TOPIC, "too slow", HOLD_TURN)
-    answer = script.said("yes")
+    answer = script.reply("yes")
 
     same = run(script)
     assert rows(same.fills[("position", TOPIC)]) == [
@@ -1126,7 +1150,7 @@ def test_a_reply_never_lands_on_the_same_words_from_another_turn() -> None:
     script = held()
     later = script.said(SLOW_AGAIN)
     script.reflected("position", TOPIC, "too slow", HOLD_TURN)
-    _ = script.said("yes")
+    _ = script.reply("yes")
     again = {
         SLOW_AGAIN: [
             read_of(SLOW_AGAIN, effect("hold", "ethereum", "too slow", SLOW_AGAIN))
@@ -1151,7 +1175,7 @@ def test_a_reply_never_lands_on_the_same_words_from_another_turn() -> None:
 def test_a_bare_no_reopens_the_reflected_words_under_every_reader() -> None:
     script = held()
     script.reflected("position", TOPIC, "too slow", HOLD_TURN)
-    answer = script.said("no")
+    answer = script.reply("no")
     for read in (reader(), reader(SLOW), reader(drop=(HOLD,))):
         state = fold(script.events, read)
         refused = the_one(state, "position", TOPIC, HOLD_TURN, "too slow")
@@ -1167,10 +1191,56 @@ def test_a_bare_no_reopens_the_reflected_words_under_every_reader() -> None:
     ]
 
 
+def recorded(script: Script, turn: int, reply: str | None, *answers: object) -> None:
+    """Log the ``answered`` record of ``turn`` as given (not decided here)."""
+    script.events.append(
+        Event(
+            "answered",
+            SESSION,
+            PERSON,
+            TOPIC,
+            script.last.seq + 1,
+            turn=turn,
+            reply=reply,
+            answers=cast(tuple[tuple[int, str, tuple[str, ...]], ...], answers),
+        )
+    )
+
+
+def test_a_reply_is_applied_from_its_record_and_from_nothing_else() -> None:
+    """The fold never reads a turn to find whether it is a reply. A "no" whose record says it answered nothing (it
+    was no reply under the grammar it was given under), and a "no" with no record (not the log's last turn), reopen
+    nothing under any reader; a recorded rejection reopens the words though the turn also reads other words for the
+    key (the fold does not make it a correction)."""
+    readers = (reader(), reader(SLOW), reader(drop=(HOLD,)), FakeRead({}))
+    for record in ("empty", "none"):
+        script = held()
+        script.reflected("position", TOPIC, "too slow", HOLD_TURN)
+        no = script.said("no")
+        if record == "empty":
+            recorded(script, no, None)
+        _ = script.said(UNREAD)
+        for read in readers:
+            state = fold(script.events, read)
+            assert all(f.replied is None for f in every(state)), record
+    script = held()
+    script.reflected("position", TOPIC, "too slow", HOLD_TURN)
+    no = script.said(CORRECTION)
+    recorded(script, no, "no", (0, "rejection", ("cxn.test.hold",)))
+    for read in readers:
+        state = fold(script.events, read)
+        refused = the_one(state, "position", TOPIC, HOLD_TURN, "too slow")
+        assert (refused.status, refused.replied) == ("reopened", no)
+    assert rows(run(script).fills[("position", TOPIC)]) == [
+        ("too slow", "reopened", "construction"),
+        ("too expensive", "proposed", "construction"),
+    ]
+
+
 def test_no_with_new_words_withdraws_the_reflected_words() -> None:
     script = held()
     script.reflected("position", TOPIC, "too slow", HOLD_TURN)
-    answer = script.said(CORRECTION)
+    answer = script.reply(CORRECTION)
 
     same = run(script)
     assert rows(same.fills[("position", TOPIC)]) == [
@@ -1208,7 +1278,7 @@ def test_a_no_that_repeats_the_refused_words_reopens_them() -> None:
     script = held()
     _ = script.said(GROUND)
     script.reflected("position", TOPIC, "too slow", HOLD_TURN)
-    answer = script.said(NO_SLOW)
+    answer = script.reply(NO_SLOW)
     state = run(script)
     # a bare no: the refused words are reopened, the repeat adds nothing, the key stays live
     assert rows(state.fills[("position", TOPIC)]) == [
@@ -1240,7 +1310,7 @@ def test_a_no_to_a_link_with_the_same_words_and_another_target_withdraws_it() ->
     script = held()
     turn = script.said(LINK)
     script.reflected("link", TOPIC, "like the early web", turn, to="the early web")
-    new = script.said(no_old_web)
+    new = script.reply(no_old_web, reader(changes))
     for read in (reader(changes), reader(changes, drop=(LINK,))):
         state = fold(script.events, read)
         seen = the_one(
@@ -1252,20 +1322,21 @@ def test_a_no_to_a_link_with_the_same_words_and_another_target_withdraws_it() ->
         ]
 
 
-def corrected_back() -> Script:
-    """A position, withdrawn for other words, which are then refused in a turn that says the first words again."""
+def corrected_back(last: ReadFn | None = None) -> tuple[Script, int, int]:
+    """A position, withdrawn for other words, which are then refused in a turn that says the first words again (its
+    reply decided under ``last``, the session's reader by default); with the turns of the other words and of the
+    refusal."""
     script = held()
     _ = script.said(GROUND)
     script.reflected("position", TOPIC, "too slow", HOLD_TURN)
-    expensive = script.said(CORRECTION)
+    expensive = script.reply(CORRECTION)
     script.reflected("position", TOPIC, "too expensive", expensive)
-    _ = script.said(NO_SLOW_AFTER_ALL)
-    return script
+    back = script.reply(NO_SLOW_AFTER_ALL, last)
+    return script, expensive, back
 
 
 def test_correcting_back_to_withdrawn_words_holds_them_again() -> None:
-    script = corrected_back()
-    back = script.last.seq
+    script, expensive, back = corrected_back()
     for read in (reader(), reader(SLOW), reader(drop=(HOLD,))):
         state = fold(script.events, read)
         assert the_one(state, "position", TOPIC, HOLD_TURN, "too slow").status == (
@@ -1279,23 +1350,24 @@ def test_correcting_back_to_withdrawn_words_holds_them_again() -> None:
     state = run(script)
     assert [(f.text, f.status, f.turn) for f in state.fills[("position", TOPIC)]] == [
         ("too slow", "withdrawn", HOLD_TURN),
-        ("too expensive", "withdrawn", back - 2),
+        ("too expensive", "withdrawn", expensive),
         ("too slow", "proposed", back),
     ]
     assert state.status("position", TOPIC) == "proposed"
 
 
 def test_an_agent_fill_of_withdrawn_words_holds_them_again() -> None:
-    # the last turn is not read at all; the agent reads the first words from it
-    script = corrected_back()
-    back = script.last.seq
+    # the last turn is not read at all (so it was no reply: its record answers nothing); the agent reads the first
+    # words from it
+    unread_last = reader(drop=(NO_SLOW_AFTER_ALL,))
+    script, expensive, back = corrected_back(unread_last)
     script.agent_fill("position", TOPIC, span_of(NO_SLOW_AFTER_ALL, "too slow"))
-    state = fold(script.events, reader(drop=(NO_SLOW_AFTER_ALL,)))
+    state = fold(script.events, unread_last)
     assert [
         (f.text, f.status, f.turn, f.source) for f in state.fills[("position", TOPIC)]
     ] == [
         ("too slow", "withdrawn", HOLD_TURN, "construction"),
-        ("too expensive", "proposed", back - 2, "construction"),
+        ("too expensive", "proposed", expensive, "construction"),
         ("too slow", "proposed", back, "agent"),
     ]
     assert state.status("position", TOPIC) == "proposed"
@@ -1307,7 +1379,7 @@ def test_a_repeat_that_a_reply_names_is_kept() -> None:
     script = held()
     later = script.said(SLOW_AGAIN)
     script.reflected("position", TOPIC, "too slow", later)
-    answer = script.said("no")
+    answer = script.reply("no")
     again = {
         SLOW_AGAIN: [
             read_of(SLOW_AGAIN, effect("hold", "ethereum", "too slow", SLOW_AGAIN))
@@ -1344,7 +1416,7 @@ def test_a_later_reply_about_the_same_words_replaces_an_earlier_one() -> None:
         last = 0
         for answer in answers:
             script.reflected("position", TOPIC, "too slow", HOLD_TURN)
-            last = script.said(answer)
+            last = script.reply(answer)
         for read in (reader(), reader(SLOW), reader(drop=(HOLD,))):
             state = fold(script.events, read)
             replied = the_one(state, "position", TOPIC, HOLD_TURN, "too slow")
@@ -1356,7 +1428,7 @@ def test_the_first_yes_or_no_of_a_turn_counts() -> None:
     for answer, status in ((YES_THEN_NO, "confirmed"), (NO_THEN_YES, "reopened")):
         script = held()
         script.reflected("position", TOPIC, "too slow", HOLD_TURN)
-        _ = script.said(answer)
+        _ = script.reply(answer)
         for read in (reader(), reader(SLOW)):
             state = fold(script.events, read)
             assert the_one(state, "position", TOPIC, HOLD_TURN, "too slow").status == (
@@ -1367,7 +1439,7 @@ def test_the_first_yes_or_no_of_a_turn_counts() -> None:
 def test_yes_with_a_new_fill_confirms_and_adds() -> None:
     script = held()
     script.reflected("position", TOPIC, "too slow", HOLD_TURN)
-    _ = script.said(YES_BECAUSE)
+    _ = script.reply(YES_BECAUSE)
     for read in (reader(), reader(SLOW)):
         state = fold(script.events, read)
         assert the_one(state, "position", TOPIC, HOLD_TURN, "too slow").status == (
@@ -1382,7 +1454,7 @@ def test_a_link_reply_keeps_the_target_the_person_saw() -> None:
         script = held()
         turn = script.said(LINK)
         script.reflected("link", TOPIC, "like the early web", turn, to="The early  web")
-        _ = script.said(answer)
+        _ = script.reply(answer)
 
         same = run(script)
         assert [(f.to, f.status, f.source) for f in same.fills[("link", TOPIC)]] == [
@@ -1406,7 +1478,7 @@ def test_a_no_to_an_agent_fill_stays_on_the_agent_words() -> None:
     turn = script.said(AGENT_TURN)
     script.agent_fill("reason", TOPIC, (4, 13))
     script.reflected("reason", TOPIC, "gas costs", turn)
-    _ = script.said("no")
+    _ = script.reply("no")
     newer = {
         AGENT_TURN: [
             read_of(
@@ -1428,7 +1500,7 @@ def test_a_reply_about_words_whose_parent_is_not_live_waits_with_its_status() ->
     for answer, status in (("yes", "confirmed"), ("no", "reopened")):
         script = held()
         script.reflected("position", TOPIC, "too slow", HOLD_TURN)
-        answered = script.said(answer)
+        answered = script.reply(answer)
 
         nothing = fold(script.events, only())
         assert nothing.fills == {}
@@ -1480,7 +1552,7 @@ def test_a_reply_lands_the_same_whenever_the_parent_is_filled() -> None:
     turn = script.said(GROUND)
     _ = script.said(HOLD)
     script.reflected("reason", TOPIC, A, turn)
-    _ = script.said("yes")
+    _ = script.reply("yes")
     _ = script.said(SLOW_AGAIN)
     for reason in (A, "high fees"):
         early = fold(script.events, reading(HOLD, reason))
@@ -1502,9 +1574,9 @@ THREE_READERS = (None, ONLY_A, ONLY_B)
 def test_second_reviewer_p1_no_to_b_then_yes_to_a() -> None:
     script, turn = two_reasons()
     script.reflected("reason", TOPIC, B, turn)
-    _ = script.said("no")
+    _ = script.reply("no")
     script.reflected("reason", TOPIC, A, turn)
-    _ = script.said("yes")
+    _ = script.reply("yes")
     for changes in THREE_READERS:
         state = fold(script.events, reader(changes))
         assert state.status("reason", TOPIC) == "reopened"
@@ -1517,9 +1589,9 @@ def test_second_reviewer_p1_no_to_b_then_yes_to_a() -> None:
 def test_second_reviewer_p2_no_to_b_then_no_to_a_with_a_new_reason() -> None:
     script, turn = two_reasons()
     script.reflected("reason", TOPIC, B, turn)
-    _ = script.said("no")
+    _ = script.reply("no")
     script.reflected("reason", TOPIC, A, turn)
-    new = script.said(NO_WALLETS)
+    new = script.reply(NO_WALLETS)
     for changes in THREE_READERS:
         state = fold(script.events, reader(changes))
         assert state.status("reason", TOPIC) == "reopened"
@@ -1532,9 +1604,9 @@ def test_second_reviewer_p2_no_to_b_then_no_to_a_with_a_new_reason() -> None:
 def test_second_reviewer_p3_no_to_a_with_a_new_reason_then_no_to_b() -> None:
     script, turn = two_reasons()
     script.reflected("reason", TOPIC, A, turn)
-    new = script.said(NO_WALLETS)
+    new = script.reply(NO_WALLETS)
     script.reflected("reason", TOPIC, B, turn)
-    _ = script.said("no")
+    _ = script.reply("no")
     for changes in THREE_READERS:
         state = fold(script.events, reader(changes))
         assert state.status("reason", TOPIC) == "reopened"
@@ -1557,7 +1629,7 @@ def test_first_reviewer_a_no_to_a_waiting_reason_in_the_turn_that_places_its_par
             _ = script.said(GROUND_ROLLUPS)
         _ = script.said(HOLD)
         script.reflected("reason", TOPIC, A, turn)
-        _ = script.said(NO_SLOW)
+        _ = script.reply(NO_SLOW)
         texts = [MEANING, GROUND, GROUND_ROLLUPS, *([HOLD] if reads_position else [])]
         state = fold(script.events, only(*texts))
         case = (reads_position, second)
@@ -1582,10 +1654,10 @@ def test_every_reply_has_exactly_one_entry_with_its_words_turn_and_status() -> N
     def log_one() -> tuple[Script, list[Expected]]:
         script = held()
         script.reflected("position", TOPIC, "too slow", HOLD_TURN)
-        _ = script.said("yes")
+        _ = script.reply("yes")
         turn = script.said(GROUND)
         script.reflected("reason", TOPIC, A, turn)
-        _ = script.said("no")
+        _ = script.reply("no")
         return script, [
             ("position", TOPIC, HOLD_TURN, "too slow", None, "confirmed"),
             ("reason", TOPIC, turn, A, None, "reopened"),
@@ -1594,12 +1666,12 @@ def test_every_reply_has_exactly_one_entry_with_its_words_turn_and_status() -> N
     def log_two() -> tuple[Script, list[Expected]]:
         script = held()
         script.reflected("position", TOPIC, "too slow", HOLD_TURN)
-        _ = script.said("no")
+        _ = script.reply("no")
         script.reflected("position", TOPIC, "too slow", HOLD_TURN)
-        _ = script.said("yes")
+        _ = script.reply("yes")
         turn = script.said(LINK)
         script.reflected("link", TOPIC, "like the early web", turn, to="the early web")
-        _ = script.said("no")
+        _ = script.reply("no")
         return script, [
             ("position", TOPIC, HOLD_TURN, "too slow", None, "confirmed"),
             ("link", TOPIC, turn, "like the early web", "the early web", "reopened"),
@@ -1611,11 +1683,11 @@ def test_every_reply_has_exactly_one_entry_with_its_words_turn_and_status() -> N
         turn = script.said(GROUND)
         position = script.said(HOLD)
         script.reflected("reason", TOPIC, A, turn)
-        _ = script.said(NO_WALLETS)
+        _ = script.reply(NO_WALLETS)
         script.reflected("position", TOPIC, "too slow", position)
-        _ = script.said(CORRECTION)
+        _ = script.reply(CORRECTION)
         script.reflected("meaning", TOPIC, "a shared computer", 1)
-        _ = script.said("yes")
+        _ = script.reply("yes")
         return script, [
             ("reason", TOPIC, turn, A, None, "withdrawn"),
             ("position", TOPIC, position, "too slow", None, "withdrawn"),
@@ -1625,11 +1697,11 @@ def test_every_reply_has_exactly_one_entry_with_its_words_turn_and_status() -> N
     def log_four() -> tuple[Script, list[Expected]]:
         script, turn = two_reasons()
         script.reflected("reason", TOPIC, B, turn)
-        _ = script.said("no")
+        _ = script.reply("no")
         script.reflected("reason", TOPIC, A, turn)
-        _ = script.said("yes")
+        _ = script.reply("yes")
         script.reflected("reason", TOPIC, B, turn)
-        _ = script.said(NO_WALLETS)
+        _ = script.reply(NO_WALLETS)
         return script, [
             ("reason", TOPIC, turn, A, None, "confirmed"),
             ("reason", TOPIC, turn, B, None, "withdrawn"),
