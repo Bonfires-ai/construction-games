@@ -208,6 +208,45 @@ def test_provisional_withdrawn_and_unattached_fills_are_not_cells():
     assert table.silent == {(E, "condition"): ("p1",)}
 
 
+def test_a_rejected_reading_leaves_its_place_asked_and_empty():
+    """A bare "no" to a reflected reading leaves it reopened. The fold sets no asked-empty mark on a key a turn read,
+    but the state was put to the person and nothing fills it: asked and empty, and the row is silent there. A row whose
+    other key fills the place is not."""
+    rejected = entry("reason", "nobody owns it", status="reopened")
+    one = state(E, entry("position", "it is fair"), rejected)
+    assert one.asked_empty == set()
+    other = state(
+        E,
+        entry("position", "it is fair, too"),
+        entry("reason", "nobody owns it, really"),
+    )
+    third = state(
+        E,
+        entry("position", "it is fair, yes"),
+        entry("reason", "nobody owns it, no", status="reopened"),
+        entry("reason", "it is cheap", about="the fees"),
+    )
+    table = table_of(
+        {
+            "s-1": Session("p1", one),
+            "s-2": Session("p2", other),
+            "s-3": Session("p3", third),
+        },
+        {
+            "it is fair": "p-fair",
+            "it is fair, too": "p-fair",
+            "it is fair, yes": "p-fair",
+            "nobody owns it": "r-owner",
+            "nobody owns it, really": "r-owner",
+            "nobody owns it, no": "r-owner",
+            "it is cheap": "r-cheap",
+        },
+    )
+    assert table.cells[("p1", (E, "reason", "r-owner"))] == "asked_empty"
+    assert table.cell("p3", (E, "reason", "r-owner")) is None
+    assert table.silent == {(E, "reason"): ("p1",)}
+
+
 def test_an_uncategorised_fill_makes_no_column_and_is_tallied():
     """A fill no category reads counts the row among those who filled its place, makes no column, and is tallied per
     place and row. In another category's column of that place the row has no cell: it spoke there, but not that."""

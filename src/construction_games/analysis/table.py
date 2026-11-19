@@ -25,8 +25,9 @@ Cells, for a row and a column ``(t, s, c)``:
 * ``objects``: ``s`` is ``objection`` and a counted objection of the row on ``t`` is categorised ``c``, whatever its
   status;
 * no cell (``Table.cell`` gives None): the row filled the place ``(t, s)``, but with other categories, or none;
-* ``asked_empty``: the row filled nothing at ``(t, s)``, and a key of state ``s`` was asked on ``t`` and got nothing
-  (the fold's ``asked_empty`` mark);
+* ``asked_empty``: the row filled nothing at ``(t, s)``, and a key of state ``s`` on ``t`` was asked and got nothing
+  (the fold's ``asked_empty`` mark) or holds a rejected reading (a reopened current entry: the state was put to the
+  person, and the fold marks no key a turn read);
 * ``not_asked``: the row filled nothing at ``(t, s)`` and was never asked there (a row with no session on ``t``
   included).
 
@@ -285,6 +286,10 @@ def _add(b: _Building, session: Session, categorise: Categorise) -> None:
             b.targets.setdefault(at, set()).update(_target(fill))
     for state, _ in graph.asked_empty:
         b.asked.setdefault((topic, state), set()).add(row)
+    for key in graph.fills:  # a rejected reading: its state was put to the person
+        current = graph.current(*key)
+        if current is not None and current.status == "reopened":
+            b.asked.setdefault((topic, key[0]), set()).add(row)
 
 
 def build_table(sessions: Mapping[str, Session], categorise: Categorise) -> Table:
