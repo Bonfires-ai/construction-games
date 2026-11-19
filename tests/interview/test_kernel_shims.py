@@ -46,6 +46,20 @@ def test_final_mark_strip_still_needed(make_runtime: Any):
 
 
 @pytest.mark.needs_fcg
+def test_reply_final_marks_still_needed(make_runtime: Any):
+    runtime = make_runtime(CATALOGUE)
+
+    def replies(text: str) -> list[str]:
+        return [f["name"] for f in _plan(runtime, text).frames if f["kind"] == "reply"]
+
+    assert replies("Yes.") == ["yes"]  # the control: one final mark is a base reply row
+    for text in ("yes!!", "Yes..."):
+        assert replies(text) == [], (
+            f"the kernel now reads {text!r} as a reply: delete the reader's reply fallback (K3)"
+        )
+
+
+@pytest.mark.needs_fcg
 def test_mark_only_effect_still_needed(make_runtime: Any):
     runtime = make_runtime(CATALOGUE)
     body: list[str | dict[str, Any]] = [
@@ -87,6 +101,7 @@ def test_no_term_filler_shim_is_left():
     # K1 has no shim: the demo cites terms by lookup (``seed.build.terms_in``) and builds no term fillers
     assert SHIMS == {
         "strip_final_mark": "K3",
+        "reply_final_marks": "K3",
         "mark_only_effect": "K3b",
         "engine_holder": "K5",
     }

@@ -17,7 +17,7 @@ import logging
 import threading
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import pytest
@@ -136,16 +136,48 @@ class Walk:
         return replace(base, status="needs_tools", tool_steps=[step])
 
 
+#: the kernel's base reply rows (``reply.yes``, ``reply.yes.period``, …) as the stub's kernel reads them: the word alone
+#: or with one final "." or "!", any case, spaces dropped
+BASE_REPLIES: dict[str, Literal["yes", "no"]] = {
+    f"{word}{mark}": word for word in ("yes", "no") for mark in ("", ".", "!")
+}
+
+
+def reply_frame(word: str, analysis: int = 0) -> dict[str, object]:
+    """The Frame JSON the kernel gives a reply root (``frames._root_frame``) in analysis ``analysis``."""
+    return {
+        "name": word,
+        "kind": "reply",
+        "construction": f"reply.{word}",
+        "roles": {},
+        "complete": True,
+        "analysis": analysis,
+        "composed_with": None,
+    }
+
+
+def replying(turn: Turn) -> TurnPlan | None:
+    """What the stub's kernel makes of a bare reply its base rows read: an unread plan with the reply's frame (as
+    ``Runtime.plan`` gives one); None for any other text."""
+    word = BASE_REPLIES.get(turn.text.lower().replace(" ", ""))
+    if word is None:
+        return None
+    diagnostic = f"the turn is a reply ({word}): it answers the turn before"
+    return unread_plan("stub", turn, [diagnostic], frames=[reply_frame(word)])
+
+
 class StubRuntime:
-    """A runtime whose ``plan`` records each call and answers with ``walk`` when one is given, else with
-    ``answer(turn)``, unread by default, or raises ``error``; its ``resume`` records each call and moves the walk on, or
-    raises ``resume_error``. Its store is real and empty; its engine is a ``FakeEngine``."""
+    """A runtime whose ``plan`` records each call and answers a bare reply its base rows read as the kernel does
+    (``replying``; the base data is in every grammar) unless ``replies`` is False; any other text with ``walk`` when one
+    is given, else with ``answer(turn)``, unread by default, or it raises ``error``. Its ``resume`` records each call
+    and moves the walk on, or raises ``resume_error``. Its store is real and empty; its engine is a ``FakeEngine``."""
 
     def __init__(
         self,
         answer: Callable[[Turn], TurnPlan] | None = None,
         error: Exception | None = None,
         walk: Walk | None = None,
+        replies: bool = True,
     ) -> None:
         self.registry: Any = default_registry(STUB_TOOLS)
         self.store: ConstructionStore = ConstructionStore(MemoryWriter())
@@ -154,6 +186,7 @@ class StubRuntime:
         self.answer: Callable[[Turn], TurnPlan] | None = answer
         self.error: Exception | None = error
         self.walk: Walk | None = walk
+        self.replies: bool = replies
         self.resume_error: Exception | None = None
         self.calls: list[tuple[Turn, int]] = []
         self.resumes: list[tuple[str, list[dict[str, object]]]] = []
@@ -163,6 +196,9 @@ class StubRuntime:
 
     async def plan(self, turn: Turn, *, window: int = 5, **_: object) -> TurnPlan:
         self.calls.append((turn, window))
+        reply = replying(turn) if self.replies else None
+        if reply is not None:
+            return reply
         if self.error is not None:
             raise self.error
         if self.walk is not None:
@@ -259,8 +295,68 @@ def test_yes_and_no_are_replies(stub: StubRuntime, stub_reader: Reader):
     assert stub_reader.read("yes") == [Read("yes", (), "yes", False)]
     assert stub_reader.read("No.") == [Read("No", (), "no", False)]
     assert stub_reader.read("YES !") == [Read("YES", (), "yes", False)]
-    assert stub.calls == []  # the rule is the reader's: the grammar never saw them
+    # a sentence that is only a reply is the kernel's to read (its base reply rows), each as written
+    assert [turn.text for turn, _ in stub.calls] == ["yes", "No.", "YES !"]
     assert stub.engine.loads == 1  # the claim's: a read loads nothing
+
+
+def test_a_bare_reply_is_the_reply_the_kernel_reads():
+    """The kernel is the authority for a bare reply: its plan's reply frame (in the primary analysis) gives the reply.
+    A plan with no reply frame leaves the sentence unread, and a reply frame of a competing analysis is not the
+    turn's."""
+    silent = StubRuntime(replies=False)  # a kernel that reads no reply
+    assert read_with(silent, "yes") == [Read("yes", (), None, True)]
+    assert [turn.text for turn, _ in silent.calls] == ["yes"]
+
+    def competing(turn: Turn) -> TurnPlan:
+        return unread_plan("stub", turn, [], frames=[reply_frame("yes", analysis=1)])
+
+    assert read_with(StubRuntime(answer=competing, replies=False), "yes") == [
+        Read("yes", (), None, True)
+    ]
+
+
+def test_a_reply_the_kernel_leaves_unread_for_its_final_marks_falls_back():
+    """K3: the kernel's reply rows cover one final "." or "!", not a run of them ("yes!!", "Yes..."). A bare reply the
+    kernel leaves unread whose token is followed by such a run alone is read by the reader's own rule."""
+    cases: tuple[tuple[str, Literal["yes", "no"]], ...] = (
+        ("yes!!", "yes"),
+        ("Yes...", "yes"),
+        ("no!.", "no"),
+    )
+    for text, reply in cases:
+        runtime = StubRuntime(replies=False)
+        assert read_with(runtime, text) == [Read(text[: len(reply)], (), reply, False)]
+        assert [turn.text for turn, _ in runtime.calls] == [text]  # asked as written
+
+
+def test_a_bare_reply_with_other_marks_is_unread_unless_the_kernel_reads_it():
+    """Only a run of final marks falls back: a reply word followed by other punctuation alone is what the kernel makes
+    of it (here, nothing)."""
+    for text in ("No —", "yes,", "yes :)", "no ;"):
+        runtime = StubRuntime()
+        assert read_with(runtime, text) == [Read(text, (), None, True)], text
+        assert [turn.text for turn, _ in runtime.calls] == [text]
+    # a bare reply that is a question, or holds a kernel mark, is never planned
+    for text in ("No?", "yes?!", "yes ⟧"):
+        runtime = StubRuntime()
+        assert read_with(runtime, text) == [Read(text, (), None, True)], text
+        assert runtime.calls == []
+
+
+def test_a_bare_reply_is_planned_and_never_walked():
+    """A bare reply's plan is read for its reply frame only: whatever the plan pends, nothing is resumed and no effect
+    is read from it."""
+    runtime = StubRuntime(walk=Walk(HOLD_STEP), replies=False)
+    assert read_with(runtime, "No.") == [Read("No", (), "no", False)]  # the fallback
+    assert read_with(runtime, "No") == [Read("No", (), None, True)]
+    assert runtime.resumes == []
+
+
+def test_an_engine_failure_on_a_bare_reply_raises_engine_unavailable():
+    runtime = StubRuntime(error=RuntimeEngineError("down"), replies=False)
+    with pytest.raises(EngineUnavailable, match="RuntimeEngineError"):
+        _ = read_with(runtime, "yes")
 
 
 def test_a_reply_is_a_whole_token(stub: StubRuntime, stub_reader: Reader):
@@ -366,7 +462,7 @@ def test_a_read_never_loads_the_grammar(stub: StubRuntime, stub_reader: Reader):
     _ = stub_reader.read("yes")
     _ = stub_reader.read("no, onboarding is too slow")
     assert stub.engine.loads == 1
-    assert len(stub.calls) == 3
+    assert len(stub.calls) == 4
 
 
 def test_a_read_waits_for_the_engine_lock(stub: StubRuntime, stub_reader: Reader):
@@ -770,7 +866,7 @@ def test_a_reading_through_no_answer_form_is_read_whatever_was_asked():
     assert read_asked(alternate, SHORT, None) == [Read(SHORT, (), None, True)]
 
 
-def test_replies_and_questions_never_reach_the_grammar():
+def test_questions_and_kernel_marks_never_reach_the_grammar():
     runtime = answering()
     text = "Yes. Is it because of the handoffs? ⟦ because of the handoffs"
     reads = read_asked(runtime, text, ("reason", "onboarding"))
@@ -779,7 +875,9 @@ def test_replies_and_questions_never_reach_the_grammar():
         (None, True),
         (None, True),
     ]
-    assert runtime.calls == []
+    # only the bare reply is planned (for the kernel's reply frame), never walked
+    assert [turn.text for turn, _ in runtime.calls] == ["Yes."]
+    assert runtime.resumes == []
 
 
 def test_teaching_an_answer_form_for_a_tool_of_another_state_is_refused(
@@ -980,6 +1078,25 @@ def test_a_reply_with_more_words_gives_two_reads(reader: Reader):
         "too slow",
     )
     assert effect.receipt.span == (4, len(text))
+
+
+@pytest.mark.needs_fcg
+def test_a_bare_reply_is_read_by_the_kernel(reader: Reader):
+    """A sentence that is only a reply is read by the kernel's base reply rows, alone or with one final mark. A run of
+    final marks the rows do not cover falls back to the reader's rule (K3). A reply word followed by other punctuation
+    alone is what the kernel makes of it, here nothing; a question is never planned."""
+    cases: tuple[tuple[str, Literal["yes", "no"]], ...] = (
+        ("yes", "yes"),
+        ("No.", "no"),
+        ("YES !", "yes"),
+        ("no!", "no"),
+        ("yes!!", "yes"),
+        ("Yes...", "yes"),
+    )
+    for text, reply in cases:
+        assert reader.read(text) == [Read(text[: len(reply)], (), reply, False)], text
+    for text in ("no —", "yes,", "No?"):
+        assert reader.read(text) == [Read(text, (), None, True)], text
 
 
 @pytest.mark.needs_fcg

@@ -1,15 +1,20 @@
 """The reader: one turn of text into the ``Read``s the state fold consumes, with no model involved.
 
 A turn is split into sentences by a fixed rule (``split_sentences``). A sentence that begins with the token ``yes`` or
-``no`` is a reply, peeled off by the reader whatever the grammar holds; the token ends at the end of the sentence, at
-whitespace, or at punctuation other than a joiner (``-``, ``‐``, ``‑``, ``'``, ``’``) followed by a letter or digit,
-so "No-one" is no reply. What follows a reply token, when it holds more than punctuation and whitespace, goes through
-the same path again (a second reply token is a second reply).
+``no`` followed by more words starts with a reply, which the reader peels off whatever the grammar holds (turn
+segmentation, which the kernel does not do); the token ends at the end of the sentence, at whitespace, or at
+punctuation other than a joiner (``-``, ``‐``, ``‑``, ``'``, ``’``) followed by a letter or digit, so "No-one" is no
+reply. What follows the token goes through the same path again (a second reply token is a second reply). A sentence
+that is only a reply (its token followed by punctuation and whitespace alone) is the kernel's to read: it is planned
+as written, and its reply is the one the plan's reply frame names (the kernel's base reply rows read "yes", "no",
+either alone or with one final ``.`` or ``!``). When the kernel leaves it unread and only a run of final marks follows
+the token ("yes!!", "Yes..."), the reader's own rule gives the token's reply (K3); any other bare reply the kernel
+leaves unread ("yes,", "No —") is unread. A reply's ``sentence`` is its token as written.
 
 This project has statement forms only. A sentence that, once its trailing run of ``.``, ``!`` and whitespace is
 stripped, ends in ``?`` is a question: it is unread and never handed to the kernel (the same for what follows a reply
-token). A sentence holding one of the kernel's sentinel or verb-mark characters (``⟦ ⟧ ⟪ ⟫``) is unread and never
-planned, as is one of marks alone.
+token, and for a bare reply: "No?" is unread). A sentence holding one of the kernel's sentinel or verb-mark characters
+(``⟦ ⟧ ⟪ ⟫``) is unread and never planned, as is one of marks alone.
 
 Every other sentence is planned once by the runtime grammar (``Runtime.plan``), on a fixed turn (speaker ``person``,
 chat ``interview``, an empty turn window), so a reading never depends on who spoke or on earlier reads. One runtime
@@ -37,9 +42,10 @@ status, or still waits after ``MAX_RESUMES`` resumes, leaves it unread. Every ar
 non-blank string, every step must have an ``about`` and a ``text``, and none of its ``about``, ``text`` and ``to`` may
 be punctuation and whitespace alone (K3b: the kernel's own " ?" retry can be all a trailing slot takes): a step the
 reader refuses (an argument the kernel left None because it is an earlier tool's result, which the reader never has, a
-blank one, or one of marks alone) leaves the sentence unread, and nothing after it is resumed. The effects are the steps, in the order the kernel pended them. A
-read never writes to a store: the reader turns the runtime's standing writes off, never loads the engine, and a resume
-touches neither the engine nor, with this project's forms (no memory ops), the memory reader.
+blank one, or one of marks alone) leaves the sentence unread, and nothing after it is resumed. The effects are the
+steps, in the order the kernel pended them. A read never writes to a store: the reader turns the runtime's standing
+writes off, never loads the engine, and a resume touches neither the engine nor, with this project's forms (no memory
+ops), the memory reader.
 
 Failures. An exception from splitting, normalising, planning or resuming one sentence makes that sentence unread,
 logged at WARNING with the exception type and no text from the turn. An engine failure is not a reading: a plan whose
@@ -97,6 +103,8 @@ KERNEL_MARKS = frozenset({SENTINEL_START, SENTINEL_END, VERB_OPEN, VERB_CLOSE})
 _BOUNDARY = re.compile(r"(?<=[.!?])\s+|\n")
 #: K3: the trailing run stripped from a sentence before it is planned (a ``?`` stays)
 _FINAL_MARKS = re.compile(r"[.!\s]+$")
+#: K3: what may follow a bare reply's token for the reader's own rule to read it: a run of final marks
+_REPLY_MARKS = re.compile(r"\s*[.!][.!\s]*")
 #: the literal an answer form's step gives as ``about``; a counted answer carries the asked about key instead
 ASKED_ABOUT = "asked"
 #: who teaches and confirms the answer forms (the kernel's teach names a teacher and a chat)
@@ -178,6 +186,27 @@ def _strip_final_mark(sentence: str) -> str:
     return _FINAL_MARKS.sub("", sentence)
 
 
+def _reply_final_marks(sentence: str, token: str) -> bool:
+    """K3 (``SHIMS["reply_final_marks"]``): whether the bare reply ``sentence`` is its reply ``token`` followed only by
+    a run of ``.``, ``!`` and whitespace that holds a mark. The kernel's base reply rows cover one final ``.`` or
+    ``!``; a longer run ("yes!!", "Yes...") leaves the reply unread, so the reader's own rule reads it."""
+    return _REPLY_MARKS.fullmatch(sentence[len(token) :]) is not None
+
+
+def _kernel_reply(plan: TurnPlan) -> Literal["yes", "no"] | None:
+    """The reply the kernel read a bare reply as: the name of the reply frame of the plan's primary analysis (a reply
+    root's plan is unread with that frame, ``Runtime.plan``), or None."""
+    if plan.status != "unread":
+        return None
+    for frame in plan.frames:
+        if frame.get("kind") == "reply" and frame.get("analysis") == 0:
+            name = frame.get("name")
+            for word in REPLIES:
+                if name == word:
+                    return word
+    return None
+
+
 def _unread(sentence: str) -> Read:
     return Read(sentence=sentence, effects=(), reply=None, unread=True)
 
@@ -224,14 +253,18 @@ class _Walk:
     last: TurnPlan
 
 
-async def _walk(runtime: Runtime, turn: Turn) -> _Walk:
-    """Plan ``turn`` on the fixed window, then resume every pending step as committed with the value None until the
-    plan ends, a step is refused (``_call``) or ``MAX_RESUMES`` resumes are spent. Only a complete reading that needs
-    tools is resumed."""
+async def _walk(runtime: Runtime, turn: Turn, steps: bool) -> _Walk:
+    """Plan ``turn`` on the fixed window, then (when ``steps``) resume every pending step as committed with the value
+    None until the plan ends, a step is refused (``_call``) or ``MAX_RESUMES`` resumes are spent. Only a complete
+    reading that needs tools is resumed."""
     first = await runtime.plan(turn, window=0)
     plan = first
     calls: list[_Call] = []
-    if first.status != "needs_tools" or first.reading.get("complete") is not True:
+    if (
+        not steps
+        or first.status != "needs_tools"
+        or first.reading.get("complete") is not True
+    ):
         return _Walk(first, (), first)
     for _ in range(MAX_RESUMES):
         pending = list(plan.tool_steps)
@@ -309,11 +342,13 @@ def teach_answer_forms(runtime: Runtime, forms: Sequence[AnswerForm]) -> None:
 
 @dataclass(frozen=True)
 class _Job:
-    """A sentence to plan: as written, its span in the turn, and the text handed to ``plan``."""
+    """A sentence to plan: as written, its span in the turn, the text handed to ``plan``, and for a sentence that is
+    only a reply, its reply token (its plan is read for the kernel's reply frame, never walked)."""
 
     sentence: str
     span: tuple[int, int]
     planned: str
+    reply: Literal["yes", "no"] | None = None
 
 
 class Reader:
@@ -374,7 +409,8 @@ class Reader:
     # -- one sentence -------------------------------------------------------------------------------------------------
 
     def _items(self, sentence: str, span: tuple[int, int]) -> list[Read | _Job]:
-        """The sentence's replies, then what is left to plan; no kernel work."""
+        """The sentence's leading replies peeled off, then what is left to plan (a sentence that is only a reply is
+        planned too, for the kernel's reply); no kernel work."""
         items: list[Read | _Job] = []
         while True:
             try:
@@ -386,6 +422,9 @@ class Reader:
             except Exception as exc:  # noqa: BLE001 - see the module docstring
                 items.append(self._failed(sentence, span, exc))
                 return items
+            if rest is None:
+                items.append(self._job(sentence, span, reply))
+                return items
             items.append(
                 Read(
                     sentence=sentence[: len(reply)],
@@ -394,17 +433,22 @@ class Reader:
                     unread=False,
                 )
             )
-            if rest is None:
-                return items
             sentence, span = sentence[rest:], (span[0] + rest, span[1])
 
-    def _job(self, sentence: str, span: tuple[int, int]) -> Read | _Job:
+    def _job(
+        self,
+        sentence: str,
+        span: tuple[int, int],
+        reply: Literal["yes", "no"] | None = None,
+    ) -> Read | _Job:
+        """``sentence`` as a ``_Job``, or unread when it is never planned. A sentence that is only a reply is planned
+        as written (the kernel's reply rows hold their final marks); any other without its final marks (K3)."""
         if any(char in KERNEL_MARKS for char in sentence):
             return _unread(sentence)
-        planned = _strip_final_mark(sentence)
-        if not planned or planned.endswith("?"):
+        stripped = _strip_final_mark(sentence)
+        if not stripped or stripped.endswith("?"):
             return _unread(sentence)  # marks alone, or a question: never planned
-        return _Job(sentence, span, planned)
+        return _Job(sentence, span, sentence if reply is not None else stripped, reply)
 
     def _plan(self, job: _Job, asked: tuple[str, str] | None) -> Read:
         turn = Turn(
@@ -415,7 +459,7 @@ class Reader:
             chat_id=CHAT,
             message_id=None,
         )
-        future = self._submit(_walk(self._runtime, turn))
+        future = self._submit(_walk(self._runtime, turn, steps=job.reply is None))
         result: _Walk | str  # the walk, or the type name of the engine's error
         try:
             result = future.result()
@@ -431,6 +475,8 @@ class Reader:
         walk = result
         if any(str(d).startswith(ENGINE_FAILURE) for d in walk.first.diagnostics):
             raise self._engine_failed(RuntimeEngineError.__name__)
+        if job.reply is not None:
+            return self._replied(job, job.reply, walk.first)
         constructions = tuple(walk.first.reading.get("applied") or ())
         receipt = Receipt(
             constructions=constructions,
@@ -445,6 +491,19 @@ class Reader:
         if not effects:
             return _unread(job.sentence)
         return Read(sentence=job.sentence, effects=effects, reply=None, unread=False)
+
+    def _replied(self, job: _Job, token: Literal["yes", "no"], plan: TurnPlan) -> Read:
+        """A sentence that is only a reply: the reply the kernel read it as (``_kernel_reply``); else, when only a run
+        of final marks follows its token (``_reply_final_marks``), the token's; else unread. Its ``sentence`` is the
+        token as written."""
+        reply = _kernel_reply(plan)
+        if reply is None and _reply_final_marks(job.sentence, token):
+            reply = token
+        if reply is None:
+            return _unread(job.sentence)
+        return Read(
+            sentence=job.sentence[: len(token)], effects=(), reply=reply, unread=False
+        )
 
     def _answered(
         self, effects: tuple[Effect, ...], asked: tuple[str, str] | None
