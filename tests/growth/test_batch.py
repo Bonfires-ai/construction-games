@@ -25,6 +25,7 @@ from memory_kernel.runtime.executor import Turn
 from construction_games.growth import batch
 from construction_games.growth.batch import (
     CHANGES_READING,
+    CHECK_FAILED,
     FORM_PROBLEMS,
     KERNEL_REFUSED,
     BatchError,
@@ -33,7 +34,14 @@ from construction_games.growth.batch import (
     run_batch,
     should_stop,
 )
-from construction_games.growth.replay import Replayed, cached, replay, sessions
+from construction_games.growth.replay import (
+    Replayed,
+    TurnRead,
+    cached,
+    changed_readings,
+    replay,
+    sessions,
+)
 from construction_games.growth.versions import (
     ALREADY_KNOWN,
     WITHDRAWN_EARLIER,
@@ -47,7 +55,14 @@ from construction_games.growth.versions import (
 )
 from construction_games.interview.grade import Standing
 from construction_games.interview.log import Event, InputLog
-from construction_games.interview.state import Fill
+from construction_games.interview.state import (
+    Effect,
+    Fill,
+    Read,
+    Receipt,
+    SessionState,
+    identity,
+)
 from construction_games.interview.reader import ASKED_ABOUT
 from construction_games.seed.build import KERNEL_RAISED, Grammar, grammar_hash
 from construction_games.seed.model import Form, Seed, Step
@@ -83,6 +98,8 @@ SEED_GENERIC = Seed(categories=SEED.categories, forms=(MEANS, WORDS), terms=())
 SEED_MEANS = Seed(categories=SEED.categories, forms=(MEANS,), terms=())
 #: a form that would take "onboarding is too slow" from ``SLOW`` and leave it unread (its step is refused)
 BLURRY = Form("{X} is way too slow", (step("hold", "{X}", "way too slow"),))
+#: a form that reads a gap sentence into the same words ``SLOW`` gives another sentence
+WAY = Form("{X} is way {Y}", (step("hold", "{X}", "{Y}"),))
 ANSWER = Form("because of {Y}", (step("ground", ASKED_ABOUT, "{Y}"),), answers="reason")
 #: a form with a problem of its own: its step uses a slot its text does not have
 BROKEN = Form("{X} is fine", (step("hold", "{X}", "{Y}"),))
@@ -120,6 +137,7 @@ READS: dict[str, dict[str, tuple[StepAndArgs, ...]]] = {
     COSTLY.text: {"the bridge is too costly": (hold("the bridge", "too costly"),)},
     DULL.text: {"the forum is too dull": (hold("the forum", "too dull"),)},
     BLURRY.text: {"onboarding is too slow": (hold("onboarding", "?"),)},
+    WAY.text: {"onboarding is way too slow": (hold("onboarding", "too slow"),)},
     CLUNKY.text: {
         "onboarding is too clunky": (hold("onboarding", "too clunky"),),
         "the forum is too clunky": (hold("the forum", "too clunky"),),
@@ -876,6 +894,9 @@ SURVIVING: dict[
         ],
         lost_proposer(),
     ),
+    "merges-into-confirmed": lambda: (SEED, root(SEED), R2_LOG, gap_way()),
+    "makes-a-repeat": lambda: (SEED, root(SEED), R1_LOG, gap_way()),
+    "promotes": lambda: (SEED, head_with(trial=(QUICK,)), PROMOTING, FakeProposer()),
     "fewer-literal-words": lambda: (
         SEED,
         root(SEED),
@@ -892,19 +913,36 @@ SURVIVING: dict[
 def test_every_head_reading_survives_a_batch(
     kernel: StubKernel, tmp_path: Path, name: str
 ):
-    """Each unit a construction read under the head has the same effects and receipt names under the child."""
+    """Each unit the head read (a construction's reading or a reply) reads the same under the child: the same effects
+    and receipt names, the same reply. And each entry a construction read under the head is under the child with the
+    same identity, status, receipt names and provisional flag (which only a promotion may lower, the names unchanged)."""
     seed, head, events, proposer = SURVIVING[name]()
     log = a_log(tmp_path, *events)
     child, _ = batch_of(log, head, proposer, seed)
     old, new = replayed(kernel, head, log, seed), replayed(kernel, child, log, seed)
-    compared = 0
+    units = entries = 0
     for sid, was in old.items():
         for turn_was, turn_now in zip(was.turns, new[sid].turns, strict=True):
             for unit_was, unit_now in zip(turn_was.reads, turn_now.reads, strict=True):
-                if unit_was.effects:
-                    compared += 1
+                if not unit_was.unread:
+                    units += 1
                     assert reading(unit_now) == reading(unit_was), (name, sid)
-    assert compared > 0
+                    assert unit_now.reply == unit_was.reply, (name, sid)
+        held = {identity(f): f for f in new[sid].entries()}
+        for fill in was.entries():
+            if fill.receipt is None:
+                continue
+            entries += 1
+            now = held.get(identity(fill))
+            assert now is not None and now.receipt is not None, (name, sid, fill.text)
+            assert (now.status, now.receipt.constructions) == (
+                fill.status,
+                fill.receipt.constructions,
+            ), (name, sid, fill.text)
+            assert now.provisional == fill.provisional or (
+                fill.provisional and not now.provisional
+            ), (name, sid, fill.text)
+    assert units > 0 and entries > 0
 
 
 @pytest.mark.usefixtures("kernel")
@@ -1063,9 +1101,131 @@ def test_a_form_the_check_raises_on_is_refused_without_its_words(
     with caplog.at_level(logging.WARNING):
         child, report = batch_of(log, head, always(odd))
     assert child is head
-    assert report.refused == {FORM_PROBLEMS: 1}
+    # the check itself raised: counted apart from the forms it found problems with
+    assert report.refused == {CHECK_FAILED: 1}
     warned = " ".join(r.getMessage() for r in caplog.records)
     assert "AttributeError" in warned and "odd remark" not in warned
+
+
+WAY_TURN = "onboarding is way too slow."
+#: R2: one turn; its first sentence, a gap after a question, is read by ``WAY`` into the words the person confirmed,
+#: which ``SLOW`` read from its second sentence
+R2_LOG = [
+    said("s-1", "p-1", 1, MEANING),
+    asked("s-1", "p-1", 2, "position", "onboarding"),
+    said("s-1", "p-1", 3, "onboarding is way too slow. onboarding is too slow."),
+    reflected("s-1", "p-1", 4, "position", "onboarding", "too slow", 3),
+    said("s-1", "p-1", 5, "yes"),
+]
+#: R1: an earlier gap turn that ``WAY`` reads into the words ``SLOW`` reads from the next turn
+R1_LOG = [
+    said("s-1", "p-1", 1, MEANING),
+    asked("s-1", "p-1", 2, "position", "onboarding"),
+    said("s-1", "p-1", 3, WAY_TURN),
+    said("s-1", "p-1", 4, SLOW_TURN),
+]
+#: two persons confirm ``QUICK``'s reading, one elaborated: a head trial ``QUICK`` goes live
+PROMOTING = [
+    said("s-1", "p-1", 1, QUICK_TURN),
+    reflected("s-1", "p-1", 2, "position", "the release", "too quick", 1),
+    said("s-1", "p-1", 3, "yes. onboarding is too slow."),
+    said("s-2", "p-2", 1, QUICK_TURN),
+    reflected("s-2", "p-2", 2, "position", "the release", "too quick", 1),
+    said("s-2", "p-2", 3, "yes"),
+]
+
+
+def gap_way() -> FakeProposer:
+    return FakeProposer(lambda call: WAY if call.asked == "position" else None)
+
+
+def test_a_new_form_merging_into_a_confirmed_entry_is_withdrawn(
+    kernel: StubKernel, tmp_path: Path
+):
+    """R2. ``WAY`` reads only a gap, but its reading of it has the confirmed entry's identity and arrives first, so the
+    fold would keep ``WAY``'s receipt on it (provisional). The entry changed: ``WAY`` is withdrawn, and the entry keeps
+    ``SLOW``'s receipt."""
+    log = a_log(tmp_path, *R2_LOG)
+    child, report = batch_of(log, root(SEED), gap_way())
+    assert (child.trial, child.withdrawn) == ((), (WAY,))
+    assert report.refused == {CHANGES_READING: 1}
+    [entry] = replayed(kernel, child, log)["s-1"].state.entries(
+        "position", "onboarding"
+    )
+    assert entry.receipt is not None
+    assert (entry.status, entry.receipt.constructions, entry.provisional) == (
+        "confirmed",
+        (SPEC[SLOW.text],),
+        False,
+    )
+
+
+@pytest.mark.usefixtures("kernel")
+def test_a_form_taken_out_for_a_merge_cannot_go_live_on_one_more_person(
+    tmp_path: Path,
+):
+    """R2b. After R2's batch, p-2 confirms, elaborated, the same words from ``WAY``'s sentence. ``WAY`` was withdrawn, so
+    it cannot go live on p-1's yes (given to ``SLOW``'s reading) and p-2's; proposed again, it is refused."""
+    log = a_log(tmp_path, *R2_LOG)
+    first, _ = batch_of(log, root(SEED), gap_way())
+    for event in (
+        said("s-2", "p-2", 1, WAY_TURN),
+        reflected("s-2", "p-2", 2, "position", "onboarding", "too slow", 1),
+        said("s-2", "p-2", 3, "yes. onboarding is too slow."),
+    ):
+        log.append(event)
+    second, report = batch_of(log, first, gap_way())
+    assert WAY not in second.live and WAY in second.withdrawn
+    assert report.refused == {WITHDRAWN_EARLIER: 1}
+
+
+@pytest.mark.usefixtures("kernel")
+def test_a_new_form_that_makes_a_later_entry_a_repeat_is_withdrawn(tmp_path: Path):
+    """R1. ``WAY`` reads an earlier gap turn into the words ``SLOW`` reads from the next turn, so the fold would drop
+    ``SLOW``'s live-read entry as a repeat of ``WAY``'s provisional one. ``WAY`` is withdrawn; the counts stay."""
+    log = a_log(tmp_path, *R1_LOG)
+    head = root(SEED)
+    _, before = batch_of(log, head, FakeProposer())
+    child, report = batch_of(log, head, gap_way())
+    assert (child.trial, child.withdrawn) == ((), (WAY,))
+    assert report.refused == {CHANGES_READING: 1}
+    assert (report.live_read, report.trial_read) == (before.live_read, 0) == (2, 0)
+
+
+def unit_replay(*reads: Read) -> dict[str, Replayed]:
+    """One session of one turn whose reads are ``reads``."""
+    turn = TurnRead(said("s-1", "p-1", 1, "x"), None, reads)
+    return {"s-1": Replayed((turn.said,), SessionState(topic=TOPIC), (turn,))}
+
+
+def effect_of(tool: str, text: str, *names: str) -> Effect:
+    return Effect(tool, "onboarding", text, None, Receipt(names, "g", (0, 1), None))
+
+
+def test_a_bare_reply_read_otherwise_is_a_changed_reading():
+    yes = Read("yes", (), "yes", False)
+    assert changed_readings(unit_replay(yes), unit_replay(yes), frozenset()) == []
+    unread = Read("yes", (), None, True)
+    assert changed_readings(unit_replay(yes), unit_replay(unread), frozenset()) == [()]
+    read = Read("yes", (effect_of("hold", "yes", "new.t9.0"),), None, False)
+    assert changed_readings(unit_replay(yes), unit_replay(read), frozenset()) == [
+        ("new.t9.0",)
+    ]
+
+
+def test_only_the_effect_through_a_withdrawn_form_is_exempt():
+    """A unit with an effect through a trial form this batch withdrew (``gone.t1.0``) and one through a seed form: the
+    first may change, the second must stay."""
+    gone = effect_of("hold", "slow", "gone.t1.0")
+    kept = effect_of("ground", "the docs", "seed.t2.0")
+    head = unit_replay(Read("x", (gone, kept), None, False))
+    skip = frozenset({"gone.t1.0"})
+    still = unit_replay(
+        Read("x", (effect_of("hold", "fast", "new.t3.0"), kept), None, False)
+    )
+    assert changed_readings(head, still, skip) == []
+    lost = unit_replay(Read("x", (effect_of("hold", "fast", "new.t3.0"),), None, False))
+    assert changed_readings(head, lost, skip) == [("new.t3.0",)]
 
 
 # -- faults -----------------------------------------------------------------------------------------------------------

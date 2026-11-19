@@ -18,9 +18,9 @@
    fill is never an example. Requests go out in log order, examples first, each distinct request once. A proposer that
    raises, or gives something that is not a ``Form``, is logged (its type only) and counted in ``proposer_errors``,
    and the batch goes on.
-3. Each proposed form is checked on its own (``model.form_problems``; a form the check raises on has problems, logged
-   by the error's type only) and only then offered to ``versions.extend``. A
-   refused form changes nothing and is counted in ``refused`` by its fixed reason: ``FORM_PROBLEMS``, ``extend``'s
+3. Each proposed form is checked on its own (``model.form_problems``; a form the check raises on is refused as
+   ``CHECK_FAILED``, the error's type alone logged) and only then offered to ``versions.extend``. A refused form
+   changes nothing and is counted in ``refused`` by its fixed reason: ``FORM_PROBLEMS``, ``CHECK_FAILED``, ``extend``'s
    (``ALREADY_KNOWN``, ``WITHDRAWN_EARLIER``, ``MALFORMED``) or, at build time, ``KERNEL_REFUSED``.
 4. The child is one version whose parent is the head, holding the forms ``promote`` and ``extend`` left (``head``
    itself when that is the head's forms), so ``Versions.save`` takes it as the head's child. It is built and checked
@@ -30,14 +30,18 @@
    ``BatchReport``).
 
 Guard: a form this batch adds may read only what no construction read before (a batch only adds). On the pinned kernel
-a form with more literal words takes a sentence from any form that reads it, a seed or a live one included, so the
-child's replay is compared with the head's, unit by unit (``replay.changed_readings``). Wherever the head made a
-construction reading and the child makes another (other effects, other construction names, or none), the forms this
-batch added that the child's receipt names are withdrawn, or every form this batch added when it names none of them;
-each counts in ``refused`` as ``CHANGES_READING``, and ``extend`` refuses it later as withdrawn earlier. The child is
-built and replayed again and compared again, at most ``REBUILDS`` more times; then, or when no added form is left to
-take out, the batch stops (``BatchError``, the head unchanged). A reading the head made through a trial form this batch
-withdrew is not compared, and the head's own trial forms are never judged here: they were in the head's readings.
+a form with more literal words takes a sentence from any form that reads it, a seed or a live one included; and a form
+that reads only a gap can still change an earlier entry through the fold, when its reading has that entry's identity
+and arrives first (the merge rule keeps its receipt) or comes from an earlier turn (the repeat rule drops the later
+one). So the child's replay is compared with the head's twice: unit by unit (``replay.changed_readings``: every unit
+the head read, a reply included) and entry by entry (``replay.changed_entries``: every entry a construction read, by
+identity, status, receipt names and provisional flag). Wherever the child differs, the forms this batch added that
+the child's receipt names are withdrawn (the receipt of the reading or entry that took the place), or every form this
+batch added when it names none of them; each counts in ``refused`` as ``CHANGES_READING``, and ``extend`` refuses it
+later as withdrawn earlier. The child is built and replayed again and compared again, at most ``REBUILDS`` more times;
+then, or when no added form is left to take out, the batch stops (``BatchError``, the head unchanged). An effect or an entry the head made through a trial
+form this batch withdrew is not compared (that effect or entry alone), and the head's own trial forms are never judged
+here: they were in the head's readings.
 
 Builds. A build in which the kernel raised while teaching a form (``drop_refused``'s "build again") is built again, at
 most ``REBUILDS`` more times; then the batch stops. All reads under one grammar finish, and its reader is closed,
@@ -80,6 +84,7 @@ from memory_kernel.runtime.engine import RuntimeEngine, RuntimeEngineError
 from construction_games.growth.replay import (
     Replayed,
     cached,
+    changed_entries,
     changed_readings,
     open_states,
     recompute_standing,
@@ -111,6 +116,8 @@ logger = logging.getLogger(__name__)
 FORM_PROBLEMS = "has problems of its own"
 KERNEL_REFUSED = "refused by the kernel at build time"
 CHANGES_READING = "changes an earlier reading"
+#: a proposed form the check itself raised on (a fault of the check, not a problem it found): refused, counted apart
+CHECK_FAILED = "could not be checked"
 #: how many more times a build the kernel raised in is built again before the batch stops
 REBUILDS = 2
 #: a batch is due once this many closed sessions were not in a batch yet
@@ -284,12 +291,13 @@ def _run(
     for form in forms:
         try:
             problems = bool(form_problems(form, known))
-        except Exception as exc:  # a malformed form: its error can quote it, so its type alone is logged
+        except Exception as exc:  # the check failed (a bug, or a malformed form): its message can quote the form
             logger.warning(
-                "batch: a proposed form could not be checked (%s); it is refused",
+                "batch: the form check raised %s; the form is refused",
                 type(exc).__name__,
             )
-            problems = True
+            refused[CHECK_FAILED] += 1
+            continue
         if problems:
             refused[FORM_PROBLEMS] += 1
         else:
@@ -388,7 +396,10 @@ def _guarded(
         after = _replayed(grammar, logged)
         gone = {f.text for f in v.withdrawn} - {f.text for f in head.withdrawn}
         skip = {spec for text in gone for spec in head_forms.get(text, ())}
-        changed = changed_readings(before, after, skip)
+        changed = [
+            *changed_readings(before, after, skip),
+            *changed_entries(before, after, skip),
+        ]
         if not changed:
             return v, after, taken
         on_trial = {f.text for f in v.trial if f.text in texts}
