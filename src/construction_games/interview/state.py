@@ -4,13 +4,16 @@ Two kinds of thing are kept apart. Readings (what ``read`` returns for a turn) d
 what the person said, the agent's fills, and the person's replies. A reply is recorded against the exact words it
 answered and is never moved onto other words, whatever this fold's reader reads.
 
-What a reply answers. A turn answers the ``asked``, ``reflected`` or ``recap`` event before it (``paired``):
+What a reply answers. A turn answers the ``asked``, ``reflected`` or ``recap`` event before it (``paired``), and its
+reply word is its first sentence's (``reply_of``: a "No" the reader peels off a later sentence replies nothing):
 
 * a check (``reflected``): its "yes" confirms the checked words, its "no" withdraws or reopens them (below);
 * a question (``asked``) that carried a reading (``carried``): a "no" withdraws or reopens the carried words exactly
   as a "no" to a check does; anything else, a "yes" included, is uptake and changes no status;
-* the recap (``recap``): each line ``recap_answers`` answers is confirmed, withdrawn or reopened as a check's words
-  would be (a correction withdraws, a rejection reopens); the lines it does not answer are left as they are.
+* the recap (``recap``): what the reply answered is an input, its ``answered`` record (logged by the harness when the
+  reply was given), never recomputed from the turn: each recorded line is confirmed, withdrawn (a correction) or
+  reopened (a rejection); the lines it does not name are left as they are, and a reply with no record answers
+  nothing.
 
 Keys. A key is ``(state, about_key)``; ``about_key`` is the ``about`` squashed (lowercased, whitespace collapsed).
 ``meaning`` is keyed by the session's topic whatever an effect's ``about`` says. The parent of a position is the
@@ -47,19 +50,20 @@ answer. Whatever else it says is read into ordinary proposed entries.
 
 from __future__ import annotations
 
-import re
-from collections import Counter
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
-from construction_games.interview.log import Event, Line
+from construction_games.interview.log import Event
 from construction_games.interview.schema import PARENT, STATES, TOOL_STATE, Status
 
 Key = tuple[str, str]
 Identity = tuple[str, str, int, str, str | None]
 Source = Literal["construction", "agent", "reply"]
 _OPEN: frozenset[Status] = frozenset({"open", "asked_empty", "reopened"})
+#: a recorded recap answer's grades (``grade.Grade``, which imports this module): those that confirm, and the others
+_YESES = ("elaborated_yes", "bare_yes")
+_NOES = ("correction", "rejection")
 _SETTLED: dict[Status, int] = {"reopened": 0, "proposed": 1, "confirmed": 2}
 
 
@@ -404,12 +408,19 @@ class _Collected:
 
 def _collect(ordered: list[Event], read: ReadFn, topic: str) -> _Collected:
     """Walk the events once. Each turn is read against the ``asked``, ``reflected`` or ``recap`` event it answers
-    (``paired``: none for a failed turn). A ``closed``, ``graded`` or ``failed`` event adds nothing."""
+    (``paired``: none for a failed turn); a reply to a recap is applied from its ``answered`` record. A ``closed``,
+    ``graded``, ``failed`` or ``answered`` event adds nothing of its own."""
     out = _Collected()
     answers, _ = paired(ordered)
+    records: dict[int, Event] = {}
+    for event in ordered:
+        if event.kind == "answered":
+            if event.turn is None:
+                raise ValueError(f"answered event {event.seq} carries no turn")
+            records[event.turn] = event
     last_said: Event | None = None
     for event in ordered:
-        if event.kind in ("closed", "graded", "failed", "asked"):
+        if event.kind in ("closed", "graded", "failed", "asked", "answered"):
             continue
         if event.kind == "reflected":
             _check_reflected(event)
@@ -417,7 +428,7 @@ def _collect(ordered: list[Event], read: ReadFn, topic: str) -> _Collected:
             if event.lines is None:
                 raise ValueError(f"recap event {event.seq} carries no lines")
         elif event.kind == "said":
-            _collect_said(out, topic, event, answers[event.seq], read)
+            _collect_said(out, topic, event, answers[event.seq], read, records)
             last_said = event
         elif event.kind == "agent_fill":
             _collect_agent_fill(out, topic, event, last_said)
@@ -451,7 +462,12 @@ def _target(state: str, to: str | None) -> str | None:
 
 
 def _collect_said(
-    out: _Collected, topic: str, event: Event, pending: Event | None, read: ReadFn
+    out: _Collected,
+    topic: str,
+    event: Event,
+    pending: Event | None,
+    read: ReadFn,
+    records: Mapping[int, Event],
 ) -> None:
     asked: Key | None = None
     if pending is not None and pending.state in PARENT:
@@ -486,13 +502,11 @@ def _collect_said(
     if pending is None:
         return
     if pending.kind == "recap":
-        _collect_recap(out, topic, event, pending, reads, readings)
+        _collect_recap(out, topic, event, pending, records.get(event.seq))
         return
     if asked is None:
         return
-    answer: Literal["yes", "no"] | None = next(
-        (sentence.reply for sentence in reads if sentence.reply is not None), None
-    )
+    answer = reply_of(reads)
     if pending.kind == "asked":
         if all(_fill_key(fill) != asked for fill in readings):
             out.asked_empty.add(asked)
@@ -545,69 +559,42 @@ def _replied(
 
 
 def _collect_recap(
-    out: _Collected,
-    topic: str,
-    event: Event,
-    recap: Event,
-    reads: list[Read],
-    readings: list[Fill],
+    out: _Collected, topic: str, event: Event, recap: Event, record: Event | None
 ) -> None:
-    """The replies of the turn ``event`` (read as ``reads``, its construction readings ``readings``) to the lines of
-    ``recap``, one per line ``recap_answers`` answers, as a check's words would be answered. A line of a state outside
-    the schema, or of no words, is skipped."""
-    for line, answer in recap_answers(
-        recap.lines or (), reads, event.text or "", topic
-    ):
-        state, about, turn, words, to = line
+    """The replies of the turn ``event`` to the lines of ``recap``, as its ``answered`` ``record`` says, and nothing
+    else: per answer, the line at its index gets the recorded grade (a yes confirms, a correction withdraws, a
+    rejection reopens). With no record, nothing. Nothing here reads the turn, so another grammar never moves it. A
+    line of a state outside the schema, or of no words, is skipped. ``ValueError`` for an answer that names no line of
+    the recap or carries no grade."""
+    if record is None:
+        return
+    listed = recap.lines or ()
+    for index, grade, _ in record.answers or ():
+        if not 0 <= index < len(listed):
+            raise ValueError(f"answered event {record.seq} names no line {index}")
+        if grade not in (*_YESES, *_NOES):
+            raise ValueError(f"answered event {record.seq} carries no known grade")
+        state, about, turn, words, to = listed[index]
         if state not in PARENT or not squash(words):
             continue
-        key, said = _key(topic, state, about), (words, _target(state, to))
-        _replied(out, topic, event, readings, key, about, said, turn, answer)
+        out.replies.append(
+            _Reply(
+                key=_key(topic, state, about),
+                about=_display(topic, state, about),
+                words=words,
+                to=_target(state, to),
+                turn=turn,
+                answer="yes" if grade in _YESES else "no",
+                seq=event.seq,
+                corrected=grade == "correction",
+            )
+        )
 
 
-def recap_answers(
-    lines: Sequence[Line], reads: Sequence[Read], text: str, topic: str
-) -> tuple[tuple[Line, Literal["yes", "no"]], ...]:
-    """Which ``lines`` of a recap the reply ``text``, read as ``reads``, answers in a session on ``topic``, and with
-    what, in the lines' order: the rule the fold applies and the harness grades by (``recap.verdicts``). The first
-    reply word of ``reads`` decides. A "yes" answers every line. A "no" answers the lines it names and no other: a line
-    is named when ``text`` holds its words as whole words (case and spacing aside: ``squash``), or when a reading of
-    ``reads`` fills its key with other words (or, for a link, another target) and no other line has that key. No reply
-    word, or a "no" that names no line, answers none."""
-    answer = next((read.reply for read in reads if read.reply is not None), None)
-    if answer is None or not lines:
-        return ()
-    if answer == "yes":
-        return tuple((line, "yes") for line in lines)
-    name, said = squash(topic), squash(text)
-    keys = [_key(name, line[0], line[1]) for line in lines]
-    shared = Counter(keys)
-    effects = [effect for read in reads for effect in read.effects]
-    named: list[tuple[Line, Literal["yes", "no"]]] = []
-    for line, key in zip(lines, keys, strict=True):
-        words = squash(line[3])
-        quoted = bool(words) and re.search(rf"(?<!\w){re.escape(words)}(?!\w)", said)
-        if quoted or (shared[key] == 1 and _fills_otherwise(name, effects, key, line)):
-            named.append((line, "no"))
-    return tuple(named)
-
-
-def _fills_otherwise(
-    topic: str, effects: Sequence[Effect], key: Key, line: Line
-) -> bool:
-    """Whether one of ``effects`` (one with words) has ``key`` and other words, or for a link another target, than
-    ``line``: what makes a "no" a correction (``_replied``)."""
-    listed = (squash(line[3]), squash(line[4] or "") or None)
-    for effect in effects:
-        state = TOOL_STATE.get(effect.tool)
-        if state is None or not squash(effect.text):
-            continue
-        if _key(topic, state, effect.about) != key:
-            continue
-        target = squash(_target(state, effect.to) or "") or None
-        if (squash(effect.text), target) != listed:
-            return True
-    return False
+def reply_of(reads: Sequence[Read]) -> Literal["yes", "no"] | None:
+    """The reply word a turn read as ``reads`` gives: its first sentence's (the first read), or None. A reply token
+    the reader peels off a later sentence ("No one …") replies nothing."""
+    return reads[0].reply if reads else None
 
 
 def _collect_agent_fill(

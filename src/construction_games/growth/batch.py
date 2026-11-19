@@ -10,14 +10,15 @@ the category set grown under it, in this order:
    each trial form is judged
    (``versions.promote``: trial to live, trial to withdrawn). Live and seed forms whose recomputed standing is failing
    are ``flagged``, never withdrawn. Only the harness's grades move standing, and of those only a recap line's yes
-   credits a construction (``harness.reply_grades``): no new rule is needed here. A reply the fold applied under the
-   head that set more entries than the log holds ``graded`` events for its turn (the harness logs one per entry it
-   sets: a check's, a carried reading's, each recap line's) is counted in ``ungraded_replies`` and the count logged.
-   There is none unless the process stopped, or the log could not be written, between a turn and its grades (or its
-   ``failed`` marker) and the session was not resumed. A trial form is not promoted to live over one: when an entry
-   such a reply acted on has a receipt naming one of the form's constructions, the form stays on trial in this batch
-   (``held_back``); it is still withdrawn when its standing is failing, and an entry with no receipt (the agent's
-   reading) holds nothing back.
+   credits a construction (``harness.reply_grades``): no new rule is needed here. A reply that lacks grades on the log
+   is counted in ``ungraded_replies`` and the count logged: a check's or a carried reading's reply the fold applied
+   under the head with no ``graded`` event for its turn, and a recap reply whose ``answered`` record has more answers
+   than its turn has ``graded`` events, or that has no record (``_ungraded``; what a recap reply answered is taken from
+   its record, never from the head's reading of it). There is none unless the process stopped, or the log could not
+   be written, between a turn and its grades (or its ``failed`` marker) and the session was not resumed. A trial form
+   is not promoted to live over one: when the names such a reply's missing grades could carry include one of the
+   form's constructions, the form stays on trial in this batch (``held_back``); it is still withdrawn when its standing
+   is failing, and the agent's reading (no names) holds nothing back.
 2. Requests, from the head's replay. First, for each confirmed agent-read fill no construction also read (an entry
    whose source is the agent, placed or unattached), the proposer gets the sentence that holds the fill's span (the
    turn split by ``reader.split_sentences``), the state asked before its turn, the states open once that turn was read
@@ -141,7 +142,15 @@ from construction_games.interview.grade import (
 from construction_games.interview.kernel_shims import StaleGrammar
 from construction_games.interview.log import Event, InputLog
 from construction_games.interview.reader import EngineUnavailable, split_sentences
-from construction_games.interview.state import Fill, Read, ReadFn, identity, squash
+from construction_games.interview.recap import identity_of
+from construction_games.interview.state import (
+    Fill,
+    Read,
+    ReadFn,
+    identity,
+    paired,
+    squash,
+)
 from construction_games.seed.build import Grammar, grammar_hash
 from construction_games.seed.model import Form, Seed, form_problems
 from construction_games.seed.texts import SeedError
@@ -210,12 +219,12 @@ class BatchReport:
     ``CHANGES_READING``), by fixed reason. ``sessions``: the
     ids of the sessions this batch replayed (every session of the log, closed or not), in log order;
     ``closed_sessions``: of them, those that had a ``closed`` event when it ran, which is what the caller keeps as
-    ``due``'s ``batched``. ``ungraded_replies``: the replies the fold applied under the head (a turn that set entries'
-    statuses) that set more entries than there are ``graded`` events for their turn, counted and logged, never silently
-    accepted; 0 unless the process stopped, or the log could not be written, between a turn and its grades (or its
-    ``failed`` marker) and the session was not resumed. ``held_back``: the trial forms the logged grades would have
-    made live that stay on trial in this batch because such a reply acted on an entry one of their constructions
-    read."""
+    ``due``'s ``batched``. ``ungraded_replies``: the replies that lack grades on the log (a check's or a carried
+    reading's applied with no ``graded`` event for its turn; a recap reply with fewer ``graded`` events than its
+    ``answered`` record has answers, or with no record), counted and logged, never silently accepted; 0 unless the
+    process stopped, or the log could not be written, between a turn and its grades (or its ``failed`` marker) and the
+    session was not resumed. ``held_back``: the trial forms the logged grades would have made live that stay on trial
+    in this batch because one of their constructions is among the names such a reply's missing grades could carry."""
 
     version: str
     construction_read_share: float
@@ -650,22 +659,48 @@ def _flagged(
 
 
 def _ungraded(replays: Mapping[str, Replayed]) -> tuple[int, set[str]]:
-    """How many replies the fold applied (a turn that set entries' status: ``Fill.replied``) set more entries than
-    their session's log holds ``graded`` events for their turn, over ``replays``, and the construction names on the
-    receipts of the entries those replies acted on (none for an entry with no receipt: the agent's reading). The
-    harness logs one grade for each entry a reply sets (a check's, a carried reading's, each recap line's) when it is
-    given, and marks a turn it could not read ``failed`` (such a turn applies none), so the count is 0 unless the
-    process stopped, or the log could not be written, between a turn and its grades (or its marker) and the session
-    was not resumed. Which of a recap reply's lines lacks its grade is not known, so all its entries' names count."""
+    """How many replies lack grades on their session's log, over ``replays``, and the construction names those
+    missing grades could have named. The harness logs every grade a reply is given when it is given, and marks a turn
+    it could not read ``failed`` (such a turn answers nothing), so the count is 0 unless the process stopped, or the
+    log could not be written, between a turn and its grades (or its marker) and the session was not resumed.
+
+    * A reply to the recap is judged by its ``answered`` record alone, never by this replay's reading of it: it lacks
+      grades when the log holds fewer ``graded`` events for its turn than the record has answers (the names are the
+      record's), or when it has no record at all. Then what it answered is not known, so the names are those on the
+      receipts of every entry the recap listed, as this replay holds them.
+    * Any other reply the fold applied (a check's, a carried reading's: a turn that set an entry's status,
+      ``Fill.replied``) lacks its grade when its turn has no ``graded`` event; the names are those on the receipt of
+      the entry it acted on (none for the agent's reading)."""
     count = 0
     names: set[str] = set()
     for replayed in replays.values():
-        graded = Counter(
-            event.turn for event in replayed.events if event.kind == "graded"
-        )
+        events = replayed.events
+        graded = Counter(event.turn for event in events if event.kind == "graded")
+        records = {e.turn: e for e in events if e.kind == "answered"}
+        recapped = {
+            seq: event
+            for seq, event in paired(events)[0].items()
+            if event is not None and event.kind == "recap"
+        }
+        held = {identity(fill): fill for fill in replayed.entries()}
+        topic = events[0].topic if events else ""
+        for turn, recap in recapped.items():
+            record = records.get(turn)
+            if record is not None:
+                answers = record.answers or ()
+                if graded[turn] >= len(answers):
+                    continue
+                count += 1
+                names.update(name for _, _, found in answers for name in found)
+                continue
+            count += 1
+            for line in recap.lines or ():
+                fill = held.get(identity_of(line, topic))
+                if fill is not None and fill.receipt is not None:
+                    names.update(fill.receipt.constructions)
         applied: dict[int, list[Fill]] = {}
         for fill in replayed.entries():
-            if fill.replied is not None:
+            if fill.replied is not None and fill.replied not in recapped:
                 applied.setdefault(fill.replied, []).append(fill)
         for turn, fills in applied.items():
             if len(fills) <= graded[turn]:

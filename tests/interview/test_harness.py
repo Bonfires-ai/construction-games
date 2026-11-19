@@ -749,11 +749,17 @@ def test_repeated_bare_no_does_not_loop(s: Session, filling: bool):
     propose = _fills_the_whole_turn(refusals) if filling else None
     turns = (MEANING, "no", MEANING, "no", MEANING, "no")
     moves = [s.opened(), *s.exchange(*turns, propose=propose)]
+    # a "no" to a recap asks which line is wrong (at most ``MAX_RECAPS`` recaps): the person keeps saying no
+    for _ in range(10):
+        if moves[-1].kind == "close":
+            break
+        moves += s.exchange("no", propose=propose)
     reflections = [m.text for m in moves if m.kind == "reflect"]
     assert len(set(reflections)) == len(reflections)
     assert "close" in [m.kind for m in moves]
     asked = [e for e in s.events() if e.kind == "asked"]
     assert len(asked) <= 4
+    assert [e.kind for e in s.events()].count("recap") <= 3
     assert moves[-1] == Move("close", text=CLOSING_LINE)
     if not filling:
         # a seed form's reading is never checked: its "no" came to the question that carried it
@@ -762,7 +768,7 @@ def test_repeated_bare_no_does_not_loop(s: Session, filling: bool):
     else:
         # the agent's fill of the first turn is checked once; its fills of "no" are refused, its repeats dropped
         assert reflections == [reflection(MEANING)]
-        assert refusals == ["is_reply"] * 3
+        assert refusals == ["is_reply"] * (3 + len(moves) - 7)
 
 
 def test_a_model_that_fills_every_no_still_reaches_close(tmp_path: Path):

@@ -28,7 +28,7 @@ from typing import Literal, cast, get_args
 
 from construction_games.interview.log import Event
 from construction_games.interview.schema import TOOL_STATE
-from construction_games.interview.state import Read, squash
+from construction_games.interview.state import Read, reply_of, squash
 
 Grade = Literal["elaborated_yes", "bare_yes", "correction", "rejection"]
 GRADES: tuple[Grade, ...] = get_args(Grade)
@@ -43,16 +43,17 @@ def grade(
     to: str | None = None,
 ) -> Grade | None:
     """The grade of the answering turn ``reads`` to the reflection of ``words`` (and, for a link, its target ``to``)
-    under the key ``asked``. The first read that carries a reply decides the answer; with none, None. "yes" with any
-    effect anywhere in the turn is ``elaborated_yes``, without one ``bare_yes``. "no" with at least one effect on the
-    asked key that differs from what was reflected is a ``correction``; any other "no" is a ``rejection``.
+    under the key ``asked``. The turn's first sentence decides the answer (``state.reply_of``); when it holds no reply,
+    None, whatever a later sentence holds. "yes" with any effect anywhere in the turn is ``elaborated_yes``, without one
+    ``bare_yes``. "no" with at least one effect on the asked key that differs from what was reflected is a
+    ``correction``; any other "no" is a ``rejection``.
 
     As in the state fold (``state._collect_said``, its ``corrected``), compared through ``state.squash``: an effect
     with no words is no reading; an effect is on the asked key when its state (through ``TOOL_STATE``) is ``asked[0]``
     and the state is ``meaning`` (keyed by the topic, whatever the effect's ``about``) or its ``about`` is
     ``asked[1]``; it differs when its text differs from ``words``, or, for a link, its ``to`` from ``to`` (a missing
     one as empty). Without ``words`` every effect on the asked key differs."""
-    answer = next((read.reply for read in reads if read.reply is not None), None)
+    answer = reply_of(reads)
     if answer is None:
         return None
     effects = [effect for read in reads for effect in read.effects]

@@ -727,7 +727,16 @@ def test_an_agent_reading_counts_once_confirmed_at_the_recap():
         ("reason", "fees", 3, "fees are too high", None),
     )
     recap = Event("recap", "s-1", "p1", E, 5, lines=lines)
-    confirmed = folded([*opening, recap, said("s-1", 6, "yes")], OPENING)
+    # what the yes answered, recorded when it was given (the fold applies the record)
+    answers = (
+        (0, "bare_yes", ("cxn.mean",)),
+        (1, "bare_yes", ("cxn.hold",)),
+        (2, "bare_yes", ()),
+    )
+    answered = Event(
+        "answered", "s-1", "p1", E, 7, turn=6, reply="yes", answers=answers
+    )
+    confirmed = folded([*opening, recap, said("s-1", 6, "yes"), answered], OPENING)
     found = {
         "a shared computer": "m1",
         "it is fair": "p-fair",

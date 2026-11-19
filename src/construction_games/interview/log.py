@@ -1,6 +1,6 @@
 """The input log: what an interview session cannot recompute, one JSON object per line, append-only.
 
-Eight kinds of event are logged:
+Nine kinds of event are logged:
 
 * ``said``: a person's turn (``text``).
 * ``asked``: an open question the interviewer asked about ``state`` and ``about`` before the next turn. When the
@@ -14,6 +14,11 @@ Eight kinds of event are logged:
 * ``recap``: the interviewer listed what it took from the session before the close; ``lines`` names each fill listed
   by its identity's parts, as a ``reflected`` event names its fill: ``(state, about, turn, text, to)``, in the order
   listed. It carries nothing else (the line the person was shown is ``recap.recap_text`` of the lines).
+* ``answered``: what a turn's reply to a recap answered, recorded when it was given, right after the turn and before
+  its grades: ``turn`` is the reply's ``seq``, ``reply`` its reply word (``yes``, ``no``, or none) and ``answers``,
+  per line it answered, ``(index, grade, names)``: the line's place in the recap's ``lines``, its grade and the
+  construction names that grade credits or debits; none when it answered no line. No text. The fold, the batch and a
+  resume take what a recap reply answered from this record and from nothing else, so another grammar never moves it.
 * ``agent_fill``: a fill the interviewing agent read itself: ``state``, ``about``, the ``span`` (start, end) of the text
   of the session's most recent preceding ``said`` event, the agent's ``model`` and, for a link, its target ``to``.
 * ``closed``: the interviewer gave the session's closing line; logged once per session and carrying nothing beyond the
@@ -43,7 +48,15 @@ from pathlib import Path
 from typing import Literal, cast
 
 EventKind = Literal[
-    "said", "asked", "reflected", "agent_fill", "closed", "graded", "failed", "recap"
+    "said",
+    "asked",
+    "reflected",
+    "agent_fill",
+    "closed",
+    "graded",
+    "failed",
+    "recap",
+    "answered",
 ]
 KINDS: tuple[EventKind, ...] = (
     "said",
@@ -54,9 +67,12 @@ KINDS: tuple[EventKind, ...] = (
     "graded",
     "failed",
     "recap",
+    "answered",
 )
 #: one line of a recap: a fill's identity parts ``(state, about, turn, text, to)``, as a ``reflected`` event holds them
 Line = tuple[str, str, int, str, str | None]
+#: what a reply answered of one recap line: ``(index of the line, grade, construction names)``
+Answer = tuple[int, str, tuple[str, ...]]
 
 
 @dataclass(frozen=True)
@@ -77,6 +93,8 @@ class Event:
     constructions: tuple[str, ...] | None = None
     grammar: str | None = None
     lines: tuple[Line, ...] | None = None
+    reply: str | None = None
+    answers: tuple[Answer, ...] | None = None
 
 
 def _str(row: dict[str, object], name: str) -> str:
@@ -139,6 +157,28 @@ def _lines(row: dict[str, object]) -> tuple[Line, ...] | None:
     return tuple(_line(line) for line in cast(list[object], value))
 
 
+def _answer(value: object) -> Answer:
+    if not isinstance(value, list) or len(cast(list[object], value)) != 3:
+        raise ValueError("a recap answer is not three fields")
+    index, grade, names = cast(list[object], value)
+    if not isinstance(grade, str):
+        raise ValueError("a recap answer's grade is not a string")
+    if not isinstance(names, list) or not all(
+        isinstance(name, str) for name in cast(list[object], names)
+    ):
+        raise ValueError("a recap answer's names are not a list of strings")
+    return (_int(index, "answers"), grade, tuple(cast(list[str], names)))
+
+
+def _answers(row: dict[str, object]) -> tuple[Answer, ...] | None:
+    value = row.get("answers")
+    if value is None:
+        return None
+    if not isinstance(value, list):
+        raise ValueError("event field 'answers' is not a list")
+    return tuple(_answer(answer) for answer in cast(list[object], value))
+
+
 def _event(row: dict[str, object]) -> Event:
     kind = _str(row, "kind")
     if kind not in KINDS:
@@ -160,6 +200,8 @@ def _event(row: dict[str, object]) -> Event:
         constructions=_names(row),
         grammar=_optional_str(row, "grammar"),
         lines=_lines(row),
+        reply=_optional_str(row, "reply"),
+        answers=_answers(row),
     )
 
 

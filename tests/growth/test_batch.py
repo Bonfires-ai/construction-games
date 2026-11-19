@@ -817,20 +817,14 @@ def test_a_recap_reply_missing_one_of_its_grades_is_counted(
     kernel: StubKernel, tmp_path: Path
 ):
     """The fold applied p-3's recap yes to both lines, but only the first line's grade is on the log (the process
-    stopped between them): the reply is ungraded, and ``QUICK``, whose line it confirmed, is held back."""
+    stopped between them): the reply is ungraded, and ``QUICK``, whose line its record names, is held back."""
     head = head_with(trial=(QUICK,))
-    lines = (
-        ("meaning", TOPIC, 1, "nobody owns it", None),
-        ("position", "the release", 2, "too quick", None),
-    )
     log = a_log(
         tmp_path,
         *TWO_YESES,
-        said("s-3", "p-3", 1, MEANING),
-        said("s-3", "p-3", 2, QUICK_TURN),
-        Event("recap", "s-3", "p-3", TOPIC, 3, lines=lines),
-        said("s-3", "p-3", 4, "yes"),
-        graded("s-3", "p-3", 5, "bare_yes", 4, MEANS),
+        *RECAPPED_BY_P3,
+        answered_yes(5),
+        graded("s-3", "p-3", 6, "bare_yes", 4, MEANS),
     )
     states = replayed(kernel, head, log)["s-3"].entries()
     assert [(f.text, f.status, f.replied) for f in states] == [
@@ -843,11 +837,53 @@ def test_a_recap_reply_missing_one_of_its_grades_is_counted(
     whole = a_log(
         tmp_path / "whole",
         *[e for e in log.events()],
-        graded("s-3", "p-3", 6, "bare_yes", 4, QUICK),
+        graded("s-3", "p-3", 7, "bare_yes", 4, QUICK),
     )
     child, report = batch_of(whole, head, FakeProposer())
     assert (child.trial, child.live) == ((), (QUICK,))
     assert (report.ungraded_replies, report.held_back) == (0, 0)
+
+
+#: p-3's session up to a reply to its recap of two lines: the meaning (``MEANS``) and ``QUICK``'s position
+RECAP_LINES = (
+    ("meaning", TOPIC, 1, "nobody owns it", None),
+    ("position", "the release", 2, "too quick", None),
+)
+RECAPPED_BY_P3 = (
+    said("s-3", "p-3", 1, MEANING),
+    said("s-3", "p-3", 2, QUICK_TURN),
+    Event("recap", "s-3", "p-3", TOPIC, 3, lines=RECAP_LINES),
+    said("s-3", "p-3", 4, "yes"),
+)
+
+
+def answered_yes(seq: int) -> Event:
+    """The record of p-3's yes to both lines, as the harness logs it right after the reply."""
+    answers = (
+        (0, "bare_yes", (SPEC[MEANS.text],)),
+        (1, "bare_yes", (SPEC[QUICK.text],)),
+    )
+    return Event(
+        "answered", "s-3", "p-3", TOPIC, seq, turn=4, reply="yes", answers=answers
+    )
+
+
+def test_a_recap_reply_with_no_record_answers_nothing_and_is_counted(
+    kernel: StubKernel, tmp_path: Path
+):
+    """The process stopped between p-3's reply to the recap and its record: the fold applies nothing (it reads the
+    record and nothing else), and the batch counts the reply as ungraded, holding back ``QUICK``, whose line was put
+    to p-3 (what the reply answered is not known)."""
+    head = head_with(trial=(QUICK,))
+    log = a_log(tmp_path, *TWO_YESES, *RECAPPED_BY_P3)
+    states = replayed(kernel, head, log)["s-3"].entries()
+    assert [(f.text, f.status, f.replied) for f in states] == [
+        ("nobody owns it", "proposed", None),
+        ("too quick", "proposed", None),
+    ]
+    child, report = batch_of(log, head, FakeProposer())
+    assert child is head and child.trial == (QUICK,)
+    assert (report.ungraded_replies, report.held_back) == (1, 1)
 
 
 @pytest.mark.parametrize("shape", ["rejection-kept", "bare-stays-bare"])

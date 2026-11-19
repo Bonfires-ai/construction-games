@@ -49,10 +49,10 @@ def test_yes_with_an_effect_is_elaborated():
     assert grade([reply("yes"), said(("ground", "onboarding", "handoffs"))]) == (
         "elaborated_yes"
     )
-    # any effect anywhere in the turn, for any state
-    assert grade([said(("hold", "pricing", "too slow")), reply("yes")], ASKED) == (
-        "elaborated_yes"
-    )
+    # any effect anywhere in the turn, for any state (the reply is the first sentence: ``test_the_first_reply_decides``)
+    assert grade(
+        [reply("yes"), UNREAD, said(("hold", "pricing", "too slow"))], ASKED
+    ) == ("elaborated_yes")
 
 
 def test_yes_alone_is_bare():
@@ -263,8 +263,10 @@ def test_no_reply_is_no_grade():
 
 
 def test_the_first_reply_decides():
+    """A turn replies only when its first sentence is the reply (``state.reply_of``): a later one ("No one …", which
+    the reader peels as a "no") replies nothing."""
     assert grade([reply("no"), reply("yes")], ASKED) == "rejection"
-    assert grade([UNREAD, reply("yes"), reply("no")]) == "bare_yes"
+    assert grade([UNREAD, reply("yes"), reply("no")]) is None
 
 
 # -- standing -------------------------------------------------------------------------------------------------------

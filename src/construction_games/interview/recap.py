@@ -1,53 +1,67 @@
 """The recap: what the interviewer took from a session, listed once before the close for the person to confirm or fix,
-and how the person's reply grades each line. Pure. Which lines a reply answers is the fold's rule
-(``state.recap_answers``), which ``verdicts`` grades, so a reply answers the same lines live and on replay.
+and how the person's reply answers and grades each line. Pure. The harness decides what a reply answered when the
+reply is given (``verdicts``) and logs it as the reply's ``answered`` record; the fold, the batch and a resume read that
+record and never this module's rule again, so another grammar never moves a reply onto other lines.
 
 The lines (``lines``). Every placed entry of the session whose status is ``proposed`` or ``confirmed`` (not a rejected,
 ``reopened``, one, not a withdrawn one, and not an unattached one), once, as its identity's parts ``(state, about,
 turn, text, to)`` (``log.Line``), grouped the way the tree reads: the topic's meaning, then each position key, in the
-order its first entry arrived, with what hangs under it (its reasons, each followed by its examples, then its
-objections, conditions and links), each key's entries in order of arrival. A provisional entry (a form on trial read
-it), an agent's and a reply entry are listed like any other.
+order its first entry arrived, with what hangs under it (its reasons, then its objections, conditions and links), each
+key's entries in order of arrival. An example is keyed by its subject, which every reason on that subject shares, so
+the model ties it to no one reason: it is listed right after its own reason, taken to be the latest reason on its
+subject given in or before the example's turn (the first one when there is none). A provisional entry (a form on
+trial read it), an agent's and a reply entry are listed like any other.
 
-The text (``recap_text``): ``RECAP_OPENING``, one row per line, ``RECAP_CLOSING``. A row is the line's words in curly
-quotes, indented two spaces per step from the meaning: the person's own words (the bound span), with no label, no
-paraphrase and no link target (the agent gives a link's target without quoting the turn for it).
+The text (``recap_text``): ``RECAP_OPENING`` (``RECAP_WHICH`` for a recap given after a no that named no line), one row
+per line, ``RECAP_CLOSING``. A row is the line's words in curly quotes, indented two spaces under the line it hangs
+under, when that line is listed; a line whose parent is not listed (its position or reason was rejected or withdrawn,
+its key still live) is a row at the top level, never under another line. The words are the person's own (the bound
+span), with no label, no paraphrase and no link target (the agent gives a link's target without quoting the turn).
 
-The reply (``verdicts``). The reply turn is read like any other turn (with no asked state); its first reply word
-decides:
+The reply (``recap_answers``, graded by ``verdicts``). The reply turn is read like any other turn, with no asked state.
+Its reply word is its first sentence's (``state.reply_of``):
 
 * ``yes``: every line is confirmed. A line is ``elaborated_yes`` when a reading of the reply hangs under it (the
   reading's parent key is the line's key: a position under the meaning, a reason under a position, an example under a
   reason), else ``bare_yes``. A reading that only says a listed line's words again (its key, words and target) adds
   nothing. Every line of the parent key is elaborated, as the tree hangs a child under its parent's key.
-* ``no``: the lines the reply names are answered, and no other (``state.recap_answers``). A reply names a line when
-  its text holds the line's words as whole words (case and spacing aside: ``state.squash``), or when its reading fills
-  the line's key with other words (or, for a link, another target) and no other line has that key. A named line is a
-  ``correction`` when the reply fills its key with other words, else a ``rejection``: ``grade.grade``'s rule for a
-  check. A no that names no line answers nothing.
+* ``no``: the lines the reply names are answered, and no other. A reply names a line when its text holds the line's
+  words as whole words (case and spacing aside: ``state.squash``), or when its reading fills the line's key with other
+  words (or, for a link, another target) and no other line has that key. A named line is a ``correction`` when the
+  reply fills its key with other words, else a ``rejection``: ``grade.grade``'s rule for a check. A no that names no
+  line answers nothing (the harness then gives a recap that asks which line is wrong).
 * no reply word: nothing is answered.
+
+What the added words of a yes can attach to. The reply is read with no asked state (a recap asks about no one state),
+so an answer form (a form that reads only when its state was asked, such as ``because of {Y}``) never reads there: "yes,
+because of the handoffs" is a bare yes for every line. Only a full form (one that names its subject, "the release
+matters because of the handoffs") can hang a reading under a line and make that line elaborated.
 
 Not handled. Each of these answers less than the person meant: a line named by its place ("the second one") or by a
 paraphrase of its words; a correction of a key two lines share that quotes neither; a yes that takes part of a line
-back ("yes, but not the last part"). And one answers a line the person did not mean to refuse: a no that quotes a line
-in order to keep it ("no, too slow is right, the rest is not") rejects that line.
+back ("yes, but not the last part"); a first sentence the kernel does not read as a reply ("That's right."). And two
+answer a line the person did not mean: a no that quotes a line in order to keep it ("no, too slow is right, the rest is
+not") rejects that line, and a first sentence the reader opens with "No" ("No one asked me") is a no.
 """
 
 from __future__ import annotations
 
+import re
+from collections import Counter
 from collections.abc import Sequence
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
 from construction_games.interview.grade import Grade, grade
 from construction_games.interview.log import Line
-from construction_games.interview.policy import depth
 from construction_games.interview.schema import PARENT, STATES, TOOL_STATE
 from construction_games.interview.state import (
+    Effect,
     Fill,
+    Identity,
     Key,
     Read,
     SessionState,
-    recap_answers,
+    reply_of,
     squash,
 )
 
@@ -55,14 +69,17 @@ __all__ = [
     "MAX_RECAPS",
     "RECAP_CLOSING",
     "RECAP_OPENING",
+    "RECAP_WHICH",
     "Verdict",
+    "identity_of",
     "line_of",
     "lines",
+    "recap_answers",
     "recap_text",
     "verdicts",
 ]
 
-#: a session is given at most this many recaps: the first, and one more after each reply that named a line
+#: a session is given at most this many recaps: the first, and one more after each reply that said no
 MAX_RECAPS = 3
 RECAP_OPENING = (
     "Before we finish, here is what I took from what you said, in your own words:"
@@ -70,6 +87,8 @@ RECAP_OPENING = (
 RECAP_CLOSING = (
     "Is that right? If something is wrong, tell me which part and what you meant."
 )
+#: the opening of a recap given after a no that named no line: it asks which line is wrong
+RECAP_WHICH = "Which of these did I get wrong? Here is again what I took from what you said, in your own words:"
 
 
 class Verdict(NamedTuple):
@@ -89,16 +108,44 @@ def _key(topic: str, state: str, about: str) -> Key:
     return (state, squash(topic)) if state == "meaning" else (state, squash(about))
 
 
+def identity_of(line: Line, topic: str) -> Identity:
+    """The identity (``state.identity``) of the entry ``line`` names, in a session on ``topic``."""
+    state, about, turn, words, to = line
+    target = to if state == "link" else None
+    return (
+        *_key(topic, state, about),
+        turn,
+        squash(words),
+        squash(target or "") or None,
+    )
+
+
 def lines(state: SessionState) -> tuple[Line, ...]:
     """The lines of the recap of ``state`` (see the module docstring)."""
     out: list[Line] = []
 
-    def under(key: Key) -> None:
-        out.extend(
-            line_of(fill)
+    def listed(key: Key) -> list[Fill]:
+        return [
+            fill
             for fill in state.fills.get(key, [])
             if fill.status in ("proposed", "confirmed")
-        )
+        ]
+
+    def under(key: Key) -> None:
+        if key[0] == "reason":
+            reasons = listed(key)
+            examples = listed(("example", key[1]))
+            for reason in reasons:
+                out.append(line_of(reason))
+                out.extend(
+                    line_of(e) for e in examples if _own_reason(e, reasons) is reason
+                )
+            if (
+                not reasons
+            ):  # every reason on the subject was rejected: the examples stand alone
+                out.extend(line_of(e) for e in examples)
+            return
+        out.extend(line_of(fill) for fill in listed(key))
         if key[0] == "meaning":
             children = [found for found in state.fills if found[0] == "position"]
         else:
@@ -115,22 +162,90 @@ def lines(state: SessionState) -> tuple[Line, ...]:
     return tuple(out)
 
 
-def recap_text(listed: Sequence[Line]) -> str:
-    """What the interviewer says for the recap of ``listed`` (see the module docstring)."""
-    rows = [f"{'  ' * depth(line[0])}- “{line[3]}”" for line in listed]
-    return "\n".join([RECAP_OPENING, *rows, RECAP_CLOSING])
+def _own_reason(example: Fill, reasons: Sequence[Fill]) -> Fill:
+    """The reason an example is listed under: the latest of ``reasons`` given in or before its turn, else the first."""
+    given = [reason for reason in reasons if reason.turn <= example.turn]
+    return given[-1] if given else reasons[0]
+
+
+def recap_text(listed: Sequence[Line], which: bool = False) -> str:
+    """What the interviewer says for the recap of ``listed`` (see the module docstring); ``which`` for a recap given
+    after a no that named no line."""
+    depths: list[int] = []
+    for at in range(len(listed)):
+        parent = _parent_at(listed, at)
+        depths.append(0 if parent is None else depths[parent] + 1)
+    rows = [f"{'  ' * d}- “{line[3]}”" for d, line in zip(depths, listed, strict=True)]
+    return "\n".join([RECAP_WHICH if which else RECAP_OPENING, *rows, RECAP_CLOSING])
+
+
+def _parent_at(listed: Sequence[Line], at: int) -> int | None:
+    """The place in ``listed`` of the line the line at ``at`` hangs under, when one is listed before it: for a
+    position, a meaning line; for an example, the nearest reason line on its subject before it; for any other state,
+    a line of its parent key (the parent state, the same ``about``)."""
+    state, about = listed[at][0], squash(listed[at][1])
+    parent = PARENT.get(state)
+    if parent is None:
+        return None
+    for before in range(at - 1, -1, -1):
+        other = listed[before]
+        if other[0] == parent and (parent == "meaning" or squash(other[1]) == about):
+            return before
+    return None
+
+
+def recap_answers(
+    listed: Sequence[Line], reads: Sequence[Read], text: str, topic: str
+) -> tuple[tuple[int, Literal["yes", "no"]], ...]:
+    """Which lines of a recap of ``listed`` the reply ``text``, read as ``reads``, answers in a session on ``topic``,
+    and with what: each answered line's place in ``listed``, in order (see the module docstring)."""
+    answer = reply_of(reads)
+    if answer is None or not listed:
+        return ()
+    if answer == "yes":
+        return tuple((at, "yes") for at in range(len(listed)))
+    said = squash(text)
+    keys = [_key(topic, line[0], line[1]) for line in listed]
+    shared = Counter(keys)
+    effects = [effect for read in reads for effect in read.effects]
+    named: list[tuple[int, Literal["yes", "no"]]] = []
+    for at, (line, key) in enumerate(zip(listed, keys, strict=True)):
+        words = squash(line[3])
+        quoted = bool(words) and re.search(rf"(?<!\w){re.escape(words)}(?!\w)", said)
+        if quoted or (shared[key] == 1 and _fills_otherwise(topic, effects, key, line)):
+            named.append((at, "no"))
+    return tuple(named)
+
+
+def _fills_otherwise(
+    topic: str, effects: Sequence[Effect], key: Key, line: Line
+) -> bool:
+    """Whether one of ``effects`` (one with words) has ``key`` and other words, or for a link another target, than
+    ``line``: what makes a "no" a correction."""
+    said = (squash(line[3]), squash(line[4] or "") or None)
+    for effect in effects:
+        state = TOOL_STATE.get(effect.tool)
+        if state is None or not squash(effect.text):
+            continue
+        if _key(topic, state, effect.about) != key:
+            continue
+        target = (squash(effect.to or "") or None) if state == "link" else None
+        if (squash(effect.text), target) != said:
+            return True
+    return False
 
 
 def verdicts(
     listed: Sequence[Line], reads: Sequence[Read], text: str, topic: str
 ) -> tuple[Verdict, ...]:
     """How the reply ``text``, read as ``reads``, grades the recap of ``listed`` in a session on ``topic``: one verdict
-    per line it answers (``state.recap_answers``), in the lines' order; none when it answers no line (see the module
+    per line it answers (``recap_answers``), in the lines' order; none when it answers no line (see the module
     docstring)."""
     answered = recap_answers(listed, reads, text, topic)
     hung: set[Key] = _hung_under(listed, reads, topic) if answered else set()
     out: list[Verdict] = []
-    for line, answer in answered:
+    for at, answer in answered:
+        line = listed[at]
         if answer == "yes":
             under = _key(topic, line[0], line[1]) in hung
             out.append(Verdict(line, "elaborated_yes" if under else "bare_yes"))

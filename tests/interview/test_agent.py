@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -200,7 +200,7 @@ def test_model_agent_words_a_question_that_carries_the_persons_words(s: Session)
     worded = "When you say “too slow”, what makes you hold that?"
     model = ScriptedModel(says(None), says(f"  {worded} "))
     assert model.agent().reply(s.harness, HOLD) == worded
-    asked = model.requests[-1]["messages"][-1]["content"]
+    asked = cast(str, model.requests[-1]["messages"][-1]["content"])
     assert "“too slow”" in asked and "exactly" in asked
 
 
