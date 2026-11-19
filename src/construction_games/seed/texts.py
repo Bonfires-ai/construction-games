@@ -7,6 +7,7 @@ The works are untrusted input: they are read only as data (``pdftotext``, ``zipf
 from __future__ import annotations
 
 import hashlib
+import posixpath
 import re
 import subprocess
 import tomllib
@@ -15,7 +16,8 @@ import zipfile
 from dataclasses import dataclass
 from functools import lru_cache
 from html.parser import HTMLParser
-from pathlib import Path, PurePosixPath
+from urllib.parse import unquote
+from pathlib import Path
 
 MANIFEST = Path(__file__).with_name("bibliography.toml")
 MAX_QUOTE = 300
@@ -96,17 +98,40 @@ def _extract(path: str, sha: str) -> str:  # sha keys the cache
 
 
 def _pdf_text(path: str) -> str:
+    absolute = str(Path(path).resolve())  # never begins with "-", so never an option
     try:
         done = subprocess.run(
-            ["pdftotext", "-enc", "UTF-8", path, "-"],
+            ["pdftotext", "-enc", "UTF-8", absolute, "-"],
             check=True,
             capture_output=True,
+            timeout=120,
         )
+    except subprocess.TimeoutExpired as err:
+        raise SeedError(f"pdftotext timed out on {path}") from err
     except FileNotFoundError as err:
         raise SeedError("pdftotext is not installed") from err
     except subprocess.CalledProcessError as err:
         raise SeedError(f"pdftotext failed on {path}") from err
     return done.stdout.decode("utf-8", errors="strict")
+
+
+_BLOCKS = frozenset(
+    [
+        "p",
+        "div",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "li",
+        "tr",
+        "blockquote",
+        "section",
+        "article",
+    ]
+)
 
 
 class _Strip(HTMLParser):
@@ -118,10 +143,18 @@ class _Strip(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in ("script", "style"):
             self._skip += 1
+        elif tag == "br":
+            self.parts.append("\n")
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "br":
+            self.parts.append("\n")
 
     def handle_endtag(self, tag: str) -> None:
         if tag in ("script", "style") and self._skip:
             self._skip -= 1
+        elif tag in _BLOCKS:
+            self.parts.append("\n")
 
     def handle_data(self, data: str) -> None:
         if not self._skip:
@@ -149,8 +182,17 @@ def _html_to_text(raw: bytes) -> str:
     return "".join(parser.parts)
 
 
+def _resolve(base: str, href: str, names: set[str]) -> str:
+    """The archive member a spine href names; SeedError if it names none."""
+    member = posixpath.normpath(posixpath.join(base, unquote(href.split("#")[0])))
+    if member.startswith("../") or member == ".." or member not in names:
+        raise SeedError(f"spine item {href!r} names no member of the archive")
+    return member
+
+
 def _spine_members(archive: zipfile.ZipFile) -> list[str]:
-    """Members in spine order; an empty list if the package file cannot be used."""
+    """Members in spine order. Empty only when the package has no spine at all;
+    a spine item that cannot be resolved raises SeedError."""
     names = archive.namelist()
     opfs = [n for n in names if n.lower().endswith(".opf")]
     if not opfs:
@@ -159,18 +201,14 @@ def _spine_members(archive: zipfile.ZipFile) -> list[str]:
     parser = _Opf()
     parser.feed(archive.read(opf).decode("utf-8", errors="strict"))
     parser.close()
-    base = PurePosixPath(opf).parent
+    base = posixpath.dirname(opf)
+    known = set(names)
     members = []
     for idref in parser.spine:
         href = parser.manifest.get(idref)
         if not href:
-            continue
-        member = (base / href.split("#")[0]).as_posix()
-        member = str(
-            PurePosixPath(*[p for p in PurePosixPath(member).parts if p != "."])
-        )
-        if member in names:
-            members.append(member)
+            raise SeedError(f"spine item {idref!r} has no manifest entry")
+        members.append(_resolve(base, href, known))
     return members
 
 
@@ -201,20 +239,40 @@ _QUOTES = str.maketrans(
 )
 # soft hyphen, zero-width space/non-joiner/joiner, word joiner, byte-order mark
 _INVISIBLE = dict.fromkeys([0x00AD, 0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF])
-_HYPHEN_BREAK = re.compile(r"(?<=\w)-\s*\n\s*(?=\w)")
+_BREAK_DROP = re.compile(r"(?<=\w)-[ \t]*\r?\n[ \t]*(?=\w)")
 
 
 def squash(s: str) -> str:
     """Normalise for matching: NFKC, straight quotes, no soft hyphens or zero-width marks,
-    hyphenated line breaks joined, whitespace collapsed. Case is kept."""
+    whitespace (line breaks included) collapsed. A hyphen at a line break is kept.
+    Case is kept."""
     s = unicodedata.normalize("NFKC", s).translate(_QUOTES).translate(_INVISIBLE)
-    s = _HYPHEN_BREAK.sub("", s)
     return re.sub(r"\s+", " ", s).strip()
 
 
+def _readings(s: str) -> set[str]:
+    """Two readings of a hyphen followed by a line break (a form feed between is not a
+    line break, so a word is never joined across a page): the hyphen dropped with the
+    break (``exam-\\nple`` becomes ``example``), or kept with the break removed
+    (``well-\\nknown`` becomes ``well-known``)."""
+    s = unicodedata.normalize("NFKC", s).translate(_QUOTES).translate(_INVISIBLE)
+    dropped = _BREAK_DROP.sub("", s)
+    kept = _BREAK_DROP.sub("-", s)
+    return {squash(dropped), squash(kept), squash(s)}
+
+
 def verify_quote(text: str, quote: str) -> bool:
-    """True when the quotation appears in the text, exactly up to squash; never raises."""
+    """True when the quotation appears in the text, exactly up to squash; never raises.
+
+    It matches a run of characters, so a quotation may match inside a longer word:
+    seed authors should quote whole words, within one page. A quotation must not span
+    a page header or page number (the text is not joined across one; that is the safe
+    direction). A hyphen at a line break is read both ways, in the text and in the quote.
+    """
     if len(quote) > MAX_QUOTE:
         return False
-    needle = squash(quote)
-    return bool(needle) and needle in squash(text)
+    needles = {n for n in _readings(quote) if n}
+    if not needles:
+        return False
+    haystacks = _readings(text)
+    return any(n in h for n in needles for h in haystacks)

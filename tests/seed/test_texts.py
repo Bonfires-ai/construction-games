@@ -3,6 +3,8 @@
 import hashlib
 import zipfile
 from pathlib import Path
+from unittest import mock
+import subprocess
 
 import pytest
 
@@ -11,6 +13,8 @@ from construction_games.seed.texts import (
     Work,
     load_bibliography,
     load_text,
+    _Opf,
+    _spine_members,
     squash,
     verify_quote,
 )
@@ -63,9 +67,8 @@ def test_empty_quote_is_refused() -> None:
 
 def test_soft_hyphen_and_hyphenated_line_break() -> None:
     assert squash("exam­ple") == "example"
-    assert squash("exam-\nple here") == "example here"
-    assert verify_quote("an exam-\nple of it", "an example of it")
     assert squash("well-known") == "well-known"
+    assert squash("exam-\nple here") == "exam- ple here"
 
 
 def test_changed_file_is_refused(tmp_path: Path) -> None:
@@ -102,6 +105,8 @@ def test_epub_chapters_in_order_with_tags_stripped(tmp_path: Path) -> None:
     text = load_text(work)
     assert "<" not in text and "bad()" not in text
     assert text.index("first chapter text") < text.index("second chapter")
+    assert verify_quote(text, "One first chapter text")
+    assert not verify_quote(text, "Onefirst")
 
 
 def test_load_bibliography_rejects_duplicate_id_and_missing_field(
@@ -145,3 +150,138 @@ def test_binding_chaos_quote_is_in_the_work() -> None:
 @pytest.mark.parametrize("work", load_bibliography(), ids=lambda w: w.id)
 def test_every_work_loads(work: Work) -> None:
     assert len(load_text(work)) > 1000
+
+
+def test_real_hyphen_at_a_line_break_is_kept_in_one_reading() -> None:
+    assert verify_quote("a well-\nknown fact", "well-known")
+    assert verify_quote("a well-\nknown fact", "wellknown")
+    assert verify_quote("an exam-\nple of it", "an example of it")
+    assert verify_quote("an exam-\nple of it", "exam-ple")
+    assert verify_quote("a well-known fact", "a well-known fact")
+
+
+def test_quote_with_hyphen_break_is_tried_both_ways() -> None:
+    assert verify_quote("a well-known fact", "a well-\nknown fact")
+    assert verify_quote("an example here", "an exam-\nple here")
+
+
+def test_word_split_across_a_page_header_is_not_joined() -> None:
+    text = "an exam-\n\f12 Chapter title\nple of it"
+    assert not verify_quote(text, "example")
+    assert not verify_quote(text, "exam-ple")
+
+
+def test_adjacent_blocks_are_not_fused(tmp_path: Path) -> None:
+    path = tmp_path / "b.epub"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("a.xhtml", "<h1>One</h1><p>BBB</p>x<br/>y")
+    work = Work("e", "E", path, hashlib.sha256(path.read_bytes()).hexdigest(), "n")
+    text = load_text(work)
+    assert verify_quote(text, "One BBB")
+    assert not verify_quote(text, "OneBBB")
+    assert verify_quote(text, "x y")
+
+
+def _epub(tmp_path: Path, opf: str, members: dict[str, str]) -> Work:
+    path = tmp_path / "e.epub"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("OEBPS/content.opf", opf)
+        for name, body in members.items():
+            z.writestr(name, body)
+    return Work("e", "E", path, hashlib.sha256(path.read_bytes()).hexdigest(), "n")
+
+
+def _opf(*hrefs: str) -> str:
+    items = "".join(f'<item id="i{n}" href="{h}"/>' for n, h in enumerate(hrefs))
+    refs = "".join(f'<itemref idref="i{n}"/>' for n in range(len(hrefs)))
+    return f"<package><manifest>{items}</manifest><spine>{refs}</spine></package>"
+
+
+def test_epub_percent_encoded_and_parent_hrefs_resolve(tmp_path: Path) -> None:
+    work = _epub(
+        tmp_path,
+        _opf("ch%201.xhtml", "../shared/two.xhtml"),
+        {
+            "OEBPS/ch 1.xhtml": "<p>alpha</p>",
+            "shared/two.xhtml": "<p>beta</p>",
+            "OEBPS/aaa.xhtml": "<p>decoy</p>",
+        },
+    )
+    text = load_text(work)
+    assert verify_quote(text, "alpha beta")
+    assert not verify_quote(text, "decoy")
+
+
+def test_epub_unresolvable_or_escaping_href_raises(tmp_path: Path) -> None:
+    work = _epub(tmp_path, _opf("a.xhtml", "gone.xhtml"), {"OEBPS/a.xhtml": "<p>a</p>"})
+    with pytest.raises(SeedError, match="gone.xhtml"):
+        load_text(work)
+    esc = _epub(tmp_path, _opf("../../out.xhtml"), {"OEBPS/a.xhtml": "<p>a</p>"})
+    with pytest.raises(SeedError, match="out.xhtml"):
+        load_text(esc)
+
+
+def test_epub_follows_spine_order_not_name_order(tmp_path: Path) -> None:
+    work = _epub(
+        tmp_path,
+        _opf("z.xhtml", "a.xhtml"),
+        {"OEBPS/a.xhtml": "<p>second</p>", "OEBPS/z.xhtml": "<p>first</p>"},
+    )
+    assert verify_quote(load_text(work), "first second")
+    assert not verify_quote(load_text(work), "second first")
+
+
+def test_epub_without_a_spine_falls_back_to_name_order(tmp_path: Path) -> None:
+    work = _epub(
+        tmp_path,
+        "<package><manifest></manifest></package>",
+        {"OEBPS/z.xhtml": "<p>last</p>", "OEBPS/a.xhtml": "<p>first</p>"},
+    )
+    assert verify_quote(load_text(work), "first last")
+
+
+def test_pdf_timeout_raises_seed_error(tmp_path: Path) -> None:
+    pdf = tmp_path / "-odd.pdf"
+    pdf.write_bytes(b"%PDF-1.0")
+    work = Work("p", "P", pdf, hashlib.sha256(pdf.read_bytes()).hexdigest(), "n")
+    with mock.patch(
+        "construction_games.seed.texts.subprocess.run",
+        side_effect=subprocess.TimeoutExpired("pdftotext", 120),
+    ):
+        with pytest.raises(SeedError, match="timed out"):
+            load_text(work)
+
+
+def test_pdf_path_is_absolute_and_call_has_a_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pdf = tmp_path / "-odd.pdf"
+    pdf.write_bytes(b"%PDF-1.0")
+    monkeypatch.chdir(tmp_path)
+    work = Work(
+        "p", "P", Path("-odd.pdf"), hashlib.sha256(pdf.read_bytes()).hexdigest(), "n"
+    )
+    seen: dict[str, object] = {}
+
+    def fake(cmd: list[str], **kw: object) -> subprocess.CompletedProcess[bytes]:
+        seen["cmd"], seen["kw"] = cmd, kw
+        return subprocess.CompletedProcess(cmd, 0, b"text", b"")
+
+    with mock.patch("construction_games.seed.texts.subprocess.run", fake):
+        assert load_text(work) == "text"
+    assert seen["cmd"][-2].startswith("/")  # type: ignore[index]
+    assert seen["kw"]["timeout"] == 120  # type: ignore[index]
+
+
+@needs_works
+@skip_without_works
+def test_real_epub_resolves_every_spine_item() -> None:
+    import zipfile as zf
+
+    work = next(w for w in load_bibliography() if w.id == "creation-of-me-them-us")
+    with zf.ZipFile(work.path) as archive:
+        opf = next(n for n in archive.namelist() if n.lower().endswith(".opf"))
+        parser = _Opf()
+        parser.feed(archive.read(opf).decode("utf-8"))
+        assert len(parser.spine) > 0
+        assert len(_spine_members(archive)) == len(parser.spine)
