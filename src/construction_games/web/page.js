@@ -3,6 +3,8 @@
 /* What the three pages share. Every piece of text goes in with textContent (or as a text node). */
 
 const TRY_AGAIN = "Try again in a moment";
+/* what a page says when what was written is over the size the server takes (413): trying again cannot help */
+const TOO_LONG = "That is too long to send. Please shorten what you wrote and send it again.";
 
 /* the short word a line of a person's tree is shown under */
 const STATE_WORDS = {

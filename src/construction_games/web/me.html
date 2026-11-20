@@ -22,6 +22,8 @@
 .tree details > summary::before { content: none; }
 .tree details[open] > summary .words { text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
 .behind { margin: 6px 0 4px; padding-left: 10px; border-left: 3px solid var(--line); color: var(--soft); font-size: .92rem; white-space: pre-wrap; }
+.pending { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.pending blockquote { margin: 4px 0; padding-left: 10px; border-left: 3px solid var(--accent); white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
@@ -32,7 +34,7 @@
   </header>
   <p id="notice" class="notice" role="status" hidden></p>
   <div id="sessions" class="cards"></div>
-  <p id="nothing" class="soft" hidden>Nothing yet. Your view will be here once you have talked with the interviewer.</p>
+  <p id="nothing" class="soft" hidden>Nothing yet. Your view will be here once you have finished a conversation with the interviewer.</p>
 </main>
 <script>
 /*@page.js*/
@@ -75,18 +77,40 @@ function checkLine(row, place, changed) {
   return shown;
 }
 
-const SAID = { kept: "You said this is your view.", corrected: "You sent corrections to this view." };
-const WAIT = " It will be open to look over again after the next analysis.";
+/* what the person wrote instead of a line, which no reading holds yet: their own words, so that they do not vanish */
+function pending(rows) {
+  if (!rows.length) return null;
+  return el("ul", { className: "pending" }, ...rows.map((row) => el("li", {},
+    el("span", { className: "state", text: STATE_WORDS[row.state] || row.state }),
+    el("span", { text: row.words ? "Instead of “" + row.words + "” you wrote:" : "You wrote:" }),
+    el("blockquote", { text: row.instead }),
+    el("span", { className: "soft small", text: "Not yet read into your view. It will be at the next analysis." }))));
+}
 
-/* one session's view: its tree, and the member check when it can be given: one button for the whole card, sent once */
+const SAID = { kept: "You said this is your view.", corrected: "You sent corrections to this view." };
+
+/* what a card that takes no check says under its tree */
+function note(session) {
+  if (!session.lines.length) {
+    return session.checked ? "You said none of these lines was quite your view. Thank you: that is recorded."
+      : "We have not read a view from this conversation yet.";
+  }
+  return session.checked ? SAID[session.checked] + " You have looked this over." : "";
+}
+
+/* one finished session: a line while the analysis has not covered it; then its tree, which is the member check while
+   the view is open for one: one button for the whole card, sent once */
 function card(session) {
   const head = el("h2", { text: capitalised(session.topic) });
+  if (!session.ready) {
+    return el("section", { className: "card" }, head,
+      el("p", { text: "Your view will be ready to look over once the material has been analysed." }));
+  }
   if (!session.open) {
-    const note = session.checked ? SAID[session.checked] + WAIT
-      : "The conversation is not finished yet. You can look this over once it is.";
     return el("section", { className: "card" }, head,
       el("ol", { className: "tree" }, ...session.lines.map((row) => line(row))),
-      el("p", { className: "soft small", text: note }));
+      pending(session.pending),
+      el("p", { className: "soft small", text: note(session) }));
   }
   const send = el("button", { className: "primary", text: "That is my view", attrs: { type: "button" } });
   const said = el("p", { className: "soft small", attrs: { role: "status" } });
@@ -112,10 +136,14 @@ function card(session) {
       return;
     }
     send.disabled = false;  // nothing typed is cleared by a failure
-    showNotice(status === 409 ? "This view was already looked over, or has changed. Reload the page to see it as it is."
+    showNotice(status === 413 ? TOO_LONG
+      : status === 409 ? "This view was already looked over, or has changed. Reload the page to see it as it is."
       : (data && data.notice) || TRY_AGAIN);
   });
-  return el("section", { className: "card" }, head, tree, el("div", {}, send), said);
+  const again = session.checked
+    ? el("p", { className: "soft small", text: "The analysis has read more since you last looked. Please look again." })
+    : null;
+  return el("section", { className: "card" }, head, again, tree, pending(session.pending), el("div", {}, send), said);
 }
 
 (async () => {

@@ -40,6 +40,7 @@ mark.carried {
 .composer .row { display: flex; gap: 8px; align-items: flex-end; }
 .composer textarea { min-height: 48px; max-height: 40dvh; }
 .composer .quiet { justify-self: start; }
+.composer .confirm { align-items: center; flex-wrap: wrap; }
 .end { display: grid; gap: 10px; justify-items: start; }
 .end a { display: inline-flex; align-items: center; min-height: 44px; }
 </style>
@@ -57,6 +58,11 @@ mark.carried {
         <button id="send" class="primary" type="submit">Send</button>
       </div>
       <button id="done" class="quiet" type="button">That’s all from me</button>
+      <div id="confirm" class="row confirm" role="group" aria-labelledby="sure" hidden>
+        <span id="sure">End the interview?</span>
+        <button id="end-now" class="primary" type="button">End the interview</button>
+        <button id="keep" class="quiet" type="button">Keep talking</button>
+      </div>
     </form>
     <div id="end" class="end" hidden>
       <p>Your view will be ready to look over once the material has been analysed.</p>
@@ -115,8 +121,7 @@ function render(view) {
 
 function waiting(on) {
   busy = on;
-  byId("send").disabled = on;
-  byId("done").disabled = on;
+  for (const id of ["send", "done", "end-now", "keep"]) byId(id).disabled = on;
   const held = byId("thread").querySelector(".waiting");
   if (on && !held) byId("thread").append(el("li", { className: "turn interviewer waiting", text: "…" }));
   if (!on && held) held.remove();
@@ -126,17 +131,37 @@ function waiting(on) {
 async function send(method, url, body) {
   if (busy) return null;
   waiting(true);
-  const { data } = await call(method, url, body);
+  const { status, data } = await call(method, url, body);
   waiting(false);
   if (data && data.thread) render(data);
-  else showNotice((data && data.notice) || TRY_AGAIN);
+  else showNotice(status === 413 ? TOO_LONG : (data && data.notice) || TRY_AGAIN);
   return data;
 }
 
+/* one turn; true once it was heard, and only then is what was typed cleared */
 async function say(text) {
-  if (!text) return;
+  if (!text) return false;
   const data = await send("POST", api + "/say", { text });
-  if (data && data.thread && !data.notice) answer.value = "";  // what was typed is cleared only once it was heard
+  const heard = Boolean(data && data.thread && !data.notice);
+  if (heard) answer.value = "";
+  return heard;
+}
+
+/* "That's all from me" asks once more before it ends the interview, with a way back */
+function asking(on) {
+  byId("done").hidden = on;
+  byId("confirm").hidden = !on;
+  if (on) byId("keep").focus();
+}
+
+/* ending: what is in the answer box is the person's last turn, so it is sent first; the interview ends only once it
+   was heard (and not twice, when that turn already brought the closing line) */
+async function finish() {
+  asking(false);
+  const text = answer.value.trim();
+  if (text && !(await say(text))) return;
+  if (byId("composer").hidden) return;
+  await send("POST", api + "/end", {});
 }
 
 byId("composer").addEventListener("submit", (event) => {
@@ -149,7 +174,9 @@ answer.addEventListener("keydown", (event) => {
     say(answer.value.trim());
   }
 });
-byId("done").addEventListener("click", () => send("POST", api + "/end", {}));
+byId("done").addEventListener("click", () => asking(true));
+byId("keep").addEventListener("click", () => asking(false));
+byId("end-now").addEventListener("click", finish);
 byId("again").addEventListener("click", () => send("GET", api));
 byId("mine").setAttribute("href", "/me/" + token);
 send("GET", api);
