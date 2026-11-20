@@ -15,15 +15,18 @@ paragraphs on how the group understands the topics, each naming the records it r
 3. The records are the answer's ``sentences`` (``render``), each with its reference at the same place in
    ``references``: every record, whatever the answerer writes.
 4. The answerer is given a ``Brief`` (``brief``: the question, each record's reference, kind and sentence, the seed
-   categories the records name with label and claim, their quotations numbered from 0, and ``COUNTED``) and returns
-   ``Draft``s: paragraphs, each a text, the references it rests on, and the numbers of the quotations it chooses. The
-   real answerer is a model given ``ANSWERER_PROMPT``, wired in a later task; here it is a Protocol, faked in the tests.
-   No model is called here.
-5. ``check`` keeps a paragraph only where its four rules pass. The kept ones, in the order written, are the
-   ``account``: each a ``Paragraph`` with its text, the references it named (each once, in the answer's order) and its
-   chosen quotations, set apart from the text. ``dropped`` counts the paragraphs dropped.
-6. When the answerer raises (logged by the error's type alone), returns nothing, or returns only paragraphs that are
-   dropped, the answer is the records alone, with the fixed line ``NO_ACCOUNT`` in ``note`` and no forms. A recheck
+   categories the records name with label and claim, their quotations each with its number, and ``COUNTED``) and
+   returns ``Draft``s: paragraphs, each a text, the references it rests on, and the numbers of the quotations it
+   chooses. The real answerer is a model given ``ANSWERER_PROMPT``, wired in a later task; here it is a Protocol, faked
+   in the tests. No model is called here.
+5. ``check`` keeps a paragraph only where its rules pass; each reason a paragraph was dropped is logged with its count,
+   never with text. The kept ones, in the order written, are the ``account``: each a ``Paragraph`` with its text, the
+   references it named (each once, in the answer's order) and its chosen quotations, set apart from the text. A
+   quotation number that is not one of the brief's is left out (logged as a count) and the paragraph stays.
+   ``dropped`` counts the paragraphs dropped.
+6. When the answerer raises, returns nothing, returns only paragraphs that are dropped, or returns what is not drafts
+   of the declared shape (a text that is no string, quotations that are no sequence), the answer is the records alone,
+   with the fixed line ``NO_ACCOUNT`` in ``note`` and no forms; a failure is logged by the error's type alone. A recheck
    fault raises ``RecheckFault``: no answer.
 
 The activation record (``activation``) holds the grammar hash, the opaque ids of the constructions behind the records
@@ -39,6 +42,7 @@ paragraph says; the records under each paragraph are how a reader checks it.
 from __future__ import annotations
 
 import logging
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Protocol
@@ -91,22 +95,24 @@ ANSWERER_PROMPT = """\
 You answer a team's question about how a group of people understand a set of topics. You are given the question; the \
 records it matched, each with its reference (r1, r2, …), its kind and its sentence; the categories of the literature \
 those records name, each with its label and the claim the works hold; the quotations of the works you may choose, \
-numbered from 0, each with the label it is for, its work and its passage; and a line saying what every number in the \
+each with its number, the label it is for, its work and its passage; and a line saying what every number in the \
 records counts.
 
 Write for a colleague who wants to understand the group: the viewpoints present and how each reasons, where they \
-agree and where they pull apart, how they sit against what the literature holds, and what is thin or missing. Say it \
-plainly, in a few short paragraphs.
+agree and where they pull apart, how they sit against what the literature holds, and what is thin or missing, as the \
+records show it. Say it plainly, in a few short paragraphs. The records are shown to the reader under each paragraph, \
+so do not restate them: say what they add up to. Reasons, objections, conditions and links are labels in the records, \
+and each claim says what its label holds; a label with no claim came from what the group said, not from the works.
 
-Rest every paragraph on records and name them: give each paragraph the references of the records it rests on. Use \
-numbers only as the records give them, and prefer describing to tallying: this is a small group. Quote a work only by \
-choosing one of the offered quotations by its number: it is shown set apart, not typed into the text. A paragraph may \
-choose only a quotation whose label is in the records it rests on. Write no quotation marks at all, not even around a \
-label. Say nothing the records do not support, and say so when the records are too thin to answer.
+Rest every paragraph on records and name them: put the references of the records it rests on in its reference field, \
+never in its text. Use numbers only as the records give them, keep the words up to wherever a record has them, and \
+prefer describing to tallying: this is a small group. Quote a work only by choosing one of the offered quotations by \
+its number, where a work's words show what a viewpoint follows or departs from: it is shown set apart, not typed into \
+the text. Write no quotation marks at all, not even around a label. Say nothing the records do not support, and say \
+so when the records are too thin to answer, in a paragraph that still names the records you looked at.
 
-Return an ordered list of paragraphs, each with its text, the references of the records it rests on, and the numbers \
-of the quotations it chooses, if any. A paragraph that names no record, names one you were not given, chooses a \
-quotation that is not for its records or holds a quotation mark is not shown.
+Return an ordered list of paragraphs, each with its text, its references and the numbers of the quotations it \
+chooses, if any. A paragraph that names no record, or one you were not given, is not shown.
 """
 
 
@@ -184,30 +190,44 @@ def answer(
         for at, f in enumerate(standing, start=1)
     }
     given = brief(question, records, ground, COUNTED)
-    try:
-        drafts = answerer.write(given)
-    except Exception as error:  # the model failed: the records are shown alone
+    try:  # the model, or the shape of what it wrote, may fail: the records are then shown alone
+        kept, dropped = check(answerer.write(given), given, ground)
+        account = [_paragraph(d, records, given) for d in kept]
+        left_out = sum(
+            1 for d in kept for at in d.quotations if not _offered(at, given)
+        )
+    except Exception as error:
         _log.warning(
-            "answer: the answerer failed (%s); the records are shown alone",
+            "answer: no account (%s); the records are shown alone",
             type(error).__name__,
         )
-        drafts = []
-    kept, dropped = check(drafts, given, records, ground)
+        account, dropped, left_out = [], [], 0
+    for reason, n in Counter(why for _, why in dropped).items():
+        _log.info("answer: %d paragraph(s) dropped: %s", n, reason)
+    if left_out:
+        _log.info("answer: %d quotation number(s) not offered left out", left_out)
     return Answer(
         [render(r) for r in records.values()],
         len(dropped),
         activation(grammar.hash, records),
         references=list(records),
-        account=[_paragraph(d, records, given) for d in kept],
-        note="" if kept else NO_ACCOUNT,
+        account=account,
+        note="" if account else NO_ACCOUNT,
     )
 
 
+def _offered(at: object, given: Brief) -> bool:
+    """Whether ``at`` is the number of one of the brief's quotations: an int (never a bool) within the list."""
+    return type(at) is int and 0 <= at < len(given.quotations)
+
+
 def _paragraph(draft: Draft, records: Mapping[str, Finding], given: Brief) -> Paragraph:
-    """``draft`` as shown: its references each once in the answer's order, its quotation numbers resolved."""
+    """``draft`` as shown: its references each once in the answer's order, its offered quotations each once in the
+    order chosen."""
     named = set(draft.references)
+    chosen = dict.fromkeys(at for at in draft.quotations if _offered(at, given))
     return Paragraph(
         draft.text,
         [reference for reference in records if reference in named],
-        [given.quotations[at] for at in dict.fromkeys(draft.quotations)],
+        [given.quotations[at].quotation for at in chosen],
     )

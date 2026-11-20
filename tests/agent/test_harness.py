@@ -20,7 +20,6 @@ from construction_games.agent.harness import (
     CONTRIBUTOR,
     NO_RECORD,
     QUESTION_FORMS,
-    QUOTATION,
     QUOTE_MARK,
     Draft,
     Ground,
@@ -828,29 +827,24 @@ def test_a_sentence_may_carry_an_apostrophe_inside_a_word_and_no_other_mark():
 
 
 def test_the_check_keeps_paragraphs_on_offered_records_and_drops_the_rest_with_fixed_reasons():
-    """Each paragraph is dropped at the first rule it fails: it names a record, and only records offered; each
-    quotation number it chooses is one offered (an int, never a bool) for a record the paragraph names; and its text
-    holds no quotation mark (an apostrophe inside a word is none). Nothing else of the text is read."""
+    """Each paragraph is dropped at the first rule it fails: it names a record, and only records offered; its text holds
+    no double quotation mark. Nothing else of the text is read (numbers, quantity words, an apostrophe or a single
+    quote), and the quotation numbers are not the check's: one not offered is left out where the answer is built."""
     records = {"r1": record(PLAIN), "r2": record("consensus:ethereum:objection:o-fees")}
     given = brief("a question", records, GROUND, "what is counted")
-    # 0: dm-plain's quotation, a category r1 names; 1: o-fees's, a category r2 names
-    assert [q.on for q in given.quotations] == ["label of dm-plain", "label of o-fees"]
     kept_drafts = [
         Draft("All six hold it, which is most of the group.", ("r1",)),
-        Draft("Two records and the second quotation.", ("r2", "r1"), (1,)),
-        Draft("The group's one meaning, quoted twice.", ("r1",), (0, 0)),
+        Draft("The holders' view and the sides’ view.", ("r2", "r1"), (1,)),
+        Draft("A quotation number past the end.", ("r1",), (9,)),
     ]
     bad = [
         (Draft("No record.", ()), NO_RECORD),
         (Draft("A record not offered.", ("r1", "r9")), NO_RECORD),
-        (Draft("A quotation past the end.", ("r1",), (2,)), QUOTATION),
-        (Draft("A negative quotation number.", ("r1",), (-1,)), QUOTATION),
-        (Draft("A bool for a number.", ("r1",), (True,)), QUOTATION),
-        (Draft("A quotation of another record's category.", ("r1",), (1,)), QUOTATION),
         (Draft("It is “plain”.", ("r1",)), QUOTE_MARK),
+        (Draft("It is «plain».", ("r1",)), QUOTE_MARK),
         (Draft("It is “plain”, and rests on nothing offered.", ("r9",)), NO_RECORD),
     ]
-    kept, dropped = check([*kept_drafts, *(d for d, _ in bad)], given, records, GROUND)
+    kept, dropped = check([*kept_drafts, *(d for d, _ in bad)], given, GROUND)
     assert kept == kept_drafts
     assert dropped == bad
 
@@ -863,7 +857,7 @@ def test_the_check_drops_a_paragraph_holding_four_words_in_a_row_of_a_contributo
     given = brief("a question", records, ground, "what is counted")
     held = Draft("They see A commons, held in common.", ("r1",))
     short = Draft("They use three plain words for it.", ("r1",))
-    kept, dropped = check([held, short], given, records, ground)
+    kept, dropped = check([held, short], given, ground)
     assert (kept, dropped) == ([short], [(held, CONTRIBUTOR)])
 
 

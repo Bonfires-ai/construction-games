@@ -28,9 +28,12 @@ from construction_games.agent.answer import (
 )
 from construction_games.agent.harness import (
     FAULT,
+    NO_RECORD,
+    QUOTE_MARK,
     Brief,
     Claim,
     Draft,
+    Numbered,
     Offer,
     Quotation,
     RecheckFault,
@@ -108,9 +111,9 @@ def test_scripted_answerers_are_answerers():
 
 def test_the_answerer_is_given_the_question_records_claims_quotations_and_what_is_counted():
     """Ruling 2: the question; per record its reference, kind and rendered sentence; the seed categories the records
-    name, each once in the order the records name them, with label and claim; their quotations, numbered from 0 in one
-    list, each with the label it is for, its work and passage; and the fixed line of what a count covers. Nothing
-    else."""
+    name, each once in the order the records name them, with label and claim; their quotations in one list, each sent
+    with its number (from 0) and the label it is for, its work and passage; and the fixed line of what a count covers.
+    Nothing else."""
     said = Scripted()
     _ = answer(ETHEREUM_SPLIT, FOUND, grammar(), said, GROUND)
     (given,) = said.given
@@ -125,10 +128,10 @@ def test_the_answerer_is_given_the_question_records_claims_quotations_and_what_i
             for id in ("o-fees", "p-neutral", "r-open", "p-captured")
         ),
         quotations=(
-            quoted("o-fees", "w-two"),
-            quoted("p-neutral", "w-one"),
-            quoted("r-open", "w-one"),
-            quoted("p-captured", "w-two"),
+            Numbered(0, quoted("o-fees", "w-two")),
+            Numbered(1, quoted("p-neutral", "w-one")),
+            Numbered(2, quoted("r-open", "w-one")),
+            Numbered(3, quoted("p-captured", "w-two")),
         ),
         counted=COUNTED,
     )
@@ -141,6 +144,16 @@ def test_the_answerer_is_given_the_question_records_claims_quotations_and_what_i
     ]
     assert [f.name for f in fields(Offer)] == ["reference", "kind", "sentence"]
     assert [f.name for f in fields(Claim)] == ["label", "text"]
+    assert [f.name for f in fields(Numbered)] == ["number", "quotation"]
+    assert asdict(given)["quotations"][3] == {
+        "number": 3,
+        "quotation": {
+            "work": "w-two",
+            "passage": "chapter one",
+            "text": "an invented passage for p-captured",
+            "on": "label of p-captured",
+        },
+    }
 
 
 def test_the_records_are_every_triggered_record_and_the_account_its_kept_paragraphs():
@@ -173,24 +186,32 @@ def test_the_records_are_every_triggered_record_and_the_account_its_kept_paragra
     ] == ["r1", "r2"]
 
 
-def test_a_paragraph_chooses_only_quotations_of_its_own_records():
-    """A quotation is shown under its paragraph, so it must be traceable through that paragraph's records: one for a
-    category only another record names drops the paragraph. Here r1 names o-fees, p-neutral and r-open; r2 names
-    p-captured, p-neutral and r-open (quotations 0 to 3, in that order of first naming)."""
+def test_a_quotation_number_not_offered_is_left_out_and_the_paragraph_kept(
+    caplog: pytest.LogCaptureFixture,
+):
+    """A paragraph chooses quotations by their number in the brief's one list (0 to 3 here). A number that is not one
+    of them (past the end, negative, a bool) leaves out only that quotation, and is logged as a count; the paragraph
+    stays, its other choices in the order chosen, each once."""
+    caplog.set_level(logging.INFO)
+    # True hashes as 1: the bool is left out and the 1 after it is still chosen
     said = Scripted(
-        Draft("p-captured's quotation under r1 alone.", ("r1",), (3,)),
-        Draft("o-fees's quotation under r2 alone.", ("r2",), (0,)),
-        Draft("p-neutral's quotation, which both records name.", ("r1",), (1,)),
+        Draft(
+            "Two quotations kept, three slips left out.",
+            ("r1",),
+            (3, 9, -1, True, 1, 3),
+        )
     )
     found = answer(ETHEREUM_SPLIT, FOUND, grammar(), said, GROUND)
     assert found.account == [
         Paragraph(
-            "p-neutral's quotation, which both records name.",
+            "Two quotations kept, three slips left out.",
             ["r1"],
-            [quoted("p-neutral", "w-one")],
+            [quoted("p-captured", "w-two"), quoted("p-neutral", "w-one")],
         )
     ]
-    assert found.dropped == 2
+    assert (found.dropped, found.note) == (0, "")
+    assert "3 quotation number" in caplog.text
+    assert "slips" not in caplog.text
 
 
 def test_a_paragraphs_records_are_exactly_the_ones_it_named_in_the_answers_order():
@@ -204,21 +225,37 @@ def test_a_paragraphs_records_are_exactly_the_ones_it_named_in_the_answers_order
 @pytest.mark.parametrize(
     "text",
     [
-        "The group calls it “a commons”.",
-        'The group calls it "a commons".',
-        "The group calls it 'a commons'.",
-        "The group calls it «a commons».",
-        "The group calls it ‘plain’ and leaves it there.",
+        "The group has “typed words” for it.",
+        'The group has "typed words" for it.',
+        "The group has «typed words» for it.",
+        "The group has „typed words“ for it.",
+        "The group has 「typed words」 for it.",
+        "The group has 『typed words』 for it.",
     ],
 )
-def test_a_quotation_mark_in_the_text_drops_the_paragraph(text: str):
-    """Quoting is done by choosing an offered quotation, shown set apart: a mark in the text drops the paragraph."""
-    said = Scripted(
-        Draft(text, ("r1",)), Draft("The group's one meaning stands.", ("r1",))
-    )
+def test_a_double_quotation_mark_in_the_text_drops_the_paragraph(text: str):
+    """Quoting is done by choosing an offered quotation, shown set apart: a double quotation mark (or a corner bracket)
+    in the text drops the paragraph."""
+    said = Scripted(Draft(text, ("r1",)), Draft("The one meaning stands.", ("r1",)))
     found = answer(DECENTRALIZATION_CONSENSUS, FOUND, grammar(), said, GROUND)
-    assert [p.text for p in found.account] == ["The group's one meaning stands."]
+    assert [p.text for p in found.account] == ["The one meaning stands."]
     assert found.dropped == 1
+
+
+def test_an_apostrophe_or_a_single_quote_never_drops_the_paragraph():
+    """Prose about a group reaches for possessives: the holders', the sides’, the group's. A single quote or an
+    apostrophe, at a word's edge or inside it, drops nothing."""
+    texts = [
+        "The holders' reasons differ: one side sees a neutral tool.",
+        "Both sides’ reasons rest on cost.",
+        "The group's view of it is one meaning.",
+        "Some call it 'plain' and leave it there.",
+        "Some call it ‘plain’ and leave it there.",
+    ]
+    said = Scripted(*(Draft(text, ("r1",)) for text in texts))
+    found = answer(DECENTRALIZATION_CONSENSUS, FOUND, grammar(), said, GROUND)
+    assert [p.text for p in found.account] == texts
+    assert found.dropped == 0
 
 
 def test_four_words_in_a_row_of_a_contributors_text_drop_the_paragraph():
@@ -240,26 +277,93 @@ def test_four_words_in_a_row_of_a_contributors_text_drop_the_paragraph():
     assert found.dropped == 1
 
 
+@pytest.mark.parametrize(
+    ("said", "restated", "echoed"),
+    [
+        # a run of a record's sentence (r1 renders "label of p-neutral")
+        (
+            "i would say label of p-neutral fits me",
+            "Three hold label of p-neutral, and two of them object to fees.",
+            "Some would say label of p-neutral fits them.",
+        ),
+        # a run of a claim's text
+        (
+            "i hold the claim of p-neutral",
+            "Their view is the claim of p-neutral.",
+            "They hold the claim of p-neutral.",
+        ),
+    ],
+)
+def test_a_run_the_brief_itself_holds_is_no_contributors_run(
+    said: str, restated: str, echoed: str
+):
+    """Every fill of the fixture echoes words the brief also gives the model. A paragraph that restates them, words
+    the reader sees anyway in the records or the literature, is kept; one that carries a run of the person's own words
+    the brief does not hold is still dropped (the review's p7)."""
+    private = six(words=said)
+    table = private.table()
+    ground = ground_of(private.sessions, table, SEED, CATEGORIES)
+    writer = Scripted(Draft(restated, ("r1",)), Draft(echoed, ("r1",)))
+    found = answer(
+        ETHEREUM_SPLIT, all_findings(table, SEED, CATEGORIES), grammar(), writer, ground
+    )
+    assert [p.text for p in found.account] == [restated]
+    assert found.dropped == 1
+
+
 def test_a_failing_answerer_gives_the_records_and_the_note(
     caplog: pytest.LogCaptureFixture,
 ):
-    """The model fails, returns nothing, or returns only paragraphs that are dropped: the answer is the records alone,
-    with the fixed note, and no forms. The failure is logged by its type alone."""
+    """The model fails, returns nothing, returns only paragraphs that are dropped, or returns drafts of the wrong shape
+    (no text, quotations that are no list, no list at all): the answer is the records alone, with the fixed note, and
+    no forms. A failure is logged by its type alone."""
     caplog.set_level(logging.WARNING)
     failed = answer(ETHEREUM_SPLIT, FOUND, grammar(), Failing(), GROUND)
     nothing = answer(ETHEREUM_SPLIT, FOUND, grammar(), Scripted(), GROUND)
     dropped = answer(
         ETHEREUM_SPLIT, FOUND, grammar(), Scripted(Draft("x", ("r9",))), GROUND
     )
-    for alone in (failed, nothing, dropped):
+    no_text = Scripted(Draft(cast(str, cast(object, None)), ("r1",)))
+    no_list = Scripted(
+        Draft("zqx kept text", ("r1",), cast(tuple[int, ...], cast(object, 3)))
+    )
+    not_drafts = Scripted()
+    not_drafts.written = cast(list[Draft], [None])
+    malformed = [
+        answer(ETHEREUM_SPLIT, FOUND, grammar(), writer, GROUND)
+        for writer in (no_text, no_list, not_drafts)
+    ]
+    for alone in (failed, nothing, dropped, *malformed):
         assert (alone.sentences, alone.references) == (
             [RENDERED[RAISED], RENDERED[SPLIT]],
             ["r1", "r2"],
         )
         assert (alone.account, alone.note, alone.forms) == ([], NO_ACCOUNT, [])
     assert (failed.dropped, nothing.dropped, dropped.dropped) == (0, 0, 1)
-    assert "RuntimeError" in caplog.text and "zqx" not in caplog.text
+    assert [a.dropped for a in malformed] == [0, 0, 0]
+    assert "RuntimeError" in caplog.text and "TypeError" in caplog.text
+    assert "zqx" not in caplog.text
     assert "zqx" not in json.dumps(asdict(failed))
+
+
+def test_the_reasons_paragraphs_were_dropped_are_logged_with_their_counts(
+    caplog: pytest.LogCaptureFixture,
+):
+    """Each fixed reason with how many paragraphs it dropped, never their text: what tunes the prompt once a model is
+    wired."""
+    caplog.set_level(logging.INFO)
+    said = Scripted(
+        Draft("zqx one", ()),
+        Draft("zqx two", ("r9",)),
+        Draft("zqx “three”", ("r1",)),
+        Draft("Kept.", ("r1",)),
+    )
+    found = answer(ETHEREUM_SPLIT, FOUND, grammar(), said, GROUND)
+    assert found.dropped == 3
+    logged = [r.getMessage() for r in caplog.records]
+    assert any("2" in m and NO_RECORD in m for m in logged)
+    assert any("1" in m and QUOTE_MARK in m for m in logged)
+    assert "zqx" not in caplog.text
 
 
 def test_unmatched_question_says_what_can_be_asked():
@@ -455,11 +559,28 @@ def test_a_recheck_fault_fails_the_whole_answer(monkeypatch: pytest.MonkeyPatch)
         "it is shown set apart, not typed into the text",
         "Say nothing the records do not support",
         "say so when the records are too thin to answer",
+        # fix round 1: the records are shown under each paragraph; references stay out of the text; a thin answer
+        # still names its records
+        "records are shown to the reader under each paragraph, so do not restate them: say what they add up to",
+        "in its reference field, never in its text",
+        "in a paragraph that still names the records you looked at",
+        # the review's proposed lines kept
+        "a label with no claim came from what the group said, not from the works",
+        "keep the words up to wherever a record has them",
+        "where a work's words show what a viewpoint follows or departs from",
         # what the harness checks, and the shape of the reply
         "Write no quotation marks at all",
-        "only a quotation whose label is in the records it rests on",
         "Return an ordered list of paragraphs",
     ],
 )
 def test_the_answerers_prompt_says_each_instruction(rule: str):
     assert rule in ANSWERER_PROMPT
+
+
+@pytest.mark.parametrize(
+    "removed", ["apostrophe", "possessive", "whose label is in the records"]
+)
+def test_the_answerers_prompt_says_nothing_of_possessives_or_of_scoped_quotations(
+    removed: str,
+):
+    assert removed not in ANSWERER_PROMPT

@@ -60,8 +60,8 @@ category ids to quotations, each with its work and passage), today ``seed_quotat
 **What the answerer is given** (``Brief``, built by ``brief``): the question; per record (``Offer``) its opaque
 reference, its kind and the sentence the harness renders for it; the seed categories the records name (``Claim``), each
 once in the order the records name them, with its label and its claim; the quotations of those records, each once, in
-one list numbered from 0, each with the label it is for, its work and its passage; and the fixed line of what a count
-covers. A batch category has no claim and cites no work: its label is in the sentences, and nothing more of it is
+one list, each sent with its number from 0 (``Numbered``) and the label it is for, its work and its passage; and the
+fixed line of what a count covers. A batch category has no claim and cites no work: its label is in the sentences, and nothing more of it is
 given. No finding id (a viewpoint's is its members' row ids; the others hold seed category ids), no row id, no category
 id, no slot and no contributor's words leave the module. A record is offered only when it rechecks against the table
 (``rechecks``, over ``analysis.findings.recheck``); one that does not is neither offered nor shown. A recheck that
@@ -73,18 +73,20 @@ it rests on, and the numbers of the quotations it chooses). Each is dropped with
 fails, and these are the only rules:
 
 1. it names one record or more, and every reference it names was offered (``NO_RECORD``);
-2. every quotation number it chooses is one of the brief's (an int, never a bool, within the list) and a quotation of a
-   record the paragraph names (``QUOTATION``): a quotation is shown under its paragraph, so a reader traces it through
-   that paragraph's records, as an index into its own record's quotations was before;
-3. its text holds no quotation mark (``QUOTE_MARK``, ``categories.quotation_mark_in``): a work is quoted by choosing,
-   and the quotation is shown set apart;
-4. its text shares no run of four words with a contributor's text (``CONTRIBUTOR``): the words of every entry of the
-   sessions, placed or unattached, of every status (its text, its about and its link target), compared as
-   ``analysis.words`` gives them, case and punctuation aside. A text of fewer than four words cannot be told from
-   ordinary words and is let through. This guards that the model's input is clean (nothing it is given holds a
-   contributor's words); it is not a filter on what the paragraph claims.
+2. its text holds no double quotation mark (``QUOTE_MARK``, ``_QUOTING``: straight, curly, low and fullwidth double
+   marks, guillemets and corner brackets): a work is quoted by choosing, and the quotation is shown set apart. An
+   apostrophe or a single quote is no mark here, so "the holders' reasons" stays; the label rule's stricter
+   ``categories.quotation_mark_in`` is not used;
+3. its text shares no run of four words with a contributor's text that the brief does not also hold (``CONTRIBUTOR``):
+   the runs of every entry of the sessions, placed or unattached, of every status (its text, its about and its link
+   target), less the runs of the brief's own record sentences, claim labels and claim texts, words compared as
+   ``analysis.words`` gives them, case and punctuation aside. This guards that the model's input is clean (nothing it
+   is given holds a contributor's words beyond what the records and the literature show anyway); it is not a filter
+   on what the paragraph claims, and restating a record's label is no leak.
 
-No number, quantity word, label or meaning of a paragraph is checked.
+A quotation number is not a reason to drop a paragraph: one that is not a ``Numbered.number`` of the brief (an int,
+never a bool) is left out where the answer is built (``agent.answer``), and the paragraph stays. No number, quantity
+word, label or meaning of a paragraph is checked.
 
 **Bounds** (``bounded``). The table can count one person on both sides of a divide when they have a counted
 construction reading, proposed or confirmed, whose words are not, as whole words, in the sentence it was read from (a
@@ -113,13 +115,13 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 
-from construction_games.analysis.categories import CategorySet, quotation_mark_in
+from construction_games.analysis.categories import CategorySet
 from construction_games.analysis.finding import Finding, Slots
 from construction_games.analysis.findings import recheck
 from construction_games.analysis.literature import literature
 from construction_games.analysis.statements import counts
 from construction_games.analysis.table import Session, Table
-from construction_games.analysis.words import shares_run, words
+from construction_games.analysis.words import words
 from construction_games.interview.schema import TOPICS
 from construction_games.seed.build import Grammar, terms_in
 from construction_games.seed.model import Seed, lookup_key
@@ -129,12 +131,12 @@ __all__ = [
     "FAULT",
     "NO_RECORD",
     "QUESTION_FORMS",
-    "QUOTATION",
     "QUOTE_MARK",
     "Brief",
     "Claim",
     "Draft",
     "Ground",
+    "Numbered",
     "Offer",
     "Quotation",
     "Quotations",
@@ -143,7 +145,6 @@ __all__ = [
     "brief",
     "check",
     "ground_of",
-    "offer",
     "question_forms",
     "quotations_for",
     "rechecks",
@@ -171,11 +172,13 @@ _SLOT = "{topic}"
 
 #: why a paragraph of the account was dropped (fixed, no text)
 NO_RECORD = "it names no record, or a record that was not offered"
-QUOTATION = "it chooses a quotation number that was not offered for its records"
-QUOTE_MARK = "its text holds a quotation mark"
+QUOTE_MARK = "its text holds a double quotation mark"
 CONTRIBUTOR = "its text holds four or more words in a row of a contributor's text"
 #: the shortest run of a contributor's words that drops a paragraph
 _CONTRIBUTOR_RUN = 4
+#: the marks that drop a paragraph: double quotation marks (straight, curly, low, reversed, fullwidth, double prime),
+#: guillemets, and the corner brackets in their full, white, vertical and halfwidth forms. No apostrophe or single quote
+_QUOTING = frozenset('"“”„‟⹂«»「」『』〝〞〟﹁﹂﹃﹄＂｢｣')
 #: the message of a recheck fault
 FAULT = "a finding could not be rechecked against the table: the answer is withheld"
 
@@ -730,30 +733,33 @@ class Claim:
 
 
 @dataclass(frozen=True)
+class Numbered:
+    """A quotation the answerer may choose, sent with the number it is chosen by (its place in ``Brief.quotations``)."""
+
+    number: int
+    quotation: Quotation
+
+
+@dataclass(frozen=True)
 class Brief:
     """Everything the answerer is given (the module docstring): the question, the records, the seed categories they
-    name, their quotations (numbered from 0 by their place here), and the fixed line of what a count covers."""
+    name, their quotations, each with its number, and the fixed line of what a count covers."""
 
     question: str
     records: tuple[Offer, ...]
     claims: tuple[Claim, ...]
-    quotations: tuple[Quotation, ...]
+    quotations: tuple[Numbered, ...]
     counted: str
 
 
 @dataclass(frozen=True)
 class Draft:
     """A paragraph the answerer wrote: its text, the references of the records it rests on, and the numbers of the
-    quotations it chooses (places in ``Brief.quotations``)."""
+    quotations it chooses (``Numbered.number``)."""
 
     text: str
     references: tuple[str, ...]
     quotations: tuple[int, ...] = ()
-
-
-def offer(reference: str, record: Finding) -> Offer:
-    """What the answerer is given of ``record`` under ``reference``."""
-    return Offer(reference, record.kind, render(record))
 
 
 def brief(
@@ -769,9 +775,9 @@ def brief(
     quotations = {q: None for r in records.values() for q in quotations_for(r, ground)}
     return Brief(
         question,
-        tuple(offer(reference, r) for reference, r in records.items()),
+        tuple(Offer(ref, r.kind, render(r)) for ref, r in records.items()),
         tuple(Claim(seeded[cid].label, seeded[cid].claim) for cid in named),
-        tuple(quotations),
+        tuple(Numbered(at, q) for at, q in enumerate(quotations)),
         counted,
     )
 
@@ -790,62 +796,62 @@ def rechecks(record: Finding, ground: Ground) -> bool:
     return found
 
 
-def _contributor_words(sessions: Mapping[str, Session]) -> list[tuple[str, ...]]:
-    """The words (``analysis.words``) of every entry of ``sessions``, placed or unattached, of every status: its text,
-    its about and its link target; each distinct run once, those shorter than ``_CONTRIBUTOR_RUN`` left out."""
-    found: dict[tuple[str, ...], None] = {}
+def _quotes(text: str) -> bool:
+    """Whether ``text`` holds a double quotation mark or a corner bracket (``_QUOTING``). An apostrophe or a single
+    quote is none: prose about a group writes the holders' reasons."""
+    return any(ch in _QUOTING for ch in text)
+
+
+def _runs(text: str) -> set[tuple[str, ...]]:
+    """Every run of ``_CONTRIBUTOR_RUN`` consecutive words of ``text`` (``analysis.words``)."""
+    found = words(text)
+    return {
+        tuple(found[at : at + _CONTRIBUTOR_RUN])
+        for at in range(len(found) - _CONTRIBUTOR_RUN + 1)
+    }
+
+
+def _contributed(sessions: Mapping[str, Session], given: Brief) -> set[tuple[str, ...]]:
+    """The runs of every entry of ``sessions``, placed or unattached, of every status (its text, its about and its
+    link target), less the runs of the brief's own text: its record sentences, claim labels and claim texts."""
+    found: set[tuple[str, ...]] = set()
     for session in sessions.values():
         graph = session.state
         placed = [fill for entries in graph.fills.values() for fill in entries]
         for fill in (*placed, *graph.unattached):
             for text in (fill.text, fill.about, fill.to or ""):
-                said = words(text)
-                if len(said) >= _CONTRIBUTOR_RUN:
-                    found.setdefault(said, None)
-    return list(found)
+                found |= _runs(text)
+    own = [o.sentence for o in given.records]
+    own += [part for claim in given.claims for part in (claim.label, claim.text)]
+    for text in own:
+        found -= _runs(text)
+    return found
 
 
 def _dropped_for(
-    draft: Draft,
-    given: Brief,
-    allowed: Mapping[str, set[Quotation]],
-    contributed: list[tuple[str, ...]],
+    draft: Draft, offered: set[str], contributed: set[tuple[str, ...]]
 ) -> str | None:
-    """Why ``draft`` is dropped, at the first rule it fails (the module docstring), or None; ``allowed`` holds each
-    offered record's quotations, by reference."""
-    if not draft.references or not set(draft.references) <= set(allowed):
+    """Why ``draft`` is dropped, at the first rule it fails (the module docstring), or None."""
+    if not draft.references or not set(draft.references) <= offered:
         return NO_RECORD
-    own = {q for reference in draft.references for q in allowed[reference]}
-    if any(
-        type(at) is not int
-        or not 0 <= at < len(given.quotations)
-        or given.quotations[at] not in own
-        for at in draft.quotations
-    ):
-        return QUOTATION
-    if quotation_mark_in(draft.text):
+    if _quotes(draft.text):
         return QUOTE_MARK
-    written = words(draft.text)
-    if any(shares_run(written, said, _CONTRIBUTOR_RUN) for said in contributed):
+    if _runs(draft.text) & contributed:
         return CONTRIBUTOR
     return None
 
 
 def check(
-    drafts: Sequence[Draft],
-    given: Brief,
-    records: Mapping[str, Finding],
-    ground: Ground,
+    drafts: Sequence[Draft], given: Brief, ground: Ground
 ) -> tuple[list[Draft], list[tuple[Draft, str]]]:
     """The paragraphs kept, and the ones dropped with their reason, each in order (the module docstring); ``given`` is
-    what the answerer was given of ``records`` (the records offered, by reference), and ``ground`` holds the sessions
-    whose entries' words a paragraph may not hold."""
-    allowed = {ref: set(quotations_for(r, ground)) for ref, r in records.items()}
-    contributed = _contributor_words(ground.sessions)
+    what the answerer was given, and ``ground`` holds the sessions whose entries' words a paragraph may not hold."""
+    offered = {o.reference for o in given.records}
+    contributed = _contributed(ground.sessions, given)
     kept: list[Draft] = []
     dropped: list[tuple[Draft, str]] = []
     for draft in drafts:
-        reason = _dropped_for(draft, given, allowed, contributed)
+        reason = _dropped_for(draft, offered, contributed)
         if reason is None:
             kept.append(draft)
         else:
