@@ -1,7 +1,9 @@
 """One small study, offline, on the engine: three scripted participants talk to the template interviewer through the
 server's API; the material is analysed; each looks over their view (one rejects a line, one corrects a line, one keeps
 it all); it is analysed again; the team asks the group; and the study reports how it went. No model: every role is its
-offline stand-in. The seed is small and invented (four forms, three position categories), so each build is quick."""
+offline stand-in. The seed is small and invented (four forms; three position categories the forms carry, and one
+meaning category no form carries, read only by its category grammar from its phrasing, as every category of the
+shipped seed is read), so each build is quick."""
 
 from __future__ import annotations
 
@@ -10,6 +12,7 @@ import json
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +38,7 @@ def hold(text: str, category_id: str) -> Form:
 
 SEED = Seed(
     categories=(
+        replace(category("m-owned", "meaning"), says=("nobody owns it",)),
         category("p-slow", "position"),
         category("p-costly", "position"),
         category("p-fragile", "position"),
@@ -147,6 +151,12 @@ def test_a_small_study_runs_end_to_end_offline(
     first = offline(data, interview_engine)
     assert (first.covered, first.people, len(first.passes)) == (3, 3, 1)
     assert first.snapshot is not None and "p-fragile" in columns(first.snapshot)
+    # the meaning is categorised by the category grammar alone: three people hold it, and they agree
+    assert "m-owned" in columns(first.snapshot)
+    assert any(
+        f.kind == "consensus" and f.text_slots.get("category") == "m-owned"
+        for f in first.snapshot.findings
+    )
     assert "p-costly" not in columns(first.snapshot)
     assert Versions(data / "versions").head() is not None
     # each looks over their view: one rejects a line, one corrects a line, one keeps it all
@@ -215,7 +225,7 @@ def test_a_small_study_runs_end_to_end_offline(
         "Read per grammar version, of what people said:",
         "Did the grammar stop finding anything new: yes;",
         f"  {TOPIC}: meaning 3 thick, position 2 thick,",
-        "Categories the group's readings touched: 2 of the 3 from the seed, 0 of the 0 grown.",
+        "Categories the group's readings touched: 3 of the 4 from the seed, 0 of the 0 grown.",
     ):
         assert expected in printed, expected
     assert not any(words in printed for words in WORDS)
