@@ -672,6 +672,8 @@ def test_a_finished_session_is_shown_as_finished_and_never_restarted(tmp_path: P
         status, view = site.post(f"/api/s/{token}/say", {"text": HOLD})
         assert (status, view["finished"]) == (409, True)
         assert events_of(site.data, token) == logged
+        assert check(site, token, (1, COSTLY))[0] == 200  # the member check, afterwards
+        logged = events_of(site.data, token)
     finally:
         site.stop()
     again = Site(
@@ -680,6 +682,7 @@ def test_a_finished_session_is_shown_as_finished_and_never_restarted(tmp_path: P
     try:
         status, view = again.get(f"/api/s/{token}")
         assert (status, view["finished"], view["changed"]) == (200, True, False)
+        # the thread is the interview: what the person wrote at their member check is no turn of it
         assert view["thread"] == [
             {"who": "you", "text": text} for text in (MEANING, HOLD, BECAUSE, UNREAD)
         ]

@@ -337,12 +337,18 @@ class _Live:
 
 
 def _said(events: Sequence[Event]) -> list[dict[str, object]]:
-    """The person's turns on the log, as the thread shows them (a turn that could not be read was sent again)."""
+    """The person's turns of the interview on the log, as the thread shows them: those up to the close (what they
+    wrote at a member check afterwards is no turn of it), without the ones that could not be read (they were sent
+    again)."""
     failed = failed_turns(events)
+    end = next((event.seq for event in events if event.kind == "closed"), None)
     return [
         {"who": "you", "text": event.text}
         for event in events
-        if event.kind == "said" and event.text and event.seq not in failed
+        if event.kind == "said"
+        and event.text
+        and event.seq not in failed
+        and (end is None or event.seq < end)
     ]
 
 
