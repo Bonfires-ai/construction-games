@@ -73,6 +73,11 @@ def says(text: str | None) -> dict[str, Any]:
     }
 
 
+def picks(number: int, question: str) -> dict[str, Any]:
+    """The model's choice of where to go: the number of a place offered, then its question."""
+    return says(f"{number}\n{question}")
+
+
 def calls(*arguments: Any) -> dict[str, Any]:
     tool_calls = [
         {
@@ -158,7 +163,7 @@ def test_every_state_has_one_question_naming_its_about():
 
 def test_the_guard_lets_the_scripted_model_through(s: Session, offline: list[str]):
     model = ScriptedModel(
-        says("What does decentralization mean to you, in your words?")
+        picks(1, "What does decentralization mean to you, in your words?")
     )
     assert model.agent().reply(s.harness, None) == (
         "What does decentralization mean to you, in your words?"
@@ -167,24 +172,75 @@ def test_the_guard_lets_the_scripted_model_through(s: Session, offline: list[str
     assert not any(url.endswith("/chat/completions") for url in offline)
 
 
-def test_model_agent_words_the_question_it_is_given(s: Session):
-    model = ScriptedModel(says("  What does decentralization mean to you?  "))
+def test_model_agent_words_the_question_of_the_one_place_offered(s: Session):
+    model = ScriptedModel(says("1\n  What does decentralization mean to you?  "))
     assert (
         model.agent().reply(s.harness, None)
         == "What does decentralization mean to you?"
     )
     [request] = model.requests
     assert request["model"] == MODEL
-    assert "tools" not in request  # wording is not a time to fill anything
+    assert "tools" not in request  # choosing and wording is not a time to fill anything
     asked = request["messages"][-1]["content"]
-    assert "meaning" in asked and TOPIC in asked
+    assert asked.splitlines()[1] == (
+        "1. the meaning (what the topic means to the person (about: the topic)) on “decentralization”"
+    )
+
+
+def test_model_agent_chooses_where_the_interview_goes(s: Session):
+    """After the turn is recorded the model is shown the places the harness offers, picks the second, and words its
+    question in the same request: two requests for the turn (the tool loop, the choice), none added. The harness asks
+    and logs what was chosen."""
+    _ = s.opened()
+    _ = s.exchange(MEANING)
+    worded = "When you say “too slow”, what would someone who disagrees say?"
+    model = ScriptedModel(says(None), picks(2, worded))
+    assert model.agent().reply(s.harness, HOLD) == worded
+    assert len(model.requests) == 2
+    offered = cast(str, model.requests[-1]["messages"][-1]["content"]).splitlines()
+    assert offered[0] == (
+        "Now choose where the interview goes next. You may ask about one of these places:"
+    )
+    assert [row.split(" (")[0] for row in offered[1:4]] == [
+        "1. the reason",
+        "2. the objection",
+        "3. the condition",
+    ]
+    assert all("“too slow”" in row and "exactly" in row for row in offered[1:4])
+    asked = s.events()[-1]
+    assert (asked.kind, asked.state, asked.text) == ("asked", "objection", "too slow")
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "When you say “too slow”, what would someone who disagrees say?",
+        "4\nWhen you say “too slow”, what would someone who disagrees say?",
+        "0\nWhen you say “too slow”, why?",
+        "two\nWhen you say “too slow”, why?",
+        "2",
+    ],
+    ids=["no-number", "past-the-places", "zero", "a-word", "no-question"],
+)
+def test_a_choice_that_names_no_place_offered_is_the_first_place_asked_by_the_template(
+    s: Session, reply: str
+):
+    _ = s.opened()
+    _ = s.exchange(MEANING)
+    model = ScriptedModel(says(None), says(reply))
+    assert model.agent().reply(s.harness, HOLD) == (
+        "When you say “too slow”, why do you see decentralization that way?"
+    )
+    assert s.events()[-1].state == "reason"
 
 
 def test_model_agent_never_checks_a_reading_a_trial_form_made(s: Session):
     _ = s.opened()
     _ = s.exchange(MEANING)
     worded = "When you say “too fragile”, what makes it so?"
-    model = ScriptedModel(says("Wonderful! So you feel it is fragile."), says(worded))
+    model = ScriptedModel(
+        says("Wonderful! So you feel it is fragile."), picks(1, worded)
+    )
     # a trial form read it: nothing is said back, and the next question carries its words
     assert model.agent().reply(s.harness, FRAGILE) == worded
     request = model.requests[0]
@@ -198,7 +254,7 @@ def test_model_agent_words_a_question_that_carries_the_persons_words(s: Session)
     _ = s.opened()
     _ = s.exchange(MEANING)
     worded = "When you say “too slow”, what makes you hold that?"
-    model = ScriptedModel(says(None), says(f"  {worded} "))
+    model = ScriptedModel(says(None), picks(1, f"  {worded} "))
     assert model.agent().reply(s.harness, HOLD) == worded
     asked = cast(str, model.requests[-1]["messages"][-1]["content"])
     assert "“too slow”" in asked and "exactly" in asked
@@ -213,7 +269,7 @@ def test_model_agent_falls_back_when_its_wording_drops_the_carried_words(
     caplog.set_level(logging.WARNING)
     _ = s.opened()
     _ = s.exchange(MEANING)
-    model = ScriptedModel(says(None), says(worded))
+    model = ScriptedModel(says(None), picks(1, worded))
     assert model.agent().reply(s.harness, HOLD) == (
         "When you say “too slow”, why do you see decentralization that way?"
     )
@@ -241,7 +297,7 @@ def test_model_agent_relays_a_refusal_to_the_model(s: Session):
         calls(fill("it is about trust")),
         calls(fill("mostly about trust")),
         says(None),
-        says("When you say “mostly about trust”, what is your view?"),
+        picks(1, "When you say “mostly about trust”, what is your view?"),
     )
     assert model.agent().reply(s.harness, UNREAD) == (
         "When you say “mostly about trust”, what is your view?"
@@ -261,7 +317,7 @@ def test_model_agent_stops_after_four_tool_rounds(s: Session):
     _ = s.opened()
     model = ScriptedModel(
         *[calls(fill("not in the turn"))] * 4,
-        says("Could you say what decentralization means to you?"),
+        picks(1, "Could you say what decentralization means to you?"),
     )
     assert model.agent().reply(s.harness, UNREAD) == (
         "Could you say what decentralization means to you?"
@@ -401,7 +457,7 @@ def test_model_agent_never_logs_or_raises_with_turn_text(
         said = model.agent().reply(s.harness, SECRET)
         assert "Zanzibar" not in said
     model = ScriptedModel(
-        calls(fill("Zanzibar marmalade")), says(None), says(f"About {SECRET}?")
+        calls(fill("Zanzibar marmalade")), says(None), picks(1, f"About {SECRET}?")
     )
     _ = model.agent().reply(s.harness, SECRET)
     assert caplog.records, "a failure is logged"
@@ -598,11 +654,11 @@ def test_the_model_sees_the_categories_the_persons_words_echoed(tmp_path: Path):
         cited=lambda _fill: [echoed],
     )
     model = ScriptedModel(
-        says("What does it mean to you?"),
+        picks(1, "What does it mean to you?"),
         says(None),
-        says("And what does decentralization mean to you?"),
+        picks(1, "And what does decentralization mean to you?"),
         says(None),
-        says("Why?"),
+        picks(1, "Why?"),
     )
     agent = model.agent()
     _ = agent.reply(harness, None)
@@ -620,3 +676,123 @@ def test_the_model_sees_the_categories_the_persons_words_echoed(tmp_path: Path):
     quiet = model.requests[3]["messages"][0]["content"]
     assert echoed.label not in quiet
     assert all(source.work not in quiet for source in echoed.sources)
+
+
+# -- the map ---------------------------------------------------------------------------------------------------------
+
+#: the system block of one invented turn (``MIXED``, after the meaning): the whole text, as the model gets it
+SYSTEM_BLOCK = """\
+You are the interviewer in a qualitative interview about decentralization. You explore how the person understands \
+it: what it means to them, where they stand, why, on what conditions, and what they link it to. You do not verify: \
+never ask the person to confirm a reading, and never put words in their mouth.
+A grammar reads the person's turns; you read what it could not.
+You may record what the person said only by calling propose_fill, with a quote copied word for word from their last \
+turn, under one of the open states below. A refused call changes nothing.
+At most 3 fills are admitted per turn, and a bare yes or no is never a fill.
+While you record, do not write to the person: you are asked for the next question separately. When you have nothing \
+to record, reply with nothing.
+
+The states:
+- meaning: what the topic means to the person (about: the topic)
+- position: a view the person holds (about: what the view is on)
+- reason: why the person holds a position (about: the position's subject)
+- objection: what speaks against a position (about: the position's subject)
+- example: an example of a reason (about: the reason's subject)
+- condition: when a position holds or does not (about: the position's subject)
+- link: what a position connects to (about: the position's subject; to: what it connects to)
+
+The map of decentralization: what the works hold under each state (seed data, not the person's words), and how far \
+this person has gone there. Use it to decide what is worth asking: what is not yet said, what is thin, and where the \
+person's view sits against what the works hold. Ask in the person's terms. You may set a question against what the \
+works hold (“some hold that …; where are you on that?”), and never attribute a work's view to the person.
+- meaning (this person: filled)
+  - Nobody in charge: No one party controls it.
+- position (this person: filled thinly, a position with nothing under it)
+  - Slow by design: Shared control costs speed.
+  - Worth the cost: The slowness buys resilience.
+- reason (this person: not touched)
+- objection (this person: not touched)
+  - Capture by the few: A few large holders decide anyway.
+- example (this person: not touched)
+- condition (this person: not touched)
+- link (this person: not touched)
+
+Open now (state: about):
+- reason: decentralization
+- objection: decentralization
+- condition: decentralization
+- link: decentralization
+
+New in the person's state this turn:
+- position on decentralization: “too slow” (proposed, from construction)
+
+Sentences of this turn the grammar did not read:
+- I am not sure why."""
+
+
+def test_the_system_block_holds_the_topics_map_and_no_quotation(tmp_path: Path):
+    """The context of one turn, rendered whole: the role (explore, never verify), the states, the map of the topic
+    (each category's label and claim under its state, with how far this person has gone; another topic's categories
+    and every quotation left out), what is open, what is new and what was not read."""
+    import hashlib
+
+    from construction_games.interview.agent import system_block
+    from construction_games.interview.grade import Standing
+    from construction_games.interview.harness import Harness
+    from construction_games.interview.state import squash
+    from construction_games.seed.model import Category, Source
+    from tests.interview.test_harness import MIXED
+
+    def category(topic: str, state: str, label: str, claim: str) -> Category:
+        quote = f"an invented passage for {label}"
+        digest = hashlib.sha256(quote.encode("utf-8")).hexdigest()
+        source = Source("w-invented-work", "chapter one", quote, digest)
+        return Category(f"c-{squash(label)}", topic, state, label, claim, (source,))
+
+    categories = [
+        category(TOPIC, "meaning", "Nobody in charge", "No one party controls it."),
+        category(TOPIC, "position", "Slow by design", "Shared control costs speed."),
+        category(TOPIC, "position", "Worth the cost", "The slowness buys resilience."),
+        category(
+            TOPIC,
+            "objection",
+            "Capture by the few",
+            "A few large holders decide anyway.",
+        ),
+        category("ethereum", "position", "A world computer", "It runs anyone's code."),
+    ]
+    s = Session(tmp_path)
+    harness = Harness(
+        "p-00000000",
+        TOPIC,
+        s.reader,  # pyright: ignore[reportArgumentType]
+        s.log,
+        Standing(s.standing_path),
+        session=s.session,
+        categories=categories,
+    )
+    agent = TemplateAgent()
+    _ = agent.reply(harness, None)
+    _ = agent.reply(harness, MEANING)
+    block = system_block(TOPIC, harness.turn(MIXED))
+    assert block == SYSTEM_BLOCK
+    assert "invented passage" not in block and "A world computer" not in block
+    # the model gets this block with both of the turn's requests, and the template agent needs none of it
+    model = ScriptedModel(says(None), picks(3, "When you say “too slow”, when would that not hold?"))  # fmt: skip
+    resumed = Session(tmp_path / "model")
+    live = Harness(
+        "p-00000000",
+        TOPIC,
+        resumed.reader,  # pyright: ignore[reportArgumentType]
+        resumed.log,
+        Standing(resumed.standing_path),
+        session=resumed.session,
+        categories=categories,
+    )
+    for text in (None, MEANING):
+        _ = agent.reply(live, text)
+    assert model.agent().reply(live, MIXED) == (
+        "When you say “too slow”, when would that not hold?"
+    )
+    assert [r["messages"][0]["content"] for r in model.requests] == [SYSTEM_BLOCK] * 2
+    assert resumed.events()[-1].state == "condition"

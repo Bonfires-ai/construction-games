@@ -7,7 +7,9 @@ from construction_games.interview.log import Event
 from construction_games.interview.policy import (
     CLOSING_LINE,
     FAILED_LINE,
-    next_probe,
+    MAX_PLACES,
+    coverage,
+    probes,
 )
 from construction_games.interview.state import (
     Effect,
@@ -25,6 +27,7 @@ MEANING = "Decentralization means nobody owns it."
 HOLD_TOPIC = "Decentralization is too slow."
 HOLD_X = "Rollups are the way forward."
 HOLD_Y = "Validators are too few."
+WHY = "Decentralization is slow because of the handoffs."
 
 
 def _read(sentence: str, tool: str, about: str, text: str) -> list[Read]:
@@ -37,6 +40,7 @@ TABLE: dict[str, list[Read]] = {
     HOLD_TOPIC: _read(HOLD_TOPIC, "hold", "decentralization", "too slow"),
     HOLD_X: _read(HOLD_X, "hold", "rollups", "the way forward"),
     HOLD_Y: _read(HOLD_Y, "hold", "validators", "too few"),
+    WHY: _read(WHY, "ground", "decentralization", "the handoffs"),
 }
 
 
@@ -50,6 +54,75 @@ def state_after(*turns: str) -> SessionState:
         for seq, text in enumerate(turns, start=1)
     ]
     return fold(events, read, TOPIC)
+
+
+def next_probe(
+    state: SessionState, asked_counts: dict[tuple[str, str], int], budget: int = 4
+) -> tuple[str, str] | None:
+    """The first of ``probes``: the place asked about when the agent chooses nothing (the template agent's)."""
+    return next(iter(probes(state, asked_counts, budget)), None)
+
+
+def test_the_places_offered_are_ranked_and_at_most_three():
+    """Children of the focus first, in the order of ``open()``, then the shallowest; never more than ``MAX_PLACES``,
+    never a key asked out, and nothing once the budget is spent."""
+    state = state_after(MEANING, HOLD_X, HOLD_Y)
+    assert MAX_PLACES == 3
+    assert probes(state, {}) == [
+        ("reason", "validators"),
+        ("objection", "validators"),
+        ("condition", "validators"),
+    ]
+    asked_out = {
+        key: 2
+        for key in state.open()
+        if key[1] == "validators" and key[0] != "position"
+    }
+    assert probes(state, asked_out, budget=100) == [
+        ("position", TOPIC),
+        ("reason", "rollups"),
+        ("objection", "rollups"),
+    ]
+    assert probes(state_after(), {}) == [("meaning", TOPIC)]
+    assert probes(state, {}, budget=0) == []
+
+
+def test_coverage_says_how_far_the_person_has_gone_in_each_state():
+    """Filled, thin (a position with nothing under it) or untouched, per state; a rejected entry fills nothing."""
+    untouched = dict.fromkeys(
+        ("reason", "objection", "example", "condition", "link"), "untouched"
+    )
+    assert coverage(state_after()) == {
+        "meaning": "untouched",
+        "position": "untouched",
+        **untouched,
+    }
+    assert coverage(state_after(MEANING, HOLD_TOPIC)) == {
+        "meaning": "filled",
+        "position": "thin",
+        **untouched,
+    }
+    grounded = [
+        Event("said", SESSION, PERSON, TOPIC, 1, text=MEANING),
+        Event("said", SESSION, PERSON, TOPIC, 2, text=HOLD_TOPIC),
+        Event("said", SESSION, PERSON, TOPIC, 3, text=WHY),
+    ]
+    assert coverage(fold(grounded, read, TOPIC)) == {
+        "meaning": "filled",
+        "position": "filled",
+        **untouched,
+        "reason": "filled",
+    }
+    # a second position with nothing under it: thin again; and the reason rejected at a recap fills nothing
+    assert coverage(fold([*grounded, Event("said", SESSION, PERSON, TOPIC, 4, text=HOLD_X)], read, TOPIC))["position"] == "thin"  # fmt: skip
+    rejected = [
+        *grounded,
+        Event("recap", SESSION, PERSON, TOPIC, 4, lines=(("reason", TOPIC, 3, "the handoffs", None),)),
+        Event("said", SESSION, PERSON, TOPIC, 5, text="no"),
+        Event("answered", SESSION, PERSON, TOPIC, 6, turn=5, reply="no", answers=((0, "rejection", ()),)),
+    ]  # fmt: skip
+    gone = coverage(fold(rejected, read, TOPIC))
+    assert (gone["position"], gone["reason"]) == ("thin", "untouched")
 
 
 def test_the_fixed_lines():

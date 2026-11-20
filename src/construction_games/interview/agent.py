@@ -1,26 +1,34 @@
 """The interviewing agents. Each answers a person's turn through the harness only: it hands the turn to the harness,
-may propose fills, asks the harness for the move and words it. For the recap, the failure line and the
-closing line it says the move's text exactly; for a question it words one about the move's state and target only,
-quoting the person's words the question carries (``Move.quote``) word for word.
+may propose fills, chooses where the interview goes among the places the harness offers, asks the harness for the move
+and words it. For the recap, the failure line and the closing line it says the move's text exactly; for a question it
+words one about the move's state and target only, quoting the person's words the question carries (``Move.quote``)
+word for word. An agent explores: it never asks the person to confirm a reading.
 
-* ``TemplateAgent`` needs no model: it proposes nothing and asks the fixed question of the state (``QUESTIONS``),
-  after the carried words when there are any (``CARRIED``).
+* ``TemplateAgent`` needs no model: it proposes nothing, takes the first place offered and asks the fixed question of
+  its state (``QUESTIONS``), after the carried words when there are any (``CARRIED``).
 * ``ModelAgent`` drives a model through the OpenRouter chat-completions API on the ``httpx.Client`` it is given (the
   caller sets the base URL and the bearer key; this module never reads the key). One tool is offered, ``propose_fill``;
   each call goes to ``Harness.propose_fill`` and its result (``accepted`` or ``refused: <reason>``) goes back to the
-  model, for at most ``MAX_TOOL_ROUNDS`` requests. Then it calls ``Harness.next()`` once, outside any error handling,
-  and for a question makes one more request, without tools, for the model's wording, which the harness must allow
+  model, for at most ``MAX_TOOL_ROUNDS`` requests. Then, when the harness offers places (``Harness.places``), it makes
+  one more request, without tools, in which the model chooses one of them by its number and words the question
+  (``_chosen``); when none is offered (the move is not a question) it makes none. It calls ``Harness.next(choice)``
+  once, outside any error handling, and says the model's wording when the harness allows it
   (``harness.wording_refused``: a wording that drops or alters the carried words is refused, and the template's
   question is said instead). On an HTTP error, a timeout, a malformed response (a tool call is checked, every call of a
-  message, before any is made) or a refusal, it goes on as the template agent for the rest of that turn; fills already
-  admitted stay, as the log is append-only. It logs a failure by its exception type or refusal reason only, never a
-  request or response body.
+  message, before any is made; a choice that is no number of a place offered), or a refusal, it goes on as the template
+  agent for the rest of that turn (the first place); fills already admitted stay, as the log is append-only. It logs a
+  failure by its exception type or refusal reason only, never a request or response body.
+
+Both requests carry one system block (``system_block``): the states, the topic's map (what the seed's works hold under
+each state, as label and claim, never a quotation; and whether this person has filled the state, filled it thinly or
+not touched it), what is open, what is new, and what the grammar did not read.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol, cast, runtime_checkable
@@ -31,6 +39,7 @@ from construction_games.interview.harness import (
     MAX_TURN_FILLS,
     Harness,
     Move,
+    Place,
     TurnContext,
     wording_refused,
 )
@@ -124,7 +133,7 @@ class TemplateAgent:
 
     def reply(self, harness: Harness, person_text: str | None) -> str:
         _ = _begin(harness, person_text)
-        return template_line(harness.next())
+        return template_line(harness.next())  # the first place offered
 
 
 class ModelError(RuntimeError):
@@ -157,19 +166,23 @@ class ModelAgent:
         usable = True
         if person_text is not None and not context.failed:
             usable = self._propose(harness, context, person_text)
-        move = harness.next()
+        places = harness.places()
+        choice, worded = 0, None
+        if usable and places:
+            chosen = self._choose(harness, context, person_text, places)
+            if chosen is not None:
+                choice, worded = chosen
+        move = harness.next(choice)
         if move.kind != "ask":
             return move.text or ""
-        if usable and not context.failed:
-            worded = self._word(harness, context, person_text, move)
-            refused = wording_refused(move, worded) if worded is not None else None
-            if refused is not None:
-                log.warning(
-                    "model agent: the harness refused the wording (%s); the template question is said",
-                    refused.reason,
-                )
-            elif worded is not None:
+        if worded is not None:
+            refused = wording_refused(move, worded)
+            if refused is None:
                 return worded
+            log.warning(
+                "model agent: the harness refused the wording (%s); the template question is said",
+                refused.reason,
+            )
         return template_line(move)
 
     # -- the two kinds of request -------------------------------------------------------------------------------------
@@ -212,47 +225,27 @@ class ModelAgent:
                 )
         return True
 
-    def _word(
+    def _choose(
         self,
         harness: Harness,
         context: TurnContext,
         person_text: str | None,
-        move: Move,
-    ) -> str | None:
-        """The model's wording of the question ``move`` allows, or None when the model failed."""
-        state, about = move.state or "", move.about or ""
+        places: Sequence[Place],
+    ) -> tuple[int, str] | None:
+        """The place the model chose among ``places`` (its index) and its wording of the question about it, in one
+        request; None when the model failed (the first place is then asked with the template's question)."""
         messages: list[dict[str, Any]] = [
-            {"role": "system", "content": wording_block(harness.state().topic, context)}
+            {"role": "system", "content": system_block(harness.state().topic, context)}
         ]
         if person_text is not None:
             messages.append({"role": "user", "content": person_text})
-        carry = (
-            ""
-            if move.quote is None
-            else (
-                f"The question must quote these words of the person's exactly as they are, inside “ ”, without "
-                f"changing a letter: “{move.quote}”. "
-            )
-        )
-        messages.append(
-            {
-                "role": "user",
-                "content": (
-                    f"Word one short, open question asking the person about the state {state} "
-                    f"({STATE_NOTES.get(state, state)}) on “{about}”. {carry}Ask about nothing else. "
-                    "Reply with the question only."
-                ),
-            }
-        )
+        messages.append({"role": "user", "content": choice_block(places)})
         try:
             message = self._complete(messages, tools=False)
-            content = message.get("content")
-            if not isinstance(content, str) or not content.strip():
-                raise ModelError("the wording came back with no text")
+            return _chosen(message.get("content"), len(places))
         except _FAILURES as exc:
             _failed(exc)
             return None
-        return content.strip()
 
     def _complete(
         self, messages: list[dict[str, Any]], *, tools: bool
@@ -263,6 +256,45 @@ class ModelAgent:
         response = self._client.post(COMPLETIONS, json=body)
         _ = response.raise_for_status()
         return _message(cast(object, response.json()))
+
+
+def choice_block(places: Sequence[Place]) -> str:
+    """What the model is asked once the turn is recorded: to choose one of ``places`` by its number and word the
+    question about it. A place that carries the person's words says so, and that they are quoted exactly."""
+    rows: list[str] = []
+    for number, place in enumerate(places, start=1):
+        note = STATE_NOTES.get(place.state, place.state)
+        row = f"{number}. the {place.state} ({note}) on “{place.about}”"
+        if place.quote is not None:
+            row += (
+                "; the question must quote these words of the person's exactly as they are, inside “ ”, without "
+                f"changing a letter: “{place.quote}”"
+            )
+        rows.append(row)
+    return "\n".join(
+        [
+            "Now choose where the interview goes next. You may ask about one of these places:",
+            *rows,
+            "Reply with the number of the place you choose on the first line, and on the second line one short, open "
+            + "question about that place and nothing else.",
+        ]
+    )
+
+
+#: the model's choice: the number of a place on the first line, then the question
+_CHOICE = re.compile(r"\s*(\d+)[.:)]?[ \t]*\n\s*(\S.*)", re.DOTALL)
+
+
+def _chosen(content: object, offered: int) -> tuple[int, str]:
+    """The index of the place chosen and the question worded, from the model's reply (``choice_block``);
+    ``ModelError`` when it is not a number of one of the ``offered`` places followed by a question."""
+    found = _CHOICE.fullmatch(content) if isinstance(content, str) else None
+    if found is None:
+        raise ModelError("the choice came back with no number and question")
+    number = int(found.group(1))
+    if not 1 <= number <= offered:
+        raise ModelError("the choice names no place that was offered")
+    return number - 1, found.group(2).strip()
 
 
 def _failed(exc: BaseException) -> None:
@@ -363,21 +395,50 @@ def _cited_lines(context: TurnContext) -> list[str]:
     ]
 
 
+#: how far the person has gone in a state, as the map says it (``policy.coverage``)
+_GONE = {
+    "filled": "filled",
+    "thin": "filled thinly, a position with nothing under it",
+    "untouched": "not touched",
+}
+
+
+def _map_lines(topic: str, context: TurnContext) -> list[str]:
+    """The topic's map (``context.map``): under each state, how far this person has gone and each category the seed's
+    works hold there, as label and claim. Seed data, never a quotation and never the person's words."""
+    lines = [
+        f"The map of {topic}: what the works hold under each state (seed data, not the person's words), and how far "
+        + "this person has gone there. Use it to decide what is worth asking: what is not yet said, what is thin, "
+        + "and where the person's view sits against what the works hold. Ask in the person's terms. You may set a "
+        + "question against what the works hold (“some hold that …; where are you on that?”), and never attribute a "
+        + "work's view to the person.",
+    ]
+    for place in context.map:
+        lines.append(f"- {place.state} (this person: {_GONE[place.held]})")
+        lines += [f"  - {label}: {claim}" for label, claim in place.categories]
+    return lines
+
+
 def system_block(topic: str, context: TurnContext) -> str:
-    """The model's instructions for one turn, rendered from the harness's context: the open states, the entries new
+    """The model's instructions for one turn, the same for its two kinds of request, rendered from the harness's
+    context: its role (it explores and never verifies), the states, the topic's map, the open states, the entries new
     this turn, the categories the person's words echoed (when there are any) and the sentences the grammar did not
     read."""
     lines = [
-        f"You help an interviewer in a qualitative interview about {topic}.",
+        f"You are the interviewer in a qualitative interview about {topic}. You explore how the person understands "
+        + "it: what it means to them, where they stand, why, on what conditions, and what they link it to. You do "
+        + "not verify: never ask the person to confirm a reading, and never put words in their mouth.",
         "A grammar reads the person's turns; you read what it could not.",
         "You may record what the person said only by calling propose_fill, with a quote copied word for word from "
         + "their last turn, under one of the open states below. A refused call changes nothing.",
         f"At most {MAX_TURN_FILLS} fills are admitted per turn, and a bare yes or no is never a fill.",
-        "Do not write to the person: the interviewer's next line is decided elsewhere. When you have nothing to "
-        + "record, reply with nothing.",
+        "While you record, do not write to the person: you are asked for the next question separately. When you "
+        + "have nothing to record, reply with nothing.",
         "",
         "The states:",
         *(f"- {name}: {STATE_NOTES[name]}" for name in STATES),
+        "",
+        *_map_lines(topic, context),
         "",
         "Open now (state: about):",
         *(f"- {state}: {about}" for state, about in context.open),
@@ -394,20 +455,5 @@ def system_block(topic: str, context: TurnContext) -> str:
         "Sentences of this turn the grammar did not read:",
         *(f"- {sentence}" for sentence in context.unread),
         *([] if context.unread else ["- none"]),
-    ]
-    return "\n".join(lines)
-
-
-def wording_block(topic: str, context: TurnContext) -> str:
-    """The model's instructions for wording the one question the harness allows: its role, and what the person's
-    state holds that is new this turn."""
-    lines = [
-        f"You are the interviewer in a qualitative interview about {topic}.",
-        "You word the next question only; what it is about has been decided. Ask one open question, in plain words, "
-        + "about exactly what you are told, and nothing else.",
-        "",
-        "New in the person's state this turn:",
-        *(f"- {fill.state} on {fill.about}: “{fill.text}”" for fill in context.fills),
-        *([] if context.fills else ["- nothing"]),
     ]
     return "\n".join(lines)

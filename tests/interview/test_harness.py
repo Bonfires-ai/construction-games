@@ -19,8 +19,10 @@ from construction_games.interview.grade import Standing
 from construction_games.interview.harness import (
     Harness,
     HarnessError,
+    MapState,
     Move,
     OlderLog,
+    Place,
     TurnContext,
 )
 from construction_games.interview.log import Event, InputLog
@@ -30,6 +32,7 @@ from construction_games.interview.policy import (
     UNAVAILABLE_LINE,
 )
 from construction_games.interview.reader import EngineUnavailable
+from construction_games.interview.schema import STATES
 from construction_games.interview.state import (
     Effect,
     Fill,
@@ -261,7 +264,12 @@ def said_seq(s: Session, text: str) -> int:
 def test_first_move_asks_for_the_meaning(s: Session):
     context = s.harness.start()
     assert context == TurnContext(
-        fills=[], cited=[], open=[("meaning", TOPIC)], unread=[], failed=False
+        fills=[],
+        cited=[],
+        open=[("meaning", TOPIC)],
+        unread=[],
+        failed=False,
+        map=[MapState(name, "untouched", ()) for name in STATES],
     )
     assert s.harness.next() == Move("ask", "meaning", TOPIC)
     [asked] = s.events()
@@ -477,7 +485,9 @@ def test_turn_is_logged_before_it_is_read(s: Session):
     s.reader.fail = True
     context = s.harness.turn(MEANING)
     assert logged == [True]
-    assert context == TurnContext(fills=[], cited=[], open=[], unread=[], failed=True)
+    assert context == TurnContext(
+        fills=[], cited=[], open=[], unread=[], failed=True, map=[]
+    )
     assert s.harness.next() == Move("failed", text=FAILED_LINE)
     assert [e.kind for e in s.events()] == ["asked", "said", "failed"]
     assert s.harness.state() == before
@@ -1221,6 +1231,161 @@ def test_close_is_logged_once_across_a_resume(tmp_path: Path):
     assert [e.kind for e in s.events()].count("closed") == 1
     entry = resumed.state().current("meaning", TOPIC)
     assert entry is not None and entry.status == "confirmed"
+
+
+# -- the agent chooses where to go, from a map -----------------------------------------------------------------------
+
+
+def _held_position(s: Session) -> None:
+    """The meaning and a position are read, and the position's turn waits for its move: its four children are open."""
+    _ = s.opened()
+    _ = s.exchange(MEANING)
+    _ = s.harness.turn(HOLD)
+
+
+def test_the_agent_is_offered_at_most_three_places_ranked_as_the_policy_ranks_them(
+    s: Session,
+):
+    """Each place is a state, the key it hangs under and the person's words a question about it would carry. The
+    position has four open children: three are offered, the policy's first choice first."""
+    _ = s.harness.start()
+    assert s.harness.places() == [Place("meaning", TOPIC, None, None)]
+    _ = s.harness.next()
+    _ = s.exchange(MEANING)
+    _ = s.harness.turn(HOLD)
+    under = ("position", TOPIC)
+    assert s.harness.places() == [
+        Place("reason", TOPIC, under, "too slow"),
+        Place("objection", TOPIC, under, "too slow"),
+        Place("condition", TOPIC, under, "too slow"),
+    ]
+    assert (
+        s.harness.places() == s.harness.places()
+    )  # asking what is offered logs nothing
+    assert [e.kind for e in s.events()] == ["asked", "said", "asked", "said", "answered"]  # fmt: skip
+
+
+def test_the_agents_choice_is_asked_and_logged(s: Session):
+    """The agent picks the third place: the move is that question, the ``asked`` event names it (with the words it
+    carries), and the next turn is read with that state asked, so answer forms are gated by what was asked."""
+    _held_position(s)
+    assert s.harness.next(choice=2) == Move("ask", "condition", TOPIC, quote="too slow")
+    asked = s.events()[-1]
+    assert (asked.kind, asked.state, asked.about, asked.text, asked.turn) == (
+        "asked",
+        "condition",
+        TOPIC,
+        "too slow",
+        said_seq(s, HOLD),
+    )
+    _ = s.harness.turn(UNREAD)
+    assert s.reader.calls[-1] == (UNREAD, ("condition", TOPIC))
+
+
+@pytest.mark.parametrize("choice", [0, 3, 99, -1])
+def test_no_choice_or_a_choice_out_of_range_is_the_first_place(s: Session, choice: int):
+    _held_position(s)
+    first = Move("ask", "reason", TOPIC, quote="too slow")
+    assert (s.harness.next() if choice == 0 else s.harness.next(choice=choice)) == first
+    assert (s.events()[-1].kind, s.events()[-1].state) == ("asked", "reason")
+
+
+def test_a_choice_spends_the_budget_like_any_question(tmp_path: Path):
+    """Whatever the agent chooses, the session asks ``budget`` questions and then gives its recap."""
+    s = Session(tmp_path, budget=3)
+    moves = [s.opened(), *s.exchange(MEANING)]
+    _ = s.harness.turn(HOLD)
+    moves.append(s.harness.next(choice=1))
+    _ = s.harness.turn(UNREAD)
+    assert s.harness.places() == []  # the three questions are asked: nothing is offered
+    moves.append(s.harness.next(choice=1))
+    assert [m.kind for m in moves] == ["ask", "ask", "ask", "recap"]
+    assert [e.state for e in s.events() if e.kind == "asked"] == [
+        "meaning",
+        "position",
+        "objection",
+    ]
+
+
+def test_no_place_is_offered_when_the_move_is_not_a_question(s: Session):
+    """Out of turn it raises; after a turn that could not be read, on a resumed pending move and once the recap was
+    given, nothing is offered."""
+    with pytest.raises(HarnessError):
+        _ = s.harness.places()
+    _ = s.opened()
+    with pytest.raises(HarnessError):
+        _ = s.harness.places()
+    s.reader.fail = True
+    _ = s.harness.turn(MEANING)
+    assert s.harness.places() == []
+    assert s.harness.next(choice=1) == Move("failed", text=FAILED_LINE)
+    s.reader.fail = False
+    resumed = (
+        s.new_harness()
+    )  # the meaning's question is still pending: it is given again, whatever is chosen
+    _ = resumed.start()
+    assert resumed.places() == []
+    assert resumed.next(choice=2) == Move("ask", "meaning", TOPIC)
+    recapped = Session(s.log.path.parent / "recapped", budget=1)
+    assert recapped.opened().kind == "ask" and recapped.exchange(MEANING)[0].kind == "recap"  # fmt: skip
+    _ = recapped.harness.turn(UNREAD)
+    assert recapped.harness.places() == []
+
+
+class Held:
+    """A seed category as the harness's map takes it: topic, state, label and claim (and a quotation it never shows)."""
+
+    def __init__(self, topic: str, state: str, label: str, claim: str) -> None:
+        self.topic: str = topic
+        self.state: str = state
+        self.label: str = label
+        self.claim: str = claim
+        self.quote: str = f"an invented passage about {label}"
+
+
+def test_the_context_holds_the_topics_map_and_how_far_the_person_has_gone(s: Session):
+    """The seed's categories of the session's topic, by state, as label and claim (another topic's are left out),
+    and per state whether this person has filled it, filled it thinly or not touched it."""
+    categories = [
+        Held(TOPIC, "meaning", "Nobody in charge", "No one party controls it."),
+        Held(TOPIC, "position", "Slow by design", "Shared control costs speed."),
+        Held(TOPIC, "position", "Worth the cost", "The slowness buys resilience."),
+        Held("ethereum", "position", "A world computer", "It runs anyone's code."),
+    ]
+    harness = Harness(
+        PERSON,
+        TOPIC,
+        s.reader,  # pyright: ignore[reportArgumentType]
+        s.log,
+        Standing(s.standing_path),
+        session=SESSION,
+        categories=categories,
+    )
+    start = harness.start()
+    assert start.map[:2] == [
+        MapState("meaning", "untouched", (("Nobody in charge", "No one party controls it."),)),
+        MapState(
+            "position",
+            "untouched",
+            (
+                ("Slow by design", "Shared control costs speed."),
+                ("Worth the cost", "The slowness buys resilience."),
+            ),
+        ),
+    ]  # fmt: skip
+    assert [m.state for m in start.map] == list(STATES)
+    assert all(m.categories == () for m in start.map[2:])
+    _ = harness.next()
+    _ = harness.turn(MEANING)
+    _ = harness.next()
+    held = harness.turn(HOLD)
+    assert [(m.state, m.held) for m in held.map][:3] == [
+        ("meaning", "filled"),
+        ("position", "thin"),
+        ("reason", "untouched"),
+    ]
+    assert "A world computer" not in str(held.map)
+    assert "invented passage" not in str(held.map)
 
 
 # -- cited categories ------------------------------------------------------------------------------------------------

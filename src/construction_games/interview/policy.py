@@ -1,20 +1,24 @@
-"""What the interviewer may say next, as pure functions over a session's state: which open state to ask about
-(``next_probe``), and the fixed lines.
+"""What the interviewer may say next, as pure functions over a session's state: which open places it may ask about
+(``probes``), how far the person has gone in each state (``coverage``), and the fixed lines.
 
-A probe is one of ``state.open()``. A key whose parent is the state's focus (the key of the last placed reading or agent
-fill) comes first, so the interview follows what the person just said; otherwise the shallowest key, the fewest hops
-from the topic's meaning, in the order of ``open()`` among equals. A key already asked ``MAX_ASKS`` times is never
+A probe is one of ``state.open()``. They are ranked: a key whose parent is the state's focus (the key of the last
+placed reading or agent fill) comes first, so the interview follows what the person just said; then the shallowest
+key, the fewest hops from the topic's meaning; in the order of ``open()`` among equals. The agent chooses among the
+first ``MAX_PLACES``; the first is asked when it chooses nothing. A key already asked ``MAX_ASKS`` times is never
 asked again, and once ``budget`` questions were asked on the topic nothing is.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from typing import Literal
 
-from construction_games.interview.schema import PARENT
+from construction_games.interview.schema import PARENT, STATES
 from construction_games.interview.state import SessionState
 
 Key = tuple[str, str]
+#: how far a person has gone in a state: entries that stand, a position with nothing under it, or nothing
+Coverage = Literal["filled", "thin", "untouched"]
 
 #: what the interviewer says when a turn was logged but could not be read
 FAILED_LINE = "Something went wrong on our side. Please send that again."
@@ -24,22 +28,47 @@ CLOSING_LINE = "Thank you. That is everything I wanted to ask about this."
 UNAVAILABLE_LINE = "We cannot continue right now. What you have said so far is saved."
 #: a key asked this many times is never asked again
 MAX_ASKS = 2
+#: the agent is offered at most this many open places to choose the next question from
+MAX_PLACES = 3
 
 
-def next_probe(
+def probes(
     state: SessionState, asked_counts: Mapping[Key, int], budget: int = 4
-) -> Key | None:
-    """The open key to ask about next, or None (see the module docstring). ``asked_counts`` counts the questions
-    already asked per key (``(state, about_key)``, the meaning keyed by the topic); their total is held against
-    ``budget``."""
+) -> list[Key]:
+    """The open keys the next question may be about, best first, at most ``MAX_PLACES`` (see the module docstring);
+    [] when there is none. ``asked_counts`` counts the questions already asked per key (``(state, about_key)``, the
+    meaning keyed by the topic); their total is held against ``budget``."""
     if sum(asked_counts.values()) >= budget:
-        return None
+        return []
     candidates = [key for key in state.open() if asked_counts.get(key, 0) < MAX_ASKS]
-    if state.focus is not None:
-        for key in candidates:
-            if parent_key(state.topic, key) == state.focus:
-                return key
-    return min(candidates, key=lambda key: depth(key[0]), default=None)
+    ranked = sorted(  # stable: the order of open() among equals
+        candidates,
+        key=lambda key: (
+            state.focus is None or parent_key(state.topic, key) != state.focus,
+            depth(key[0]),
+        ),
+    )
+    return ranked[:MAX_PLACES]
+
+
+def coverage(state: SessionState) -> dict[str, Coverage]:
+    """How far the person has gone in each state (``STATES`` order), from the placed entries that stand (proposed or
+    confirmed; a rejected or withdrawn entry fills nothing): ``filled``; ``thin`` for the position when a position
+    the person holds has nothing standing under it (no reason, objection, condition or link on its subject); else
+    ``untouched``."""
+    standing = {
+        key
+        for key, fills in state.fills.items()
+        if any(fill.status in ("proposed", "confirmed") for fill in fills)
+    }
+    found: dict[str, Coverage] = {
+        name: "filled" if any(key[0] == name for key in standing) else "untouched"
+        for name in STATES
+    }
+    under = {key[1] for key in standing if PARENT[key[0]] == "position"}
+    if any(key[0] == "position" and key[1] not in under for key in standing):
+        found["position"] = "thin"
+    return found
 
 
 def parent_key(topic: str, key: Key) -> Key | None:

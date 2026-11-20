@@ -14,10 +14,15 @@ understands talk the grammar cannot read yet, but it never writes the state itse
    quote found word for word in the person's last turn that is not a bare reply word (``yes`` or ``no``), and while
    the turn has fewer than ``MAX_TURN_FILLS`` admitted fills; an admitted fill is appended as an ``agent_fill`` event
    and the session folded again. A refused one leaves no trace.
-3. The agent calls ``next()`` once. The harness decides what the interviewer may say and logs it. A fill is never
+3. The agent may call ``places()``: the open places the next question may be about, ranked as the policy ranks them
+   (``policy.probes``), at most three, each with the key it hangs under and the person's words a question about it
+   would carry. The agent chooses where to go from them and from the map its context holds (``TurnContext.map``: what
+   the seed's works hold on the topic, by state, and how far this person has gone in each).
+4. The agent calls ``next(choice)`` once (``choice``: a place's index in ``places()``; the first when none is given
+   or it is out of range). The harness decides what the interviewer may say and logs it. A fill is never
    echoed back as a turn of its own, whoever read it; until the session's first recap the move is, in this order:
 
-   * a question (``ask``, logged as ``asked``) about the one open key ``policy.next_probe`` picks, while fewer than
+   * a question (``ask``, logged as ``asked``) about the place chosen, while fewer than
      ``budget`` questions were asked. It carries the reading it follows from: the words of the current entry of the
      key it hangs under (``SessionState.current``), unless that entry was rejected (``reopened``); a question about
      the meaning carries nothing. The words are ``Move.quote``, logged as the event's ``text`` with their ``turn``
@@ -144,7 +149,7 @@ import uuid
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal, cast
+from typing import Any, Literal, Protocol, cast
 
 from construction_games.interview.grade import GRADES, YESES, Grade, Standing, grade
 from construction_games.interview.log import Answer, Event, EventKind, InputLog, Line
@@ -152,8 +157,10 @@ from construction_games.interview.policy import (
     CLOSING_LINE,
     FAILED_LINE,
     UNAVAILABLE_LINE,
-    next_probe,
+    Coverage,
+    coverage,
     parent_key,
+    probes,
 )
 from construction_games.interview.kernel_shims import StaleGrammar
 from construction_games.interview.reader import EngineUnavailable, Reader
@@ -164,7 +171,7 @@ from construction_games.interview.recap import (
     recap_text,
     verdicts,
 )
-from construction_games.interview.schema import PARENT
+from construction_games.interview.schema import PARENT, STATES
 from construction_games.interview.state import (
     Fill,
     Identity,
@@ -196,19 +203,58 @@ MAX_FAILED_TURNS = 3
 REPLY_WORDS = frozenset({"yes", "no"})
 
 
+class MapCategory(Protocol):
+    """What the map shows of a seed category (``seed.model.Category`` has these): where it sits and what the works
+    hold there. Never its quotation."""
+
+    @property
+    def topic(self) -> str: ...
+    @property
+    def state(self) -> str: ...
+    @property
+    def label(self) -> str: ...
+    @property
+    def claim(self) -> str: ...
+
+
+@dataclass(frozen=True)
+class MapState:
+    """One state of the topic's map: what the seed's works hold there (``categories``: each one's label and claim, in
+    the seed's order, never a quotation) and how far this person has gone (``held``: ``policy.coverage``). Nothing the
+    person said is categorised to make it."""
+
+    state: str
+    held: Coverage
+    categories: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True)
+class Place:
+    """One open place the next question may be about: its ``state`` and ``about``, the key it hangs under (``under``:
+    None for the meaning) and the person's words a question about it would carry (``quote``: None when it carries
+    none)."""
+
+    state: str
+    about: str
+    under: Key | None
+    quote: str | None
+
+
 @dataclass(frozen=True)
 class TurnContext:
     """What the agent learns from a turn (or the start). ``fills``: the entries new since the previous context, placed
     or unattached. ``cited``: the categories the harness's ``cited`` callable gives for each new entry (read by a
     construction or by the agent), in order, without duplicates (empty without the callable). ``open``:
     ``state.open()``. ``unread``: this turn's sentences no construction read, for the agent only. ``failed``: the turn
-    was logged but could not be read; every list is then empty."""
+    was logged but could not be read; every list is then empty. ``map``: the topic's map, one ``MapState`` per state
+    in ``STATES`` order."""
 
     fills: list[Fill]
     cited: list[Any]
     open: list[tuple[str, str]]
     unread: list[str]
     failed: bool
+    map: list[MapState]
 
 
 @dataclass(frozen=True)
@@ -255,7 +301,7 @@ class OlderLog(HarnessError):
 
 
 def _failed_context() -> TurnContext:
-    return TurnContext(fills=[], cited=[], open=[], unread=[], failed=True)
+    return TurnContext(fills=[], cited=[], open=[], unread=[], failed=True, map=[])
 
 
 def _pending(events: Iterable[Event]) -> Event | None:
@@ -531,7 +577,8 @@ def _names_in(
 class Harness:
     """One person's session on one topic (see the module docstring). ``session`` names the session in ``log`` (a new
     id when None); ``budget`` is the number of questions asked on the topic before the interviewer stops asking.
-    ``cited`` (the grammar's ``cite``) gives the categories an entry echoes; each context's ``cited`` comes from it."""
+    ``cited`` (the grammar's ``cite``) gives the categories an entry echoes; each context's ``cited`` comes from it.
+    ``categories`` (the seed's) are what the works hold: those of the session's topic make each context's ``map``."""
 
     def __init__(
         self,
@@ -543,6 +590,7 @@ class Harness:
         session: str | None = None,
         budget: int = 4,
         cited: Callable[[Fill], Sequence[Any]] | None = None,
+        categories: Sequence[MapCategory] = (),
     ) -> None:
         self._person: str = person
         self._topic: str = topic
@@ -555,6 +603,15 @@ class Harness:
         )
         self._budget: int = budget
         self._cite: Callable[[Fill], Sequence[Any]] | None = cited
+        #: what the works hold on this topic, by state: each category's label and claim
+        self._held: dict[str, tuple[tuple[str, str], ...]] = {
+            name: tuple(
+                (c.label, c.claim)
+                for c in categories
+                if squash(c.topic) == self._topic_key and c.state == name
+            )
+            for name in STATES
+        }
         self._cache: dict[tuple[str, Key | None], list[Read]] = {}
         self._state: SessionState = fold([], self._read, topic)
         self._known: set[Identity] = set()
@@ -602,14 +659,7 @@ class Harness:
             raise
         self._failed, self._failures = False, 0
         self._reissue = _reissued(events, self._state)
-        fills = self._new_fills()
-        return TurnContext(
-            fills=fills,
-            cited=self._cited(fills),
-            open=self._state.open(),
-            unread=[],
-            failed=False,
-        )
+        return self._context([])
 
     def turn(self, text: str) -> TurnContext:
         """Log the person's turn, then read and fold the session, grade the reply (``reply_grades``) and return what
@@ -650,14 +700,7 @@ class Harness:
             raise
         self._failed, self._fillable, self._state = False, True, state
         self._failures = 0
-        fills = self._new_fills()
-        return TurnContext(
-            fills=fills,
-            cited=self._cited(fills),
-            open=state.open(),
-            unread=[read.sentence for read in reads if read.unread],
-            failed=False,
-        )
+        return self._context([read.sentence for read in reads if read.unread])
 
     def propose_fill(
         self, state: str, about: str, quote: str, model: str, to: str | None = None
@@ -714,8 +757,28 @@ class Harness:
         self._known.add(identity(fill))
         return fill
 
-    def next(self) -> Move:
-        """Decide and log what the interviewer may say next (see the module docstring). Once per turn."""
+    def places(self) -> list[Place]:
+        """The open places the next question may be about, best first, at most ``policy.MAX_PLACES`` (see the module
+        docstring): what ``next(choice)`` chooses among. [] when the next move is not a question: after a turn that
+        could not be read, when a pending move is given again, once the recap was given or the questions are spent,
+        and when the log cannot be read. It logs nothing. Only while a start or a turn waits for its move."""
+        if not self._pending:
+            raise HarnessError("places: no turn is waiting for a move")
+        if self._stale or self._failed or self._reissue is not None:
+            return []
+        try:
+            offered = self._offered(self._events())
+        except (OSError, ValueError):
+            return []  # next() says so
+        topic = self._state.topic
+        return [
+            Place(*key, parent_key(topic, key), entry.text if entry else None)
+            for key, entry in offered
+        ]
+
+    def next(self, choice: int = 0) -> Move:
+        """Decide and log what the interviewer may say next (see the module docstring); when it is a question, about
+        the place at ``choice`` in ``places()`` (the first when it is out of range). Once per turn."""
         if not self._pending:
             raise HarnessError("next: no turn is waiting for a move")
         self._pending = self._fillable = False
@@ -737,11 +800,8 @@ class Harness:
             )
             self._fail()
             return self._failure_move()
-        if not any(event.kind == "recap" for event in events):
-            move = self._question(events)
-            if move is not None:
-                return move
-        return self._recap_or_close(events)
+        move = self._question(events, choice)
+        return move if move is not None else self._recap_or_close(events)
 
     def state(self) -> SessionState:
         """The latest fold of the session."""
@@ -868,6 +928,20 @@ class Harness:
         placed = [fill for fills in self._state.fills.values() for fill in fills]
         return [*placed, *self._state.unattached]
 
+    def _context(self, unread: list[str]) -> TurnContext:
+        """What the agent learns from the start or turn just read: the new entries and what they echo, the open keys,
+        the turn's ``unread`` sentences, and the topic's map with how far the person has gone (``policy.coverage``)."""
+        fills = self._new_fills()
+        gone = coverage(self._state)
+        return TurnContext(
+            fills=fills,
+            cited=self._cited(fills),
+            open=self._state.open(),
+            unread=unread,
+            failed=False,
+            map=[MapState(name, gone[name], self._held[name]) for name in STATES],
+        )
+
     def _new_fills(self) -> list[Fill]:
         entries = self._entries()
         new = [fill for fill in entries if identity(fill) not in self._known]
@@ -992,18 +1066,28 @@ class Harness:
 
     # -- the move -----------------------------------------------------------------------------------------------------
 
-    def _question(self, events: list[Event]) -> Move | None:
-        """The question ``policy.next_probe`` picks, carrying the reading it follows from (``_carried``), logged; None
-        when there is none or the questions are spent."""
+    def _offered(self, events: list[Event]) -> list[tuple[Key, Fill | None]]:
+        """The open keys the next question may be about (``policy.probes``: ranked, at most ``MAX_PLACES``), each with
+        the entry a question about it carries (``_carried``); [] once a recap was given or the questions are spent."""
+        if any(event.kind == "recap" for event in events):
+            return []
         counts = Counter(
             key
             for event in events
             if event.kind == "asked" and (key := self._asked_key(event)) is not None
         )
-        key = next_probe(self._state, counts, self._budget)
-        if key is None:
+        return [
+            (key, self._carried(key))
+            for key in probes(self._state, counts, self._budget)
+        ]
+
+    def _question(self, events: list[Event], choice: int) -> Move | None:
+        """The question about the place at ``choice`` among those offered (``_offered``; the first when ``choice`` is
+        out of range), carrying the reading it follows from, logged; None when no place is offered."""
+        offered = self._offered(events)
+        if not offered:
             return None
-        entry = self._carried(key)
+        key, entry = offered[choice] if 0 <= choice < len(offered) else offered[0]
         words, turn = (entry.text, entry.turn) if entry is not None else (None, None)
         self._log.append(
             self._event(

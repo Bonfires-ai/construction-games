@@ -9,7 +9,8 @@ read or built is reported before the engine starts, or before any turn). ``DEMO_
 tests build: ``{X} is too slow`` (a position), ``{X} is too slow because of {Y}`` (a position and its reason, in two
 steps), ``{X} means {Y}`` (a meaning), and the answer form ``because of {Y}`` (a reason, read only when one was asked),
 with no categories and no terms. What the kernel refused is listed on stderr (seed text, never the person's).
-The harness cites through the grammar's ``cite`` (forms by receipt, terms by lookup). The grammar lives in this process only.
+The harness cites through the grammar's ``cite`` (forms by receipt, terms by lookup) and draws the topic's map from the
+seed's categories. The grammar lives in this process only.
 
 The person gets a fresh id (``p-`` and 8 hex characters) that is never printed; the session's input log goes to
 ``data/interview/logs/<session>.jsonl`` and the standing ledger to ``data/interview/standing.json``, both git-ignored.
@@ -161,6 +162,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             Standing(INTERVIEW_DIR / "standing.json"),
             session=session,
             cited=grammar.cite,
+            categories=seed.categories,
         )
         agent: Agent
         if model and key:
