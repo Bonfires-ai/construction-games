@@ -278,6 +278,21 @@ def test_the_interviewer_fills_a_correction_the_forms_did_not_read(s: Session):
     assert [e.kind for e in s.events()][-3:] == ["said", "agent_fill", "closed"]
 
 
+@pytest.mark.parametrize(
+    ("rejected", "corrections"), [([1], {}), ([1], {1: COSTLY}), ([], {})]
+)
+def test_a_session_closed_by_its_member_check_stays_closed(
+    s: Session, rejected: list[int], corrections: dict[int, str]
+):
+    """Asked once: a turn after the check gets the close, never another recap, whatever the check answered."""
+    _ = to_the_recap(s)
+    _ = s.harness.member_check(rejected, corrections)
+    _ = s.harness.turn(UNREAD)
+    assert s.harness.next() == Move("close", text=CLOSING_LINE)
+    kinds = [e.kind for e in s.events()]
+    assert (kinds.count("recap"), kinds.count("closed")) == (1, 1)
+
+
 def test_a_session_after_its_member_check_is_closed_on_resume(s: Session):
     _ = to_the_recap(s)
     _ = s.harness.member_check([1], {1: COSTLY})

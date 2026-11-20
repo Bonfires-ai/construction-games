@@ -1229,9 +1229,16 @@ class Harness:
         recaps = [event for event in events if event.kind == "recap"]
         record = _record_of(events, recaps[-1]) if recaps else None
         # another recap after any reply but a yes: a no that named a line, a no that named none (then it asks which),
-        # or a turn that is no reply at all ("Yeah": the lines are given again, the closing line asking for a yes)
+        # or a turn that is no reply at all ("Yeah": the lines are given again, the closing line asking for a yes);
+        # never once the session was closed after its last recap (a member check given by place is asked once)
+        closed = bool(recaps) and any(
+            event.kind == "closed" and event.seq > recaps[-1].seq for event in events
+        )
         again = (
-            record is not None and len(recaps) < MAX_RECAPS and record.reply != "yes"
+            record is not None
+            and len(recaps) < MAX_RECAPS
+            and record.reply != "yes"
+            and not closed
         )
         listed = recap_lines(self._state) if again or not recaps else ()
         if listed:
