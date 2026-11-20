@@ -36,7 +36,9 @@ need a second argument for its slot, which a probe with ``categorise(label, abou
 ``build_categories(categories, engine)`` teaches the categories in the order given inside one
 ``kernel_shims.claim_engine`` block, every phrasing of each; a category one of whose phrasings the kernel refuses is
 refused whole (``REFUSED_BY_KERNEL``; ``KERNEL_RAISED`` when the kernel raised another error than an engine fault),
-and the build goes on. The kernel's ``RuntimeEngineError`` ends the build. A grammar holds the categories of one
+and the build goes on. The kernel's ``RuntimeEngineError`` ends the build. ``teachable(categories, engine)`` teaches
+them the same way but one phrasing at a time, and keeps the phrasings the kernel teaches (``Kept``): a refused phrasing
+is skipped and counted, never the category (the conversion of the seed's phrasings, ``scripts/convert_seed.py``). A grammar holds the categories of one
 topic and state (the caller groups them), and like every grammar it is valid until another grammar is built on its
 engine: the interview grammar built before it is stale from then on, and it is stale once another is built (K5).
 
@@ -61,8 +63,9 @@ import concurrent.futures
 import json
 import logging
 import threading
+from collections import Counter
 from collections.abc import Coroutine, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal
 
 from memory_kernel.runtime.api import Runtime, default_registry
@@ -140,6 +143,15 @@ CHAT = "categories"
 #: why a build refused a category: fixed sentences that quote nothing from it
 REFUSED_BY_KERNEL = "a phrasing of it was refused by the kernel"
 KERNEL_RAISED = "the kernel raised while teaching a phrasing of it"
+
+
+@dataclass(frozen=True)
+class Kept:
+    """What a check kept of categories' phrasings: each category's kept phrasings by its id, in their order, and the
+    phrasings it skipped, counted by fixed reason (no phrasing is named)."""
+
+    phrasings: dict[str, tuple[str, ...]]
+    skipped: dict[str, int]
 
 
 @dataclass
@@ -222,6 +234,29 @@ def build_categories(
                 cited.update(dict.fromkeys(specs, category.id))
     given = {category.id: category for category in categories}
     return CategoryGrammar(runtime, cited, given, refused)
+
+
+def teachable(categories: Sequence[Category], engine: RuntimeEngine) -> Kept:
+    """The phrasings of ``categories`` the kernel teaches: taught in the order given, in one runtime over an in-memory
+    store inside one ``kernel_shims.claim_engine`` block, as ``build_categories`` teaches them, but one phrasing at a
+    time (``_teach`` of the category with that phrasing alone). A phrasing the kernel refuses (``REFUSED_BY_KERNEL``) or
+    raises on (``KERNEL_RAISED``) is skipped and counted, and the category's other phrasings are still taught; so a
+    build of the kept phrasings, in that order, teaches every one. The kernel's ``RuntimeEngineError`` is raised. Like
+    a grammar, one call holds the categories of one topic and state (the caller groups them)."""
+    runtime = _runtime(engine)
+    kept: dict[str, tuple[str, ...]] = {}
+    skipped: Counter[str] = Counter()
+    with claim_engine(runtime):
+        for category in categories:
+            taught: list[str] = []
+            for form in category.forms:
+                reason, _ = _teach(runtime, replace(category, forms=(form,)))
+                if reason is None:
+                    taught.append(form)
+                else:
+                    skipped[reason] += 1
+            kept[category.id] = tuple(taught)
+    return Kept(kept, dict(skipped))
 
 
 async def _walk(

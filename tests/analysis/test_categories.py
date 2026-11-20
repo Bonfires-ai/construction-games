@@ -30,6 +30,8 @@ from construction_games.analysis.categories import (
     COPIES_TEXT,
     LABEL_KNOWN,
     MALFORMED,
+    PHRASING_MALFORMED,
+    PHRASING_REPEATS,
     READS_TOO_FEW,
     Added,
     Categories,
@@ -39,13 +41,16 @@ from construction_games.analysis.categories import (
     categorise,
     grown,
     seed_categories,
+    seed_phrasings,
     set_hash,
 )
 from construction_games.analysis.category_grammar import (
     REFUSED_BY_KERNEL,
     CategoryGrammar,
     CategoryReader,
+    Kept,
     build_categories,
+    teachable,
 )
 from construction_games.analysis.table import Session, build_table
 from construction_games.growth.batch import BatchError, run_batch
@@ -55,7 +60,7 @@ from construction_games.interview.kernel_shims import StaleGrammar, engine_held
 from construction_games.interview.log import Event, InputLog
 from construction_games.interview.reader import EngineUnavailable, Reader
 from construction_games.interview.state import Fill, Read, Receipt, identity
-from construction_games.seed.model import skeleton
+from construction_games.seed.model import Seed, skeleton
 from tests.analysis.test_table import E, entry, state
 from tests.growth.test_batch import (
     FEE_TURN,
@@ -480,6 +485,44 @@ def test_a_category_grammar_never_reads_while_the_interview_grammar_is_held():
         turns.close()
 
 
+# -- the seed's phrasings -------------------------------------------------------------------------------------------
+
+
+def test_seed_phrasings_take_the_guards_a_proposed_phrasing_takes():
+    """Each seed category's ``says``, in seed order, through ``_candidate``'s guards and ``COMPETES`` within its topic
+    and state: the kernel's final marks dropped, and a phrasing a guard refuses skipped and counted, never forced (the
+    category keeps the rest). Another state's categories are another grammar, so they never compete."""
+    slow = replace(
+        category("c-slow", "position"),
+        says=(
+            "It takes forever.",
+            "it took forever",
+            "x" * 121,
+            "...",
+            "it is too slow",
+        ),
+    )
+    cost = replace(
+        category("c-cost", "position"),
+        says=("it takes forever", "it costs too much!"),
+    )
+    why = replace(category("c-why", "reason"), says=("it takes forever",))
+    kept = seed_phrasings(Seed((slow, cost, why), (), ()))
+    assert kept == Kept(
+        {
+            "c-slow": ("It takes forever", "it is too slow"),
+            "c-cost": ("it costs too much",),
+            "c-why": ("it takes forever",),
+        },
+        {PHRASING_MALFORMED: 2, PHRASING_REPEATS: 1, COMPETES: 1},
+    )
+    # what the guards keep, they keep again
+    again = Seed(
+        tuple(replace(c, says=kept.phrasings[c.id]) for c in (slow, cost, why)), (), ()
+    )
+    assert seed_phrasings(again) == Kept(kept.phrasings, {})
+
+
 # -- the store ----------------------------------------------------------------------------------------------------
 
 
@@ -493,6 +536,18 @@ def test_categories_are_additive_across_saves(tmp_path: Path):
         ("c-cost", "seed", (), root(SEED).hash),
     ]
     store.save(base)
+    said = replace(
+        SEED,
+        categories=(
+            replace(SEED.categories[0], says=("it takes forever", "it is too slow")),
+            SEED.categories[1],
+        ),
+    )
+    # a seed category's phrasings are its says, as the seed file holds them
+    assert [(c.id, c.source, c.forms) for c in seed_categories(said).categories] == [
+        ("c-slow", "seed", ("it takes forever", "it is too slow")),
+        ("c-cost", "seed", ()),
+    ]
     slow = batch_category("cat-slow", "slow", ["takes forever", "is too slow"])
     child = grown(base, [slow])
     assert (child.parent, child.categories) == (base.hash, (*base.categories, slow))
@@ -970,6 +1025,36 @@ def test_the_category_grammar_reads_fill_texts_on_the_engine(interview_engine: A
     with engine_held(grammar.runtime):
         plan = asyncio.run(grammar.runtime.plan(turn, window=0))
     assert plan.status == "needs_tools"
+
+
+@pytest.mark.needs_fcg
+def test_a_phrasing_the_kernel_refuses_is_skipped_and_the_rest_are_taught(
+    interview_engine: Any,
+):
+    """``teachable`` teaches each phrasing alone, as ``build_categories`` would in that order: a phrasing that keeps a
+    closing quote (the kernel's self-read refuses it, ledger) or that is a base reply ("yes") is skipped and counted,
+    and the category keeps its other phrasings; built from what was kept, nothing is refused."""
+    given = [
+        batch_category(
+            "cat-own",
+            "ownerless",
+            ["nobody runs it", '"nobody owns it"', "it takes forever"],
+        ),
+        batch_category("cat-yes", "assent", ["yes"]),
+    ]
+    kept = teachable(given, interview_engine)
+    assert kept == Kept(
+        {"cat-own": ("nobody runs it", "it takes forever"), "cat-yes": ()},
+        {REFUSED_BY_KERNEL: 2},
+    )
+    rebuilt = [replace(c, forms=kept.phrasings[c.id]) for c in given]
+    grammar = build_categories(rebuilt, interview_engine)
+    assert grammar.refused == {}
+    reader = grammar.reader()
+    try:
+        assert getattr(reader.read("it takes forever"), "id", None) == "cat-own"
+    finally:
+        reader.close()
 
 
 def entries_of(replays: dict[str, Replayed]) -> list[tuple[Any, ...]]:

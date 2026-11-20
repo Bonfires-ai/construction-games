@@ -22,9 +22,12 @@ The store. ``Categories(dir)`` keeps one file per category set, ``<hash>.json``,
 hash, with the disciplines of ``growth.versions.Versions``: each file written atomically, the set file before
 ``HEAD``; history linear (a set is saved only as a child of the head); a child keeps every category of its parent, in
 order, each with its id, label, state, topic, source and since, and its phrasings first; no file is ever rewritten or
-removed. The root is ``seed_categories(seed)``: the seed's categories, ``source="seed"``, with no phrasings (a seed
-category is reached through the construction in a receipt) and ``since`` the seed's root version. Categories a batch
-adds are ``source="batch"`` with ``since`` the grammar version the batch returned. ``dir`` belongs under the caller's
+removed. The root is ``seed_categories(seed)``: the seed's categories, ``source="seed"``, each with its ``says`` as its
+phrasings, as the seed file holds them, and ``since`` the seed's root version. The file's phrasings already went
+through the same guards a proposed phrasing takes (``seed_phrasings``: ``_candidate``'s, then ``COMPETES``) and the
+kernel's teach, one phrasing at a time (``category_grammar.teachable``), when the seed was converted
+(``scripts/convert_seed.py``), so the root depends on the file alone and every phrasing in it is taught. Categories a
+batch adds are ``source="batch"`` with ``since`` the grammar version the batch returned. ``dir`` belongs under the caller's
 private data directory: labels and phrasings come from people's words through a model.
 
 Who saves, and in which order. Nothing here, and nothing in ``growth.batch.run_batch``, saves a store: the batch
@@ -90,6 +93,7 @@ from memory_kernel.runtime.normalise import normalise
 from construction_games.analysis.category_grammar import (
     Category,
     CategoryReader,
+    Kept,
     Source,
     build_categories,
 )
@@ -121,6 +125,7 @@ __all__ = [
     "category_base",
     "grown",
     "seed_categories",
+    "seed_phrasings",
     "set_hash",
 ]
 
@@ -136,6 +141,13 @@ READS_TOO_FEW = "it reads fewer than two of the texts it was proposed from"
 COMPETES = "a phrasing of it is another category's: it would compete"
 COPIES_TEXT = (
     "its label copies four or more consecutive words of a text it was proposed from"
+)
+#: why a seed phrasing was skipped, beside ``COMPETES``: fixed sentences that quote nothing from it
+PHRASING_MALFORMED = (
+    "a phrasing is blank, too long, holds a kernel mark or is final marks alone"
+)
+PHRASING_REPEATS = (
+    "a phrasing has the kernel skeleton of an earlier phrasing of its category"
 )
 #: a label sharing a run of this many consecutive words with a text it was proposed from quotes a person
 LABEL_RUN = 4
@@ -182,14 +194,44 @@ def set_hash(parent: str | None, categories: Sequence[Category]) -> str:
 
 
 def seed_categories(seed: Seed) -> CategorySet:
-    """The root of a category store: the seed's categories, ``source="seed"``, no phrasings, ``since`` the seed's root
-    version (``versions.root``)."""
+    """The root of a category store: the seed's categories, ``source="seed"``, each with its ``says`` as its phrasings
+    (as the seed file holds them: see the module docstring), ``since`` the seed's root version (``versions.root``)."""
     since = root(seed).hash
     held = tuple(
-        Category(c.id, c.label, c.state, c.topic, (), "seed", since)
+        Category(c.id, c.label, c.state, c.topic, c.says, "seed", since)
         for c in seed.categories
     )
     return CategorySet(set_hash(None, held), None, held)
+
+
+def seed_phrasings(seed: Seed) -> Kept:
+    """Each seed category's ``says`` through the guards a proposed phrasing takes, in the seed's order: ``_candidate``'s
+    (a phrasing blank, over ``MAX_FORM_TEXT`` as given, holding a kernel mark or final marks alone is
+    ``PHRASING_MALFORMED``; it is taught as ``_phrasing`` gives it; of the phrasings one kernel skeleton holds the first
+    is kept, ``PHRASING_REPEATS``), then ``COMPETES``: a phrasing whose skeleton an earlier category of its topic and
+    state keeps (one category grammar each). A phrasing a guard refuses is skipped and counted, never forced; its
+    category keeps the others, and may keep none. No engine: the kernel's teach is ``category_grammar.teachable``."""
+    held: dict[tuple[str, str], set[tuple[str, ...]]] = {}
+    kept: dict[str, tuple[str, ...]] = {}
+    skipped: Counter[str] = Counter()
+    for c in seed.categories:
+        shapes = held.setdefault((c.topic, c.state), set())
+        mine: dict[tuple[str, ...], str] = {}
+        for text in c.says:
+            phrasing = "" if _malformed(text.strip()) else _phrasing(text.strip())
+            if not phrasing:
+                skipped[PHRASING_MALFORMED] += 1
+                continue
+            shape = skeleton(phrasing)
+            if shape in mine:
+                skipped[PHRASING_REPEATS] += 1
+            elif shape in shapes:
+                skipped[COMPETES] += 1
+            else:
+                mine[shape] = phrasing
+        shapes.update(mine)
+        kept[c.id] = tuple(mine.values())
+    return Kept(kept, dict(skipped))
 
 
 def grown(base: CategorySet, added: Sequence[Category]) -> CategorySet:
@@ -407,6 +449,16 @@ def _phrasing(text: str) -> str:
     return text.strip()
 
 
+def _malformed(text: str) -> bool:
+    """Whether a phrasing (stripped) is refused before the kernel's normaliser runs on it: blank, longer than
+    ``MAX_FORM_TEXT`` or holding a kernel mark."""
+    return (
+        not text
+        or len(text) > MAX_FORM_TEXT
+        or any(char in KERNEL_MARKS for char in text)
+    )
+
+
 def _candidate(proposal: object, topic: str, state: str, since: str) -> Category | None:
     """A proposed (label, phrasings) as a batch category of ``topic`` and ``state``, or None when it is not one: a
     non-blank label of at most ``MAX_LABEL`` characters and a non-empty list of phrasings, each non-blank, of at most
@@ -427,10 +479,7 @@ def _candidate(proposal: object, topic: str, state: str, since: str) -> Category
     if not forms or not all(isinstance(form, str) for form in forms):
         return None
     texts = [cast(str, f).strip() for f in forms]
-    if any(
-        not t or len(t) > MAX_FORM_TEXT or any(char in KERNEL_MARKS for char in t)
-        for t in texts
-    ):
+    if any(_malformed(t) for t in texts):
         return None
     planned = [_phrasing(t) for t in texts]
     if not all(planned):
