@@ -1,0 +1,313 @@
+"""The analysis snapshot: what one analysis (``study analyse``) leaves for the server, which reads it and never analyses.
+``/ask`` answers from it with no engine, and my view opens a session's card only once it covers that session.
+
+One file, ``analysis.json`` (``SNAPSHOT``) under the private data directory, written whole and atomically
+(``write``); the latest analysis replaces it. ``make`` builds it from the sessions an analysis covered, replayed under
+the grammar it ended with, and a categorise callable; ``load`` reads it back, field for field. It holds:
+
+* ``made``: when the analysis was made (UTC, ISO 8601, to the second); ``grammar``: the hash of the grammar version
+  its findings were read under;
+* ``sessions``: each session it covered (a closed session), by its id, with the ``seq`` of the last event of it the
+  analysis read (``recap.due``: a showing answered after it was answered under this analysis); ``people``: how many
+  people they are;
+* ``passes``: how many passes of the batch it ran, and ``added``: what the last one added (forms, categories), so
+  "did the grammar stop finding anything new?" can be answered; ``read``: per grammar version, how much of what
+  people said its forms read and how much the interviewer read (``VersionRead``), the earlier analyses' rows first;
+* ``findings``: every finding (``analysis.findings.all_findings``) of ``table``, the table of the sessions;
+* ``categories``: the category set the fills were categorised against, each category with its id, label, state,
+  topic, source and since, and none of its phrasings (people's words, through a model): the labels a record shows;
+* the ground's facts of the sessions (``agent.harness.Ground``): ``said``, the digests of the contributors' runs of
+  four words; ``topics`` and ``literal``, where a row has a session and a literal reading.
+
+What it does not hold. No person id: a row is a pseudonym given in this snapshot (``row-<n>``, ``n`` the place of the
+row among the sorted person ids: ``renamed``), so the table, the findings (a viewpoint's id is its members' rows) and
+the facts all name rows by it. No word of a turn: the runs are digests. The table's construction names are kept as the
+kernel gives them (a finding is rechecked by re-running its kind on the table, which hashes them again,
+``analysis.finding.make``); a name can embed a slug of a grown form's first literal, which the form's version file
+holds too. The seed's claims and quotations are not copied: they are the seed's, which the head version grows from,
+and ``Snapshot.ground`` takes the seed.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass, replace
+from datetime import datetime
+from pathlib import Path
+from typing import Any, cast
+
+from construction_games.agent.harness import Ground, ground_of, seed_quotations
+from construction_games.analysis.categories import Category, CategorySet
+from construction_games.analysis.finding import Finding
+from construction_games.analysis.findings import all_findings
+from construction_games.analysis.table import (
+    Categorise,
+    Edge,
+    Session,
+    Shape,
+    Table,
+    build_table,
+)
+from construction_games.growth.versions import write_atomically
+from construction_games.seed.model import Seed
+
+__all__ = [
+    "NOT_ANALYSED",
+    "SNAPSHOT",
+    "Snapshot",
+    "VersionRead",
+    "line",
+    "load",
+    "make",
+    "renamed",
+    "write",
+]
+
+#: the snapshot's file under the data directory
+SNAPSHOT = "analysis.json"
+#: what the group page says while no analysis has been made
+NOT_ANALYSED = "The material has not been analysed yet."
+
+
+@dataclass(frozen=True)
+class VersionRead:
+    """How much of what people said one grammar version read, over the sessions of the analysis that read with it:
+    of the ``sentences`` people said (a reply token alone is none), how many its forms read (``read``); and of the
+    readings that stand or were rejected (not withdrawn), how many its forms made (``forms``), the interviewer noted
+    (``interviewer``) and a member check added (``member_check``: a line the person kept that this grammar's forms
+    no longer read)."""
+
+    version: str
+    sessions: int
+    sentences: int
+    read: int
+    forms: int
+    interviewer: int
+    member_check: int
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    """One analysis (see the module docstring)."""
+
+    made: str
+    grammar: str
+    sessions: Mapping[str, int]
+    people: int
+    table: Table
+    categories: CategorySet
+    findings: tuple[Finding, ...] = ()
+    passes: int = 0
+    added: tuple[int, int] = (0, 0)
+    read: tuple[VersionRead, ...] = ()
+    said: frozenset[str] = frozenset()
+    topics: frozenset[tuple[str, str]] = frozenset()
+    literal: frozenset[tuple[str, str, str]] = frozenset()
+
+    def ground(self, seed: Seed) -> Ground:
+        """What ``agent.answer.answer`` checks against: the table, the seed the analysis grew from (its claims and
+        quotations), the category set and the facts of the sessions."""
+        return Ground(
+            self.table,
+            seed,
+            self.categories,
+            seed_quotations(seed, self.categories),
+            self.said,
+            self.topics,
+            self.literal,
+        )
+
+
+def renamed(sessions: Mapping[str, Session]) -> dict[str, Session]:
+    """``sessions`` with each row renamed ``row-<n>``, ``n`` its place among the sorted rows, from 1."""
+    rows = {
+        row: f"row-{n}"
+        for n, row in enumerate(sorted({s.row for s in sessions.values()}), 1)
+    }
+    return {sid: replace(s, row=rows[s.row]) for sid, s in sessions.items()}
+
+
+def make(
+    sessions: Mapping[str, Session],
+    categorise: Categorise,
+    seed: Seed,
+    categories: CategorySet,
+    *,
+    made: str,
+    grammar: str,
+    covered: Mapping[str, int] | None = None,
+    passes: int = 0,
+    added: tuple[int, int] = (0, 0),
+    read: tuple[VersionRead, ...] = (),
+) -> Snapshot:
+    """The snapshot of ``sessions`` (those the analysis covered, replayed under ``grammar``): rows renamed
+    (``renamed``), the table built with ``categorise``, its findings against ``seed`` and ``categories``, and the
+    ground's facts; ``covered`` gives each session's last ``seq`` read."""
+    rows = renamed(sessions)
+    table = build_table(rows, categorise)
+    ground = ground_of(rows, table, seed, categories)
+    return Snapshot(
+        made=made,
+        grammar=grammar,
+        sessions=dict(covered or {}),
+        people=len(table.people()),
+        table=table,
+        categories=CategorySet(
+            categories.hash,
+            categories.parent,
+            tuple(replace(c, forms=()) for c in categories.categories),
+        ),
+        findings=tuple(all_findings(table, seed, categories)),
+        passes=passes,
+        added=added,
+        read=read,
+        said=ground.said,
+        topics=ground.topics,
+        literal=ground.literal,
+    )
+
+
+def line(snapshot: Snapshot | None) -> str:
+    """The plain line the group page shows under an answer: when the analysis was made and how many people it covers;
+    ``NOT_ANALYSED`` with none."""
+    if snapshot is None:
+        return NOT_ANALYSED
+    at = datetime.fromisoformat(snapshot.made)
+    whom = {0: "no one yet", 1: "1 person"}.get(
+        snapshot.people, f"{snapshot.people} people"
+    )
+    return f"From the analysis made on {at.day} {at:%B %Y at %H:%M} UTC, which covers {whom}."
+
+
+# -- the file ----------------------------------------------------------------------------------------------------------
+
+
+def write(snapshot: Snapshot, data_dir: Path) -> Path:
+    """Write ``snapshot`` as ``data_dir/analysis.json``, atomically; returns the path."""
+    path = Path(data_dir) / SNAPSHOT
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_atomically(
+        path, json.dumps(_dump(snapshot), ensure_ascii=False, indent=1) + "\n"
+    )
+    return path
+
+
+def load(data_dir: Path) -> Snapshot | None:
+    """The snapshot under ``data_dir``, or None when no analysis has been made. ``ValueError`` (a fixed sentence) for a
+    file that does not read as one."""
+    path = Path(data_dir) / SNAPSHOT
+    if not path.exists():
+        return None
+    try:
+        return _parse(
+            cast(dict[str, Any], json.loads(path.read_text(encoding="utf-8")))
+        )
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise ValueError("the analysis snapshot does not read as one") from None
+
+
+def _dump(s: Snapshot) -> dict[str, object]:
+    t = s.table
+    return {
+        "made": s.made,
+        "grammar": s.grammar,
+        "sessions": dict(s.sessions),
+        "people": s.people,
+        "passes": s.passes,
+        "added": {"forms": s.added[0], "categories": s.added[1]},
+        "read": [asdict(r) for r in s.read],
+        "findings": [
+            {**asdict(f), "cells": [[row, list(column)] for row, column in f.cells]}
+            for f in s.findings
+        ],
+        "table": {
+            "rows": t.rows,
+            "columns": [list(c) for c in t.columns],
+            "kind": t.kind,
+            "cells": [[row, list(c), cell] for (row, c), cell in t.cells.items()],
+            "spoke": [[list(p), list(rows)] for p, rows in t.spoke.items()],
+            "silent": [[list(p), list(rows)] for p, rows in t.silent.items()],
+            "uncategorised": [[list(p), n] for p, n in t.uncategorised.items()],
+            "constructions": [
+                [row, list(c), list(n)] for (row, c), n in t.constructions.items()
+            ],
+            "edges": [[e.row, list(e.parent), list(e.child)] for e in t.edges],
+            "shapes": [
+                [row, list(c), x.depth, x.breadth, list(x.children)]
+                for (row, c), x in t.shapes.items()
+            ],
+            "targets": [[row, list(c), list(n)] for (row, c), n in t.targets.items()],
+        },
+        "categories": {
+            "hash": s.categories.hash,
+            "parent": s.categories.parent,
+            "categories": [
+                {k: v for k, v in asdict(c).items() if k != "forms"}
+                for c in s.categories.categories
+            ],
+        },
+        "said": sorted(s.said),
+        "topics": sorted(list(x) for x in s.topics),
+        "literal": sorted(list(x) for x in s.literal),
+    }
+
+
+def _column(value: list[str]) -> tuple[str, str, str]:
+    topic, state, category = value
+    return (topic, state, category)
+
+
+def _parse(raw: dict[str, Any]) -> Snapshot:
+    t = raw["table"]
+    table = Table(
+        rows=[str(row) for row in t["rows"]],
+        columns=[_column(c) for c in t["columns"]],
+        cells={(row, _column(c)): cell for row, c, cell in t["cells"]},
+        kind={str(row): kind for row, kind in t["kind"].items()},
+        spoke={(p[0], p[1]): tuple(rows) for p, rows in t["spoke"]},
+        silent={(p[0], p[1]): tuple(rows) for p, rows in t["silent"]},
+        uncategorised={(p[0], p[1]): dict(n) for p, n in t["uncategorised"]},
+        constructions={(row, _column(c)): tuple(n) for row, c, n in t["constructions"]},
+        edges=tuple(Edge(row, _column(a), _column(b)) for row, a, b in t["edges"]),
+        shapes={
+            (row, _column(c)): Shape(depth, breadth, tuple(children))
+            for row, c, depth, breadth, children in t["shapes"]
+        },
+        targets={(row, _column(c)): tuple(n) for row, c, n in t["targets"]},
+    )
+    held = raw["categories"]
+    categories = CategorySet(
+        held["hash"],
+        held["parent"],
+        tuple(Category(**{**c, "forms": ()}) for c in held["categories"]),
+    )
+    findings = tuple(
+        Finding(
+            f["id"],
+            f["kind"],
+            f["topic"],
+            dict(f["text_slots"]),
+            tuple(f["constructions"]),
+            f["contributions"],
+            tuple((row, _column(c)) for row, c in f["cells"]),
+            f["bound"],
+        )
+        for f in raw["findings"]
+    )
+    added = raw["added"]
+    return Snapshot(
+        made=raw["made"],
+        grammar=raw["grammar"],
+        sessions={str(sid): int(seq) for sid, seq in raw["sessions"].items()},
+        people=raw["people"],
+        table=table,
+        categories=categories,
+        findings=findings,
+        passes=raw["passes"],
+        added=(added["forms"], added["categories"]),
+        read=tuple(VersionRead(**r) for r in raw["read"]),
+        said=frozenset(raw["said"]),
+        topics=frozenset((row, topic) for row, topic in raw["topics"]),
+        literal=frozenset((row, topic, state) for row, topic, state in raw["literal"]),
+    )
