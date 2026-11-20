@@ -11,8 +11,8 @@
 </style>
 <style>
 .topic { display: grid; gap: 10px; }
-.tree details > summary { color: inherit; list-style: none; }
-.tree details > summary::-webkit-details-marker { display: none; }
+.tree details > summary { color: inherit; display: block; padding: 4px 0; }
+.tree details > summary::before { content: none; }
 .tree details[open] > summary .words { text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
 .behind { margin: 6px 0 4px; padding-left: 10px; border-left: 3px solid var(--line); color: var(--soft); font-size: .92rem; white-space: pre-wrap; }
 .check { border-top: 1px solid var(--line); padding-top: 18px; display: grid; gap: 12px; }

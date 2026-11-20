@@ -22,7 +22,6 @@
   display: flex; flex-direction: column; gap: 12px;
 }
 .turn { max-width: 34rem; overflow-wrap: anywhere; }
-.turn.said { white-space: pre-wrap; }
 .turn.interviewer { align-self: flex-start; }
 .turn.you {
   align-self: flex-end; background: var(--accent-soft);
@@ -40,16 +39,23 @@ mark.carried {
   display: flex; gap: 8px; align-items: flex-end; padding-top: 8px;
 }
 .composer textarea { min-height: 48px; max-height: 40dvh; }
-.recap { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; display: grid; gap: 14px; }
+.recap { background: var(--panel); border: 1px solid var(--edge); border-radius: var(--radius); padding: 14px; display: grid; gap: 14px; }
+.recap h2 { margin: 0; }
+.recap .tree { gap: 10px; }
 .recap .tree > li { display: grid; grid-template-columns: 1fr auto; column-gap: 8px; align-items: start; }
 .recap .tree > li > .state, .recap .tree > li > .words { grid-column: 1; }
 .recap .tree > li > button.quiet { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
 .recap .instead { grid-column: 1 / -1; display: grid; gap: 6px; margin-top: 6px; }
-.recap .instead > div { display: flex; gap: 8px; align-items: flex-end; }
 .end { display: grid; gap: 10px; justify-items: start; }
-.view { border-bottom: 1px solid var(--line); padding: 10px max(16px, env(safe-area-inset-right)) 10px max(16px, env(safe-area-inset-left)); }
-.view .tree { margin-top: 10px; }
-.view .empty { margin-top: 8px; }
+.view { border-bottom: 1px solid var(--line); padding: 0 max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left)); }
+.view .tree { margin: 4px 0 12px; }
+.view .empty { margin: 4px 0 12px; }
+.viewtitle { flex: none; }
+.viewlatest { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+/* below 900 px the view is a bar that stays in sight: the line read last, and the whole tree when opened */
+@media (max-width: 899px) {
+  .view { position: sticky; top: 0; z-index: 2; background: var(--bg); max-height: 60dvh; overflow-y: auto; }
+}
 @media (min-width: 900px) {
   .split {
     height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr) minmax(18rem, 24rem);
@@ -58,9 +64,9 @@ mark.carried {
   .top { grid-column: 1 / -1; }
   .talk { grid-column: 1; grid-row: 2; overflow-y: auto; }
   .thread, .below { width: 100%; max-width: 48rem; align-self: center; }
-  .view { grid-column: 2; grid-row: 2; overflow-y: auto; border-bottom: 0; border-left: 1px solid var(--line); padding: 18px 20px; }
-  .view > details > summary { list-style: none; color: var(--ink); font-weight: 650; cursor: default; }
-  .view > details > summary::-webkit-details-marker { display: none; }
+  .view { grid-column: 2; grid-row: 2; overflow-y: auto; border-bottom: 0; border-left: 1px solid var(--line); padding: 10px 20px; }
+  .view > details > summary { color: var(--ink); font-weight: 650; cursor: default; }
+  .view > details > summary::before, .viewlatest { display: none; }
 }
 </style>
 </head>
@@ -69,7 +75,7 @@ mark.carried {
   <header class="top"><h1 id="topic">&nbsp;</h1></header>
   <aside class="view" aria-label="Your view so far">
     <details id="viewbox">
-      <summary id="viewsummary">Your view so far</summary>
+      <summary id="viewsummary"><span class="viewtitle">Your view so far</span><span id="viewlatest" class="viewlatest"></span></summary>
       <ol id="tree" class="tree"></ol>
       <p id="empty" class="soft small empty">What you say will gather here, in your own words.</p>
     </details>
@@ -77,7 +83,11 @@ mark.carried {
   <main class="talk">
     <ol id="thread" class="thread" aria-live="polite"></ol>
     <div class="below">
-      <div id="recap" class="recap" hidden></div>
+      <section id="recap" class="recap" aria-labelledby="recaphead" hidden>
+        <h2 id="recaphead">Here is how we have understood you</h2>
+        <ol id="recaplines" class="tree"></ol>
+        <div><button id="recapsend" class="primary" type="button">That is my view</button></div>
+      </section>
       <p id="notice" class="notice" role="status" hidden></p>
       <form id="composer" class="composer">
         <label class="sr" for="answer">Your answer</label>
@@ -105,6 +115,7 @@ const byId = (id) => document.getElementById(id);
 const answer = byId("answer");
 const wide = window.matchMedia("(min-width: 900px)");
 let busy = false;
+let shownRecap = "";
 
 function showNotice(text) {
   byId("notice").textContent = text || "";
@@ -123,55 +134,61 @@ function line(text, quote) {
   return [shown];
 }
 
-/* a turn of the thread; the recap being answered shows its opening alone (its panel follows), an earlier one all of it */
-function turn(item, open) {
+/* a turn of the thread; a recap shows its opening line alone */
+function turn(item) {
   if (item.who === "you") return el("li", { className: "turn you", text: item.text });
-  if (item.kind === "recap") {
-    const text = String(item.text);
-    return el("li", { className: "turn interviewer said", text: open ? text.split("\n")[0] : text });
-  }
+  if (item.kind === "recap") return el("li", { className: "turn interviewer", text: String(item.text).split("\n")[0] });
   return el("li", { className: "turn interviewer" }, ...line(String(item.text), item.quote));
 }
 
-/* "here is how we have understood you": one yes for every line, and beside each line "not quite" with a box */
-function recapPanel(recap) {
-  const rows = recap.lines.map((row) => {
-    const box = el("textarea", { attrs: { rows: "2", "aria-label": "What you would say instead" } });
-    const send = el("button", { className: "primary", text: "Send", attrs: { type: "button" } });
-    const instead = el("div", { className: "instead" },
-      el("span", { className: "soft small", text: "What would you say instead?" }),
-      el("div", {}, box, send));
+/* the rows of the member check that are open: each line by its place, with what the person wrote instead */
+function openRows() {
+  return Array.from(byId("recaplines").children)
+    .filter((row) => !row.querySelector(".instead").hidden)
+    .map((row) => ({ line: Number(row.dataset.place), instead: row.querySelector("textarea").value.trim() }));
+}
+
+function sendLabel() {
+  byId("recapsend").textContent = openRows().length ? "Send my corrections" : "That is my view";
+}
+
+/* the member check: the tree, and beside each line "not quite", which opens its box */
+function recapLines(recap) {
+  return recap.lines.map((row, place) => {
+    const box = el("textarea", { attrs: { rows: "2", "aria-label": "What you would say instead of “" + row.words + "”" } });
+    const instead = el("label", { className: "instead" },
+      el("span", { className: "soft small", text: "What would you say instead?" }), box);
     instead.hidden = true;
     const toggle = el("button", { className: "quiet", text: "Not quite", attrs: { type: "button", "aria-expanded": "false" } });
     toggle.addEventListener("click", () => {
       instead.hidden = !instead.hidden;
       toggle.setAttribute("aria-expanded", String(!instead.hidden));
       if (!instead.hidden) box.focus();
+      sendLabel();
     });
-    send.addEventListener("click", () => {
-      const own = box.value.trim();
-      if (row.box_only && !own) { box.focus(); return; }
-      say(own ? row.not_quite + " " + own : row.not_quite);
-    });
-    return treeLine(row, toggle, instead);
+    const shown = treeLine(row, toggle, instead);
+    shown.dataset.place = String(place);
+    return shown;
   });
-  const yes = el("button", { className: "primary", text: "Yes, that is my view", attrs: { type: "button" } });
-  yes.addEventListener("click", () => say(recap.yes));
-  return [el("ol", { className: "tree" }, ...rows), el("div", {}, yes)];
 }
 
 function render(view) {
   const topic = capitalised(view.topic);
   byId("topic").textContent = topic;
   document.title = topic ? topic + " · interview" : "Interview";
-  const last = view.thread.length - 1;
-  byId("thread").replaceChildren(...view.thread.map((item, at) => turn(item, Boolean(view.recap) && at === last)));
-  const recap = byId("recap");
-  recap.hidden = !view.recap;
-  recap.replaceChildren(...(view.recap ? recapPanel(view.recap) : []));
+  // the recap being answered is the card below the thread, not a turn in it
+  const items = view.recap ? view.thread.slice(0, -1) : view.thread;
+  byId("thread").replaceChildren(...items.map(turn));
+  const recap = view.recap ? JSON.stringify(view.recap) : "";
+  if (recap !== shownRecap) {  // a card the person is filling in is never rebuilt under them
+    byId("recaplines").replaceChildren(...(view.recap ? recapLines(view.recap) : []));
+    shownRecap = recap;
+    sendLabel();
+  }
+  byId("recap").hidden = !view.recap;
   byId("tree").replaceChildren(...view.view.map((row) => treeLine(row)));
   byId("empty").hidden = view.view.length > 0;
-  byId("viewsummary").textContent = view.view.length ? "Your view so far · " + view.view.length : "Your view so far";
+  byId("viewlatest").textContent = view.latest ? "“" + view.latest + "”" : "";
   showNotice(view.notice);
   byId("composer").hidden = Boolean(view.finished || view.changed || view.recap);
   byId("end").hidden = !view.finished;
@@ -189,7 +206,7 @@ function scrollDown() {
 function waiting(on) {
   busy = on;
   byId("send").disabled = on;
-  for (const button of byId("recap").querySelectorAll("button")) button.disabled = on;
+  byId("recapsend").disabled = on;
   const held = byId("thread").querySelector(".waiting");
   if (on && !held) byId("thread").append(el("li", { className: "turn interviewer waiting", text: "…" }));
   if (!on && held) held.remove();
@@ -214,6 +231,16 @@ async function say(text) {
   }
 }
 
+/* the member check, sent once: on any failure the card stays exactly as the person left it */
+async function check() {
+  if (busy) return;
+  waiting(true);
+  const { data } = await call("POST", api + "/recap", { not_quite: openRows() });
+  waiting(false);
+  if (data && data.thread) render(data);
+  else showNotice((data && data.notice) || TRY_AGAIN);
+}
+
 byId("composer").addEventListener("submit", (event) => {
   event.preventDefault();
   say(answer.value.trim());
@@ -224,6 +251,7 @@ answer.addEventListener("keydown", (event) => {
     say(answer.value.trim());
   }
 });
+byId("recapsend").addEventListener("click", check);
 byId("again").addEventListener("click", load);
 byId("mine").setAttribute("href", "/me/" + token);
 const keepOpen = () => { byId("viewbox").open = wide.matches; };
