@@ -20,7 +20,7 @@ from construction_games.analysis.snapshot import SNAPSHOT, load, make, write
 from construction_games.growth.batch import BatchReport
 from construction_games.growth.versions import Versions, root
 from construction_games.interview.log import Event, InputLog, Line
-from construction_games.roles import NoCategories, NoForms, NoNotes
+from construction_games.roles import NoCategories, NoForms, NoNotes, NoPicks
 from construction_games.study import analyse, main, said
 from construction_games.usage import Tally, Used
 from tests.growth.test_batch import SEED, TOPIC, asked, closed
@@ -53,6 +53,7 @@ def offline(data: Path) -> study.Analysis:
         NoForms(),
         NoCategories(),
         NoNotes(),
+        NoPicks(),
     )
 
 
@@ -385,6 +386,48 @@ def test_when_every_model_call_failed_the_command_says_so_and_writes_no_snapshot
         + "saved; no snapshot was written, and the last one stands."
     )
     assert not (tmp_path / SNAPSHOT).exists()
+
+
+@pytest.mark.parametrize(
+    ("given", "kind"),
+    [
+        ([], roles.ModelPicker),
+        (["--picker", "model"], roles.ModelPicker),
+        (["--picker", "jev"], roles.JevPicker),
+    ],
+)
+def test_analyse_codes_with_the_picker_it_is_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, given: list[str], kind: type
+):
+    """``--picker jev|model`` (default ``model``): the chat model's picker, or Jev's through the kernel's sender."""
+    seen: dict[str, object] = {}
+
+    def analysed(*args: object, **kwargs: object) -> study.Analysis:
+        seen["picker"] = kwargs["picker"]
+        return study.Analysis(0, 0, 0, 0)
+
+    monkeypatch.setattr(study, "RuntimeEngine", StoppedEngine)
+    monkeypatch.setattr(study, "analyse", analysed)
+    monkeypatch.setenv("OPENROUTER_API_KEY", KEY)
+    assert (
+        main(
+            ["analyse", "--model", "vendor/m", *given],
+            data_dir=tmp_path,
+            port=free_port(),
+        )
+        == 0
+    )
+    assert type(seen["picker"]) is kind
+
+
+def test_an_unknown_picker_is_refused(tmp_path: Path):
+    with pytest.raises(SystemExit) as refused:
+        _ = main(
+            ["analyse", "--model", "vendor/m", "--picker", "other"],
+            data_dir=tmp_path,
+            port=free_port(),
+        )
+    assert refused.value.code == 2
 
 
 def test_what_analyse_says_holds_counts_and_hashes_and_no_word_of_an_interview(

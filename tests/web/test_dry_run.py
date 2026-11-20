@@ -22,7 +22,7 @@ from construction_games.agent.harness import Brief, Draft
 from construction_games.analysis.snapshot import Snapshot, load
 from construction_games.growth.versions import Versions
 from construction_games.interview.agent import TemplateAgent
-from construction_games.roles import NoCategories, NoForms, NoNotes
+from construction_games.roles import NoCategories, NoForms, NoNotes, NoPicks
 from construction_games.seed.model import Form, Seed, Step
 from construction_games.study import analyse, main, said
 from construction_games.web.server import head_grammar, make_server, mint
@@ -125,7 +125,9 @@ def serving(data: Path, engine: Any) -> Iterator[Page]:
 
 def offline(data: Path, engine: Any, said_as_it_went: list[str] | None = None) -> Any:
     say = said_as_it_went.append if said_as_it_went is not None else (lambda _: None)
-    return analyse(data, SEED, engine, NoForms(), NoCategories(), NoNotes(), say=say)
+    return analyse(
+        data, SEED, engine, NoForms(), NoCategories(), NoNotes(), NoPicks(), say=say
+    )
 
 
 def columns(snapshot: Snapshot) -> set[str]:

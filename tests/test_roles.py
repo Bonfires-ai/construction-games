@@ -10,10 +10,11 @@ import logging
 import re
 import traceback
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
+from memory_kernel.pipeline.ledger import MODEL as JEV_MODEL
 
 from construction_games import roles
 from construction_games.agent.answer import AccountFailed, answer
@@ -37,6 +38,7 @@ from construction_games.roles import (
     reply_json,
 )
 from construction_games.seed.model import Form, Step
+from construction_games.usage import INTERVIEW_TOKENS, Billed, CostLimit, Tally, Used
 from tests.agent.test_harness import FOUND, GROUND, grammar
 
 MODEL = "vendor/model-for-tests"
@@ -352,6 +354,127 @@ def test_an_unusable_note_raises(reply: str):
     model = Scripted(says(reply))
     with pytest.raises(ModelError):
         _ = ModelNoter(MODEL, model.client()).note("t", "position", "t", "a", "b")
+
+
+# -- the picker --------------------------------------------------------------------------------------------------------
+
+TEXT = "it takes forever to agree on anything"
+ASKED = "Which category holds this reason on decentralization?"
+OPTIONS = (
+    "Slow agreement: Many hands make decisions slow.",
+    "Too many steps",
+    "none of these",
+)
+
+
+@pytest.mark.parametrize("reply", ["2", "2.", "Option 2", "[2]"])
+def test_the_model_picker_gives_the_index_of_the_number_it_replies(reply: str):
+    """The chat model is sent the text, the question and the options by number (from 1), bounded and counted as every
+    request (role ``picker``); its reply's number is the option's."""
+    model = Scripted(says(reply))
+    on = model.client()
+    assert roles.ModelPicker(MODEL, on).pick(TEXT, ASKED, OPTIONS) == 1
+    [body] = model.bodies
+    assert (body["max_tokens"], body["reasoning"]) == (
+        INTERVIEW_TOKENS,
+        {"effort": "low"},
+    )
+    system, user = body["messages"]
+    assert system["content"] == roles.PICK_PROMPT
+    assert json.loads(user["content"]) == {
+        "text": TEXT,
+        "question": ASKED,
+        "options": [{"number": n, "option": o} for n, o in enumerate(OPTIONS, 1)],
+    }
+    assert cast(Billed, on).tally.by_role()["picker"].requests == 1
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        says("0"),
+        says("4"),
+        says("none fits"),
+        says(""),
+        httpx.Response(500, json={}),
+        httpx.ConnectError("the network is down"),
+        {"choices": [{"message": {"content": "2"}, "finish_reason": "length"}]},
+    ],
+)
+def test_the_model_picker_gives_none_on_a_failure_or_an_out_of_range_reply(
+    reply: object,
+):
+    assert (
+        roles.ModelPicker(MODEL, Scripted(reply).client()).pick(TEXT, ASKED, OPTIONS)
+        is None
+    )
+
+
+class FakeJev:
+    """The kernel's ``JevSender`` stood in for, called as the kernel calls it (``sender(payload, provider=...)``): it
+    keeps each wire and answers with ``choice`` and a usage of its own, or raises ``fails``."""
+
+    def __init__(self, choice: str = "2", fails: Exception | None = None) -> None:
+        self.choice: str = choice
+        self.fails: Exception | None = fails
+        self.wires: list[tuple[dict[str, Any], str]] = []
+
+    def __call__(
+        self, payload: dict[str, Any], *, provider: str, **_: object
+    ) -> tuple[dict[str, Any], float]:
+        self.wires.append((payload, provider))
+        if self.fails is not None:
+            raise self.fails
+        answer = {
+            "type": "choice",
+            "choice": self.choice,
+            "probabilities": {"1": 0.1, "2": 0.8, "3": 0.1},
+        }
+        usage = {"input_tokens": 120, "output_tokens": 3, "cost": 0.0004}
+        return {"model": JEV_MODEL, "usage": usage, "answers": {"pick": answer}}, 12.5
+
+
+def test_the_jev_picker_sends_one_choice_through_the_kernels_sender_and_tallies_its_cost():
+    jev, tally = FakeJev("2"), Tally()
+    assert roles.JevPicker(jev, tally).pick(TEXT, ASKED, OPTIONS) == 1
+    [(wire, provider)] = jev.wires
+    assert provider == "openrouter"
+    assert wire == {
+        "model": JEV_MODEL,
+        "state": {"text": TEXT},
+        "questions": {
+            "pick": {
+                "type": "choice",
+                "criteria": {"1": OPTIONS[0], "2": OPTIONS[1], "3": OPTIONS[2]},
+                "instructions": roles.JEV_INSTRUCTIONS + ASKED,
+            }
+        },
+    }
+    assert tally.by_role() == {"jev": Used(1, 120, 3, 0.0004)}
+
+
+@pytest.mark.parametrize(
+    "jev",
+    [
+        FakeJev("4"),
+        FakeJev("none"),
+        FakeJev(fails=RuntimeError("provider request failed: HTTP 500")),
+    ],
+)
+def test_the_jev_picker_gives_none_on_a_failure_or_an_out_of_range_choice(jev: FakeJev):
+    assert roles.JevPicker(jev, Tally()).pick(TEXT, ASKED, OPTIONS) is None
+
+
+def test_the_cost_limit_stops_a_pick_before_it_is_sent():
+    tally = Tally(0.01)
+    tally.add("writer", Used(1, 10, 10, 0.01))
+    jev, model = FakeJev(), Scripted(says("1"))
+    on = roles.client(KEY, transport=httpx.MockTransport(model.handle), tally=tally)
+    with pytest.raises(CostLimit):
+        _ = roles.JevPicker(jev, tally).pick(TEXT, ASKED, OPTIONS)
+    with pytest.raises(CostLimit):
+        _ = roles.ModelPicker(MODEL, on).pick(TEXT, ASKED, OPTIONS)
+    assert (jev.wires, model.bodies) == ([], [])
 
 
 # -- the key -----------------------------------------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 """A study, between interview rounds: the analysis of the whole corpus, and how the study went.
 
-    python -m construction_games.study analyse [--model ID] [--max-cost DOLLARS]   # grow, categorise, build the ground
+    python -m construction_games.study analyse [--model ID] [--max-cost DOLLARS] [--picker model|jev]   # grow, code, build
     python -m construction_games.study report                 # how the study went
 
 **Analyse** (``analyse``) reads every session the server logged under the data directory (``logs/<session>.jsonl``)
@@ -58,6 +58,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol, cast
 
+from memory_kernel.pipeline.llm import JevSender
 from memory_kernel.runtime.engine import RuntimeEngine, RuntimeEngineError
 
 from construction_games import roles
@@ -73,6 +74,7 @@ from construction_games.analysis.category_grammar import (
     CategoryReader,
     build_categories,
 )
+from construction_games.analysis.codes import Picker
 from construction_games.analysis.snapshot import (
     SNAPSHOT,
     Snapshot,
@@ -182,6 +184,7 @@ def analyse(
     forms: GapProposer,
     grouper: CategoryProposer,
     noter: Noter,
+    picker: Picker,
     model: str = "",
     say: Callable[[str], None] = _silent,
     tally: Tally | None = None,
@@ -796,6 +799,13 @@ def _parser() -> argparse.ArgumentParser:
         metavar="DOLLARS",
         help="stop before the next model request once the run has cost this much (the pass in hand is not saved)",
     )
+    _ = analysing.add_argument(
+        "--picker",
+        choices=("model", "jev"),
+        default="model",
+        help="who codes each reading by choosing among options: the --model (default) or Jev, the kernel's decision "
+        + "model (the same key)",
+    )
     _ = commands.add_parser(
         "report", help="how the study went: counts, no interview text"
     )
@@ -860,6 +870,10 @@ def main(
     logging.basicConfig(level=logging.WARNING, format="%(message)s")
     tally = Tally(cast(float | None, args.max_cost))
     on = roles.client(key, tally=tally)
+    jev = JevSender(api_key=key) if cast(str, args.picker) == "jev" else None
+    picker: Picker = (
+        roles.ModelPicker(model, on) if jev is None else roles.JevPicker(jev, tally)
+    )
     engine = RuntimeEngine(port, ENGINE_DATA, out=data_dir / "engine")
     try:
         made = analyse(
@@ -869,7 +883,8 @@ def main(
             roles.ModelFormProposer(model, on),
             roles.ModelCategoryProposer(model, on),
             roles.ModelNoter(model, on),
-            model,
+            picker=picker,
+            model=model,
             say=_progress,
             tally=tally,
         )
@@ -898,6 +913,8 @@ def main(
             _ = engine.stop()  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
         finally:
             on.close()
+            if jev is not None:
+                jev.close()
     for row in said(made, data_dir):
         print(row)
     print(f"Model use of this run: {figures(tally.total())}.")
