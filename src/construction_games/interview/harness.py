@@ -49,6 +49,18 @@ recap line debits the constructions that read those words (a correction or a rej
 recap line the reply confirms credits the constructions that read it (bare, or elaborated when the reply adds a
 reading under it), and only there is an entry confirmed. A session without its recap credits nothing.
 
+The member check given by place (``member_check``). A page knows which line a person means, so it does not write a
+sentence for the grammar to parse back: it gives the places, among the pending recap's lines, of the lines the person
+rejects (none: a yes to every line) and, for any of them, what they would say instead. The harness logs it as the
+person's turn, with no words invented for them: a ``said`` event with no text (the structured reply), then the same
+``answered`` record and ``graded`` events a typed reply naming those lines would have given (``recap.checked`` grades
+by the typed reply's rules: a yes with no words is ``bare_yes`` for every line; a rejected line is a correction when
+the person's correction, read at the line's place, fills its key with other words, else a rejection). Each correction
+is then the person's own turn: an ``asked`` event at the line's place (its state and ``about``, carrying nothing) and a
+``said`` event holding their words, read there by the forms and then open to the interviewer's fills, so its reading
+takes the rejected line's place; one that holds no reading there is still logged, and the line stays rejected. Then the
+session closes. It is asked once: the typed recap (yes, no, which line, ``MAX_RECAPS`` rounds) is what a chat gives.
+
 What a turn answered is recorded once. For every turn that answers a move that put something to the person
 (``state.put``), the harness decides once, when the turn is given, under the session's one grammar, what it answered
 and how (``answered``), and logs it right after the turn as its ``answered`` record: the reply word and, per thing
@@ -148,7 +160,7 @@ import re
 import unicodedata
 import uuid
 from collections import Counter
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, cast
 
@@ -167,6 +179,7 @@ from construction_games.interview.kernel_shims import StaleGrammar
 from construction_games.interview.reader import EngineUnavailable, Reader
 from construction_games.interview.recap import (
     MAX_RECAPS,
+    checked,
     layout,
     lines as recap_lines,
     recap_text,
@@ -246,6 +259,16 @@ class Move:
     text: str | None = None
     quote: str | None = None
     lines: tuple[Line, ...] = ()
+
+
+@dataclass(frozen=True)
+class Checked:
+    """What a member check given by place did (``Harness.member_check``): the move that follows it (the close), and the
+    places of the lines whose correction holds no reading in the line's place, from the grammar's forms or the
+    interviewer's fills (each such line is recorded as rejected; the correction's words are logged as said)."""
+
+    move: Move
+    unread: tuple[int, ...]
 
 
 class HarnessError(RuntimeError):
@@ -466,14 +489,27 @@ def recap_answered(
         return None, ()
     listed = pending.lines or ()
     reads = read(text, None)
+    found = verdicts(listed, reads, text, topic)
+    return reply_of(reads), _recorded(before, listed, found, read, topic)
+
+
+def _recorded(
+    before: Sequence[Event],
+    listed: Sequence[Line],
+    found: Sequence[tuple[Line, str]],
+    read: ReadFn,
+    topic: str,
+) -> tuple[Answer, ...]:
+    """The answers of a recap reply's record, from its verdicts (``found``, line and grade, in the lines' order): each
+    line's place among ``listed``, its grade and the construction names on the receipt of its entry in the fold of
+    ``before`` (``_names_in``)."""
     names = _names_in(before, read, topic)
     topic_key = squash(topic)
     at = {line: index for index, line in reversed(list(enumerate(listed)))}
-    answers = tuple(
+    return tuple(
         (at[line], verdict, names(_identity_in(topic_key, *line)))
-        for line, verdict in verdicts(listed, reads, text, topic)
+        for line, verdict in found
     )
-    return reply_of(reads), answers
 
 
 def answered(
@@ -751,6 +787,124 @@ class Harness:
             return self._failure_move()
         move = self._question(events, choice)
         return move if move is not None else self._recap_or_close(events)
+
+    def member_check(
+        self,
+        rejected: Sequence[int],
+        corrections: Mapping[int, str],
+        fill: Callable[[Harness, str], None] | None = None,
+    ) -> Checked:
+        """The member check given by place, as a page gives it (see the module docstring): ``rejected`` the places,
+        among the pending recap's lines, of the lines the person says are not their view (none: a yes to every line);
+        ``corrections`` what they would say instead, by place, for any of them. ``fill`` (the interviewer's) may
+        propose fills for each correction once the forms have read it, as after any turn. Then the session closes.
+        ``HarnessError``, with nothing logged, unless the last move is a recap and no turn waits for its move, and for a
+        place that is not a line of the recap or a correction of a line not rejected; ``EngineUnavailable``, with
+        nothing logged, when a correction cannot be read now."""
+        if self._pending:
+            raise HarnessError(
+                "member_check: the previous turn has no move yet; call next() first"
+            )
+        if self._stale:
+            raise HarnessError(
+                "member_check: the session is not continued (another grammar, or an older version's log)"
+            )
+        self._began = True
+        events = self._events()
+        self._continued(events)
+        if self._unmarked is not None:
+            self._mark_failed(events, self._unmarked)
+            self._unmarked = None
+            events = self._events()
+        recap = _pending(events)
+        if recap is None or recap.kind != "recap":
+            raise HarnessError("member_check: the last move is not a recap")
+        listed = recap.lines or ()
+        places = sorted(set(rejected))
+        if any(not 0 <= at < len(listed) for at in places) or any(
+            at not in places for at in corrections
+        ):
+            raise HarnessError(
+                "member_check: a place is not a rejected line of the recap"
+            )
+        given = {
+            at: corrections[at] for at in places if corrections.get(at, "").strip()
+        }
+        keys = {at: _key_in(self._topic_key, *listed[at][:2]) for at in given}
+        # every read first (the corrections at their lines' places, the reply's no words): nothing is logged before
+        reads = {at: self._read(text, keys[at]) for at, text in given.items()}
+        _ = self._read("", None)
+        found = checked(listed, places, reads, self._topic)
+        try:
+            said = self._event(
+                "said", seq=_next_seq(events)
+            )  # the person said no words
+            answers = _recorded(events, listed, found, self._read, self._topic)
+            record = self._event(
+                "answered",
+                seq=said.seq + 1,
+                turn=said.seq,
+                reply="no" if places else "yes",
+                answers=answers,
+            )
+            self._log.append(said)
+            self._log.append(record)
+            _ = self._grade(events, said, [record])
+            unread = [
+                at
+                for at, text in given.items()
+                if not self._corrected(listed[at], keys[at], text, fill)
+            ]
+            now = self._events()
+            if not any(event.kind == "closed" for event in now):
+                self._log.append(
+                    self._event(
+                        "closed", seq=_next_seq(now), grammar=self._reader.grammar
+                    )
+                )
+            self._state = self._fold(self._events())
+        except BaseException:
+            self._fail()
+            raise
+        self._failed, self._failures = False, 0
+        return Checked(Move("close", text=CLOSING_LINE), tuple(unread))
+
+    def _corrected(
+        self,
+        line: Line,
+        key: Key,
+        text: str,
+        fill: Callable[[Harness, str], None] | None,
+    ) -> bool:
+        """Log the person's correction of ``line`` as their turn, answering a question at the line's place (an
+        ``asked`` event of its state and ``about``, carrying nothing), so the fold reads it there; let ``fill`` propose
+        fills for it; and say whether a reading of it stands in the line's place (``key``)."""
+        now = self._events()
+        asked = self._event(
+            "asked",
+            seq=_next_seq(now),
+            state=line[0],
+            about=line[1],
+            grammar=self._reader.grammar,
+        )
+        turn = self._event("said", seq=asked.seq + 1, text=text)
+        self._log.append(asked)
+        self._log.append(turn)
+        self._state = self._fold([*now, asked, turn])
+        if fill is not None:
+            self._fillable = True
+            try:
+                fill(self, text)
+            except (
+                Exception
+            ) as exc:  # the interviewer's failure: the forms' reading stands
+                log.warning(
+                    "harness: the interviewer's fills of a correction failed (%s)",
+                    type(exc).__name__,
+                )
+            finally:
+                self._fillable = False
+        return any(identity(f)[:3] == (*key, turn.seq) for f in self._entries())
 
     def coverage(self) -> dict[str, Coverage]:
         """How far the person has gone in each state (``policy.coverage``: filled, thin or untouched), from the latest

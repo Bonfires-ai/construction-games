@@ -58,7 +58,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Literal, NamedTuple, cast
 
 from construction_games.interview.grade import Grade, grade
@@ -81,6 +81,7 @@ __all__ = [
     "RECAP_OPENING",
     "RECAP_WHICH",
     "Verdict",
+    "checked",
     "identity_of",
     "layout",
     "line_of",
@@ -324,6 +325,49 @@ def verdicts(
     docstring)."""
     answered = recap_answers(listed, reads, text, topic)
     hung: set[Key] = _hung_under(listed, reads, topic) if answered else set()
+    return _graded(listed, answered, hung, lambda _: reads, topic)
+
+
+#: the person's "not quite" on a line given by its place (a page's member check, ``checked``): a no, as the grammar
+#: reads a bare no; the reads of what they would say instead follow it, as the sentence after a typed no would
+_NOT_QUITE = Read("no", (), "no", False)
+
+
+def checked(
+    listed: Sequence[Line],
+    rejected: Sequence[int],
+    corrections: Mapping[int, Sequence[Read]],
+    topic: str,
+) -> tuple[Verdict, ...]:
+    """How a member check given by place grades the recap of ``listed`` (``Harness.member_check``): with nothing
+    ``rejected``, every line, as a bare yes would (no words were added under any line); else only the lines at the
+    ``rejected`` places, in the lines' order, each a correction when the reads of the person's correction for it
+    (``corrections``, read at the line's place) fill its key with other words, else a rejection: as a typed no that
+    named that line, followed by the correction, would be graded (``_refused``)."""
+    places = sorted(set(rejected))
+    answered: list[tuple[int, Literal["yes", "no"]]] = (
+        [(at, "no") for at in places]
+        if places
+        else [(at, "yes") for at in range(len(listed))]
+    )
+    return _graded(
+        listed,
+        answered,
+        set(),
+        lambda at: (_NOT_QUITE, *corrections.get(at, ())),
+        topic,
+    )
+
+
+def _graded(
+    listed: Sequence[Line],
+    answered: Sequence[tuple[int, Literal["yes", "no"]]],
+    hung: set[Key],
+    reads_for: Callable[[int], Sequence[Read]],
+    topic: str,
+) -> tuple[Verdict, ...]:
+    """One verdict per answered line: a yes is ``elaborated_yes`` when a reading hangs under the line's key (``hung``),
+    else ``bare_yes``; a no is ``_refused`` over the reads that answered that line (``reads_for`` its place)."""
     out: list[Verdict] = []
     for at, answer in answered:
         line = listed[at]
@@ -331,7 +375,7 @@ def verdicts(
             under = _key(topic, line[0], line[1]) in hung
             out.append(Verdict(line, "elaborated_yes" if under else "bare_yes"))
         else:
-            out.append(Verdict(line, _refused(line, reads, topic)))
+            out.append(Verdict(line, _refused(line, reads_for(at), topic)))
     return tuple(out)
 
 
