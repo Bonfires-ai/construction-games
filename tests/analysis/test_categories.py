@@ -872,6 +872,15 @@ def test_a_label_holding_a_quotation_mark_is_refused(stub_categories: StubCatego
         ('the "zq" view', True),
         ("the «zq» view", True),
         ("the 「zq」 view", True),
+        ("the `zq` view", True),  # the backtick
+        ("the ´zq´ view", True),  # the acute accent used as a quote
+        ("the ′zq′ view", True),  # the primes
+        ("the ″zq″ view", True),
+        ("the ‵zq‵ view", True),
+        ("the ʹzqʹ view", True),
+        ("the ʼzqʼ view", True),  # U+02BC at a word's edge
+        ("peopleʼs view", False),  # U+02BC between two letters, like an apostrophe
+        ("the ʼ90s view", True),
         ("no marks here", False),
     ],
 )

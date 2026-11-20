@@ -89,11 +89,11 @@ SHAPE_2_1 = (
     + "the largest number of counted reasons, objections, conditions and links a holder has under it"
 )
 RENDERED = {
-    PLAIN: "On decentralization, 6 of the 6 counted here hold the meaning label of dm-plain; 1 of their readings is "
-    + "confirmed.",
+    PLAIN: "On decentralization, 6 of the 6 counted here hold the meaning label of dm-plain; 1 of them holds it by a "
+    + "confirmed reading.",
     "consensus:ethereum:objection:o-fees": "On ethereum, 2 of the 2 counted here hold the objection label of o-fees.",
-    RAISED: "On ethereum, 3 of the 6 counted here hold the position label of p-neutral; 2 of them hold the objection "
-    + f"label of o-fees against it; 1 of them holds the reason label of r-open; {SHAPE}.",
+    RAISED: "On ethereum, 3 of the 6 counted here hold the position label of p-neutral; 2 of them also hold the "
+    + f"objection label of o-fees to it; 1 of them holds the reason label of r-open; {SHAPE}.",
     SPLIT: "On ethereum, the group splits on the position between label of p-captured and label of p-neutral, which "
     + "the works cite as opposed: up to 2 of the 6 counted here hold label of p-captured, up to 3 hold label "
     + "of p-neutral and up to 0 hold both; behind label of p-captured, up to 2 hold the reason it costs too much; "
@@ -125,10 +125,10 @@ RENDERED = {
     + "yet; it is held by 1 of the 3 counted here.",
     "lone_dissent:ethereum:condition:c-scale": "On ethereum, 1 of the 6 counted here holds the condition only if "
     + "run locally where the other 5 hold the condition label of c-scale.",
-    "uptake_per_work:w-one": "Of the 6 categories the work w-one has in the seed, 6 are held, by 5 of the 6 counted "
-    + "where they sit.",
-    "uptake_per_work:w-four": "Of the 1 category the work w-four has in the seed, 0 are held, by 0 of the 6 counted "
-    + "where it sits.",
+    "uptake_per_work:w-one": "Of the 6 categories the work w-one has in the seed, 6 are held; 5 of the 6 counted "
+    + "where they sit hold a category of that work.",
+    "uptake_per_work:w-four": "Of the 1 category the work w-four has in the seed, 0 are held; 0 of the 6 counted "
+    + "where it sits hold a category of that work.",
     "outside_literature:ethereum:reason:b-cost": "On ethereum, 2 of the 4 counted here hold the reason it costs "
     + "too much, a category grown from the interviews and outside the literature.",
 }
@@ -137,11 +137,79 @@ RENDERED = {
 @pytest.mark.parametrize("id", sorted(RENDERED))
 def test_each_kind_renders_one_sentence_from_its_slots(id: str):
     """Digits only, labels bare, and only what is counted: "n of the m counted here", never what people said, made,
-    gave or spoke. A silence says who has no reading where how many are counted, an objection divide "n hold P; k of
-    them hold the objection O against it", a lone dissent "holds X where the other n hold c", a bounds divide "up to"
-    on every count."""
+    gave or spoke. A silence says who has no reading where how many are counted, a consensus "k of them hold it by a
+    confirmed reading" (holders, as the slot counts), an objection divide "n hold P; k of them also hold the objection
+    O to it", a lone dissent "holds X where the other n hold c", a bounds divide "up to" on every count, and an uptake
+    how many categories are held and, apart, how many people hold a category of the work."""
     (found,) = [f for f in marked(FOUND, GROUND) if f.id == id]
     assert render(found) == RENDERED[id]
+
+
+def test_one_holder_with_two_confirmed_readings_is_one_holder_by_a_confirmed_reading():
+    """p1 holds p-neutral by two confirmed readings from two turns, p2 by one proposed reading: the slot counts
+    holders whose cell is confirmed (1), not confirmed readings (2), and the clause speaks of holders."""
+    sessions = {
+        "s-1": built(
+            "p1",
+            state(
+                E,
+                entry("position", "p1 holds", status="confirmed"),
+                entry("position", "p1 holds again", status="confirmed"),
+            ),
+        ),
+        "s-2": built("p2", state(E, entry("position", "p2 holds"))),
+    }
+    found: dict[str, str] = dict.fromkeys(
+        ("p1 holds", "p1 holds again", "p2 holds"), "p-neutral"
+    )
+    table = build_table(sessions, by_words(found))
+    held = record(
+        "consensus:ethereum:position:p-neutral", all_findings(table, SEED, CATEGORIES)
+    )
+    assert held.text_slots["confirmed"] == 1
+    assert "; 1 of them holds it by a confirmed reading; " in render(held)
+    assert "; 2 of them hold it by a confirmed reading" in render(
+        replace(held, text_slots={**held.text_slots, "confirmed": 2})
+    )
+
+
+def test_a_verb_follows_its_number():
+    """One raiser of an objection "also holds" it; 1 pair "shares"; 1 category "is held" and 1 person "holds"."""
+    sessions = {
+        "s-1": built(
+            "p1",
+            state(E, entry("position", "p1 holds"), entry("objection", "p1 objects")),
+        ),
+        "s-2": built("p2", state(E, entry("position", "p2 holds"))),
+    }
+    found = {"p1 holds": "p-neutral", "p2 holds": "p-neutral", "p1 objects": "o-fees"}
+    table = build_table(sessions, by_words(found))
+    raised = record(RAISED, all_findings(table, SEED, CATEGORIES))
+    assert render(raised).startswith(
+        "On ethereum, 2 of the 2 counted here hold the position label of p-neutral; 1 of them also holds the "
+        "objection label of o-fees to it; "
+    )
+    sparse = Finding(
+        "viewpoints_not_separable",
+        "viewpoints_not_separable",
+        "",
+        {"pairs": 3, "sparse": 1, "people": 3},
+        (),
+        0,
+    )
+    assert render(sparse) == (
+        "Viewpoints cannot be separated among the 3 counted here: 1 of the 3 pairs of them shares too small a part "
+        "of what is counted to be compared."
+    )
+    one_pair = replace(sparse, text_slots={"pairs": 1, "sparse": 1, "people": 2})
+    assert render(one_pair) == (
+        "Viewpoints cannot be separated among the 2 counted here: 1 of the 1 pair of them shares too small a part "
+        "of what is counted to be compared."
+    )
+    assert render(slots_of("uptake_per_work:w-four", held=1, n=1)) == (
+        "Of the 1 category the work w-four has in the seed, 1 is held; 1 of the 6 counted where it sits holds a "
+        "category of that work."
+    )
 
 
 def slots_of(id: str, **changed: str | int) -> Finding:
@@ -258,7 +326,8 @@ def test_pending_people_are_said_only_to_wait_and_are_in_no_count():
         1,
     ]
     assert render(tool) == (
-        "On ethereum, 2 of the 2 counted here hold the meaning label of m-tool; 1 of their readings is confirmed; "
+        "On ethereum, 2 of the 2 counted here hold the meaning label of m-tool; 1 of them holds it by a confirmed "
+        "reading; "
         "the reading of 1 other person here is not yet confirmed."
     )
     assert render(slots_of(PLAIN, pending=2)).endswith(
@@ -491,9 +560,13 @@ def test_no_rendered_sentence_says_what_was_said_or_holds_a_fill_a_person_or_a_q
         flat = " ".join(sentence.casefold().split())
         assert not set(words(sentence)) & SAYING, f.kind
         for count in re.finditer(r"\bof the \d+ (\w+)", sentence, re.IGNORECASE):
-            assert count.group(1) in {"counted", "pairs", "categories", "category"}, (
-                f.kind
-            )
+            assert count.group(1) in {
+                "counted",
+                "pairs",
+                "pair",
+                "categories",
+                "category",
+            }, f.kind
         assert not any(t in flat for t in texts)
         assert not any(
             re.search(rf"(?<![^\W_]){re.escape(r)}(?![^\W_])", sentence) for r in rows

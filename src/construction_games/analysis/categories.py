@@ -47,17 +47,19 @@ offered. For a group with stored phrasings it builds that group's category gramm
 ``MIN_TEXTS`` such fills is offered to the ``CategoryProposer`` once, with one text per fill, in session, key and turn
 order (so the identical words of two fills are two texts). Each proposed (label, phrasings) is checked, in order:
 
-- a label holding no quotation mark of any kind (``LABEL_QUOTES``): it is written bare into the group agent's sentences,
-  where a mark reads as a quotation. Refused: every character of Unicode's Quotation_Mark property (straight and curly,
-  single and double, low marks, guillemets, corner brackets, fullwidth and vertical forms), any initial or final
-  quotation punctuation, and the quotation-mark ornaments (``_QUOTATION_MARKS``). An apostrophe (U+0027 or U+2019)
-  with a letter on both sides, a contraction or possessive, is no quotation mark; one at a word's edge is
-  (``quotation_mark_in``);
 - a label with phrasings, within the length caps of a seed's (``MALFORMED``). A phrasing drops the final marks the
   kernel drops when it reads the text, by the kernel's own rule (``_phrasing``: a dot the tagger keeps in its word,
   "etc.", stays), so the root taught from it reads the text it was copied from; and of the phrasings one kernel
   skeleton holds (``model.skeleton``: "takes forever", "took forever" and "Takes forever" are one) only the first is
-  kept, since the kernel would refuse the others as the same root;
+  kept, since the kernel would refuse the others as the same root. This is checked first, so a label of quotation
+  marks alone with no phrasings is ``MALFORMED``, not ``LABEL_QUOTES``;
+- a label holding no quotation mark of any kind (``LABEL_QUOTES``): it is written bare into the group agent's sentences,
+  where a mark reads as a quotation. Refused: every character of Unicode's Quotation_Mark property (straight and curly,
+  single and double, low marks, guillemets, corner brackets, fullwidth and vertical forms), any initial or final
+  quotation punctuation, the quotation-mark ornaments, and the look-alikes outside that property: the backtick, the
+  acute accent and the primes (``_QUOTATION_MARKS``). An apostrophe (U+0027, U+2019 or the modifier letter U+02BC)
+  with a letter on both sides, a contraction or possessive, is no quotation mark; one at a word's edge is
+  (``quotation_mark_in``);
 - a label that shares no run of ``LABEL_RUN`` (four) consecutive words with a text it was proposed from, words being
   lower-cased runs of letters and digits compared whole (``analysis.words``: case, full stops, commas and hyphens
   aside) (``COPIES_TEXT``: a label is shown to the group agent in its findings, so it must not quote a person);
@@ -155,14 +157,19 @@ COPIES_TEXT = (
 LABEL_IS_TEXT = "its label is the whole text of a fill"
 LABEL_QUOTES = "its label holds a quotation mark"
 #: Unicode's Quotation_Mark property (PropList.txt) and the quotation-mark ornaments (U+275B–275E, U+1F676–1F678);
-#: initial and final quotation punctuation (categories Pi, Pf) is refused besides
+#: initial and final quotation punctuation (categories Pi, Pf) is refused besides. Then the look-alikes outside the
+#: property, which read as quotation marks all the same: the backtick (U+0060), the acute accent (U+00B4), the primes
+#: and reversed primes (U+2032–2037, U+2057), the modifier letter primes (U+02B9, U+02BA) and the modifier letter
+#: apostrophe (U+02BC)
 _QUOTATION_MARKS = frozenset(
     "\"'«»‘’‚‛“”„‟‹›⹂"
     + "「」『』〝〞〟﹁﹂﹃﹄＂＇｢｣"
     + "❛❜❝❞\U0001f676\U0001f677\U0001f678"
+    + "`´′″‴‵‶‷⁗ʹʺʼ"
 )
-#: the apostrophes, which are no quotation mark between two letters (a contraction or possessive)
-_APOSTROPHES = frozenset("'’")
+#: the apostrophes (U+0027, U+2019, U+02BC), which are no quotation mark between two letters (a contraction or
+#: possessive)
+_APOSTROPHES = frozenset("'’ʼ")
 #: why a seed phrasing was skipped, beside ``COMPETES``: fixed sentences that quote nothing from it
 PHRASING_MALFORMED = (
     "a phrasing is blank, too long, holds a kernel mark or is final marks alone"
@@ -458,8 +465,9 @@ def _ask(
 
 def quotation_mark_in(text: str) -> bool:
     """Whether ``text`` holds a quotation mark of any kind (``_QUOTATION_MARKS``, or a character of Unicode category
-    Pi or Pf). An apostrophe (U+0027 or U+2019) with a letter on both sides, a contraction or possessive ("people's",
-    "it’s"), is no quotation mark; one at a word's edge is."""
+    Pi or Pf; the backtick, the acute accent and the primes among them). An apostrophe (U+0027, U+2019 or U+02BC) with
+    a letter on both sides, a contraction or possessive ("people's", "it’s"), is no quotation mark; one at a word's
+    edge is."""
     for at, ch in enumerate(text):
         if ch not in _QUOTATION_MARKS and unicodedata.category(ch) not in ("Pi", "Pf"):
             continue

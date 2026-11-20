@@ -25,7 +25,10 @@ set, raised or spoke: the one verb it puts on a counted number of people is that
 * a count is "n of the m counted here", m being the persons counted at the place (``Table.spoke_here``);
 * a silence: "s people asked about the <state> have no reading there, where c are counted", never "n of m"; with
   ``spoke`` 0, "…, and no reading there counts yet";
-* an objection divide: "n hold P; k of them hold the objection O against it";
+* a consensus: "k of them hold it by a confirmed reading": holders, as the ``confirmed`` slot counts them;
+* an objection divide: "n hold P; k of them also hold the objection O to it" (the k are among P's holders);
+* an uptake: "h are held; n of the m counted where they sit hold a category of that work";
+* a verb follows its number everywhere ("1 of them holds");
 * a lone dissent: "1 holds X where the other n hold c"; "opposes" only when ``opposed`` is 1;
 * pending people: only that their reading is not yet confirmed, in a clause of its own, from the ``pending`` slot;
   they are in no count;
@@ -71,7 +74,7 @@ Known limit, not fixed: the same literal reading can make a finding of the wrong
 counted reading by a form whose literal text is not in its sentence can put a person in a second category of a place,
 so one side's holders fall inside the other's: the divide between them disappears, and a consensus (or an objection
 divide, a lone dissent, or any other kind's counts) is reported for a category the person may not hold. No shipped form
-can do this today; a grown form with such a literal text could, once promoted (on trial its readings never count). A
+can do this today; a grown form with such a literal text could, once promoted (on trial, its readings count only when the agent read the same words from the same turn). A
 later change to how a reading's words are matched in its sentence closes it.
 
 Stated limit: nothing the model writes is shown, so it cannot misstate a finding; it can mislead only by what it
@@ -457,7 +460,8 @@ def _consensus(slots: Slots) -> str:
     out = _holds(slots)
     if "confirmed" in slots:
         confirmed = _int(slots, "confirmed")
-        out += f"; {confirmed} of their readings {_be(confirmed)} confirmed"
+        # holders whose cell is confirmed (findings.consensus), not confirmed readings: one holder can have two
+        out += f"; {confirmed} of them {_verb(confirmed)} it by a confirmed reading"
     out += _shape(slots)
     pending = _int(slots, "pending")
     if pending == 1:
@@ -477,7 +481,8 @@ def _reasons(slots: Slots, prefix: str, up: str) -> list[str]:
 def _divides(slots: Slots, bound: bool) -> str:
     if slots["source"] == "objection":
         k = _int(slots, "k")
-        out = f"{_holds(slots)}; {k} of them hold the objection {slots['objection_label']} against it"
+        # "also" and "to it": the k are among P's holders (findings._raised), not people who oppose P
+        out = f"{_holds(slots)}; {k} of them also {_verb(k)} the objection {slots['objection_label']} to it"
         out += "".join(
             f"; {n} of them {_verb(n)} the reason {label}"
             for _, label, n in _listed(slots, "reason")
@@ -526,7 +531,9 @@ def _not_separable(slots: Slots) -> str:
         return "No reading counts yet, so viewpoints cannot be separated"
     out = f"Viewpoints cannot be separated among the {people} counted here"
     if pairs:
-        out += f": {sparse} of the {pairs} pairs of them share too small a part of what is counted to be compared"
+        share = "shares" if sparse == 1 else "share"
+        out += f": {sparse} of the {_plural(pairs, 'pair', 'pairs')} of them {share} too small a part of what is "
+        out += "counted to be compared"
     return out
 
 
@@ -615,12 +622,14 @@ def _lone_dissent(slots: Slots) -> str:
 
 
 def _uptake(slots: Slots) -> str:
+    """``held`` of the work's categories are held by someone; apart, ``n`` of the ``m`` counted where they sit hold
+    one or more of them (findings.uptake_per_work). Two clauses, so the n are not read as each holding all ``held``."""
     categories, held = _int(slots, "categories"), _int(slots, "held")
     n, m = _int(slots, "n"), _int(slots, "m")
     sit = "it sits" if categories == 1 else "they sit"
     return (
         f"Of the {_plural(categories, 'category', 'categories')} the work {slots['work']} has in the seed, {held} "
-        f"{_be(held)} held, by {n} of the {m} counted where {sit}"
+        f"{_be(held)} held; {n} of the {m} counted where {sit} {_verb(n)} a category of that work"
     )
 
 
