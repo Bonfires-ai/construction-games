@@ -19,8 +19,8 @@ understands talk the grammar cannot read yet, but it never writes the state itse
    would carry. The agent chooses where to go from them and from the map its context holds (``TurnContext.map``: what
    the seed's works hold on the topic, by state, and how far this person has gone in each).
 4. The agent calls ``next(choice)`` once (``choice``: a place's index in ``places()``; the first when none is given
-   or it is out of range). The harness decides what the interviewer may say and logs it. A fill is never
-   echoed back as a turn of its own, whoever read it; until the session's first recap the move is, in this order:
+   or it is out of range, and the ``asked`` event's ``chosen`` says whether the place was the agent's). The harness
+   decides what the interviewer may say and logs it. A fill is never echoed back as a turn of its own, whoever read it; until the session's first recap the move is, in this order:
 
    * a question (``ask``, logged as ``asked``) about the place chosen, while fewer than
      ``budget`` questions were asked. It carries the reading it follows from: the words of the current entry of the
@@ -777,9 +777,10 @@ class Harness:
             for key, entry in offered
         ]
 
-    def next(self, choice: int = 0) -> Move:
+    def next(self, choice: int | None = None) -> Move:
         """Decide and log what the interviewer may say next (see the module docstring); when it is a question, about
-        the place at ``choice`` in ``places()`` (the first when it is out of range). Once per turn."""
+        the place at ``choice`` in ``places()``, or the first when the agent names none (None) or one that was not
+        offered; the ``asked`` event says which (``chosen``). Once per turn."""
         if not self._pending:
             raise HarnessError("next: no turn is waiting for a move")
         self._pending = self._fillable = False
@@ -890,6 +891,7 @@ class Harness:
         lines: tuple[Line, ...] | None = None,
         reply: str | None = None,
         answers: tuple[Answer, ...] | None = None,
+        chosen: bool | None = None,
     ) -> Event:
         return Event(
             kind=kind,
@@ -910,6 +912,7 @@ class Harness:
             lines=lines,
             reply=reply,
             answers=answers,
+            chosen=chosen,
         )
 
     # -- keys and identities ------------------------------------------------------------------------------------------
@@ -1082,13 +1085,15 @@ class Harness:
             for key in probes(self._state, counts, self._budget)
         ]
 
-    def _question(self, events: list[Event], choice: int) -> Move | None:
-        """The question about the place at ``choice`` among those offered (``_offered``; the first when ``choice`` is
-        out of range), carrying the reading it follows from, logged; None when no place is offered."""
+    def _question(self, events: list[Event], choice: int | None) -> Move | None:
+        """The question about the place at ``choice`` among those offered (``_offered``), or about the first when
+        ``choice`` is None or out of range (the one range guard), carrying the reading it follows from, logged with
+        whether the place was the agent's choice (``chosen``); None when no place is offered."""
         offered = self._offered(events)
         if not offered:
             return None
-        key, entry = offered[choice] if 0 <= choice < len(offered) else offered[0]
+        at = choice if choice is not None and 0 <= choice < len(offered) else None
+        key, entry = offered[at or 0]
         words, turn = (entry.text, entry.turn) if entry is not None else (None, None)
         self._log.append(
             self._event(
@@ -1099,6 +1104,7 @@ class Harness:
                 text=words,
                 turn=turn,
                 grammar=self._reader.grammar,
+                chosen=at is not None,
             )
         )
         return Move("ask", key[0], key[1], quote=words)

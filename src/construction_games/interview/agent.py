@@ -10,14 +10,17 @@ word for word. An agent explores: it never asks the person to confirm a reading.
   caller sets the base URL and the bearer key; this module never reads the key). One tool is offered, ``propose_fill``;
   each call goes to ``Harness.propose_fill`` and its result (``accepted`` or ``refused: <reason>``) goes back to the
   model, for at most ``MAX_TOOL_ROUNDS`` requests. Then, when the harness offers places (``Harness.places``), it makes
-  one more request, without tools, in which the model chooses one of them by its number and words the question
-  (``_chosen``); when none is offered (the move is not a question) it makes none. It calls ``Harness.next(choice)``
-  once, outside any error handling, and says the model's wording when the harness allows it
+  one more request, without tools, in which the model chooses one of them by its number and words the question. The
+  reply is read leniently (``_chosen``): a number at its start, after markup or a label, names the place, and the
+  question follows on that line or the next; a reply with no number is the question itself, about the first place. A
+  good question is never thrown away for its shape, and the harness alone judges whether the number is a place it
+  offered. When no place is offered (the move is not a question) the request is not made. It calls
+  ``Harness.next(choice)`` once, outside any error handling, and says the model's wording when the harness allows it
   (``harness.wording_refused``: a wording that drops or alters the carried words is refused, and the template's
   question is said instead). On an HTTP error, a timeout, a malformed response (a tool call is checked, every call of a
-  message, before any is made; a choice that is no number of a place offered), or a refusal, it goes on as the template
-  agent for the rest of that turn (the first place); fills already admitted stay, as the log is append-only. It logs a
-  failure by its exception type or refusal reason only, never a request or response body.
+  message, before any is made; a choice with no text), or a refusal, it goes on as the template agent for the rest of
+  that turn (the first place); fills already admitted stay, as the log is append-only. It logs a failure by its
+  exception type or refusal reason only, never a request or response body.
 
 Both requests carry one system block (``system_block``): the states, the topic's map (what the seed's works hold under
 each state, as label and claim, never a quotation; and whether this person has filled the state, filled it thinly or
@@ -167,11 +170,10 @@ class ModelAgent:
         if person_text is not None and not context.failed:
             usable = self._propose(harness, context, person_text)
         places = harness.places()
-        choice, worded = 0, None
+        choice: int | None = None
+        worded: str | None = None
         if usable and places:
-            chosen = self._choose(harness, context, person_text, places)
-            if chosen is not None:
-                choice, worded = chosen
+            choice, worded = self._choose(harness, context, person_text, places)
         move = harness.next(choice)
         if move.kind != "ask":
             return move.text or ""
@@ -231,9 +233,10 @@ class ModelAgent:
         context: TurnContext,
         person_text: str | None,
         places: Sequence[Place],
-    ) -> tuple[int, str] | None:
-        """The place the model chose among ``places`` (its index) and its wording of the question about it, in one
-        request; None when the model failed (the first place is then asked with the template's question)."""
+    ) -> tuple[int | None, str | None]:
+        """The place the model chose among ``places`` (its index; None when it named none) and its wording of the
+        question (None when it gave none), in one request (``_chosen``); neither when the model failed (the first
+        place is then asked with the template's question)."""
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": system_block(harness.state().topic, context)}
         ]
@@ -242,10 +245,10 @@ class ModelAgent:
         messages.append({"role": "user", "content": choice_block(places)})
         try:
             message = self._complete(messages, tools=False)
-            return _chosen(message.get("content"), len(places))
+            return _chosen(message.get("content"))
         except _FAILURES as exc:
             _failed(exc)
-            return None
+            return None, None
 
     def _complete(
         self, messages: list[dict[str, Any]], *, tools: bool
@@ -281,20 +284,33 @@ def choice_block(places: Sequence[Place]) -> str:
     )
 
 
-#: the model's choice: the number of a place on the first line, then the question
-_CHOICE = re.compile(r"\s*(\d+)[.:)]?[ \t]*\n\s*(\S.*)", re.DOTALL)
+#: the head of the model's choice: a number of one or two digits at the start of the reply, after markup or a label
+#: ("**2**", "# 2", "Place: 2", "I choose place 2."), closed by a mark or the end of its line and never by a word
+#: ("3 things come to mind …" is a question, not a choice)
+_HEAD = re.compile(
+    r"[\W_]*(?:(?:i\s+(?:choose|pick)\s+)?(?:place|choice|option|number)\b[\W_]*)?"
+    + r"(\d{1,2})(?!\d)(?:[^\w\n]*[.:)\]*\-–—][^\w\n]*|[^\w\n]*(?=\n|$))",
+    re.IGNORECASE,
+)
+#: markup, and the label "Question:", before the question itself
+_LABEL = re.compile(r"[\s*#>`\-]*(?:question\b[\s:*\-]*)?", re.IGNORECASE)
 
 
-def _chosen(content: object, offered: int) -> tuple[int, str]:
-    """The index of the place chosen and the question worded, from the model's reply (``choice_block``);
-    ``ModelError`` when it is not a number of one of the ``offered`` places followed by a question."""
-    found = _CHOICE.fullmatch(content) if isinstance(content, str) else None
-    if found is None:
-        raise ModelError("the choice came back with no number and question")
-    number = int(found.group(1))
-    if not 1 <= number <= offered:
-        raise ModelError("the choice names no place that was offered")
-    return number - 1, found.group(2).strip()
+def _chosen(content: object) -> tuple[int | None, str | None]:
+    """What the model's reply to ``choice_block`` says, read leniently, so that a good question is never thrown away
+    for its shape. With a number at the start (``_HEAD``): the index of that place, whatever its range (the harness
+    is the one guard), and the question, which is the rest of that line or else the next line with words, and only
+    that line (None when there is none: the place is then asked with the template's question). With no number: no
+    place, and the whole reply is the question. ``ModelError`` for a reply with no text."""
+    text = content.strip() if isinstance(content, str) else ""
+    if not text:
+        raise ModelError("the choice came back with no text")
+    head = _HEAD.match(text)
+    if head is None:
+        return None, text
+    rest = [line.strip() for line in text[head.end() :].splitlines() if line.strip()]
+    question = _LABEL.sub("", rest[0], count=1) if rest else ""
+    return int(head.group(1)) - 1, question or None
 
 
 def _failed(exc: BaseException) -> None:

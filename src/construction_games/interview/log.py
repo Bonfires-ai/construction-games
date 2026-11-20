@@ -7,6 +7,9 @@ Eight kinds of event are logged (a ninth, ``reflected``, is read and never writt
   question carried a reading in the person's own words (the entry the asked key hangs under: ``state.carried``),
   ``text`` is those words exactly and ``turn`` the ``seq`` of the ``said`` event they came from; a question that
   carried nothing (the meaning's, or an ``asked`` event logged before readings were carried) has neither.
+  ``chosen`` says whether the place asked about was the agent's choice among those the harness offered (true), or
+  the first place because the agent named none or one that was not offered (false); a log from before the agent
+  chose has none.
 * ``recap``: the interviewer listed what it took from the session before the close (the one member check); ``lines``
   names each fill listed by its identity's parts: ``(state, about, turn, text, to)``, in the order listed. It carries
   nothing else (the line the person was shown is ``recap.recap_text`` of the lines).
@@ -103,6 +106,7 @@ class Event:
     lines: tuple[Line, ...] | None = None
     reply: str | None = None
     answers: tuple[Answer, ...] | None = None
+    chosen: bool | None = None
 
 
 def _str(row: dict[str, object], name: str) -> str:
@@ -114,6 +118,13 @@ def _str(row: dict[str, object], name: str) -> str:
 
 def _optional_str(row: dict[str, object], name: str) -> str | None:
     return None if row.get(name) is None else _str(row, name)
+
+
+def _optional_bool(row: dict[str, object], name: str) -> bool | None:
+    value = row.get(name)
+    if value is not None and not isinstance(value, bool):
+        raise ValueError(f"event field {name!r} is not true or false")
+    return value
 
 
 def _int(value: object, name: str) -> int:
@@ -210,6 +221,7 @@ def _event(row: dict[str, object]) -> Event:
         lines=_lines(row),
         reply=_optional_str(row, "reply"),
         answers=_answers(row),
+        chosen=_optional_bool(row, "chosen"),
     )
 
 

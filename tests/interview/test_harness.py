@@ -1278,16 +1278,32 @@ def test_the_agents_choice_is_asked_and_logged(s: Session):
         "too slow",
         said_seq(s, HOLD),
     )
+    assert asked.chosen is True
     _ = s.harness.turn(UNREAD)
     assert s.reader.calls[-1] == (UNREAD, ("condition", TOPIC))
 
 
-@pytest.mark.parametrize("choice", [0, 3, 99, -1])
-def test_no_choice_or_a_choice_out_of_range_is_the_first_place(s: Session, choice: int):
+@pytest.mark.parametrize("choice", [None, 3, 99, -1])
+def test_no_choice_or_a_choice_out_of_range_is_the_first_place_and_logged_as_no_choice(
+    s: Session, choice: int | None
+):
     _held_position(s)
     first = Move("ask", "reason", TOPIC, quote="too slow")
-    assert (s.harness.next() if choice == 0 else s.harness.next(choice=choice)) == first
-    assert (s.events()[-1].kind, s.events()[-1].state) == ("asked", "reason")
+    assert (s.harness.next() if choice is None else s.harness.next(choice)) == first
+    asked = s.events()[-1]
+    assert (asked.kind, asked.state, asked.chosen) == ("asked", "reason", False)
+
+
+def test_choosing_the_first_place_is_a_choice(s: Session):
+    """The ``asked`` event says whether the place was the agent's choice (``chosen``): True for a place it named, the
+    first included; False when it named none or one that was not offered. Read back from the log as written."""
+    _held_position(s)
+    assert s.harness.next(0) == Move("ask", "reason", TOPIC, quote="too slow")
+    assert [e.chosen for e in s.log.events() if e.kind == "asked"] == [
+        False,
+        False,
+        True,
+    ]
 
 
 def test_a_choice_spends_the_budget_like_any_question(tmp_path: Path):

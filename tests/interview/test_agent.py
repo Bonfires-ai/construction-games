@@ -209,29 +209,110 @@ def test_model_agent_chooses_where_the_interview_goes(s: Session):
     assert all("“too slow”" in row and "exactly" in row for row in offered[1:4])
     asked = s.events()[-1]
     assert (asked.kind, asked.state, asked.text) == ("asked", "objection", "too slow")
+    assert asked.chosen is True  # the place asked was the model's choice
+
+
+#: the model's question about the second place offered (the objection), carrying the person's words
+WORDED = "When you say “too slow”, what would someone who disagrees say?"
+#: the template's question about the first place offered (the reason)
+FIRST = "When you say “too slow”, why do you see decentralization that way?"
+
+
+def chose(s: Session, reply: Any) -> tuple[str, str | None, bool | None]:
+    """The model answers the choice request of the ``HOLD`` turn with ``reply``: what the interviewer says, the state
+    asked, and whether the ``asked`` event says the place was the model's choice."""
+    _ = s.opened()
+    _ = s.exchange(MEANING)
+    model = ScriptedModel(says(None), reply if isinstance(reply, dict) else says(reply))
+    said = model.agent().reply(s.harness, HOLD)
+    asked = s.events()[-1]
+    assert asked.kind == "asked"
+    return said, asked.state, asked.chosen
 
 
 @pytest.mark.parametrize(
     "reply",
     [
-        "When you say “too slow”, what would someone who disagrees say?",
-        "4\nWhen you say “too slow”, what would someone who disagrees say?",
-        "0\nWhen you say “too slow”, why?",
-        "two\nWhen you say “too slow”, why?",
-        "2",
+        f"2\n{WORDED}",
+        f"2.\n{WORDED}",
+        f"2\n\n{WORDED}",
+        f"  2\n  {WORDED}",
+        f"2. {WORDED}",
+        f"2: {WORDED}",
+        f"2) {WORDED}",
+        f"**2**\n{WORDED}",
+        f"**2.** {WORDED}",
+        f"# 2\n{WORDED}",
+        f"Place: 2\nQuestion: {WORDED}",
+        f"I choose place 2.\n{WORDED}",
+        f"2\n{WORDED}\n(This follows their thread.)",
     ],
-    ids=["no-number", "past-the-places", "zero", "a-word", "no-question"],
+    ids=[
+        "number-newline",
+        "number-dot-newline",
+        "blank-line-between",
+        "indented",
+        "one-line-dot",
+        "one-line-colon",
+        "one-line-bracket",
+        "bold-number",
+        "bold-one-line",
+        "heading",
+        "labelled",
+        "a-sentence-naming-the-place",
+        "a-note-after-the-question",
+    ],
 )
-def test_a_choice_that_names_no_place_offered_is_the_first_place_asked_by_the_template(
+def test_the_models_choice_and_question_are_read_in_whatever_shape_they_come(
     s: Session, reply: str
 ):
-    _ = s.opened()
-    _ = s.exchange(MEANING)
-    model = ScriptedModel(says(None), says(reply))
-    assert model.agent().reply(s.harness, HOLD) == (
-        "When you say “too slow”, why do you see decentralization that way?"
+    """A number at the start of the reply (after markup or a label), then the question on the same line or the next:
+    the place is the model's, the question is that one line and nothing after it."""
+    assert chose(s, reply) == (WORDED, "objection", True)
+
+
+def test_a_question_with_no_number_is_asked_about_the_first_place(s: Session):
+    """The model's wording is never thrown away for its shape: with no number the whole reply is the question, about
+    the first place offered, and the log says the place was not the model's choice."""
+    worded = "When you say “too slow”, what makes it slow for you?"
+    assert chose(s, worded) == (worded, "reason", False)
+
+
+def test_a_question_that_opens_with_a_figure_is_no_choice(s: Session):
+    worded = "3 things come to mind when you say “too slow”: which matters to you?"
+    assert chose(s, worded) == (worded, "reason", False)
+
+
+@pytest.mark.parametrize("number", [0, 4, 99])
+def test_a_number_of_no_place_offered_is_left_to_the_harness(s: Session, number: int):
+    """The agent does not judge the range: the harness asks the first place, the model's question is said (it carries
+    the person's words), and the log says the place was not the model's choice."""
+    assert chose(s, f"{number}\n{WORDED}") == (WORDED, "reason", False)
+
+
+def test_a_number_with_no_question_is_the_models_place_asked_by_the_template(
+    s: Session,
+):
+    said, state, chosen = chose(s, "2")
+    assert said == (
+        "When you say “too slow”, what would someone who disagrees with you about decentralization say?"
     )
-    assert s.events()[-1].state == "reason"
+    assert (state, chosen) == ("objection", True)
+
+
+@pytest.mark.parametrize("reply", ["", "   \n ", None], ids=["empty", "blank", "none"])
+def test_an_empty_reply_is_the_first_place_asked_by_the_template(
+    s: Session, reply: str | None
+):
+    assert chose(s, says(reply)) == (FIRST, "reason", False)
+
+
+def test_the_template_agent_makes_no_choice(s: Session):
+    agent = TemplateAgent()
+    for text in (None, MEANING, HOLD):
+        _ = agent.reply(s.harness, text)
+    assert [e.chosen for e in s.events() if e.kind == "asked"] == [False] * 3
+    assert all(e.chosen is None for e in s.events() if e.kind != "asked")
 
 
 def test_model_agent_never_checks_a_reading_a_trial_form_made(s: Session):
