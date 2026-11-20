@@ -17,12 +17,14 @@ paragraphs on how the group understands the topics, each naming the records it r
    index says nothing beyond its place in this answer, which is all the page needs to pair a paragraph with its records
    and a record with its activation entry.
 3. The records are the answer's ``sentences`` (``render``), each with its reference at the same place in
-   ``references``: every record, whatever the answerer writes.
-4. The answerer is given a ``Brief`` (``brief``: the question, each record's reference, kind and sentence, the seed
-   categories the records name with label and claim, their quotations each with its number, and ``COUNTED``) and
-   returns ``Draft``s: paragraphs, each a text, the references it rests on, and the numbers of the quotations it
-   chooses. The real answerer is a model given ``ANSWERER_PROMPT``, wired in a later task; here it is a Protocol, faked
-   in the tests. No model is called here.
+   ``references``: every record, whatever the answerer writes; and under each, at the same place in ``readings``, the
+   readings it counts (``harness.readings_of``), each the person's words and the sentiment, no pseudonym and no id.
+4. The answerer is given a ``Brief`` (``brief``: the question, each record's reference, kind, sentence and readings,
+   each reading as its person's pseudonym, its sentiment and the person's words; the seed categories the records name
+   with label and claim, their quotations each with its number, and ``COUNTED``) and returns ``Draft``s: paragraphs,
+   each a text, the references it rests on, and the numbers of the quotations it chooses. The real answerer is a model
+   given ``ANSWERER_PROMPT`` (``roles.ModelAnswerer``); here it is a Protocol, faked in the tests. No model is called
+   here.
 5. ``check`` keeps a paragraph only where its rules pass; each reason a paragraph was dropped is logged with its count,
    never with text. The kept ones, in the order written, are the ``account``: each a ``Paragraph`` with its text, the
    references it named (each once, in the answer's order) and its chosen quotations, set apart from the text. A
@@ -100,10 +102,10 @@ MOST_RECORDS = 60
 #: what the answerer (a model, wired in a later task) is told, with the ``Brief`` of the question
 ANSWERER_PROMPT = """\
 You answer a team's question about how a group of people understand a set of topics. You are given the question; the \
-records it matched, each with its reference (r1, r2, …), its kind and its sentence; the categories of the literature \
-those records name, each with its label and the claim the works hold; the quotations of the works you may choose, \
-each with its number, the label it is for, its work and its passage; and a line saying what every number in the \
-records counts.
+records it matched, each with its reference (r1, r2, …), its kind, its sentence and the readings it counts, each a \
+person's pseudonym, their sentiment and their words; the categories of the literature those records name, each with \
+its label and the claim the works hold; the quotations of the works you may choose, each with its number, the label \
+it is for, its work and its passage; and a line saying what every number in the records counts.
 
 Answer the question that was asked from these records. If they do not answer it, say so in one sentence and say what \
 the records do cover.
@@ -114,12 +116,16 @@ records show it. Say it plainly, in a few short paragraphs. The records are show
 so do not restate them: say what they add up to. Reasons, objections, conditions and links are labels in the records, \
 and each claim says what its label holds; a label with no claim came from what the group said, not from the works.
 
+The readings are the people's own words: describe what they think and how each reasons from them. You may quote a \
+person's words exactly, in double quotation marks, attributed only as "one person" or "another", never by the \
+pseudonym. Do not invent words for anyone.
+
 Rest every paragraph on records and name them: put the references of the records it rests on in its reference field, \
 never in its text. Use numbers only as the records give them, keep the words up to wherever a record has them, and \
 prefer describing to tallying: this is a small group. Quote a work only by choosing one of the offered quotations by \
 its number, where a work's words show what a viewpoint follows or departs from: it is shown set apart, not typed into \
-the text. Write no quotation marks at all, not even around a label. Say nothing the records do not support, and say \
-so when the records are too thin to answer, in a paragraph that still names the records you looked at.
+the text. Put no quotation marks around a label. Say nothing the records do not support, and say so when the records \
+are too thin to answer, in a paragraph that still names the records you looked at.
 
 Return an ordered list of paragraphs, each with its text, its references and the numbers of the quotations it \
 chooses, if any. A paragraph that names no record, or one you were not given, is not shown.
@@ -159,7 +165,9 @@ class Paragraph:
 @dataclass(frozen=True)
 class Answer:
     """An answer: every record's rendered sentence, how many paragraphs were dropped, the activation record, each
-    sentence's opaque reference (same order), the account (the paragraphs kept), and the fixed line of what every number counts (``COUNTED``), to show under the answer."""
+    sentence's opaque reference (same order), the account (the paragraphs kept), the fixed line of what every number
+    counts (``COUNTED``), to show under the answer, and under each record (same order) the readings it counts, each
+    as the person's words and the sentiment (no pseudonym, no id)."""
 
     sentences: list[str]
     dropped: int
@@ -167,6 +175,7 @@ class Answer:
     references: list[str] = field(default_factory=list)
     account: list[Paragraph] = field(default_factory=list)
     counted: str = COUNTED
+    readings: list[list[dict[str, str | None]]] = field(default_factory=list)
 
 
 def activation(grammar_hash: str, stated: Mapping[str, Finding]) -> dict[str, object]:
@@ -243,6 +252,10 @@ def answer(
         activation(grammar.hash, records),
         references=list(records),
         account=account,
+        readings=[
+            [{"words": x.words, "sentiment": x.sentiment} for x in offer.readings]
+            for offer in given.records
+        ],
     )
 
 

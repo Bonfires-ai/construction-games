@@ -118,18 +118,15 @@ def test_a_snapshot_holds_no_person_id_and_its_readings_no_session_id(tmp_path: 
 
 def test_the_ground_it_gives_checks_as_the_sessions_would():
     """The ground rebuilt from a snapshot is the ground of the sessions it was made from, rows renamed: the same
-    bounds and the same contributor runs."""
+    bounds; and it carries the snapshot's readings, for the brief."""
     kept = made()
     renamed = snapshot.renamed(SIX.sessions)
     direct = ground_of(
         renamed, build_table(renamed, by_words(SIX.found)), SEED, CATEGORIES
     )
     ground = kept.ground()
-    assert (ground.said, ground.topics, ground.literal) == (
-        direct.said,
-        direct.topics,
-        direct.literal,
-    )
+    assert (ground.topics, ground.literal) == (direct.topics, direct.literal)
+    assert ground.readings == kept.readings and kept.readings
     assert [bounded(f, ground) for f in kept.findings] == [
         bounded(f, direct) for f in kept.findings
     ]

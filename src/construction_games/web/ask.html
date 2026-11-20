@@ -17,6 +17,7 @@
 .records { margin-top: 2px; }
 .records ol { margin: 10px 0 0; padding-left: 20px; display: grid; gap: 10px; }
 .records li { padding-left: 2px; }
+.heard ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 4px; }
 .activation dl { margin: 6px 0 0; display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: .85rem; color: var(--soft); }
 .activation dd { margin: 0; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .counted { margin-top: 10px; }
@@ -50,15 +51,22 @@ function showNotice(text) {
   byId("notice").hidden = !text;
 }
 
-/* one record: its exact sentence, and on request how it was read (its activation) */
-function record(sentence, entry, grammar) {
+/* one record: its exact sentence; on request what people said that it counts (each reading's words and sentiment, no
+   name); and on request how it was read (its activation) */
+function record(sentence, entry, grammar, heard) {
+  const readings = heard || [];
+  const said = readings.length ? el("details", { className: "heard" },
+    el("summary", { className: "small", text: readings.length === 1 ? "What 1 person said" : "What people said (" + readings.length + ")" }),
+    el("ul", {}, ...readings.map((reading) => el("li", {},
+      el("span", { text: reading.words }),
+      reading.sentiment ? el("span", { className: "soft small", text: " · " + reading.sentiment }) : null)))) : null;
   const read = el("details", { className: "activation" },
     el("summary", { className: "small", text: "How it was read" }),
     el("dl", {},
       el("dt", { text: "Constructions" }), el("dd", { text: (entry.constructions || []).join(" ") }),
       el("dt", { text: "Contributions" }), el("dd", { text: String(entry.contributions) }),
       el("dt", { text: "Grammar" }), el("dd", { text: grammar })));
-  return el("li", {}, el("p", { text: sentence }), read);
+  return el("li", {}, el("p", { text: sentence }), said, read);
 }
 
 /* the records of some references, the fixed line of what the numbers count under them */
@@ -67,7 +75,7 @@ function records(answer, references, opened) {
   const items = references.map((reference) => {
     const at = answer.references.indexOf(reference);
     const entry = entries.find((found) => found.reference === reference) || {};
-    return at < 0 ? null : record(answer.sentences[at], entry, answer.activation.grammar);
+    return at < 0 ? null : record(answer.sentences[at], entry, answer.activation.grammar, (answer.readings || [])[at]);
   });
   const shown = el("details", { className: "records" },
     el("summary", { className: "small", text: references.length === 1 ? "The record it rests on" : "The " + references.length + " records it rests on" }),

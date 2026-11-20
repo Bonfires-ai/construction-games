@@ -525,8 +525,9 @@ class Site:
         its findings and their ground, read under the grammar it names), as plain JSON: the account and the records
         under it (503 and the plain "try again" notice when the agent gave no account, never records alone; with no
         findings at all, no records); a withheld answer is its fixed message alone. Every answer carries ``analysed``, the plain line of when that analysis was made and
-        how many people it covers; with no analysis, that line alone (``NOT_ANALYSED``). No person id, row id or
-        contributor's words are in it (``agent.answer``). The server never categorises: the analysis did."""
+        how many people it covers; with no analysis, that line alone (``NOT_ANALYSED``). Under each record it carries
+        the readings that record counts, each the person's words and the sentiment; no pseudonym, person id, row id,
+        token or session id is in it (``agent.answer``). The server never categorises: the analysis did."""
         question = body.get("question")
         if not isinstance(question, str) or not question.strip():
             return 400, {"error": "no question was asked"}

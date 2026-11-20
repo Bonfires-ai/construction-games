@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import re
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -231,7 +232,11 @@ def test_a_small_study_runs_end_to_end_offline(
         e["person"] in body or any(s in body for s in e["sessions"])
         for e in held.values()
     )
-    assert not any(words in body for words in WORDS)
+    # people's words are under the records (each reading's words and sentiment) and nowhere else; no pseudonym
+    assert len(found["readings"]) == len(found["references"])
+    outside = json.dumps({k: v for k, v in found.items() if k != "readings"})
+    assert not any(words in outside for words in WORDS)
+    assert not re.search(r"\bP\d+\b", body)
     # how the study went
     _ = capsys.readouterr()
     assert main(["report"], data_dir=data) == 0

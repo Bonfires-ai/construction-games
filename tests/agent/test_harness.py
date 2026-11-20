@@ -1,6 +1,6 @@
 """The group agent's harness: which findings a question triggers (read symbolically, through question forms built from
-the finding kinds), the one sentence it renders for each from a fixed template of its kind, and the four checks of
-the paragraphs an answerer writes over them.
+the finding kinds), the one sentence it renders for each from a fixed template of its kind, the readings it gives the
+answerer under each record, and the checks of the paragraphs an answerer writes over them.
 
 The fixture is the findings tests' (``tests/analysis/test_findings.py``): six invented people and one work, every word,
 label, quotation and work invented. Its sessions are built by hand with no events, so no reading's words can be found
@@ -17,13 +17,14 @@ import pytest
 
 from construction_games.agent import harness
 from construction_games.agent.harness import (
-    CONTRIBUTOR,
     NO_RECORD,
+    PSEUDONYM,
     QUESTION_FORMS,
-    QUOTE_MARK,
     Draft,
     Ground,
     Quotation,
+    Reading,
+    Said,
     bounded,
     brief,
     check,
@@ -36,6 +37,7 @@ from construction_games.agent.harness import (
 )
 from construction_games.analysis.categories import quotation_mark_in
 from construction_games.analysis.findings import KINDS, Finding, all_findings
+from construction_games.analysis.snapshot import readings
 from construction_games.analysis.table import Session, build_table
 from construction_games.analysis.words import words
 from construction_games.interview.log import Event
@@ -826,38 +828,67 @@ def test_a_sentence_may_carry_an_apostrophe_inside_a_word_and_no_other_mark():
 
 
 def test_the_check_keeps_paragraphs_on_offered_records_and_drops_the_rest_with_fixed_reasons():
-    """Each paragraph is dropped at the first rule it fails: it names a record, and only records offered; its text holds
-    no double quotation mark. Nothing else of the text is read (numbers, quantity words, an apostrophe or a single
-    quote), and the quotation numbers are not the check's: one not offered is left out where the answer is built."""
+    """Each paragraph is dropped at the first rule it fails: it names a record, and only records offered; its text
+    names no person by a pseudonym (``P`` and digits as a word). A person's words quoted in double quotation marks, or
+    four of them in a row, drop nothing (the operator's decision of 2026-11-20 replaces the two checks that did).
+    Nothing else of the text is read (numbers, quantity words, an apostrophe or a single quote), and the quotation
+    numbers are not the check's: one not offered is left out where the answer is built."""
     records = {"r1": record(PLAIN), "r2": record("consensus:ethereum:objection:o-fees")}
     given = brief("a question", records, GROUND, "what is counted")
     kept_drafts = [
         Draft("All six hold it, which is most of the group.", ("r1",)),
         Draft("The holders' view and the sides’ view.", ("r2", "r1"), (1,)),
         Draft("A quotation number past the end.", ("r1",), (9,)),
+        Draft(
+            'One person calls it "a commons held in common", another «plain».', ("r1",)
+        ),
+        Draft("Peer to peer (P2P) tools and MP3 files are no pseudonym.", ("r1",)),
     ]
     bad = [
         (Draft("No record.", ()), NO_RECORD),
         (Draft("A record not offered.", ("r1", "r9")), NO_RECORD),
-        (Draft("It is “plain”.", ("r1",)), QUOTE_MARK),
-        (Draft("It is «plain».", ("r1",)), QUOTE_MARK),
-        (Draft("It is “plain”, and rests on nothing offered.", ("r9",)), NO_RECORD),
+        (Draft("P1 holds it plain.", ("r1",)), PSEUDONYM),
+        (Draft("As P12's words show, it is plain.", ("r1",)), PSEUDONYM),
+        (Draft("P1 holds it, on nothing offered.", ("r9",)), NO_RECORD),
     ]
     kept, dropped = check([*kept_drafts, *(d for d, _ in bad)], given, GROUND)
     assert kept == kept_drafts
     assert dropped == bad
 
 
-def test_the_check_drops_a_paragraph_holding_four_words_in_a_row_of_a_contributors_text():
-    """The words of every entry of the sessions, compared as ``analysis.words`` gives them: four in a row of one text
-    drop the paragraph; a text of three words is let through, as ordinary words."""
-    _, found, ground = commons()
-    records = {"r1": next(f for f in found if f.kind == "consensus")}
-    given = brief("a question", records, ground, "what is counted")
-    held = Draft("They see A commons, held in common.", ("r1",))
-    short = Draft("They use three plain words for it.", ("r1",))
-    kept, dropped = check([held, short], given, ground)
-    assert (kept, dropped) == ([short], [(held, CONTRIBUTOR)])
+def test_the_brief_carries_under_each_record_the_readings_it_counts():
+    """A record counts the readings of its cells (a row's reading in a column it rests on) or, for readings no category
+    reads, the uncategorised readings of its place. Each goes to the answerer as its person's pseudonym, its sentiment
+    and the person's words: never its row."""
+    counted = readings(SIX.sessions, by_words(SIX.found), lambda fill, topic: "mixed")
+    ground = replace(GROUND, readings=counted)
+    plain = record(PLAIN)
+    given = brief("a question", {"r1": plain}, ground, "what is counted")
+    under = [
+        r
+        for r in counted
+        if (r.row, (r.topic, r.state, r.category or "")) in plain.cells
+    ]
+    assert under and given.records[0].readings == tuple(
+        Said(r.person, "mixed", r.words) for r in under
+    )
+    assert not any(row in repr(given) for row in TABLE.rows)
+    unread = Reading("p1", "P1", E, "reason", None, "neutral", "it is cheap to run")
+    held = Reading("p2", "P2", E, "reason", "r-open", "critical", "it is open")
+    other = Reading("p3", "P3", E, "condition", None, None, "only when it is small")
+    found = Finding(
+        f"unanticipated:{E}:reason",
+        "unanticipated",
+        E,
+        {"topic": E, "state": "reason", "n": 1, "m": 2, "fills": 1},
+        (),
+        0,
+    )
+    alone = replace(GROUND, readings=(unread, held, other))
+    assert harness.readings_of(found, alone) == (unread,)
+    assert brief("q", {"r1": found}, alone, "c").records[0].readings == (
+        Said("P1", "neutral", "it is cheap to run"),
+    )
 
 
 def test_a_record_that_no_longer_rechecks_does_not_stand():
@@ -921,19 +952,16 @@ def test_a_divide_with_a_literal_reading_on_a_side_is_bounds(
 
 
 def test_the_ground_keeps_what_the_checks_need_of_the_sessions_and_no_words_or_person_of_them():
-    """The ground is plain data an analysis can keep: of the sessions it keeps only what the two checks read, the
-    contributors' runs of four words as digests (``check``) and where a row has a session and a literal reading
-    (``bounded``); no session, event or entry, and no word of a turn."""
+    """The ground is plain data an analysis can keep: of the sessions ``ground_of`` keeps only where a row has a
+    session and a literal reading (``bounded``); no session, event or entry, and no word of a turn. The readings
+    (people's words, for the brief) are the snapshot's to give (``Snapshot.ground``): none here."""
     sessions = two_sided(False, "proposed")
     table = build_table(sessions, by_words(TWO_SIDED_FOUND))
     ground = ground_of(sessions, table, SEED, CATEGORIES)
-    assert not hasattr(ground, "sessions")
+    assert not hasattr(ground, "sessions") and not hasattr(ground, "said")
     assert ground.topics == {("p1", E), ("p2", E), ("p3", E)}
     assert ground.literal == {("p3", E, "position")}
-    held = " ".join(sorted(ground.said))
-    for session in sessions.values():
-        for event in session.events:
-            assert all(word not in held for word in (event.text or "").split())
+    assert ground.readings == ()
 
 
 def test_divides_of_the_hand_built_fixture_are_bounds_and_an_objection_divide_never_is():

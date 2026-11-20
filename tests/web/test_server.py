@@ -1429,9 +1429,12 @@ def _two_people(site: Site) -> list[str]:
     return [one, other]
 
 
-def test_asking_the_group_gives_the_account_over_its_records_and_nothing_of_a_person(
+def test_asking_the_group_gives_the_account_over_its_records_and_no_id_of_a_person(
     tmp_path: Path,
 ):
+    """The account, the records under it, and under each record the readings it counts: the person's words and the
+    sentiment (the operator's decision of 2026-11-20 replaces "no contributor's words in the answer"), with no
+    pseudonym, person id, token or session id."""
     written = Draft("The meanings people gave are their own.", ("r1",))
     scripted = Scripted(written)
     site = Site(tmp_path / "data", answerer=scripted)
@@ -1457,16 +1460,18 @@ def test_asking_the_group_gives_the_account_over_its_records_and_nothing_of_a_pe
         "From the analysis made on 20 November 2026 at 10:04 UTC, which covers 2 people."
     )
     assert len(scripted.given) == 1
-    body = json.dumps(found)
-    for words in (
+    assert len(found["readings"]) == len(found["references"])
+    under = [r for record in found["readings"] for r in record]
+    assert {r["words"] for r in under} == {
         "nobody owns it",
+        "a shared ledger",
         "too slow",
-        "shared ledger",
-        MEANING,
-        HOLD,
-        OWN_MEANING,
-    ):
-        assert words not in body
+    }
+    assert all(set(r) == {"words", "sentiment"} for r in under)
+    given = [r.words for offer in scripted.given[0].records for r in offer.readings]
+    assert sorted(given) == sorted(r["words"] for r in under)
+    body = json.dumps(found)
+    assert not re.search(r"\bP\d+\b", body) and "row-" not in body
     for entry in tokens_of(tmp_path / "data").values():
         assert entry["person"] not in body
         assert not any(session in body for session in entry["sessions"])
@@ -1572,6 +1577,15 @@ def test_the_group_page_clears_the_last_answer_when_a_question_gets_a_notice(
     assert re.search(
         r'else \{\s*byId\("answer"\)\.replaceChildren\(\);\s*showNotice\(', page
     )
+
+
+def test_the_group_page_shows_under_a_record_the_readings_it_counts_by_text(site: Site):
+    """On request, under each record: the person's words and the sentiment of each reading it counts, put in with
+    ``textContent`` (the shared ``el``); never a pseudonym (the API carries none either)."""
+    _, _, page = site.request("GET", "/ask")
+    assert "answer.readings" in page
+    assert "text: reading.words" in page and "reading.sentiment" in page
+    assert "innerHTML" not in page and ".person" not in page
 
 
 def test_the_group_page_holds_no_list_of_questions_that_can_be_asked(site: Site):

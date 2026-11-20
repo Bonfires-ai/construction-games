@@ -25,6 +25,7 @@ from construction_games.agent.harness import (
     Numbered,
     Offer,
     Quotation,
+    Said,
     menu_of,
     render,
 )
@@ -102,7 +103,14 @@ def test_a_reply_with_no_json_is_unusable(given: object):
 
 BRIEF = Brief(
     "where does the group split on decentralization",
-    (Offer("r1", "divides", "On decentralization, the group splits."),),
+    (
+        Offer(
+            "r1",
+            "divides",
+            "On decentralization, the group splits.",
+            (Said("P1", "critical", "it costs too much to run"),),
+        ),
+    ),
     (Claim("Shared control", "Control is held by many."),),
     (
         Numbered(
@@ -129,7 +137,20 @@ def test_the_answerer_turns_a_brief_into_drafts(reply: str):
     assert system["role"] == "system" and "Reply with JSON only" in system["content"]
     sent = json.loads(user["content"])
     assert sent["question"] == BRIEF.question
-    assert sent["records"] == [{"reference": "r1", "kind": "divides", "sentence": "On decentralization, the group splits."}]  # fmt: skip
+    assert sent["records"] == [
+        {
+            "reference": "r1",
+            "kind": "divides",
+            "sentence": "On decentralization, the group splits.",
+            "readings": [
+                {
+                    "person": "P1",
+                    "sentiment": "critical",
+                    "words": "it costs too much to run",
+                }
+            ],
+        }
+    ]
     assert sent["claims"] == [{"label": "Shared control", "claim": "Control is held by many."}]  # fmt: skip
     assert sent["quotations"][0]["text"] == "Many hands hold it."
     SIZES.append(("write", len(system["content"]) + len(user["content"])))

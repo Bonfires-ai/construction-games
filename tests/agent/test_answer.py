@@ -1,7 +1,7 @@
 """The group agent's answer: the records a question triggers (each rechecked, given an opaque reference and rendered
 by the harness), and an account over them written by an answerer (faked here: no model, no network) as paragraphs,
 each naming the records it rests on and choosing offered quotations by number; the harness keeps a paragraph only
-where its four checks pass; and the activation record beside the records.
+where its checks pass; and the activation record beside the records.
 
 The fixture is the findings tests' six invented people (``tests/analysis/test_findings.py``)."""
 
@@ -28,7 +28,7 @@ from construction_games.agent.answer import (
 from construction_games.agent.harness import (
     FAULT,
     NO_RECORD,
-    QUOTE_MARK,
+    PSEUDONYM,
     Brief,
     Claim,
     Draft,
@@ -48,6 +48,7 @@ from construction_games.analysis.findings import (
     all_findings,
     construction_names,
 )
+from construction_games.analysis.snapshot import readings
 from construction_games.analysis.table import Table
 from construction_games.seed.model import Seed
 from tests.agent.test_harness import (
@@ -58,7 +59,8 @@ from tests.agent.test_harness import (
     fill_texts,
     grammar,
 )
-from tests.analysis.test_findings import CATEGORIES, SEED, TABLE, six
+from tests.analysis.test_findings import CATEGORIES, SEED, SIX, TABLE, six
+from tests.analysis.test_table import by_words
 
 FOUND = all_findings(TABLE, SEED, CATEGORIES)
 DECENTRALIZATION_CONSENSUS = "what does the group agree on about decentralization"
@@ -143,7 +145,12 @@ def test_the_answerer_is_given_the_question_records_claims_quotations_and_what_i
         "quotations",
         "counted",
     ]
-    assert [f.name for f in fields(Offer)] == ["reference", "kind", "sentence"]
+    assert [f.name for f in fields(Offer)] == [
+        "reference",
+        "kind",
+        "sentence",
+        "readings",
+    ]
     assert [f.name for f in fields(Claim)] == ["label", "text"]
     assert [f.name for f in fields(Numbered)] == ["number", "quotation"]
     assert asdict(given)["quotations"][3] == {
@@ -226,21 +233,19 @@ def test_a_paragraphs_records_are_exactly_the_ones_it_named_in_the_answers_order
 @pytest.mark.parametrize(
     "text",
     [
-        "The group has “typed words” for it.",
-        'The group has "typed words" for it.',
-        "The group has «typed words» for it.",
-        "The group has „typed words“ for it.",
-        "The group has 「typed words」 for it.",
-        "The group has 『typed words』 for it.",
+        "One person has “typed words” for it.",
+        'One person has "typed words" for it.',
+        "One person has «typed words» for it.",
+        "One person has „typed words“ for it.",
     ],
 )
-def test_a_double_quotation_mark_in_the_text_drops_the_paragraph(text: str):
-    """Quoting is done by choosing an offered quotation, shown set apart: a double quotation mark (or a corner bracket)
-    in the text drops the paragraph."""
+def test_a_paragraph_may_quote_a_persons_words_in_double_quotation_marks(text: str):
+    """Replaces "a double quotation mark drops the paragraph" (the operator's decision of 2026-11-20): the agent may
+    quote what a person said, in double quotation marks, attributed as one person or another."""
     said = Scripted(Draft(text, ("r1",)), Draft("The one meaning stands.", ("r1",)))
     found = answer(DECENTRALIZATION_CONSENSUS, FOUND, grammar(), said, GROUND)
-    assert [p.text for p in found.account] == ["The one meaning stands."]
-    assert found.dropped == 1
+    assert [p.text for p in found.account] == [text, "The one meaning stands."]
+    assert found.dropped == 0
 
 
 def test_an_apostrophe_or_a_single_quote_never_drops_the_paragraph():
@@ -259,57 +264,45 @@ def test_an_apostrophe_or_a_single_quote_never_drops_the_paragraph():
     assert found.dropped == 0
 
 
-def test_four_words_in_a_row_of_a_contributors_text_drop_the_paragraph():
-    """Every fill of this fixture reads "the fees run far too high n.k": four of its words in a row drop a paragraph,
-    whatever their case and punctuation; three are let through."""
+def test_a_paragraph_quoting_four_words_of_a_person_is_kept_and_one_naming_a_pseudonym_is_dropped():
+    """Replaces "four words in a row of a contributor's text drop the paragraph": the agent may quote a person exactly.
+    A paragraph that names a person by the brief's pseudonym (``P`` and digits as a word) is dropped instead."""
     private = six(words="the fees run far too high")
     table = private.table()
     ground = ground_of(private.sessions, table, SEED, CATEGORIES)
     said = Scripted(
-        Draft("The Fees, run far apart here.", ("r1",)),
-        Draft("Here the fees run high, and the group divides.", ("r1",)),
+        Draft(
+            'One person says "the fees run far too high", and another agrees.', ("r1",)
+        ),
+        Draft("P2 says the fees run far too high.", ("r1",)),
     )
     found = answer(
         ETHEREUM_SPLIT, all_findings(table, SEED, CATEGORIES), grammar(), said, ground
     )
     assert [p.text for p in found.account] == [
-        "Here the fees run high, and the group divides."
+        'One person says "the fees run far too high", and another agrees.'
     ]
     assert found.dropped == 1
 
 
-@pytest.mark.parametrize(
-    ("said", "restated", "echoed"),
-    [
-        # a run of a record's sentence (r1 renders "label of p-neutral")
-        (
-            "i would say label of p-neutral fits me",
-            "Three hold label of p-neutral, and two of them object to fees.",
-            "Some would say label of p-neutral fits them.",
-        ),
-        # a run of a claim's text
-        (
-            "i hold the claim of p-neutral",
-            "Their view is the claim of p-neutral.",
-            "They hold the claim of p-neutral.",
-        ),
-    ],
-)
-def test_a_run_the_brief_itself_holds_is_no_contributors_run(
-    said: str, restated: str, echoed: str
-):
-    """Every fill of the fixture echoes words the brief also gives the model. A paragraph that restates them, words
-    the reader sees anyway in the records or the literature, is kept; one that carries a run of the person's own words
-    the brief does not hold is still dropped (the review's p7)."""
-    private = six(words=said)
-    table = private.table()
-    ground = ground_of(private.sessions, table, SEED, CATEGORIES)
-    writer = Scripted(Draft(restated, ("r1",)), Draft(echoed, ("r1",)))
-    found = answer(
-        ETHEREUM_SPLIT, all_findings(table, SEED, CATEGORIES), grammar(), writer, ground
+def test_the_answer_carries_under_each_record_its_readings_with_no_pseudonym_or_id():
+    """The page shows, under a record, the readings it counts: the person's words and the sentiment, no pseudonym, no
+    row and no person id; the writer is given the same readings under each record, with the pseudonyms."""
+    counted = readings(
+        SIX.sessions, by_words(SIX.found), lambda fill, topic: "critical"
     )
-    assert [p.text for p in found.account] == [restated]
-    assert found.dropped == 1
+    ground = replace(GROUND, readings=counted)
+    said = Scripted(Draft("A paragraph.", ("r1",)))
+    found = answer(DECENTRALIZATION_CONSENSUS, FOUND, grammar(), said, ground)
+    assert len(found.readings) == len(found.references) == len(said.given[0].records)
+    for offer, shown in zip(said.given[0].records, found.readings, strict=True):
+        assert offer.readings
+        assert shown == [
+            {"words": r.words, "sentiment": r.sentiment} for r in offer.readings
+        ]
+    out = json.dumps(asdict(found)["readings"])
+    assert not re.search(r"\bP\d+\b", out)
+    assert not any(_whole(row, out) for row in TABLE.rows)
 
 
 def test_a_failing_answerer_gives_no_account_and_no_records(
@@ -350,14 +343,14 @@ def test_the_reasons_paragraphs_were_dropped_are_logged_with_their_counts(
     said = Scripted(
         Draft("zqx one", ()),
         Draft("zqx two", ("r9",)),
-        Draft("zqx “three”", ("r1",)),
+        Draft("zqx P3 three", ("r1",)),
         Draft("Kept.", ("r1",)),
     )
     found = answer(ETHEREUM_SPLIT, FOUND, grammar(), said, GROUND)
     assert found.dropped == 3
     logged = [r.getMessage() for r in caplog.records]
     assert any("2" in m and NO_RECORD in m for m in logged)
-    assert any("1" in m and QUOTE_MARK in m for m in logged)
+    assert any("1" in m and PSEUDONYM in m for m in logged)
     assert "zqx" not in caplog.text
 
 
@@ -560,7 +553,9 @@ def _whole(word: str, text: str) -> bool:
 def test_activation_has_no_text_fields():
     """A viewpoint (whose finding id is its members' row ids) and a consensus, with distinctive words in every fill and
     every construction name: the activation record round-trips through JSON and holds opaque references, construction
-    ids, counts and the grammar hash; no finding id, row id, construction name or fill text; and so does the answer."""
+    ids, counts and the grammar hash; no finding id, row id, construction name or fill text; and the answer holds no
+    finding id, row id or construction name either (a reading's words, under its record, come from the snapshot's
+    readings, which this ground does not hold)."""
     private = six(words="zqx private words", name="qzv-slug-of-words")
     table = private.table()
     found = all_findings(table, SEED, CATEGORIES)
@@ -584,18 +579,23 @@ def test_activation_has_no_text_fields():
     assert all(str(c).startswith("cx-") for c in cast(list[object], constructions))
 
 
-def test_nothing_given_to_the_answerer_holds_a_person_a_row_a_finding_id_or_a_contributors_words():
+def test_nothing_given_to_the_answerer_holds_a_person_a_row_or_a_finding_id():
+    """Replaces "… or a contributor's words": the answerer is given people's words now (the operator's decision of
+    2026-11-20), each under its pseudonym; still no person id, row id, finding id or construction name."""
     private = six(words="zqx private words", name="qzv-slug-of-words")
     table = private.table()
     found = all_findings(table, SEED, CATEGORIES)
-    ground = ground_of(private.sessions, table, SEED, CATEGORIES)
+    counted = readings(private.sessions, by_words(private.found), lambda f, t: None)
+    ground = replace(
+        ground_of(private.sessions, table, SEED, CATEGORIES), readings=counted
+    )
     for question in (VIEWPOINTS, ETHEREUM_SPLIT, DECENTRALIZATION_CONSENSUS):
         said = Scripted(Draft("A paragraph.", ("r1",)))
         _ = answer(question, found, grammar(), said, ground)
         (given,) = said.given
         shown = repr(given)
         assert given.records
-        assert "zqx" not in shown and "qzv" not in shown
+        assert "zqx" in shown and "qzv" not in shown
         assert not any(_whole(row, shown) for row in table.rows)
         assert not any(f.id in shown for f in found)
 
@@ -664,8 +664,15 @@ def test_a_recheck_fault_fails_the_whole_answer(monkeypatch: pytest.MonkeyPatch)
         "a label with no claim came from what the group said, not from the works",
         "keep the words up to wherever a record has them",
         "where a work's words show what a viewpoint follows or departs from",
-        # what the harness checks, and the shape of the reply
-        "Write no quotation marks at all",
+        # the people's words (the operator's decision of 2026-11-20 replaces "Write no quotation marks at all")
+        "the readings it counts, each a person's pseudonym, their sentiment and their words",
+        "The readings are the people's own words",
+        "describe what they think and how each reasons from them",
+        "You may quote a person's words exactly, in double quotation marks",
+        'attributed only as "one person" or "another", never by the pseudonym',
+        "Do not invent words for anyone",
+        "Put no quotation marks around a label",
+        # the shape of the reply
         "Return an ordered list of paragraphs",
     ],
 )

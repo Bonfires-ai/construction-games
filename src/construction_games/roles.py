@@ -29,8 +29,9 @@ Every proposal still goes through the guards already built (``model.form_problem
 category checks, the harness's bounds on a note): a model proposes, the code decides.
 
 What is sent: interview turns (a sentence, the fills' words, a correction and the words it replaces; a reading's
-words to the picker), the seed's labels, claims and quotations, and findings (a brief's records). Never a token, a
-person id or a session id. The key
+words to the picker), the seed's labels, claims and quotations, and findings (a brief's records, each with the
+readings it counts: a pseudonym, a sentiment and the person's words). Never a token, a person id, a row id or a
+session id. The key
 is the client's ``Authorization`` header (``client``, from ``OPENROUTER_API_KEY``, read by the command): nothing here
 logs it or puts it in a message; a failure is logged by its type alone.
 """
@@ -264,7 +265,15 @@ class ModelAnswerer:
         given = {
             "question": brief.question,
             "records": [
-                {"reference": o.reference, "kind": o.kind, "sentence": o.sentence}
+                {
+                    "reference": o.reference,
+                    "kind": o.kind,
+                    "sentence": o.sentence,
+                    "readings": [
+                        {"person": r.person, "sentiment": r.sentiment, "words": r.words}
+                        for r in o.readings
+                    ],
+                }
                 for o in brief.records
             ],
             "claims": [{"label": c.label, "claim": c.text} for c in brief.claims],

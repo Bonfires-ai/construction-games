@@ -58,36 +58,31 @@ category ids to quotations, each with its work and passage), today ``seed_quotat
 ``quotations_for`` gives a record's, one category at a time in sorted order, each marked with its category's label.
 
 **What the answerer is given** (``Brief``, built by ``brief``): the question; per record (``Offer``) its opaque
-reference, its kind and the sentence the harness renders for it; the seed categories the records name (``Claim``), each
-once in the order the records name them, with its label and its claim; the quotations of those records, each once, in
-one list, each sent with its number from 0 (``Numbered``) and the label it is for, its work and its passage; and the
-fixed line of what a count covers. A batch category has no claim and cites no work: its label is in the sentences, and nothing more of it is
-given. No finding id (a viewpoint's is its members' row ids; the others hold seed category ids), no row id, no category
-id, no slot and no contributor's words leave the module. A record is offered only when it rechecks against the table
-(``rechecks``, over ``analysis.findings.recheck``); one that does not is neither offered nor shown. A recheck that
-raises is a fault, not a mismatch: ``RecheckFault`` with the fixed message ``FAULT``, raised outside the handler and
-from None, so the kind's own exception travels neither as cause nor as context, and the answer fails.
+reference, its kind, the sentence the harness renders for it, and the readings it counts (``readings_of``: those of
+its cells, or for readings no category reads the uncategorised ones of its place), each as its person's pseudonym
+(``P<n>``, stable inside the snapshot only), its sentiment and the person's words (``Said``); the seed categories the
+records name (``Claim``), each once in the order the records name them, with its label and its claim; the quotations of
+those records, each once, in one list, each sent with its number from 0 (``Numbered``) and the label it is for, its
+work and its passage; and the fixed line of what a count covers. A batch category has no claim and cites no work: its
+label is in the sentences, and nothing more of it is given. People's words are given (an operator's decision of
+2026-11-20: the agent reads what people said, without ids, and may paraphrase and quote it). No finding id (a
+viewpoint's is its members' row ids; the others hold seed category ids), no row id, no person id, no session id, no
+category id and no slot leave the module. A record is offered only when it rechecks against the table (``rechecks``,
+over ``analysis.findings.recheck``); one that does not is neither offered nor shown. A recheck that raises is a fault,
+not a mismatch: ``RecheckFault`` with the fixed message ``FAULT``, raised outside the handler and from None, so the
+kind's own exception travels neither as cause nor as context, and the answer fails.
 
 **The account's check** (``check``). The answerer writes paragraphs (``Draft``: a text, the references of the records
 it rests on, and the numbers of the quotations it chooses). Each is dropped with a fixed reason at the first rule it
 fails, and these are the only rules:
 
 1. it names one record or more, and every reference it names was offered (``NO_RECORD``);
-2. its text holds no double quotation mark (``QUOTE_MARK``, ``_QUOTING``: straight, curly, low and fullwidth double
-   marks, guillemets and corner brackets): a work is quoted by choosing, and the quotation is shown set apart. An
-   apostrophe or a single quote is no mark here, so "the holders' reasons" stays; the label rule's stricter
-   ``categories.quotation_mark_in`` is not used;
-3. its text shares no run of four words with a contributor's text that the brief does not also hold (``CONTRIBUTOR``):
-   the runs of every entry of the sessions, placed or unattached, of every status (its text, its about and its link
-   target; ``ground_of`` keeps them as digests, ``Ground.said``, so the ground holds no word of a turn), less the runs
-   of the brief's own record sentences, claim labels and claim texts, words compared as ``analysis.words`` gives them,
-   case and punctuation aside. This guards that the model's input is clean (nothing it
-   is given holds a contributor's words beyond what the records and the literature show anyway); it is not a filter
-   on what the paragraph claims, and restating a record's label is no leak.
+2. its text names no person by a pseudonym: ``P`` and digits, as a word (``PSEUDONYM``). A person is quoted, in double
+   quotation marks, as one person or another; a work is quoted by choosing, and the quotation is shown set apart.
 
 A quotation number is not a reason to drop a paragraph: one that is not a ``Numbered.number`` of the brief (an int,
 never a bool) is left out where the answer is built (``agent.answer``), and the paragraph stays. No number, quantity
-word, label or meaning of a paragraph is checked.
+word, label, quotation mark, quoted words or meaning of a paragraph is checked.
 
 **Bounds** (``bounded``). The table can count one person on both sides of a divide when they have a counted
 construction reading, proposed or confirmed, whose words are not, as whole words, in the sentence it was read from (a
@@ -113,7 +108,6 @@ harness, are how a reader checks it.
 
 from __future__ import annotations
 
-import hashlib
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -124,19 +118,16 @@ from construction_games.analysis.findings import recheck
 from construction_games.analysis.literature import literature
 from construction_games.analysis.statements import counts
 from construction_games.analysis.table import Session, Table
-from construction_games.analysis.words import words
 from construction_games.interview.schema import TOPICS
-from construction_games.interview.state import Fill
 from construction_games.seed.build import Grammar, terms_in
 from construction_games.seed.model import Seed, lookup_key
 
 __all__ = [
-    "CONTRIBUTOR",
     "FAULT",
     "NO_RECORD",
     "MenuEntry",
+    "PSEUDONYM",
     "QUESTION_FORMS",
-    "QUOTE_MARK",
     "Brief",
     "Claim",
     "Draft",
@@ -147,12 +138,14 @@ __all__ = [
     "Quotations",
     "Reading",
     "RecheckFault",
+    "Said",
     "bounded",
     "brief",
     "check",
     "ground_of",
     "menu_of",
     "quotations_for",
+    "readings_of",
     "rechecks",
     "render",
     "seed_quotations",
@@ -178,13 +171,9 @@ _SLOT = "{topic}"
 
 #: why a paragraph of the account was dropped (fixed, no text)
 NO_RECORD = "it names no record, or a record that was not offered"
-QUOTE_MARK = "its text holds a double quotation mark"
-CONTRIBUTOR = "its text holds four or more words in a row of a contributor's text"
-#: the shortest run of a contributor's words that drops a paragraph
-_CONTRIBUTOR_RUN = 4
-#: the marks that drop a paragraph: double quotation marks (straight, curly, low, reversed, fullwidth, double prime),
-#: guillemets, and the corner brackets in their full, white, vertical and halfwidth forms. No apostrophe or single quote
-_QUOTING = frozenset('"“”„‟⹂«»「」『』〝〞〟﹁﹂﹃﹄＂｢｣')
+PSEUDONYM = "its text names a person by a pseudonym"
+#: a pseudonym of the brief: ``P`` and digits, as a word
+_PSEUDONYM = re.compile(r"\bP\d+\b")
 #: the message of a recheck fault
 FAULT = "a finding could not be rechecked against the table: the answer is withheld"
 
@@ -372,18 +361,19 @@ class Reading:
 @dataclass(frozen=True)
 class Ground:
     """What a choice is checked against and a sentence rendered from: the table and what it was built from (the seed
-    and the category set), the quotations lookup, and of the sessions the table was built from only what the checks
-    read, as plain data an analysis can keep: ``said``, the digests (``digest``) of every run of
-    ``_CONTRIBUTOR_RUN`` words of every entry (``check``); ``topics``, each ``(row, topic)`` with a session; and
-    ``literal``, each ``(row, topic, state)`` where a session of the row has a literal reading (``bounded``)."""
+    and the category set), the quotations lookup, and of the sessions the table was built from only what the harness
+    reads, as plain data an analysis can keep: ``topics``, each ``(row, topic)`` with a session; ``literal``, each
+    ``(row, topic, state)`` where a session of the row has a literal reading (``bounded``); and ``readings``, the
+    counted readings with their words (``Reading``: the snapshot's, ``Snapshot.ground``), which a brief carries under
+    the records that count them (``readings_of``)."""
 
     table: Table
     seed: Seed
     categories: CategorySet
     quotations: Quotations
-    said: frozenset[str] = frozenset()
     topics: frozenset[tuple[str, str]] = frozenset()
     literal: frozenset[tuple[str, str, str]] = frozenset()
+    readings: tuple[Reading, ...] = ()
 
 
 def ground_of(
@@ -394,15 +384,8 @@ def ground_of(
     quotations: Quotations | None = None,
 ) -> Ground:
     """The ground of ``table``, built from ``sessions``, with ``quotations`` (by default ``seed_quotations(seed,
-    categories)``)."""
+    categories)``); no readings (an analysis's snapshot holds them)."""
     lookup = seed_quotations(seed, categories) if quotations is None else quotations
-    said = {
-        digest(run)
-        for session in sessions.values()
-        for fill in _entries(session)
-        for text in (fill.text, fill.about, fill.to or "")
-        for run in _runs(text)
-    }
     topics = {(s.row, s.state.topic) for s in sessions.values()}
     literal = {
         (s.row, s.state.topic, state)
@@ -415,24 +398,28 @@ def ground_of(
         seed,
         categories,
         lookup,
-        frozenset(said),
         frozenset(topics),
         frozenset(literal),
     )
 
 
-def digest(run: tuple[str, ...]) -> str:
-    """How ``Ground.said`` holds a run of words: the first 16 hex digits of the sha256 of the words joined by spaces."""
-    return hashlib.sha256(" ".join(run).encode("utf-8")).hexdigest()[:16]
-
-
-def _entries(session: Session) -> list[Fill]:
-    """Every entry of ``session``: the placed ones, then the unattached ones, of every status."""
-    graph = session.state
-    return [
-        *(fill for fills in graph.fills.values() for fill in fills),
-        *graph.unattached,
-    ]
+def readings_of(record: Finding, ground: Ground) -> tuple[Reading, ...]:
+    """The readings ``record`` counts, in the ground's order: those of its cells (a reading of a row in a column the
+    record rests on) or, for readings no category reads (``unanticipated``, which rests on no cell), the uncategorised
+    readings of its topic and state."""
+    if record.kind == "unanticipated":
+        place = (record.text_slots["topic"], record.text_slots["state"])
+        return tuple(
+            r
+            for r in ground.readings
+            if r.category is None and (r.topic, r.state) == place
+        )
+    cells = set(record.cells)
+    return tuple(
+        r
+        for r in ground.readings
+        if r.category is not None and (r.row, (r.topic, r.state, r.category)) in cells
+    )
 
 
 def _category_labels(slots: Slots) -> dict[str, str]:
@@ -806,12 +793,24 @@ def render(record: Finding) -> str:
 
 
 @dataclass(frozen=True)
+class Said:
+    """A reading as the answerer is given it under a record: its person's pseudonym, its sentiment and the person's
+    words. No row, no id."""
+
+    person: str
+    sentiment: str | None
+    words: str
+
+
+@dataclass(frozen=True)
 class Offer:
-    """What the answerer is given of one record: its opaque reference, its kind and the sentence shown for it."""
+    """What the answerer is given of one record: its opaque reference, its kind, the sentence shown for it and the
+    readings it counts (``readings_of``)."""
 
     reference: str
     kind: str
     sentence: str
+    readings: tuple[Said, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -865,7 +864,17 @@ def brief(
     quotations = {q: None for r in records.values() for q in quotations_for(r, ground)}
     return Brief(
         question,
-        tuple(Offer(ref, r.kind, render(r)) for ref, r in records.items()),
+        tuple(
+            Offer(
+                ref,
+                r.kind,
+                render(r),
+                tuple(
+                    Said(x.person, x.sentiment, x.words) for x in readings_of(r, ground)
+                ),
+            )
+            for ref, r in records.items()
+        ),
         tuple(Claim(seeded[cid].label, seeded[cid].claim) for cid in named),
         tuple(Numbered(at, q) for at, q in enumerate(quotations)),
         counted,
@@ -886,38 +895,12 @@ def rechecks(record: Finding, ground: Ground) -> bool:
     return found
 
 
-def _quotes(text: str) -> bool:
-    """Whether ``text`` holds a double quotation mark or a corner bracket (``_QUOTING``). An apostrophe or a single
-    quote is none: prose about a group writes the holders' reasons."""
-    return any(ch in _QUOTING for ch in text)
-
-
-def _runs(text: str) -> set[tuple[str, ...]]:
-    """Every run of ``_CONTRIBUTOR_RUN`` consecutive words of ``text`` (``analysis.words``)."""
-    found = words(text)
-    return {
-        tuple(found[at : at + _CONTRIBUTOR_RUN])
-        for at in range(len(found) - _CONTRIBUTOR_RUN + 1)
-    }
-
-
-def _contributed(ground: Ground, given: Brief) -> set[str]:
-    """The runs of every entry of the sessions, placed or unattached, of every status (its text, its about and its
-    link target: ``Ground.said``), less the runs of the brief's own text: its record sentences, claim labels and claim
-    texts; each as its digest."""
-    own = [o.sentence for o in given.records]
-    own += [part for claim in given.claims for part in (claim.label, claim.text)]
-    return set(ground.said) - {digest(run) for text in own for run in _runs(text)}
-
-
-def _dropped_for(draft: Draft, offered: set[str], contributed: set[str]) -> str | None:
+def _dropped_for(draft: Draft, offered: set[str]) -> str | None:
     """Why ``draft`` is dropped, at the first rule it fails (the module docstring), or None."""
     if not draft.references or not set(draft.references) <= offered:
         return NO_RECORD
-    if _quotes(draft.text):
-        return QUOTE_MARK
-    if {digest(run) for run in _runs(draft.text)} & contributed:
-        return CONTRIBUTOR
+    if _PSEUDONYM.search(draft.text):
+        return PSEUDONYM
     return None
 
 
@@ -925,13 +908,13 @@ def check(
     drafts: Sequence[Draft], given: Brief, ground: Ground
 ) -> tuple[list[Draft], list[tuple[Draft, str]]]:
     """The paragraphs kept, and the ones dropped with their reason, each in order (the module docstring); ``given`` is
-    what the answerer was given, and ``ground`` holds the runs of the sessions' entries a paragraph may not hold."""
+    what the answerer was given (``ground`` is not read: the checks need the brief alone)."""
+    del ground
     offered = {o.reference for o in given.records}
-    contributed = _contributed(ground, given)
     kept: list[Draft] = []
     dropped: list[tuple[Draft, str]] = []
     for draft in drafts:
-        reason = _dropped_for(draft, offered, contributed)
+        reason = _dropped_for(draft, offered)
         if reason is None:
             kept.append(draft)
         else:

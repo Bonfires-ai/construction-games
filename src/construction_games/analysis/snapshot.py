@@ -19,8 +19,8 @@ the grammar it ended with, and a categorise callable; ``load`` reads it back, fi
 * ``seed``: the seed's categories the analysis grew from, each with its label, claim, sources (work, passage,
   quotation), place in the tree and oppositions, and none of its everyday phrasings: the claims and quotations a
   record may show, and what a finding is rechecked against (every work, every declared opposition);
-* the ground's facts of the sessions (``agent.harness.Ground``): ``said``, the digests of the contributors' runs of
-  four words; ``topics`` and ``literal``, where a row has a session and a literal reading;
+* the ground's facts of the sessions (``agent.harness.Ground``): ``topics`` and ``literal``, where a row has a session
+  and a literal reading;
 * ``readings``: each counted reading (``readings``: the reading that stands for each counted statement, the table's
   own selection), as ``agent.harness.Reading``: its row, a pseudonym for its person (``P1``, ``P2``, … in order of
   first appearance, stable inside this snapshot only), its topic and state, its category (or none), its sentiment (or
@@ -123,7 +123,6 @@ class Snapshot:
     passes: int = 0
     added: tuple[int, int] = (0, 0)
     read: tuple[VersionRead, ...] = ()
-    said: frozenset[str] = frozenset()
     topics: frozenset[tuple[str, str]] = frozenset()
     literal: frozenset[tuple[str, str, str]] = frozenset()
     readings: tuple[Reading, ...] = ()
@@ -131,15 +130,15 @@ class Snapshot:
 
     def ground(self) -> Ground:
         """What ``agent.answer.answer`` checks against, from the snapshot alone: the table, the seed's categories (their
-        claims and quotations), the category set and the facts of the sessions."""
+        claims and quotations), the category set, the facts of the sessions and the readings."""
         return Ground(
             self.table,
             self.seed,
             self.categories,
             seed_quotations(self.seed, self.categories),
-            self.said,
             self.topics,
             self.literal,
+            self.readings,
         )
 
 
@@ -190,7 +189,6 @@ def make(
         passes=passes,
         added=added,
         read=read,
-        said=ground.said,
         topics=ground.topics,
         literal=ground.literal,
         readings=readings(rows, categorise, sentiment),
@@ -314,7 +312,6 @@ def _dump(s: Snapshot) -> dict[str, object]:
             {k: v for k, v in asdict(c).items() if k != "says"}
             for c in s.seed.categories
         ],
-        "said": sorted(s.said),
         "topics": sorted(list(x) for x in s.topics),
         "literal": sorted(list(x) for x in s.literal),
         "readings": [asdict(r) for r in s.readings],
@@ -404,7 +401,6 @@ def _parse(raw: dict[str, Any]) -> Snapshot:
         passes=raw["passes"],
         added=(added["forms"], added["categories"]),
         read=tuple(VersionRead(**r) for r in raw["read"]),
-        said=frozenset(raw["said"]),
         topics=frozenset((row, topic) for row, topic in raw["topics"]),
         literal=frozenset((row, topic, state) for row, topic, state in raw["literal"]),
         readings=tuple(Reading(**r) for r in raw["readings"]),
