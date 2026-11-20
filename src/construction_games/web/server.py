@@ -1028,10 +1028,12 @@ def main(argv: Sequence[str] | None = None, data_dir: Path = INTERVIEW_DIR) -> i
         return 2
     _ = os.environ.setdefault("MK_TURN_SPACY_MODEL", "en_core_web_sm")
     _ = os.environ.setdefault("HF_HUB_OFFLINE", "1")
-    # the request log (this module's INFO lines) and every library's warnings; no library's INFO, which this module's
-    # rules do not cover
+    # the request log (this module's INFO lines), why an account's paragraphs were dropped (``agent.answer``'s INFO
+    # lines: counts and fixed reasons, no text) and every library's warnings; no other library's INFO, which this
+    # module's rules do not cover
     logging.basicConfig(level=logging.WARNING, format="%(message)s")
     _log.setLevel(logging.INFO)
+    logging.getLogger("construction_games.agent.answer").setLevel(logging.INFO)
     interviewer, answerer, on = roles_for(model, key, seed)
     engine = RuntimeEngine(ENGINE_PORT, ENGINE_DATA, out=data_dir / "engine")
     server: ThreadingHTTPServer | None = None

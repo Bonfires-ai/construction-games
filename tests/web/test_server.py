@@ -359,12 +359,22 @@ def test_the_server_needs_the_key_for_a_model_and_never_prints_it(
     assert "needs OPENROUTER_API_KEY" in capfd.readouterr().err
     assert started == []
     monkeypatch.setenv("OPENROUTER_API_KEY", KEY)
-    assert (
-        main(["--model", "vendor/m"], data_dir=tmp_path) == 1
-    )  # the engine did not start
-    out, err = capfd.readouterr()
-    assert "the runtime engine did not start" in err
-    assert KEY not in out + err and len(started) == 1
+    shown = [
+        logging.getLogger(f"construction_games.{n}")
+        for n in ("web.server", "agent.answer")
+    ]
+    try:
+        assert (
+            main(["--model", "vendor/m"], data_dir=tmp_path) == 1
+        )  # the engine did not start
+        out, err = capfd.readouterr()
+        assert "the runtime engine did not start" in err
+        assert KEY not in out + err and len(started) == 1
+        # why an account's paragraphs were dropped is shown (counts and fixed reasons, no text): a real run watches it
+        assert [logger.level for logger in shown] == [logging.INFO, logging.INFO]
+    finally:
+        for logger in shown:
+            logger.setLevel(logging.NOTSET)
 
 
 def test_the_model_roles_are_the_model_interviewer_and_answerer_or_none(
