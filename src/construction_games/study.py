@@ -104,10 +104,11 @@ from construction_games.interview.chat import PORT as ENGINE_PORT
 from construction_games.interview.harness import REPLY_WORDS
 from construction_games.interview.log import Event, InputLog
 from construction_games.interview.reader import EngineUnavailable
-from construction_games.interview.recap import corrections, showings
+from construction_games.interview.recap import corrections, identity_of, showings
 from construction_games.interview.schema import STATES, TOPICS
 from construction_games.interview.state import (
     Fill,
+    Identity,
     admit_agent_fill,
     closed,
     paired,
@@ -614,17 +615,24 @@ def report(data_dir: Path) -> list[str]:
 
 
 def _lines_looked_over(sessions: Iterable[Sequence[Event]]) -> tuple[int, int, int]:
-    """Of the lines the member checks put to people (their ``answered`` records): kept, corrected (rejected with a
-    correction: a turn with words after the close, answering an ``asked`` event there) and rejected with nothing
-    instead."""
+    """Of the lines the member checks put to people: kept, corrected (rejected with a correction: a turn with words
+    after the close, answering an ``asked`` event there) and rejected with nothing instead. A later showing lists the
+    whole view again, so each line counts once per session, by the answer the person gave it last (the showings in
+    order, each answer from its ``answered`` record, keyed by the line's identity)."""
     kept = noes = corrected = 0
     for events in sessions:
-        for record in records(events).values():
-            for _, grade, _ in record.answers or ():
-                if grade in ("elaborated_yes", "bare_yes"):
-                    kept += 1
-                else:
-                    noes += 1
+        topic, recorded = events[0].topic, records(events)
+        last: dict[Identity, str] = {}
+        for turn, move in paired(events)[0].items():
+            record = recorded.get(turn)
+            if move is None or move.kind != "recap" or record is None:
+                continue
+            shown = move.lines or ()
+            for at, grade, _ in record.answers or ():
+                if 0 <= at < len(shown):
+                    last[identity_of(shown[at], topic)] = grade
+        yeses = sum(1 for grade in last.values() if grade in ("elaborated_yes", "bare_yes"))  # fmt: skip
+        kept, noes = kept + yeses, noes + len(last) - yeses
         end = next(e.seq for e in events if e.kind == "closed")
         said_at = {e.seq: e for e in events if e.kind == "said"}
         corrected += sum(

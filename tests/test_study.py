@@ -17,7 +17,7 @@ from construction_games.analysis.categories import Categories, seed_categories
 from construction_games.analysis.snapshot import SNAPSHOT, load, make, write
 from construction_games.growth.batch import BatchReport
 from construction_games.growth.versions import Versions, root
-from construction_games.interview.log import Event, InputLog
+from construction_games.interview.log import Event, InputLog, Line
 from construction_games.roles import NoCategories, NoForms, NoNotes
 from construction_games.study import analyse, main, said
 from tests.growth.test_batch import SEED, TOPIC, asked, closed
@@ -401,6 +401,62 @@ def test_the_report_says_how_the_study_went_in_counts_and_opaque_ids(
     ) in lines
     for words in (MEANS, COSTS, "nobody owns it", "too slow", "p-1", "s-1"):
         assert words not in printed
+
+
+def showing(
+    session: str, seq: int, lines: tuple[Line, ...], grades: tuple[str, ...]
+) -> list[Event]:
+    """A showing of ``lines`` at ``seq``, the person's answer and its record (each line its grade)."""
+    answers = tuple((at, grade, ()) for at, grade in enumerate(grades))
+    reply = "yes" if all(g == "elaborated_yes" for g in grades) else "no"
+    return [
+        Event("recap", session, "p-1", TOPIC, seq, lines=lines, grammar="v-1"),
+        Event("said", session, "p-1", TOPIC, seq + 1),
+        Event(
+            "answered",
+            session,
+            "p-1",
+            TOPIC,
+            seq + 2,
+            turn=seq + 1,
+            reply=reply,
+            answers=answers,
+        ),  # fmt: skip
+    ]
+
+
+def test_a_line_looked_over_twice_counts_once_by_its_latest_answer(tmp_path: Path):
+    """A later analysis reads a correction, so the view is shown again, every line of it: each line counts once, as
+    the person last answered it (three kept, one corrected), not once per showing."""
+    means, slow = LINES
+    handoffs: Line = ("reason", TOPIC, 2, "handoffs", None)
+    fine: Line = ("position", TOPIC, 8, "fine for us", None)
+    logged(
+        tmp_path,
+        *finished("s-1", "p-1"),
+        *showing(
+            "s-1",
+            4,
+            (means, slow, handoffs),
+            ("elaborated_yes", "rejection", "elaborated_yes"),
+        ),  # fmt: skip
+        Event(
+            "asked",
+            "s-1",
+            "p-1",
+            TOPIC,
+            7,
+            state="position",
+            about=TOPIC,
+            text="too slow",
+            turn=2,
+        ),  # fmt: skip
+        Event("said", "s-1", "p-1", TOPIC, 8, text="It is fine for us."),
+        *showing("s-1", 9, (means, fine, handoffs), ("elaborated_yes",) * 3),
+    )
+    assert "Lines looked over: 3 kept, 1 corrected, 0 rejected." in study.report(
+        tmp_path
+    )
 
 
 def test_the_report_before_any_analysis_says_so(
