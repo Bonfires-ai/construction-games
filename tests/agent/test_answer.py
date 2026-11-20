@@ -15,6 +15,7 @@ import pytest
 
 from construction_games.agent.answer import (
     ANSWERER_PROMPT,
+    COUNTED,
     NOTHING_CHOSEN,
     NOTHING_SHOWN,
     Answer,
@@ -146,6 +147,23 @@ def test_unmatched_question_says_what_can_be_asked():
         note="",
     )
     assert "where does the group split on ethereum" in found.forms
+
+
+def test_every_answer_carries_what_counted_means_beside_its_sentences():
+    """One fixed line, its own field, in every answer: what "counted" means (the table's ``counts``) and that a reading
+    waiting for confirmation is in no count. It is never inside a sentence."""
+    assert COUNTED == (
+        "Counted means the table counts the reading: it is proposed or confirmed and not read through a form on trial, "
+        "and a reading the agent made counts only once the person has confirmed it. A reading of the agent's that "
+        "waits for confirmation, a reading on trial, and a reading declined, withdrawn or answered with a no are in no "
+        "count, and a person whose only readings at a place are of these kinds is not counted there."
+    )
+    question = "where does the group split on ethereum"
+    shown = answer(question, FOUND, grammar(), Scripted(Item("r1")), GROUND)
+    unmatched = answer("what is the weather like", FOUND, grammar(), Silent(), GROUND)
+    nothing = answer(question, FOUND, grammar(), Scripted(), GROUND)
+    assert {a.counted for a in (shown, unmatched, nothing)} == {COUNTED}
+    assert not any(COUNTED in s for s in shown.sentences)
 
 
 def test_an_answerer_that_chooses_nothing_gives_a_fixed_line_and_the_forms():

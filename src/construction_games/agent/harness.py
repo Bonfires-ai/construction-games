@@ -15,21 +15,26 @@ seed has no terms, so on the real data a question names categories by their labe
 
 **Rendering** (``render``): one sentence per record from its kind's template, filled only from its ``text_slots``.
 Numbers are digits, labels are bare, and no template uses a quantity word ("most", "all", "none", "majority", a share)
-or a quotation mark. A template says only what its slots hold. The wording rules:
+or a quotation mark (a batch label never holds one: ``categories.LABEL_QUOTES``; some seed labels hold an apostrophe).
+A template says only what its slots hold, and the slots count counted readings and counted statements only
+(``statements.counts``; ``agent.answer.COUNTED`` says what that means on the page). A person whose reading waits for
+confirmation is in none of them. So every template speaks of what is counted, never of what people said, made, gave,
+set, raised or spoke: the one verb it puts on a counted number of people is that they hold a category. The wording:
 
-* a count is "n of the m who spoke here", m being the people whose reading there counts (``Table.spoke_here``);
-* a silence says how many were silent and how many spoke, never "n of m"; with ``spoke`` 0, that no reading there
-  counts yet (a person whose reading is pending may have spoken: the slots cannot say);
-* an objection divide: "n hold P; k of them raised O against it";
+* a count is "n of the m counted here", m being the persons counted at the place (``Table.spoke_here``);
+* a silence: "s people asked about the <state> have no reading there, where c are counted", never "n of m"; with
+  ``spoke`` 0, "…, and no reading there counts yet";
+* an objection divide: "n hold P; k of them hold the objection O against it";
 * a lone dissent: "1 holds X where the other n hold c"; "opposes" only when ``opposed`` is 1;
 * pending people: only that their reading is not yet confirmed, in a clause of its own, from the ``pending`` slot;
   they are in no count;
 * a divide between two categories: when ``bound`` is set, every count of it says "up to";
-* what is said under a position, from ``depth`` and ``breadth`` (``_shape``): the levels below the position (depth
-  less the position itself) and what they hold, and the largest number of reasons, objections, conditions and links one
-  holder makes under it;
-* a place where m is 0 (an empty table, or only pending readings): a fixed sentence that no reading counts there yet,
-  never "of the 0".
+* the counted statements under a position, from ``depth`` and ``breadth`` (``_shape``): the levels below the position
+  (depth less the position itself) and what they hold, and the largest number of counted reasons, objections,
+  conditions and links a holder has under it; and "g of them have a counted reason for it";
+* a place where m is 0 (an empty table, or only readings that wait): a fixed sentence that no reading counts there yet,
+  never "of the 0". Counts are of persons only (``Table.spoke_here``); a work row, if one is ever built, is in none of
+  them, and these sentences would then need a word for it.
 
 Slots no template renders: a divide's per-side depth and breadth, a lone dissent's depth and breadth, and a viewpoint's
 member rows (``row_*``), which never leave the module. A chosen quotation is never part of the sentence: the answer
@@ -65,7 +70,8 @@ Known limit, not fixed: the same literal reading can make a finding of the wrong
 counted reading by a form whose literal text is not in its sentence can put a person in a second category of a place,
 so one side's holders fall inside the other's: the divide between them disappears, and a consensus (or an objection
 divide, a lone dissent, or any other kind's counts) is reported for a category the person may not hold. No shipped form
-can do this today; a later change to how a reading's words are matched in its sentence closes it.
+can do this today; a grown form with such a literal text could, once promoted (on trial its readings never count). A
+later change to how a reading's words are matched in its sentence closes it.
 
 Stated limit: nothing the model writes is shown, so it cannot misstate a finding; it can mislead only by what it
 leaves out and the order it picks.
@@ -368,16 +374,6 @@ def bounded(finding: Finding, ground: Ground) -> bool:
 
 # -- rendering -------------------------------------------------------------------------------------------------------
 
-#: per state: the verb for one, for more than one, and what is held
-_VERB: dict[str, tuple[str, str, str]] = {
-    "meaning": ("holds", "hold", "the meaning"),
-    "position": ("holds", "hold", "the position"),
-    "reason": ("gives", "give", "the reason"),
-    "objection": ("raises", "raise", "the objection"),
-    "example": ("gives", "give", "the example"),
-    "condition": ("sets", "set", "the condition"),
-    "link": ("draws", "draw", "the link"),
-}
 _MARK = {
     "cited": "which the works cite as opposed",
     "inferred": "which are inferred from the works to be opposed",
@@ -385,15 +381,18 @@ _MARK = {
 }
 
 
-def _verb(n: int, state: str) -> str:
-    one, more, _ = _VERB.get(state, ("holds", "hold", ""))
-    return one if n == 1 else more
+def _verb(n: int) -> str:
+    """The one verb a template puts on a counted number of people: they hold a category, whatever its state."""
+    return "holds" if n == 1 else "hold"
 
 
 def _does(n: int, state: str, label: str, many: bool = False) -> str:
     """``n``'s verb and the state's noun (plural for ``many`` labels) before ``label``: "hold the position X"."""
-    noun = _VERB.get(state, ("", "", f"the {state}"))[2] + ("s" if many else "")
-    return f"{_verb(n, state)} {noun} {label}"
+    return f"{_verb(n)} the {state}{'s' if many else ''} {label}"
+
+
+def _be(n: int) -> str:
+    return "is" if n == 1 else "are"
 
 
 def _plural(n: int, one: str, more: str) -> str:
@@ -430,35 +429,34 @@ _BELOW = {1: "a reason, objection, condition or link", 2: "an example under a re
 
 
 def _shape(slots: Slots) -> str:
-    """What is said under a position, when the slots have its depth and breadth: the most any holder's cell has
-    (``finding.shape``) of the table's ``Shape`` (``table._shape``). Depth counts the position itself: 1 alone, 2 with
-    a reason, objection, condition or link under it, 3 with a reason and an example under that reason's key. Breadth is
-    the number of distinct counted reasons, objections, conditions and links under it, for one holder."""
+    """The counted statements under a position, when the slots have its depth and breadth: the most any holder's cell
+    has (``finding.shape``) of the table's ``Shape`` (``table._shape``), which is built from counted statements only
+    (``table._counted``). Depth counts the position itself: 1 alone, 2 with a counted reason, objection, condition or
+    link under it, 3 with a counted reason and a counted example under that reason's key. Breadth is the number of
+    distinct counted reasons, objections, conditions and links under it, for one holder."""
     if "depth" not in slots or "breadth" not in slots:
         return ""
     below, breadth = _int(slots, "depth") - 1, _int(slots, "breadth")
     if below < 1:
-        return f"; {breadth} statements are made under it"
+        return f"; {breadth} counted statements {_be(breadth)} under it"
     held = f" ({_BELOW[below]})" if below in _BELOW else ""
     return (
-        f"; statements under it go {_plural(below, 'level', 'levels')} down at the deepest{held}, and {breadth} is "
-        "the largest number of reasons, objections, conditions and links a holder makes under it"
+        f"; counted statements under it go {_plural(below, 'level', 'levels')} down at the deepest{held}, and "
+        f"{breadth} is the largest number of counted reasons, objections, conditions and links a holder has under it"
     )
 
 
 def _holds(slots: Slots) -> str:
-    """The opening clause of a count: On <topic>, n of the m who spoke here <hold the state> <label>."""
+    """The opening clause of a count: On <topic>, n of the m counted here hold the <state> <label>."""
     n, m, state = _int(slots, "n"), _int(slots, "m"), _str(slots, "state")
-    return f"On {slots['topic']}, {n} of the {m} who spoke here {_does(n, state, _str(slots, 'label'))}"
+    return f"On {slots['topic']}, {n} of the {m} counted here {_does(n, state, _str(slots, 'label'))}"
 
 
 def _consensus(slots: Slots) -> str:
     out = _holds(slots)
     if "confirmed" in slots:
         confirmed = _int(slots, "confirmed")
-        out += (
-            f"; {confirmed} of them {'has' if confirmed == 1 else 'have'} confirmed it"
-        )
+        out += f"; {confirmed} of their readings {_be(confirmed)} confirmed"
     out += _shape(slots)
     pending = _int(slots, "pending")
     if pending == 1:
@@ -470,7 +468,7 @@ def _consensus(slots: Slots) -> str:
 
 def _reasons(slots: Slots, prefix: str, up: str) -> list[str]:
     return [
-        f"{up}{n} {_verb(n, 'reason')} the reason {label}"
+        f"{up}{n} {_verb(n)} the reason {label}"
         for _, label, n in _listed(slots, prefix)
     ]
 
@@ -478,9 +476,9 @@ def _reasons(slots: Slots, prefix: str, up: str) -> list[str]:
 def _divides(slots: Slots, bound: bool) -> str:
     if slots["source"] == "objection":
         k = _int(slots, "k")
-        out = f"{_holds(slots)}; {k} of them raised the objection {slots['objection_label']} against it"
+        out = f"{_holds(slots)}; {k} of them hold the objection {slots['objection_label']} against it"
         out += "".join(
-            f"; {n} of them {_verb(n, 'reason')} the reason {label}"
+            f"; {n} of them {_verb(n)} the reason {label}"
             for _, label, n in _listed(slots, "reason")
         )
         return out + _shape(slots)
@@ -490,9 +488,8 @@ def _divides(slots: Slots, bound: bool) -> str:
     n_a, n_b, both = _int(slots, "n_a"), _int(slots, "n_b"), _int(slots, "both")
     mark = _MARK.get(_str(slots, "mark"), "which are opposed")
     out = (
-        f"On {slots['topic']}, the group splits on the {state} between {a} and {b}, {mark}: {up}{n_a} of the {m} who "
-        f"spoke here {_verb(n_a, state)} {a}, {up}{n_b} {_verb(n_b, state)} {b} and {up}{both} "
-        f"{_verb(both, state)} both"
+        f"On {slots['topic']}, the group splits on the {state} between {a} and {b}, {mark}: {up}{n_a} of the {m} "
+        f"counted here {_verb(n_a)} {a}, {up}{n_b} {_verb(n_b)} {b} and {up}{both} {_verb(both)} both"
     )
     for side, label in (("reason_a", a), ("reason_b", b)):
         reasons = _reasons(slots, side, up)
@@ -507,7 +504,7 @@ def _viewpoints(slots: Slots) -> str:
         _str(slots, f"held_{i}"): _str(slots, f"held_{i}_label")
         for i in range(1, held + 1)
     }
-    out = f"{n} of the {m} who spoke here form a viewpoint: they hold {_plural(held, 'category', 'categories')} in common"
+    out = f"{n} of the {m} counted here form a viewpoint: they hold {_plural(held, 'category', 'categories')} in common"
     if held:
         out += f" ({'; '.join(labels.values())})"
         distinct = _int(slots, "distinct")
@@ -525,30 +522,33 @@ def _viewpoints(slots: Slots) -> str:
 def _not_separable(slots: Slots) -> str:
     people, pairs, sparse = (_int(slots, k) for k in ("people", "pairs", "sparse"))
     if people == 0:
-        return "No reading counts yet, so viewpoints cannot be told apart"
-    out = f"Viewpoints cannot be told apart among the {people} who spoke here"
+        return "No reading counts yet, so viewpoints cannot be separated"
+    out = f"Viewpoints cannot be separated among the {people} counted here"
     if pairs:
-        out += f": {sparse} of the {pairs} pairs of them share too little of what they said to be compared"
+        out += f": {sparse} of the {pairs} pairs of them share too small a part of what is counted to be compared"
     return out
 
 
 def _different_meaning(slots: Slots) -> str:
-    """n of the m hold the position; of them, how many mean each thing by the topic (the holders under a categorised
-    meaning, by their meaning: ``meaning_<i>_n``)."""
+    """n of the m hold the position; of them, how many hold each meaning of the topic (the holders under a counted,
+    categorised meaning, by that meaning: ``meaning_<i>_n``)."""
     meanings = _listed(slots, "meaning")
-    said = [
-        f"{n}{' of them' if at == 0 else ''} {'means' if n == 1 else 'mean'} {label}"
+    held = [
+        f"{n}{' of them' if at == 0 else ''} {_verb(n)} the meaning {label}"
         for at, (_, label, n) in enumerate(meanings)
     ]
-    out = f"{_holds(slots)}; by the word {slots['topic']}, {_and(said)}"
+    out = f"{_holds(slots)}; by the word {slots['topic']}, {_and(held)}"
     if sum(n for _, _, n in meanings) > _int(slots, "n"):
-        out += " (someone who restated the meaning is counted under the meanings they gave)"
+        out += " (a holder can be counted under more than 1 meaning)"
     return out + _shape(slots)
 
 
 def _grounded(slots: Slots) -> str:
+    """n of the m hold the position; ``grounded`` of them have a counted reason under it (findings.grounded_or_bare:
+    a reason among the counted children of the holder's cell, categorised or not), ``bare`` do not."""
     grounded, bare = _int(slots, "grounded"), _int(slots, "bare")
-    out = f"{_holds(slots)}; {grounded} of them {'gives' if grounded == 1 else 'give'} a reason for it and {bare} "
+    have = "has" if grounded == 1 else "have"
+    out = f"{_holds(slots)}; {grounded} of them {have} a counted reason for it and {bare} "
     out += "does not" if bare == 1 else "do not"
     return out + _shape(slots)
 
@@ -574,19 +574,27 @@ def _links(slots: Slots) -> str:
 
 
 def _silences(slots: Slots) -> str:
+    """``silent``: the persons asked at the place who have no live reading there, counted or waiting
+    (``Table.silent``); ``spoke``: the persons counted there (``Table.spoke_here``)."""
     silent, spoke = _int(slots, "silent"), _int(slots, "spoke")
-    who = f"{_plural(silent, 'person', 'people')} asked about the {slots['state']} {'was' if silent == 1 else 'were'}"
-    out = f"On {slots['topic']}, {who} silent"
+    have = "has" if silent == 1 else "have"
+    out = f"On {slots['topic']}, {_plural(silent, 'person', 'people')} asked about the {slots['state']} {have} no "
+    out += "reading there"
     return out + (
-        "; no reading here counts yet" if spoke == 0 else f", where {spoke} spoke"
+        ", and no reading there counts yet"
+        if spoke == 0
+        else f", where {spoke} {_be(spoke)} counted"
     )
 
 
 def _unanticipated(slots: Slots) -> str:
+    """``fills`` counted readings no category reads, held by ``n`` of the ``m`` counted at the place
+    (``Table.uncategorised``)."""
     n, m, fills = _int(slots, "n"), _int(slots, "m"), _int(slots, "fills")
+    held = "it is" if fills == 1 else "they are"
     return (
-        f"On {slots['topic']}, {n} of the {m} who spoke here about the {slots['state']} said things the categories "
-        f"do not read yet, in {_plural(fills, 'fill', 'fills')}"
+        f"On {slots['topic']}, {_plural(fills, 'counted reading', 'counted readings')} on the {slots['state']} "
+        f"{_be(fills)} not read by the categories yet; {held} held by {n} of the {m} counted here"
     )
 
 
@@ -595,7 +603,7 @@ def _lone_dissent(slots: Slots) -> str:
     others = [label for _, label, _ in _listed(slots, "other")]
     lone = m - n
     out = (
-        f"On {slots['topic']}, {lone} of the {m} who spoke here "
+        f"On {slots['topic']}, {lone} of the {m} counted here "
         f"{_does(lone, state, _and(others), many=len(others) > 1)} where the other "
         f"{n} {_does(n, state, _str(slots, 'label'))}"
     )
@@ -611,7 +619,7 @@ def _uptake(slots: Slots) -> str:
     sit = "it sits" if categories == 1 else "they sit"
     return (
         f"Of the {_plural(categories, 'category', 'categories')} the work {slots['work']} has in the seed, {held} "
-        f"{'is' if held == 1 else 'are'} held, by {n} of the {m} who spoke where {sit}"
+        f"{_be(held)} held, by {n} of the {m} counted where {sit}"
     )
 
 
@@ -653,12 +661,12 @@ def render(record: Finding) -> str:
     quotation: a chosen one travels beside it (``agent.answer.Answer.quotations``). ``KeyError`` for a kind with no
     template."""
     slots = record.text_slots
-    said = _no_reading(record)
-    if said is None and record.kind == "divides":
-        said = _divides(slots, record.bound)
-    elif said is None:
-        said = _TEMPLATES[record.kind](slots)
-    return said + "."
+    sentence = _no_reading(record)
+    if sentence is None and record.kind == "divides":
+        sentence = _divides(slots, record.bound)
+    elif sentence is None:
+        sentence = _TEMPLATES[record.kind](slots)
+    return sentence + "."
 
 
 # -- what the answerer is shown, and what it chose -------------------------------------------------------------------

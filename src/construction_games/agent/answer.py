@@ -54,6 +54,7 @@ from construction_games.seed.build import Grammar
 
 __all__ = [
     "ANSWERER_PROMPT",
+    "COUNTED",
     "NOTHING_CHOSEN",
     "NOTHING_SHOWN",
     "Answer",
@@ -65,6 +66,17 @@ __all__ = [
 #: the fixed line of an answer that shows no finding: the answerer chose none, or everything it chose was dropped
 NOTHING_CHOSEN = "Nothing was chosen from the findings this question matched."
 NOTHING_SHOWN = "The findings chosen for this question could not be shown."
+#: what "counted" means in every sentence, carried by every answer for the page to show under it. It is the table's
+#: definition (analysis/table.py:38-42, ``statements.counts`` at analysis/statements.py:96-100): an entry counts when it
+#: is not provisional (read through a form on trial), its status is proposed or confirmed, and, when the agent read it,
+#: it is confirmed. A person counts at a place only through such an entry (``Table.spoke_here``, table.py:214-216); a
+#: person whose live entries there all fail it is ``pending`` (table.py:68-69), in no count.
+COUNTED = (
+    "Counted means the table counts the reading: it is proposed or confirmed and not read through a form on trial, "
+    "and a reading the agent made counts only once the person has confirmed it. A reading of the agent's that waits "
+    "for confirmation, a reading on trial, and a reading declined, withdrawn or answered with a no are in no count, "
+    "and a person whose only readings at a place are of these kinds is not counted there."
+)
 
 #: what the answerer (a model, wired in a later task) is told, with the offers of the records the question triggered
 ANSWERER_PROMPT = """\
@@ -92,7 +104,8 @@ class Answerer(Protocol):
 class Answer:
     """An answer: the rendered sentences, how many chosen items were dropped, the activation record, each sentence's
     opaque reference and chosen quotation or None (same order), the questions that can be asked when no sentence is
-    shown, and a fixed line when the question matched but nothing is shown."""
+    shown, a fixed line when the question matched but nothing is shown, and the fixed line of what "counted" means
+    (``COUNTED``), to show under the answer."""
 
     sentences: list[str]
     dropped: int
@@ -101,6 +114,7 @@ class Answer:
     quotations: list[Quotation | None] = field(default_factory=list)
     forms: list[str] = field(default_factory=list)
     note: str = ""
+    counted: str = COUNTED
 
 
 def activation(grammar_hash: str, stated: Mapping[str, Finding]) -> dict[str, object]:

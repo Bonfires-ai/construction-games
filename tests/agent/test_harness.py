@@ -77,66 +77,68 @@ def marked(found: Sequence[Finding], ground: Ground) -> list[Finding]:
 # -- the templates ---------------------------------------------------------------------------------------------------
 
 #: depth 3, breadth 4: the table's depth counts the position itself (table.py ``_shape``), and breadth counts its
-#: reasons, objections, conditions and links
+#: counted reasons, objections, conditions and links
 SHAPE = (
-    "statements under it go 2 levels down at the deepest (an example under a reason), and 4 is the largest number "
-    + "of reasons, objections, conditions and links a holder makes under it"
+    "counted statements under it go 2 levels down at the deepest (an example under a reason), and 4 is the largest "
+    + "number of counted reasons, objections, conditions and links a holder has under it"
 )
 #: depth 2, breadth 1
 SHAPE_2_1 = (
-    "statements under it go 1 level down at the deepest (a reason, objection, condition or link), and 1 is the "
-    + "largest number of reasons, objections, conditions and links a holder makes under it"
+    "counted statements under it go 1 level down at the deepest (a reason, objection, condition or link), and 1 is "
+    + "the largest number of counted reasons, objections, conditions and links a holder has under it"
 )
 RENDERED = {
-    PLAIN: "On decentralization, 6 of the 6 who spoke here hold the meaning label of dm-plain; 1 of them has "
-    + "confirmed it.",
-    "consensus:ethereum:objection:o-fees": "On ethereum, 2 of the 2 who spoke here raise the objection label of o-fees.",
-    RAISED: "On ethereum, 3 of the 6 who spoke here hold the position label of p-neutral; 2 of them raised the "
-    + f"objection label of o-fees against it; 1 of them gives the reason label of r-open; {SHAPE}.",
+    PLAIN: "On decentralization, 6 of the 6 counted here hold the meaning label of dm-plain; 1 of their readings is "
+    + "confirmed.",
+    "consensus:ethereum:objection:o-fees": "On ethereum, 2 of the 2 counted here hold the objection label of o-fees.",
+    RAISED: "On ethereum, 3 of the 6 counted here hold the position label of p-neutral; 2 of them hold the objection "
+    + f"label of o-fees against it; 1 of them holds the reason label of r-open; {SHAPE}.",
     SPLIT: "On ethereum, the group splits on the position between label of p-captured and label of p-neutral, which "
-    + "the works cite as opposed: up to 2 of the 6 who spoke here hold label of p-captured, up to 3 hold label "
-    + "of p-neutral and up to 0 hold both; behind label of p-captured, up to 2 give the reason it costs too much; "
-    + "behind label of p-neutral, up to 1 gives the reason label of r-open.",
+    + "the works cite as opposed: up to 2 of the 6 counted here hold label of p-captured, up to 3 hold label "
+    + "of p-neutral and up to 0 hold both; behind label of p-captured, up to 2 hold the reason it costs too much; "
+    + "behind label of p-neutral, up to 1 holds the reason label of r-open.",
     "divides:seed:decentralization:position:dp-no:dp-yes": "On decentralization, the group splits on the position "
     + "between label of dp-no and label of dp-yes, which are inferred from the works to be opposed: up to "
-    + "3 of the 6 who spoke here hold label of dp-no, up to 3 hold label of dp-yes and up to 0 hold both.",
-    "viewpoints:p1,p2,p3": "3 of the 6 who spoke here form a viewpoint: they hold 4 categories in common (label of "
+    + "3 of the 6 counted here hold label of dp-no, up to 3 hold label of dp-yes and up to 0 hold both.",
+    "viewpoints:p1,p2,p3": "3 of the 6 counted here form a viewpoint: they hold 4 categories in common (label of "
     + "dm-plain; label of dp-yes; label of c-scale; label of p-neutral), and 2 of these are not held outside it (label "
     + "of dp-yes; label of p-neutral).",
-    "same_position_different_meaning:ethereum:p-neutral": "On ethereum, 3 of the 6 who spoke here hold the position "
-    + "label of p-neutral; by the word ethereum, 2 of them mean label of m-tool and 1 means label of m-commons; "
-    + f"{SHAPE}.",
-    "grounded_or_bare:ethereum:p-neutral": "On ethereum, 3 of the 6 who spoke here hold the position label of "
-    + f"p-neutral; 2 of them give a reason for it and 1 does not; {SHAPE}.",
-    "grounded_or_bare:ethereum:b-local": "On ethereum, 1 of the 6 who spoke here holds the position local first; 0 "
-    + f"of them give a reason for it and 1 does not; {SHAPE_2_1}.",
-    "grounded_or_bare:decentralization:dp-no": "On decentralization, 3 of the 6 who spoke here hold the position "
-    + "label of dp-no; 0 of them give a reason for it and 3 do not; 0 statements are made under it.",
-    "outside_literature:ethereum:position:b-local": "On ethereum, 1 of the 6 who spoke here holds the position local "
+    "same_position_different_meaning:ethereum:p-neutral": "On ethereum, 3 of the 6 counted here hold the position "
+    + "label of p-neutral; by the word ethereum, 2 of them hold the meaning label of m-tool and 1 holds the meaning "
+    + f"label of m-commons; {SHAPE}.",
+    "grounded_or_bare:ethereum:p-neutral": "On ethereum, 3 of the 6 counted here hold the position label of "
+    + f"p-neutral; 2 of them have a counted reason for it and 1 does not; {SHAPE}.",
+    "grounded_or_bare:ethereum:b-local": "On ethereum, 1 of the 6 counted here holds the position local first; 0 "
+    + f"of them have a counted reason for it and 1 does not; {SHAPE_2_1}.",
+    "grounded_or_bare:decentralization:dp-no": "On decentralization, 3 of the 6 counted here hold the position "
+    + "label of dp-no; 0 of them have a counted reason for it and 3 do not; 0 counted statements are under it.",
+    "outside_literature:ethereum:position:b-local": "On ethereum, 1 of the 6 counted here holds the position local "
     + f"first, a category grown from the interviews and outside the literature; {SHAPE_2_1}.",
-    "conditions:ethereum:c-scale": "On ethereum, 5 of the 6 who spoke here set the condition label of c-scale; it "
+    "conditions:ethereum:c-scale": "On ethereum, 5 of the 6 counted here hold the condition label of c-scale; it "
     + "sits under the position label of p-neutral for 3 of them and under label of p-captured for 2.",
-    "links:ethereum:l-dec": "On ethereum, 1 of the 2 who spoke here draws the link label of l-dec; it links ethereum "
+    "links:ethereum:l-dec": "On ethereum, 1 of the 2 counted here holds the link label of l-dec; it links ethereum "
     + "to decentralization for 1 of them.",
-    "silences:ethereum:reason": "On ethereum, 1 person asked about the reason was silent, where 4 spoke.",
-    "unanticipated:ethereum:example": "On ethereum, 1 of the 3 who spoke here about the example said things the "
-    + "categories do not read yet, in 1 fill.",
-    "lone_dissent:ethereum:condition:c-scale": "On ethereum, 1 of the 6 who spoke here sets the condition only if "
-    + "run locally where the other 5 set the condition label of c-scale.",
-    "uptake_per_work:w-one": "Of the 6 categories the work w-one has in the seed, 6 are held, by 5 of the 6 who "
-    + "spoke where they sit.",
-    "uptake_per_work:w-four": "Of the 1 category the work w-four has in the seed, 0 are held, by 0 of the 6 who "
-    + "spoke where it sits.",
-    "outside_literature:ethereum:reason:b-cost": "On ethereum, 2 of the 4 who spoke here give the reason it costs "
+    "silences:ethereum:reason": "On ethereum, 1 person asked about the reason has no reading there, where 4 are "
+    + "counted.",
+    "unanticipated:ethereum:example": "On ethereum, 1 counted reading on the example is not read by the categories "
+    + "yet; it is held by 1 of the 3 counted here.",
+    "lone_dissent:ethereum:condition:c-scale": "On ethereum, 1 of the 6 counted here holds the condition only if "
+    + "run locally where the other 5 hold the condition label of c-scale.",
+    "uptake_per_work:w-one": "Of the 6 categories the work w-one has in the seed, 6 are held, by 5 of the 6 counted "
+    + "where they sit.",
+    "uptake_per_work:w-four": "Of the 1 category the work w-four has in the seed, 0 are held, by 0 of the 6 counted "
+    + "where it sits.",
+    "outside_literature:ethereum:reason:b-cost": "On ethereum, 2 of the 4 counted here hold the reason it costs "
     + "too much, a category grown from the interviews and outside the literature.",
 }
 
 
 @pytest.mark.parametrize("id", sorted(RENDERED))
 def test_each_kind_renders_one_sentence_from_its_slots(id: str):
-    """Digits only, labels bare, the wording rules of each kind: a silence says silent and spoke, an objection divide
-    "n hold P; k raised O against it", a lone dissent "holds X where the others hold c", a bounds divide "up to" on
-    every count."""
+    """Digits only, labels bare, and only what is counted: "n of the m counted here", never what people said, made,
+    gave or spoke. A silence says who has no reading where how many are counted, an objection divide "n hold P; k of
+    them hold the objection O against it", a lone dissent "holds X where the other n hold c", a bounds divide "up to"
+    on every count."""
     (found,) = [f for f in marked(FOUND, GROUND) if f.id == id]
     assert render(found) == RENDERED[id]
 
@@ -150,7 +152,7 @@ def test_a_lone_dissent_says_opposes_only_when_its_categories_are_opposed():
     lone = "lone_dissent:ethereum:condition:c-scale"
     assert "oppos" not in render(record(lone))
     assert render(slots_of(lone, opposed=1)) == (
-        "On ethereum, 1 of the 6 who spoke here sets the condition only if run locally where the other 5 set the "
+        "On ethereum, 1 of the 6 counted here holds the condition only if run locally where the other 5 hold the "
         "condition label of c-scale; it opposes label of c-scale."
     )
 
@@ -163,8 +165,8 @@ def test_a_lone_dissent_of_several_categories_names_them_in_the_plural():
         other_2_n=1,
     )
     assert render(lone) == (
-        "On ethereum, 1 of the 6 who spoke here sets the conditions only if run locally and label of c-two where the "
-        "other 5 set the condition label of c-scale."
+        "On ethereum, 1 of the 6 counted here holds the conditions only if run locally and label of c-two where the "
+        "other 5 hold the condition label of c-scale."
     )
     assert render(replace(lone, text_slots={**lone.text_slots, "opposed": 1})).endswith(
         "; among these, a view opposes label of c-scale."
@@ -173,7 +175,7 @@ def test_a_lone_dissent_of_several_categories_names_them_in_the_plural():
 
 def test_a_silence_where_no_reading_counts_says_only_that_and_never_n_of_m():
     assert render(slots_of("silences:ethereum:reason", silent=2, spoke=0)) == (
-        "On ethereum, 2 people asked about the reason were silent; no reading here counts yet."
+        "On ethereum, 2 people asked about the reason have no reading there, and no reading there counts yet."
     )
 
 
@@ -198,15 +200,14 @@ def test_a_place_where_only_a_pending_person_spoke_says_no_reading_counts_yet():
     )
     assert table.pending[(E, "reason")] == ("p2",)
     silent = record("silences:ethereum:reason", all_findings(table, SEED, CATEGORIES))
-    assert (
-        render(silent)
-        == "On ethereum, 1 person asked about the reason was silent; no reading here counts yet."
+    assert render(silent) == (
+        "On ethereum, 1 person asked about the reason has no reading there, and no reading there counts yet."
     )
     alone = {"s-3": built("p3", state(E, entry("position", "p3 waits", agent=True)))}
     waiting = build_table(alone, by_words({}))
     assert waiting.pending[(E, "position")] == ("p3",)
     rendered = [render(f) for f in all_findings(waiting, SEED, CATEGORIES)]
-    assert rendered[0] == "No reading counts yet, so viewpoints cannot be told apart."
+    assert rendered[0] == "No reading counts yet, so viewpoints cannot be separated."
     assert (
         "No reading counts yet where the categories of the work w-four sit." in rendered
     )
@@ -216,7 +217,7 @@ def test_a_place_where_only_a_pending_person_spoke_says_no_reading_counts_yet():
 def test_an_unflagged_divide_counts_plainly():
     assert render(record(SPLIT)).count("up to") == 0
     assert (
-        "2 of the 6 who spoke here hold label of p-captured, 3 hold label of p-neutral and 0 hold both"
+        "2 of the 6 counted here hold label of p-captured, 3 hold label of p-neutral and 0 hold both"
         in render(record(SPLIT))
     )
 
@@ -226,7 +227,7 @@ def test_an_empty_table_says_no_reading_counts_yet():
     "of the 0"."""
     empty = build_table({}, by_words({}))
     rendered = [render(f) for f in all_findings(empty, SEED, CATEGORIES)]
-    assert rendered[0] == "No reading counts yet, so viewpoints cannot be told apart."
+    assert rendered[0] == "No reading counts yet, so viewpoints cannot be separated."
     assert (
         "No reading counts yet where the categories of the work w-one sit." in rendered
     )
@@ -256,8 +257,8 @@ def test_pending_people_are_said_only_to_wait_and_are_in_no_count():
         1,
     ]
     assert render(tool) == (
-        "On ethereum, 2 of the 2 who spoke here hold the meaning label of m-tool; 1 of them has confirmed it; the "
-        "reading of 1 other person here is not yet confirmed."
+        "On ethereum, 2 of the 2 counted here hold the meaning label of m-tool; 1 of their readings is confirmed; "
+        "the reading of 1 other person here is not yet confirmed."
     )
     assert render(slots_of(PLAIN, pending=2)).endswith(
         "; the readings of 2 other people here are not yet confirmed."
@@ -318,8 +319,54 @@ def test_people_too_sparse_to_separate_are_said_so():
         if f.kind == "viewpoints_not_separable"
     ]
     assert render(sparse) == (
-        "Viewpoints cannot be told apart among the 3 who spoke here: 3 of the 3 pairs of them share too little of "
-        "what they said to be compared."
+        "Viewpoints cannot be separated among the 3 counted here: 3 of the 3 pairs of them share too small a part "
+        "of what is counted to be compared."
+    )
+
+
+def pending_children() -> tuple[dict[str, Session], list[Finding]]:
+    """p1 and p2 hold p-neutral; p1's only reason is an agent reading that waits for confirmation (p1 is pending at the
+    reason place). p3 holds p-captured with one counted reason, plus a second reason and an example that both wait
+    (p3 is not pending there: one of p3's reasons counts)."""
+    sessions = {
+        "s-1": built(
+            "p1",
+            state(
+                E,
+                entry("position", "p1 holds"),
+                entry("reason", "p1 reason waits", agent=True),
+            ),
+        ),
+        "s-2": built("p2", state(E, entry("position", "p2 holds"))),
+        "s-3": built(
+            "p3",
+            state(
+                E,
+                entry("position", "p3 holds"),
+                entry("reason", "p3 reason counts"),
+                entry("reason", "p3 reason waits", agent=True),
+                entry("example", "p3 example waits", agent=True),
+            ),
+        ),
+    }
+    found = {"p1 holds": "p-neutral", "p2 holds": "p-neutral", "p3 holds": "p-captured"}
+    table = build_table(sessions, by_words(found))
+    assert table.pending[(E, "reason")] == ("p1",)
+    return sessions, all_findings(table, SEED, CATEGORIES)
+
+
+def test_a_pending_reason_or_example_is_neither_denied_nor_counted():
+    """What is said under a position, and whether its holders have a reason, speak only of counted statements: p1's
+    waiting reason is not denied (p1 is in no count of it), and p3's waiting reason and example add nothing."""
+    _, found = pending_children()
+    by_id = {f.id: render(f) for f in found}
+    assert by_id["grounded_or_bare:ethereum:p-neutral"] == (
+        "On ethereum, 2 of the 3 counted here hold the position label of p-neutral; 0 of them have a counted reason "
+        "for it and 2 do not; 0 counted statements are under it."
+    )
+    assert by_id["grounded_or_bare:ethereum:p-captured"] == (
+        "On ethereum, 1 of the 3 counted here holds the position label of p-captured; 1 of them has a counted reason "
+        f"for it and 0 do not; {SHAPE_2_1}."
     )
 
 
@@ -360,31 +407,91 @@ def commons() -> tuple[dict[str, Session], list[Finding], Ground]:
     return sessions, marked(all_findings(table, SEED, CATEGORIES), ground), ground
 
 
-@pytest.mark.parametrize("fixture", ["six", "commons"])
-def test_no_rendered_sentence_holds_a_fill_a_person_or_a_quotation(fixture: str):
-    """Over every finding: no fill text of four words or more, no person or row id, no quotation mark (a chosen
-    quotation travels beside the sentence, never in it), and no quantity word.
+#: verbs of saying or doing that no template may use: a slot counts counted readings, never what a person said, made,
+#: gave, set, raised or spoke, and a person whose reading waits for confirmation is in no count
+SAYING = {
+    *"spoke spoken speak speaks said say says made make makes gave give gives given raised raise raises".split(),
+    *"told tell tells set sets draw draws drew silent silence mean means meant".split(),
+}
+
+
+def pending_silent() -> tuple[dict[str, Session], list[Finding]]:
+    """p1 was asked about a reason and has no reading there; p2's only reason waits for confirmation (pending)."""
+    sessions = {
+        "s-1": built(
+            "p1",
+            state(E, entry("position", "p1 holds"), asked=(("reason", squash(E)),)),
+        ),
+        "s-2": built(
+            "p2",
+            state(
+                E,
+                entry("position", "p2 holds"),
+                entry("reason", "p2 waits", agent=True),
+            ),
+        ),
+    }
+    table = build_table(
+        sessions, by_words({"p1 holds": "p-neutral", "p2 holds": "p-neutral"})
+    )
+    assert table.pending[(E, "reason")] == ("p2",)
+    return sessions, all_findings(table, SEED, CATEGORIES)
+
+
+def fixture_of(name: str) -> tuple[Mapping[str, Session], list[Finding], Ground]:
+    if name == "six":
+        private = six(words="the fees run far too high")
+        sessions, table = private.sessions, private.table()
+        ground = ground_of(sessions, table, SEED, CATEGORIES)
+        return sessions, marked(all_findings(table, SEED, CATEGORIES), ground), ground
+    if name == "commons":
+        return commons()
+    sessions, found = (
+        pending_children() if name == "pending children" else pending_silent()
+    )
+    table = build_table(
+        sessions,
+        by_words(
+            {"p1 holds": "p-neutral", "p2 holds": "p-neutral", "p3 holds": "p-captured"}
+        ),
+    )
+    ground = ground_of(sessions, table, SEED, CATEGORIES)
+    return sessions, marked(found, ground), ground
+
+
+@pytest.mark.parametrize(
+    "fixture", ["six", "commons", "pending children", "pending silent"]
+)
+def test_no_rendered_sentence_says_what_was_said_or_holds_a_fill_a_person_or_a_quotation(
+    fixture: str,
+):
+    """Over every finding of four fixtures, two of them with a person whose reading waits (a reason under a held
+    position; a reason at a place where another person asked has no reading):
+
+    * no verb of saying or doing (``SAYING``), so no sentence asserts or denies a statement the pending person made;
+    * every count of people is of those counted ("n of the m counted …");
+    * no fill text of four words or more, no person or row id, no quotation mark (a chosen quotation travels beside the
+      sentence), and no quantity word.
 
     Four words, not three: a short label naming a category will use words people said, and a label equal to a whole
     fill is refused where categories are made (``categories.LABEL_IS_TEXT``); the renderer writes labels as they are.
     """
-    if fixture == "six":
-        private = six(words="the fees run far too high")
-        sessions, table = private.sessions, private.table()
-        ground = ground_of(sessions, table, SEED, CATEGORIES)
-        found = marked(all_findings(table, SEED, CATEGORIES), ground)
-    else:
-        sessions, found, ground = commons()
+    sessions, found, ground = fixture_of(fixture)
     texts = [
         " ".join(t.casefold().split())
         for t in fill_texts(sessions)
         if len(words(t)) >= 4
     ]
-    assert texts
     rows = ground.table.rows
+    assert found
     for f in found:
         sentence = render(f)
         flat = " ".join(sentence.casefold().split())
+        assert not set(words(sentence)) & SAYING, f.kind
+        for count in re.finditer(r"\bof the \d+ (\w+)", sentence, re.IGNORECASE):
+            assert count.group(1) in {"counted", "pairs", "categories", "category"}, (
+                f.kind
+            )
         assert not any(t in flat for t in texts)
         assert not any(
             re.search(rf"(?<![^\W_]){re.escape(r)}(?![^\W_])", sentence) for r in rows
@@ -476,7 +583,7 @@ def test_a_divide_with_a_literal_reading_on_a_side_is_bounds(
     up = "up to " if flagged else ""
     assert render(replace(divide, bound=flagged)) == (
         "On ethereum, the group splits on the position between label of p-captured and label of p-neutral, which the "
-        f"works cite as opposed: {up}2 of the 3 who spoke here hold label of p-captured, {up}2 hold label of "
+        f"works cite as opposed: {up}2 of the 3 counted here hold label of p-captured, {up}2 hold label of "
         f"p-neutral and {up}1 holds both."
     )
 

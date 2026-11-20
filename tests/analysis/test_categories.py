@@ -30,6 +30,7 @@ from construction_games.analysis.categories import (
     COPIES_TEXT,
     LABEL_IS_TEXT,
     LABEL_KNOWN,
+    LABEL_QUOTES,
     MALFORMED,
     PHRASING_MALFORMED,
     PHRASING_REPEATS,
@@ -790,6 +791,64 @@ def test_a_label_that_is_a_whole_fill_is_refused(
     ]
     assert "lantern" not in caplog.text
     assert len(stub_categories.builds) == 1  # refused before any build
+
+
+def test_a_label_is_a_whole_fill_whatever_its_marks_and_hyphens(
+    stub_categories: StubCategories,
+):
+    """The whole-fill refusal compares words as the copy rule does (``analysis.words``): a fill that ends in a full
+    stop, or holds a hyphen or a comma, is the same words as the label without them."""
+    del stub_categories
+    texts = ["Zq lantern fund.", "zq-lantern fund grows here now"]
+    replays = {f"s-{n}": agent_meaning(f"s-{n}", text) for n, text in enumerate(texts)}
+    proposer = proposing(
+        ("zq lantern fund", list(texts)),
+        ("ZQ-Lantern, Fund", list(texts)),
+        ("lantern fund", list(texts)),
+    )
+    added = add_categories(
+        replays, grammar_with({}), seed_categories(SEED), proposer, NO_ENGINE, SINCE
+    )
+    assert added.refused == {LABEL_IS_TEXT: 2}
+    assert [c.label for c in added.categories.categories[-added.new :]] == [
+        "lantern fund"
+    ]
+
+
+QUOTED_LABELS = [
+    'the "zq" view',
+    "the 'zq' view",
+    "the “zq” view",
+    "the ‘zq’ view",
+    "people’s zq",
+    "the «zq» view",
+    "the ‹zq› view",
+    "the „zq“ view",
+    "the ‚zq‘ view",
+    "the 「zq」 view",
+    "the 『zq』 view",
+    "the ＂zq＂ view",
+    "the ＇zq＇ view",
+    "the ❝zq❞ view",
+    "the 〝zq〞 view",
+]
+
+
+def test_a_label_holding_a_quotation_mark_is_refused(stub_categories: StubCategories):
+    """A label is written bare into the agent's sentences, where a quotation mark reads as a quotation: a batch label
+    holding any quotation mark (straight or curly, single or double, guillemets, low marks, corner brackets, fullwidth
+    and ornament forms, an apostrophe included) is refused under a fixed reason."""
+    del stub_categories
+    texts = ["zq beacon now", "the zq beacon grows"]
+    replays = {f"s-{n}": agent_meaning(f"s-{n}", text) for n, text in enumerate(texts)}
+    proposer = proposing(
+        *((label, list(texts)) for label in QUOTED_LABELS), ("zq beacon", list(texts))
+    )
+    added = add_categories(
+        replays, grammar_with({}), seed_categories(SEED), proposer, NO_ENGINE, SINCE
+    )
+    assert added.refused == {LABEL_QUOTES: len(QUOTED_LABELS)}
+    assert [c.label for c in added.categories.categories[-added.new :]] == ["zq beacon"]
 
 
 def test_every_fill_the_table_counts_is_offered_to_the_proposer(
