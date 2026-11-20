@@ -200,8 +200,18 @@ def test_a_small_study_runs_end_to_end_offline(
     second = offline(data, interview_engine, progress)
     assert second.snapshot is not None and len(second.passes) >= 1
     assert progress[0].startswith("Pass 1 begins over 3 finished sessions;")
-    assert progress[1].startswith("Pass 1 done, version ")
-    assert progress[-2].startswith("Categorising every reading")
+    # between a pass's lines, only its category picks say when they begin and what they filed
+    done = next(at for at, p in enumerate(progress) if p.startswith("Pass 1 done, version "))  # fmt: skip
+    assert all(p.startswith("Pass 1") for p in progress[: done + 1])
+    categorising = next(
+        at
+        for at, p in enumerate(progress)
+        if p.startswith("Categorising every reading")
+    )
+    # then the sentiment picks say how many readings they pick for
+    assert all(
+        p.startswith("Sentiment picks begin") for p in progress[categorising + 1 : -1]
+    )
     # the offline picker codes each reading no category reads "none of these", and every reading "neutral"
     assert progress[-1].startswith("Coded ") and " 0 picks failed;" in progress[-1]
     assert second.corrections == (

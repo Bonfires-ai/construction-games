@@ -413,6 +413,51 @@ def test_the_server_needs_the_key_for_a_model_and_never_prints_it(
             logger.setLevel(logging.NOTSET)
 
 
+def test_the_server_starts_on_a_snapshot_of_an_older_shape_and_says_so_in_one_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+):
+    """A saved analysis that does not read (an older version's): one plain line, and the server serves without it,
+    so asking the group says the material has not been analysed yet."""
+    from types import SimpleNamespace
+
+    from construction_games.analysis.snapshot import OLDER, SNAPSHOT
+    from construction_games.web import server
+
+    tmp_path.mkdir(exist_ok=True)
+    _ = (tmp_path / SNAPSHOT).write_text(
+        '{"made": "2026-11-20T10:04:31+00:00"}', encoding="utf-8"
+    )
+    given: dict[str, Any] = {}
+
+    class Serving:
+        def serve_forever(self) -> None:
+            raise KeyboardInterrupt
+
+        def server_close(self) -> None:
+            return None
+
+    def made(*args: Any, **kwargs: Any) -> Serving:
+        given.update(kwargs)
+        return Serving()
+
+    monkeypatch.setattr(server, "RuntimeEngine", lambda *a, **k: NoEngine())
+    monkeypatch.setattr(server, "head_grammar", lambda *a: SimpleNamespace(refused=[]))
+    monkeypatch.setattr(server, "make_server", made)
+    monkeypatch.setenv("OPENROUTER_API_KEY", KEY)
+    shown = [
+        logging.getLogger(f"construction_games.{n}")
+        for n in ("web.server", "agent.answer")
+    ]
+    try:
+        assert main(["--model", "vendor/m"], data_dir=tmp_path) == 0
+    finally:
+        for logger in shown:
+            logger.setLevel(logging.NOTSET)
+    err = capfd.readouterr().err
+    assert OLDER in err and "Traceback" not in err
+    assert given["analysed"]() is None
+
+
 def test_the_roles_are_the_model_interviewer_and_answerer(
     monkeypatch: pytest.MonkeyPatch,
 ):
@@ -1585,6 +1630,7 @@ def test_the_group_page_shows_under_a_record_the_readings_it_counts_by_text(site
     _, _, page = site.request("GET", "/ask")
     assert "answer.readings" in page
     assert "text: reading.words" in page and "reading.sentiment" in page
+    assert '" readings)"' in page  # the label counts readings, not people
     assert "innerHTML" not in page and ".person" not in page
 
 

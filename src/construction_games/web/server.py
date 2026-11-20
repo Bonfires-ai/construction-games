@@ -105,7 +105,7 @@ from memory_kernel.runtime.engine import RuntimeEngine, RuntimeEngineError
 from construction_games import roles
 from construction_games.agent.answer import AccountFailed, Answerer, answer
 from construction_games.agent.harness import FAULT, RecheckFault
-from construction_games.analysis.snapshot import Snapshot, line, load
+from construction_games.analysis.snapshot import OLDER, Snapshot, line, load
 from construction_games.growth.replay import cached
 from construction_games.growth.versions import Versions, build_version, root
 from construction_games.interview.agent import Agent, ModelAgent
@@ -1069,7 +1069,13 @@ def main(argv: Sequence[str] | None = None, data_dir: Path = INTERVIEW_DIR) -> i
             grammar.refused
         ):  # a grown form's text can hold a person's words: a count only
             print(f"the kernel refused {len(grammar.refused)} forms", file=sys.stderr)
-        snapshot = load(data_dir)
+        try:
+            snapshot = load(data_dir)
+        except (
+            ValueError
+        ):  # an older version's: said plainly, and served without (``NOT_ANALYSED``)
+            print(OLDER, file=sys.stderr)
+            snapshot = None
         server = make_server(
             data_dir,
             grammar,

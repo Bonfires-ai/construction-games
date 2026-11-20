@@ -71,6 +71,7 @@ from construction_games.seed.model import Seed, Source
 
 __all__ = [
     "NOT_ANALYSED",
+    "OLDER",
     "SNAPSHOT",
     "Snapshot",
     "VersionRead",
@@ -86,6 +87,9 @@ __all__ = [
 SNAPSHOT = "analysis.json"
 #: what the group page says while no analysis has been made
 NOT_ANALYSED = "The material has not been analysed yet."
+#: what ``study report`` and the server say of a saved analysis that does not read (an older version's), and go on
+#: without it
+OLDER = "The saved analysis is from an older version: run `study analyse`."
 
 
 @dataclass(frozen=True)

@@ -20,9 +20,12 @@ left for the next analysis. The analysis covers the finished ones:
    its category set (``run_batch``'s docstring). It runs to saturation: until a pass adds no form and no category, or
    ``should_stop`` (the last two added no category). A pass can take many minutes (one model request per sentence
    the forms do not read, then the category grammars), so each says when it begins and, when it ends, what it sent,
-   added, refused and failed (failures by fixed reason: ``FAILURES``). A request a later pass of the same run makes again (its sentence still unread) is
-   answered from the first reply, not sent again (``_Once``). A pass whose every model request failed (a wrong model
-   id, a bad key) is no saturation: the analysis stops there (``ModelFailed``), with no snapshot written. In each
+   added, refused and failed (each failure's cause in fixed words: ``_reason``). A request a later pass of the same
+   run makes again (its sentence still unread) is answered from the first reply, not sent again (``_Once``); one that
+   failed fails again from memory, unsent (the next run asks it again). A pass that sent requests when every request
+   of the run so far has failed (a wrong model id, a bad key) is no saturation: the analysis stops there
+   (``ModelFailed``), with no snapshot written; once a request of the run has succeeded, a pass whose requests all
+   fail is an ordinary pass that added nothing. In each
    pass's category step the category pick comes first (``_Coder``, by the ``--picker``): a counted reading no category
    reads is picked, once, among its topic and state's categories (seed or grown so far) and "none of these"; one filed
    under a category is that category's and is never offered to the category proposer, which is offered only the
@@ -70,7 +73,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol, cast
 
-import httpx
 from memory_kernel.pipeline.llm import JevSender
 from memory_kernel.runtime.engine import RuntimeEngine, RuntimeEngineError
 
@@ -80,7 +82,6 @@ from construction_games.analysis.categories import (
     Category,
     CategoryProposer,
     CategorySet,
-    CodedAs,
     categorise,
     category_base,
     seed_categories,
@@ -103,6 +104,7 @@ from construction_games.analysis.codes import (
 )
 from construction_games.analysis.statements import counts
 from construction_games.analysis.snapshot import (
+    OLDER,
     SNAPSHOT,
     Snapshot,
     VersionRead,
@@ -151,7 +153,7 @@ from construction_games.interview.state import (
 from construction_games.seed.build import Grammar
 from construction_games.seed.model import SEED_FILE, Seed, load_seed
 from construction_games.seed.texts import SeedError
-from construction_games.usage import CostLimit, CutOff, Tally, Used, figures
+from construction_games.usage import CostLimit, ModelError, Tally, Used, figures
 
 __all__ = ["THICK", "Analysis", "Noter", "analyse", "main", "report", "said"]
 
@@ -260,7 +262,7 @@ def analyse(
     if not new and not (previous is not None and previous.uncoded):
         return replace(counted, standing=previous)
     codes = load_codes(data_dir)
-    coder = _Coder(codes, picker, seed)
+    coder = _Coder(codes, picker, seed, say)
     try:  # the codes made so far are kept, whatever stops the analysis
         head, reports = _grow(
             data_dir,
@@ -281,7 +283,7 @@ def analyse(
         say("Categorising every reading with the category grammars: this takes a few minutes.")  # fmt: skip
         spent = tally.total()
         categorised, felt, made_codes = _categorised(
-            replays, grammar, categories, engine, seed, picker, codes, coder.made
+            replays, grammar, categories, engine, seed, picker, codes, coder.made, say
         )
     finally:
         save_codes(data_dir, codes)
@@ -309,9 +311,9 @@ def analyse(
 
 
 class ModelFailed(RuntimeError):
-    """Every request of one pass to the proposers failed (a wrong model id, a bad key, an outage): the pass added
-    nothing, and that is no saturation. Nothing of that pass is kept and no snapshot is written. A fixed message of
-    counts."""
+    """Every request of one pass to the proposers failed, and no request of the run had succeeded before it (a wrong
+    model id, a bad key, an outage): that is no saturation. Nothing of that pass is kept and no snapshot is written. A
+    fixed message of counts."""
 
     def __init__(self, passno: int, calls: int) -> None:
         super().__init__(f"every model call of pass {passno} failed ({calls} calls)")
@@ -321,13 +323,15 @@ class ModelFailed(RuntimeError):
 
 class _Once:
     """A proposer each distinct request reaches once in a run: a later pass that makes the same request again (a
-    sentence its forms still do not read, a group still uncategorised) gets the first reply. A request that raised is
-    not kept, so a later pass asks it again. It counts the requests sent on, those answered from earlier in the run,
-    and those that raised, and why each raised (``why``, by fixed reason: ``_reason``)."""
+    sentence its forms still do not read, a group still uncategorised) gets the first reply, and a request that raised
+    raises again, from memory, without being sent (the next run asks it again). It counts the requests sent on, those
+    answered from earlier in the run, and those sent that raised; ``why`` counts every failure met (sent or
+    remembered) by its cause (``_reason``)."""
 
     def __init__(self, inner: object) -> None:
         self._inner: Any = inner
         self._kept: dict[object, object] = {}
+        self._failed: dict[object, tuple[Exception, str]] = {}
         self.sent: int = 0
         self.remembered: int = 0
         self.failed: int = 0
@@ -335,6 +339,11 @@ class _Once:
 
     def propose(self, *given: Any, **named: Any) -> Any:
         key = (given, tuple(sorted(named.items())))
+        if key in self._failed:
+            self.remembered += 1
+            error, reason = self._failed[key]
+            self.why[reason] += 1
+            raise error
         if key in self._kept:
             self.remembered += 1
             return self._kept[key]
@@ -343,7 +352,8 @@ class _Once:
             found = cast(object, self._inner.propose(*given, **named))
         except Exception as exc:
             self.failed += 1
-            self.why[_reason(exc)] += 1
+            self._failed[key] = (exc, _reason(exc))
+            self.why[self._failed[key][1]] += 1
             raise
         self._kept[key] = found
         return found
@@ -352,24 +362,11 @@ class _Once:
         return self.sent, self.remembered, self.failed
 
 
-#: why a request to a proposer failed: fixed reasons, in the order a pass line says them
-FAILURES = (
-    "cut off by the output limit",
-    "no JSON in the reply",
-    "HTTP error",
-    "other",
-)
-
-
 def _reason(exc: Exception) -> str:
-    """The fixed reason (``FAILURES``) a proposer's request raised ``exc``."""
-    if isinstance(exc, CutOff):
-        return FAILURES[0]
-    if isinstance(exc, roles.NoJson):
-        return FAILURES[1]
-    if isinstance(exc, httpx.HTTPError):
-        return FAILURES[2]
-    return FAILURES[3]
+    """The cause a proposer's request raised ``exc``, in fixed words: a model error's fixed message (the reply cut off
+    by the output limit, no JSON in it, a refusal, a field malformed: ``usage.ModelError`` messages never hold a reply's
+    words), else the exception's class name."""
+    return str(exc) if isinstance(exc, ModelError) else type(exc).__name__
 
 
 def _grow(
@@ -383,15 +380,18 @@ def _grow(
     grouper: CategoryProposer,
     say: Callable[[str], None] = _silent,
     tally: Tally | None = None,
-    coded: CodedAs | None = None,
+    coded: _Coder | None = None,
 ) -> tuple[GrammarVersion, list[BatchReport]]:
     """Passes of the batch over the ``finished`` sessions until one adds no form and no category, or ``should_stop``;
     each child saved, the version first, then its category set (the stores' roots first when they are empty). Each
-    proposer reaches a distinct request once in the run (``_Once``). Each pass says when it begins and what it did
-    (``say``: counts only). ``ModelFailed`` when every request of a pass to the proposers failed, before anything of it
-    is saved. ``tally`` is what the run's requests are counted in (a pass says what its own used; ``CostLimit`` from it
-    abandons the pass in hand, nothing of it saved). ``coded`` (the readings' codes) goes to each batch, so a reading
-    coded to a category is not offered to the category proposer. The final head and the passes' reports."""
+    proposer reaches a distinct request once in the run (``_Once``: a failed one is not sent again). Each pass says
+    when it begins and what it did (``say``: counts only). ``ModelFailed`` when a pass sent requests to the proposers
+    and every request of the run so far has failed (a wrong key or model id), before anything of it is saved; once one
+    has succeeded, a pass whose requests all fail is an ordinary pass that added nothing. ``tally`` is what the run's
+    requests are counted in (a pass says what its own used; ``CostLimit`` from it abandons the pass in hand, nothing of
+    it saved). ``coded`` (the category pick, ``_Coder``) goes to each batch, so a reading coded to a category is not
+    offered to the category proposer; it says when a pass's picks begin and what they filed. The final head and the
+    passes' reports."""
     tally = tally if tally is not None else Tally()
     head = versions.head()
     if head is None:
@@ -413,21 +413,27 @@ def _grow(
             before = (once_forms.counts(), once_groups.counts())
             why_before = once_forms.why + once_groups.why
             spent = tally.total()
+            if coded is not None:
+                coded.start(passno)
             child, report, grown = run_batch(
                 log, head, seed, once_forms, engine, store, once_groups, coded
             )
-            (sent, remembered, failed), (groups, kept, groups_failed) = (
+            (sent, remembered, _), (groups, kept, _) = (
                 tuple(now - then for now, then in zip(after, earlier, strict=True))
                 for after, earlier in zip(
                     (once_forms.counts(), once_groups.counts()), before, strict=True
                 )
             )
-            if sent + groups and failed + groups_failed == sent + groups:
+            run_sent = once_forms.sent + once_groups.sent
+            if sent + groups and once_forms.failed + once_groups.failed == run_sent:
                 raise ModelFailed(passno, sent + groups)
             versions.save(child)
             store.save(grown)
             head = child
             reports.append(report)
+            picked = coded.done(passno) if coded is not None else None
+            if picked is not None:
+                say(picked)
             say(
                 _pass_line(
                     passno,
@@ -457,15 +463,13 @@ def _pass_line(
     why: Counter[str] | None = None,
 ) -> str:
     """What a pass did, said when it ends: what it sent to the proposers and what it answered from earlier in the run,
-    what it added, refused (by fixed reason) and failed (with why, by fixed reason: ``why``, ``FAILURES``), and what
-    its requests used (``used``: requests, tokens in and out, dollars). Counts and a version hash only."""
+    what it added, refused (by fixed reason) and failed (with each cause in fixed words: ``why``, ``_reason``), and
+    what its requests used (``used``: requests, tokens in and out, dollars). Counts and a version hash only."""
     refused = (
         "; ".join(f"{why} {n}" for why, n in sorted(report.refused.items())) or "none"
     )
     failed = f"{report.proposer_errors + report.category_errors}"
-    reasons = "; ".join(
-        f"{r} {(why or {}).get(r, 0)}" for r in FAILURES if (why or {}).get(r)
-    )
+    reasons = "; ".join(f"{r} {n}" for r, n in sorted((why or Counter()).items()) if n)
     if reasons:
         failed += f" ({reasons})"
     return (
@@ -585,17 +589,27 @@ def _categorised(
     picker: Picker,
     codes: dict[str, Code],
     made: Coded | None = None,
+    say: Callable[[str], None] = _silent,
 ) -> tuple[Categorise, Categorise, Coded]:
     """The table's categorise callable and the readings' sentiments, as lookups: each entry the table will categorise
     (``cell_entries``) categorised now, one topic and state's category grammar at a time (built only where the set
     holds phrasings), and coded by ``picker`` where ``codes`` lacks a pick of it: its category when none reads it and
     the passes did not pick one (a reading they never met: an analyst's note), then its sentiment. Each pick is kept in
     ``codes``, and a reading's category is the one read, else its code's (``categorise``'s last step). What was coded,
-    as counts, added to ``made`` (the passes' category picks)."""
+    as counts, added to ``made`` (the passes' category picks). ``say`` is told, before the picks, how many readings
+    need a sentiment (the coding line says, after, what they got)."""
     entries: dict[Place, list[tuple[str, Fill]]] = {}
     for sid, session in sessions_of(replays).items():
         for place, fills in cell_entries({sid: session}).items():
             entries.setdefault(place, []).extend((sid, fill) for fill in fills)
+    todo = sum(
+        1
+        for pairs in entries.values()
+        for sid, fill in pairs
+        if (c := codes.get(key(sid, fill))) is None or c.sentiment is None
+    )
+    if todo:
+        say(f"Sentiment picks begin: {_plural(todo, 'reading', 'readings')}.")
     source = {c.id: c.source for c in categories.categories}
     found: dict[tuple[str, Fill], str | None] = {}
     felt: dict[tuple[str, Fill], str | None] = {}
@@ -661,24 +675,58 @@ class _Coder:
     for a reading that counts (the table's selection), it picks it among the reading's group's categories and "none
     of these" (``analysis.codes.pick_category``) and keeps the pick in ``codes``, counted in ``made``: it is never made
     again, and a reading filed under a category is never offered to the proposer. A failed pick keeps nothing: the
-    reading is offered, and picked again later in the run. Its sentiment is picked after the passes."""
+    reading is offered, and picked again later in the run. Its sentiment is picked after the passes. Progress, counts
+    only (``say``): a pass's first pick says that its picks begin (``start``: how many is not known before its
+    category step meets them, place by place), and ``done`` is what they filed."""
 
-    def __init__(self, codes: dict[str, Code], picker: Picker, seed: Seed) -> None:
+    def __init__(
+        self,
+        codes: dict[str, Code],
+        picker: Picker,
+        seed: Seed,
+        say: Callable[[str], None] = _silent,
+    ) -> None:
         self.codes: dict[str, Code] = codes
         self.picker: Picker = picker
         self.seed: Seed = seed
         self.made: Coded = Coded()
+        self._say: Callable[[str], None] = say
+        self._begin: str | None = None
+        self._pass: Coded = Coded()
+
+    def start(self, passno: int) -> None:
+        """A pass begins: its first pick will say so."""
+        self._begin = f"Pass {passno}: category picks begin, each reading no category reads picked as its place's category step meets it."  # fmt: skip
+        self._pass = Coded()
+
+    def done(self, passno: int) -> str | None:
+        """What the picks of the pass filed (None when it made none)."""
+        p = self._pass
+        tried = p.seed + p.grown + p.none + p.failed
+        if not tried:
+            return None
+        return (
+            f"Pass {passno} category picks done: {_plural(tried, 'reading', 'readings')} picked: {p.seed} filed under "
+            f"a seed category, {p.grown} under a grown one, {p.none} none of these; {p.failed} failed."
+        )
 
     def __call__(
         self, sid: str, fill: Fill, topic: str, held: Sequence[Category]
     ) -> str | None:
         at = key(sid, fill)
         if at not in self.codes and counts(fill):
+            if self._begin is not None:
+                self._say(self._begin)
+                self._begin = None
             choices = options(held, self.seed, topic, fill.state)
             picked = pick_category(fill.text, topic, fill.state, choices, self.picker)
-            if picked is not None:
+            if picked is None:
+                self._pass.failed += 1
+            else:
                 self.codes[at] = picked
-                _count_pick(self.made, picked.category, {c.id: c.source for c in held})
+                source = {c.id: c.source for c in held}
+                _count_pick(self.made, picked.category, source)
+                _count_pick(self._pass, picked.category, source)
         found = self.codes.get(at)
         return found.category if found is not None else None
 
@@ -853,7 +901,10 @@ def report(data_dir: Path) -> list[str]:
         f"Lines looked over: {kept} kept, {corrected} corrected, {rejected} rejected."
     )
     out.append(_grammar_line(Versions(data_dir / "versions")))
-    snapshot = load(data_dir)
+    try:
+        snapshot = load(data_dir)
+    except ValueError:  # an older version's: said plainly, and the rest of the report is what the logs give
+        return [*out, OLDER]
     if snapshot is None:
         return [*out, "Analysis: nothing has been analysed yet."]
     out.append("Read per grammar version, of what people said:")

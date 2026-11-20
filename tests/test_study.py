@@ -36,7 +36,7 @@ from construction_games.analysis.codes import (
     load_codes,
     save_codes,
 )
-from construction_games.analysis.snapshot import SNAPSHOT, load, make, write
+from construction_games.analysis.snapshot import OLDER, SNAPSHOT, load, make, write
 from construction_games.analysis.table import sessions_of
 from construction_games.growth.batch import BatchReport
 from construction_games.growth.replay import Replayed
@@ -409,8 +409,8 @@ class FailingEachWay:
 def test_a_pass_says_why_its_requests_failed_by_fixed_reason(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    """Cut off by the output limit, no JSON in the reply, an HTTP error, or other: counts by fixed reason, never a
-    reply's words."""
+    """Each failure is counted by its cause in fixed words: a model error's fixed message (cut off, no JSON, a field
+    malformed), else the exception's class name; never a reply's words."""
 
     def batch(log: InputLog, head: Any, seed: Any, forms: Any, *rest: Any) -> Any:
         del log, rest
@@ -428,10 +428,85 @@ def test_a_pass_says_why_its_requests_failed_by_fixed_reason(
     lines: list[str] = []
     _ = grow(tmp_path, FailingEachWay(), Asking(), lines)
     assert (
-        "failed: 4 (cut off by the output limit 1; no JSON in the reply 1; HTTP error 1; other 1); this pass used"
-        in lines[1]
+        "failed: 4 (ConnectError 1; the form is not one 1; the reply holds no JSON 1; the reply was cut off by the "
+        + "output limit 1); this pass used"
+    ) in lines[1]
+    assert "a reply" not in lines[1] and "network" not in lines[1]
+
+
+def each_pass_asks(*passes: tuple[str, ...]) -> Any:
+    """A batch whose pass n asks the form proposer the sentences ``passes[n]`` (a raise counted, as the batch counts
+    it), and adds a form while passes are left."""
+    left = list(passes)
+
+    def batch(log: InputLog, head: Any, seed: Any, forms: Any, *rest: Any) -> Any:
+        del log, rest
+        sentences, errors = left.pop(0), 0
+        for sentence in sentences:
+            try:
+                forms.propose(sentence, "reason", ("reason",), None)
+            except Exception:
+                errors += 1
+        made = replace(report(1 if left else 0, 0), proposed=len(sentences), proposer_errors=errors)  # fmt: skip
+        return head, made, seed_categories(seed)
+
+    return batch
+
+
+def analysing(
+    data: Path, monkeypatch: pytest.MonkeyPatch, batch: Any, said_lines: list[str]
+) -> study.Analysis:
+    """``study analyse`` of one finished session with the batch ``batch`` and ``FailingEachWay`` as the form
+    proposer, no engine: the final grammar and the replay stood in for (no reading)."""
+    logged(data, *finished("s-1", "p-1"))
+    monkeypatch.setattr(study, "run_batch", batch)
+    monkeypatch.setattr(study, "build_version", lambda *args: grammar_with({}))
+    monkeypatch.setattr(study, "_read", lambda *args: ({}, (0, 0, 0)))
+    engine: Any = UntouchableEngine()
+    forms: Any = FailingEachWay()
+    return analyse(data, SEED, engine, forms, NoCategories(), NoNotes(), NoPicks(), say=said_lines.append)  # fmt: skip
+
+
+def test_a_later_pass_whose_only_call_fails_is_an_ordinary_pass_when_an_earlier_call_succeeded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The all-calls-failed stop is for a wrong key or model id: once a call of the run has succeeded, a pass whose
+    calls all fail is an ordinary pass that added nothing, and the analysis ends with its snapshot."""
+    lines: list[str] = []
+    batch = each_pass_asks(("a readable sentence.",), ("a broken form.",))
+    made = analysing(tmp_path, monkeypatch, batch, lines)
+    assert len(made.passes) == 2 and made.snapshot is not None
+    assert load(tmp_path) == made.snapshot
+    assert "failed: 1 (the form is not one 1)" in lines[3]
+
+
+def test_a_run_whose_every_call_fails_stops_with_no_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    with pytest.raises(study.ModelFailed) as stopped:
+        _ = analysing(tmp_path, monkeypatch, each_pass_asks(("a broken form.",)), [])
+    assert (stopped.value.passno, stopped.value.calls) == (1, 1)
+    assert not (tmp_path / SNAPSHOT).exists()
+
+
+def test_a_request_that_failed_is_not_sent_again_in_a_later_pass_of_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The in-run memory keeps a failure: a later pass meets it again without sending it (the next run asks again),
+    and still counts it as failed, by its cause."""
+    logged(tmp_path, *finished("s-1", "p-1"))
+    monkeypatch.setattr(study, "run_batch", asking([(1, 0), (0, 0)]))
+    forms, grouper, lines = Asking(fails=True), Asking(), []
+    _, reports = grow(tmp_path, forms, grouper, lines)
+    assert (len(reports), forms.calls, grouper.calls) == (2, 1, 1)
+    assert (
+        "0 sentences and 0 groups sent to the proposers, 2 more answered from earlier"
+        in lines[3]
     )
-    assert "a reply" not in lines[1]
+    assert (
+        "failed: 1 (RuntimeError 1)" in lines[1]
+        and "failed: 1 (RuntimeError 1)" in lines[3]
+    )
 
 
 def test_a_pass_whose_every_model_call_failed_stops_the_analysis(
@@ -816,6 +891,25 @@ def test_the_report_before_any_analysis_says_so(
     assert "Analysis: nothing has been analysed yet." in lines
 
 
+def test_the_report_on_a_snapshot_of_an_older_shape_says_so_in_one_line_and_carries_on(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    logged(tmp_path, *finished("s-1", "p-1"))
+    older = make({}, lambda f, t: None, SEED, seed_categories(SEED), made=MADE, grammar="v-1")  # fmt: skip
+    _ = write(older, tmp_path)
+    raw = json.loads((tmp_path / SNAPSHOT).read_text(encoding="utf-8"))
+    del raw["readings"], raw["uncoded"]
+    _ = (tmp_path / SNAPSHOT).write_text(json.dumps(raw), encoding="utf-8")
+    assert main(["report"], data_dir=tmp_path) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "Sessions: 1 person; 1 finished session, 0 still open."
+    assert (
+        lines[-1]
+        == OLDER
+        == ("The saved analysis is from an older version: run `study analyse`.")
+    )
+
+
 # -- coding the readings -----------------------------------------------------------------------------------------------
 
 #: a seed of two meaning categories no form carries, so no category reads a reading and each is picked
@@ -942,6 +1036,7 @@ def test_a_reading_filed_under_a_seed_category_by_the_pick_is_never_offered_to_t
     coder = study._Coder(codes, picker, MEANINGS)  # pyright: ignore[reportPrivateUsage]
     assert offered(coder).calls == []
     assert list(codes.values()) == [Code("c-owned", None)] * 2
+    lines: list[str] = []
     categorised, felt, made = study._categorised(  # pyright: ignore[reportPrivateUsage]
         two_meanings(),
         grammar_with({}),
@@ -951,7 +1046,11 @@ def test_a_reading_filed_under_a_seed_category_by_the_pick_is_never_offered_to_t
         picker,
         codes,
         coder.made,
+        lines.append,
     )
+    assert lines == [
+        "Sentiment picks begin: 2 readings."
+    ]  # so a few hundred picks do not look like a hang
     assert made == Coded(seed=2, sentiments=Counter({"critical": 2}))
     assert [options for _, options in picker.given].count(SENTIMENTS) == 2
     assert (
@@ -969,10 +1068,20 @@ def test_a_reading_filed_under_a_seed_category_by_the_pick_is_never_offered_to_t
 def test_a_reading_picked_none_of_these_is_offered_to_the_proposer():
     codes: dict[str, Code] = {}
     filing = Filing({"nobody runs it": OWNED, "it has no boss": NONE_OF_THESE})
-    coder = study._Coder(codes, filing, MEANINGS)  # pyright: ignore[reportPrivateUsage]
+    lines: list[str] = []
+    coder = study._Coder(codes, filing, MEANINGS, lines.append)  # pyright: ignore[reportPrivateUsage]
+    coder.start(1)
     assert offered(coder).calls == [CategoryCall(("it has no boss",), "meaning", TOPIC)]
     assert sorted(codes.values(), key=str) == [Code("c-owned", None), Code(None, None)]
     assert coder.made == Coded(seed=1, none=1)
+    # a pass's category picks say when they begin and, when it ends, what they filed: counts only
+    assert lines == [
+        "Pass 1: category picks begin, each reading no category reads picked as its place's category step meets it."
+    ]
+    assert coder.done(1) == (
+        "Pass 1 category picks done: 2 readings picked: 1 filed under a seed category, 0 under a grown one, "
+        + "1 none of these; 0 failed."
+    )
     again = Filing({})  # a second pass meets the same readings: nothing is picked again
     coder = study._Coder(codes, again, MEANINGS)  # pyright: ignore[reportPrivateUsage]
     assert offered(coder).calls == [CategoryCall(("it has no boss",), "meaning", TOPIC)]

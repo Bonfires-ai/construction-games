@@ -56,7 +56,7 @@ function showNotice(text) {
 function record(sentence, entry, grammar, heard) {
   const readings = heard || [];
   const said = readings.length ? el("details", { className: "heard" },
-    el("summary", { className: "small", text: readings.length === 1 ? "What 1 person said" : "What people said (" + readings.length + ")" }),
+    el("summary", { className: "small", text: "What people said (" + readings.length + (readings.length === 1 ? " reading)" : " readings)") }),
     el("ul", {}, ...readings.map((reading) => el("li", {},
       el("span", { text: reading.words }),
       reading.sentiment ? el("span", { className: "soft small", text: " · " + reading.sentiment }) : null)))) : null;
