@@ -662,7 +662,7 @@ class Harness:
         return self._context([])
 
     def turn(self, text: str) -> TurnContext:
-        """Log the person's turn, then read and fold the session, grade the reply (``reply_grades``) and return what
+        """Log the person's turn, then read and fold the session, grade the reply (``answered``) and return what
         the agent may use. When the engine fails, the turn stays logged and the context is ``failed``."""
         if self._pending:
             raise HarnessError(

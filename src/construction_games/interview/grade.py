@@ -1,12 +1,12 @@
 """How a person's reply to words put to them (a question's carried reading, a recap line) grades the
 constructions behind them, and the ledger that keeps the count. Which replies credit and which debit is the harness's
-(``harness.reply_grades``: only a recap line's yes credits).
+(``harness.answered``: only a recap line's yes credits).
 
 ``grade`` is pure: the reads of the answering turn, the key the words were put under and the words (and a link's
 target) give one of four grades, or None when the turn holds no reply. A "no" with other words (or, for a link, another
 target) for that key corrects, a meaning being keyed by the topic; a "no" that only repeats the refused words is a
-plain refusal. The harness grades a "no" to a carried reading or to a recap line with it once, when the reply is given, and
-records the grade in the turn's ``answered`` record; the state fold applies that grade (a correction withdraws, a
+plain refusal. The harness grades a "no" to a carried reading or to a recap line with it once, when the reply is
+given, and records the grade in the turn's ``answered`` record; the state fold applies that grade (a correction withdraws, a
 rejection reopens) and judges nothing itself.
 
 ``Standing`` is a small persistent ledger, per construction name: how often each grade was recorded and which persons

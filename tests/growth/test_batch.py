@@ -485,10 +485,75 @@ def entry(found: Replayed, state: str, text: str) -> Fill:
 # -- proposals --------------------------------------------------------------------------------------------------------
 
 
+def recapped(session: str, person: str, seq: int, *lines: tuple[str, str, int, str]) -> Event:  # fmt: skip
+    """The session's recap, listing ``lines`` (state, about, turn, words)."""
+    listed = tuple((state, about, turn, words, None) for state, about, turn, words in lines)  # fmt: skip
+    return Event("recap", session, person, TOPIC, seq, lines=listed)
+
+
+@pytest.mark.usefixtures("kernel")
+def test_an_agent_reading_that_stood_through_the_member_check_is_an_example(
+    tmp_path: Path,
+):
+    """Growth follows the member check. p-1's recap lists three agent readings and p-1 says no to the second: the
+    first and the third stood (listed, and not rejected by a reply that answered the recap) and are examples, though
+    no yes confirmed them; the rejected one is not. Nor is a reading whose session gave no recap (p-2), whose recap
+    was never answered (p-3), or whose recap got a turn that is no reply (p-4)."""
+    fee, rushed = "the fee feels high.", "the release seems rushed."
+    doors = "decentralization stands for open doors."
+    first = [
+        said("s-1", "p-1", 1, STANDS_TURN),
+        agent("s-1", "p-1", 2, "meaning", TOPIC, STANDS_TURN, "shared control"),
+        said("s-1", "p-1", 3, fee),
+        agent("s-1", "p-1", 4, "position", "the fee", fee, "feels high"),
+        said("s-1", "p-1", 5, rushed),
+        agent("s-1", "p-1", 6, "position", "the release", rushed, "seems rushed"),
+        recapped(
+            "s-1",
+            "p-1",
+            7,
+            ("meaning", TOPIC, 1, "shared control"),
+            ("position", "the fee", 3, "feels high"),
+            ("position", "the release", 5, "seems rushed"),
+        ),
+        said("s-1", "p-1", 8, "no"),
+        Event("answered", "s-1", "p-1", TOPIC, 9, turn=8, reply="no", answers=((1, "rejection", ()),)),
+        graded("s-1", "p-1", 10, "rejection", 8),
+    ]  # fmt: skip
+
+    def unchecked(session: str, person: str, *after: Event) -> list[Event]:
+        return [
+            said(session, person, 1, doors),
+            agent(session, person, 2, "meaning", TOPIC, doors, "open doors"),
+            *after,
+        ]
+
+    line = ("meaning", TOPIC, 1, "open doors")
+    log = a_log(
+        tmp_path,
+        *first,
+        *unchecked("s-2", "p-2"),
+        *unchecked("s-3", "p-3", recapped("s-3", "p-3", 3, line)),
+        *unchecked(
+            "s-4",
+            "p-4",
+            recapped("s-4", "p-4", 3, line),
+            said("s-4", "p-4", 4, "hmm."),
+            Event("answered", "s-4", "p-4", TOPIC, 5, turn=4, reply=None, answers=()),
+        ),
+    )
+    proposer = FakeProposer()
+    _ = batch_of(log, root(SEED), proposer)
+    assert [call.example for call in proposer.calls if call.example] == [
+        ("meaning", TOPIC, "shared control"),
+        ("position", "the release", "seems rushed"),
+    ]
+
+
 @pytest.mark.usefixtures("kernel")
 def test_confirmed_agent_fill_becomes_a_trial_form(tmp_path: Path):
     """The proposer is given the sentence, the asked state, the open states and the example (state, target, span); an
-    unconfirmed agent fill is not used."""
+    agent fill no member check put to the person is not used."""
     unconfirmed = "decentralization stands for open doors."
     log = a_log(
         tmp_path,

@@ -10,7 +10,7 @@ the category set grown under it, in this order:
    each trial form is judged
    (``versions.promote``: trial to live, trial to withdrawn). Live and seed forms whose recomputed standing is failing
    are ``flagged``, never withdrawn. Only the harness's grades move standing, and of those only a recap line's yes
-   credits a construction (``harness.reply_grades``): no new rule is needed here. A reply that lacks grades on the log
+   credits a construction (``harness.answered``): no new rule is needed here. A reply that lacks grades on the log
    is counted in ``ungraded_replies`` and the count logged: a turn whose ``answered`` record (a carried
    reading's or a recap's reply) has more answers than its turn has ``graded`` events, and a session's last turn
    that answers a move that put something to the person and has no record yet (``_ungraded``; what a reply answered
@@ -20,16 +20,18 @@ the category set grown under it, in this order:
    is not promoted to live over one: when the names such a reply's missing grades could carry include one of the
    form's constructions, the form stays on trial in this batch (``held_back``); it is still withdrawn when its standing
    is failing, and the agent's reading (no names) holds nothing back.
-2. Requests, from the head's replay. First, for each confirmed agent-read fill no construction also read (an entry
-   whose source is the agent, placed or unattached), the proposer gets the sentence that holds the fill's span (the
-   turn split by ``reader.split_sentences``), the state asked before its turn, the states open once that turn was read
-   (``replay.open_states``) and the example ``(state, target, span)``: the fill's state, its ``about`` (the topic for a
+2. Requests, from the head's replay. Growth follows the member check: first, for each agent-read fill no
+   construction also read (an entry whose source is the agent, placed or unattached) that stood through its session's
+   member check (``_stood``: a recap listed it, the person's reply answered a line of that recap, and the fill is
+   still proposed or confirmed, so not rejected or corrected there), the proposer gets the sentence that holds the
+   fill's span (the turn split by ``reader.split_sentences``), the state asked before its turn, the states open once
+   that turn was read (``replay.open_states``) and the example ``(state, target, span)``: the fill's state, its ``about`` (the topic for a
    meaning; a link's ``to`` is not passed) and its words. A fill whose span is not within one sentence is not asked
    about (``skipped``). Then, for each unread sentence of a turn read with an asked state (a gap) that no example came
-   from, the proposer gets the sentence, the asked state and the open states, with no example. An unconfirmed agent
-   fill is never an example. Requests go out in log order, examples first, each distinct request once. A proposer that
-   raises, or gives something that is not a ``Form``, is logged (its type only) and counted in ``proposer_errors``,
-   and the batch goes on.
+   from, the proposer gets the sentence, the asked state and the open states, with no example. An agent fill no
+   member check put to the person (no recap, or a recap no reply answered) is never an example. Requests go out in
+   log order, examples first, each distinct request once. A proposer that raises, or gives something that is not a
+   ``Form``, is logged (its type only) and counted in ``proposer_errors``, and the batch goes on.
 3. Each proposed form is checked on its own (``model.form_problems``; a form the check raises on is refused as
    ``CHECK_FAILED``, the error's type alone logged) and only then offered to ``versions.extend``. A refused form
    changes nothing and is counted in ``refused`` by its fixed reason: ``FORM_PROBLEMS``, ``CHECK_FAILED``, ``extend``'s
@@ -146,6 +148,7 @@ from construction_games.interview.reader import EngineUnavailable, split_sentenc
 from construction_games.interview.recap import identity_of
 from construction_games.interview.state import (
     Fill,
+    Identity,
     Read,
     ReadFn,
     identity,
@@ -189,8 +192,8 @@ _FAULTS = (
 
 
 class GapProposer(Protocol):
-    """Proposes a form that would read ``text`` (one sentence): with ``example`` (state, target, span of a confirmed
-    agent fill) the form for that state change, without it the form for the state change the person was making;
+    """Proposes a form that would read ``text`` (one sentence): with ``example`` (state, target, span of an agent
+    fill that stood through its member check) the form for that state change, without it the form for the state change the person was making;
     ``asked`` is the state asked before the turn, ``states`` the states open then. None for no proposal."""
 
     def propose(
@@ -218,8 +221,8 @@ class BatchReport:
     confirmed version stays, and stays current for its turn: ``SessionState.current``). ``flagged``: live and seed
     forms whose recomputed standing is failing, by place
     (``seed:<n>`` in the seed's forms, ``live:<n>`` in the head's live forms). ``proposed``: requests made;
-    ``proposer_errors``: of them, the ones that raised or gave no form; ``skipped``: confirmed agent fills whose span is
-    not within one sentence; ``refused``: proposed forms that did not go on trial (or were taken off it by the guard,
+    ``proposer_errors``: of them, the ones that raised or gave no form; ``skipped``: agent fills that stood through
+    their member check whose span is not within one sentence; ``refused``: proposed forms that did not go on trial (or were taken off it by the guard,
     ``CHANGES_READING``), by fixed reason. ``sessions``: the
     ids of the sessions this batch replayed (every session of the log, closed or not), in log order;
     ``closed_sessions``: of them, those that had a ``closed`` event when it ran, which is what the caller keeps as
@@ -541,18 +544,21 @@ class _Request:
 def _requests(
     logged: Mapping[str, Sequence[Event]], replays: Mapping[str, Replayed], read: ReadFn
 ) -> tuple[list[_Request], int]:
-    """The requests of step 2 (module docstring), each distinct one once, and how many confirmed agent fills were
-    skipped because their span is not within one sentence."""
+    """The requests of step 2 (module docstring), each distinct one once, and how many agent fills that stood through
+    their member check were skipped because their span is not within one sentence."""
     examples: list[_Request] = []
     gaps: list[_Request] = []
     skipped = 0
     for sid, events in logged.items():
         replayed = replays[sid]
         turns = {turn.said.seq: turn for turn in replayed.turns}
+        stood = _stood(events)
         used: set[tuple[int, str]] = set()  # the (turn, sentence) an example came from
         for fill in replayed.entries():
             turn = turns.get(fill.turn)
-            if fill.source != "agent" or fill.status != "confirmed" or turn is None:
+            if fill.source != "agent" or turn is None:
+                continue
+            if fill.status not in ("proposed", "confirmed") or identity(fill) not in stood:  # fmt: skip
                 continue
             sentence = _sentence(turn.said.text or "", _span(events, fill))
             if sentence is None:
@@ -572,6 +578,25 @@ def _requests(
                     states = open_states(events, turn.said.seq, read)
                     gaps.append(_Request(found.sentence, turn.asked[0], states, None))
     return list(dict.fromkeys([*examples, *gaps])), skipped
+
+
+def _stood(events: Sequence[Event]) -> set[Identity]:
+    """The identities of the lines the session's member check put to the person: every line of a recap whose reply
+    answered at least one of its lines (``state.paired``, ``state.records``: a yes, which answers them all, or a no
+    that named a line). A recap no turn answered, one answered by a turn that is no reply, and one answered by a no
+    that named no line put nothing the person stood by. An entry among them that is still proposed or confirmed stood
+    through the member check: the person saw it and did not reject or correct it."""
+    if not events:
+        return set()
+    topic = events[0].topic
+    recorded = records(events)
+    found: set[Identity] = set()
+    for turn, move in paired(events)[0].items():
+        record = recorded.get(turn)
+        if move is None or move.kind != "recap" or record is None or not record.answers:
+            continue
+        found.update(identity_of(line, topic) for line in move.lines or ())
+    return found
 
 
 def _span(events: Sequence[Event], fill: Fill) -> tuple[int, int] | None:
