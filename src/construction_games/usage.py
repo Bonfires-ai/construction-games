@@ -3,7 +3,7 @@ limit (``INTERVIEW_TOKENS``, ``WRITE_TOKENS``) and the ask for the provider's us
 tokens, completion tokens and cost, any of which may be missing: then zero) is added to a ``Tally``, per role. A tally
 holds figures only: never a prompt, a reply, a question or a person id. ``Billed`` is the client that carries one.
 
-A reply cut off by the output limit is a failed request (``ModelError``, as any unusable reply is). ``CostLimit`` is the
+A reply cut off by the output limit is a failed request (``CutOff``, a ``ModelError`` as any unusable reply is). ``CostLimit`` is the
 analysis's ``--max-cost``: raised before a request when the run's tallied cost has reached it; it is a
 ``BaseException`` so that no caller's ``except Exception`` (a proposer's, the analyst's) takes it for a model failure.
 """
@@ -25,6 +25,7 @@ __all__ = [
     "WRITE_TOKENS",
     "Billed",
     "CostLimit",
+    "CutOff",
     "Tally",
     "Used",
     "body",
@@ -38,6 +39,10 @@ COMPLETIONS = "/chat/completions"
 
 class ModelError(RuntimeError):
     """The model's response could not be used (malformed, a refusal, cut off, or no text). The message holds no body."""
+
+
+class CutOff(ModelError):
+    """The reply was cut off by the output limit."""
 
 
 #: the output limit of the interviewer's calls, the form proposer, the category proposer, the analyst's note and the
@@ -204,5 +209,5 @@ def send(on: httpx.Client, role: str, request: dict[str, Any]) -> object:
             isinstance(first, dict)
             and cast(Mapping[str, Any], first).get("finish_reason") == "length"
         ):
-            raise ModelError("the reply was cut off by the output limit")
+            raise CutOff("the reply was cut off by the output limit")
     return data

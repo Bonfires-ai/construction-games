@@ -20,7 +20,7 @@ left for the next analysis. The analysis covers the finished ones:
    its category set (``run_batch``'s docstring). It runs to saturation: until a pass adds no form and no category, or
    ``should_stop`` (the last two added no category). A pass can take many minutes (one model request per sentence
    the forms do not read, then the category grammars), so each says when it begins and, when it ends, what it sent,
-   added, refused and failed. A request a later pass of the same run makes again (its sentence still unread) is
+   added, refused and failed (failures by fixed reason: ``FAILURES``). A request a later pass of the same run makes again (its sentence still unread) is
    answered from the first reply, not sent again (``_Once``). A pass whose every model request failed (a wrong model
    id, a bad key) is no saturation: the analysis stops there (``ModelFailed``), with no snapshot written.
 3. The final grammar is built and the covered sessions replayed under it. Each member check's correction no reading
@@ -66,6 +66,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol, cast
 
+import httpx
 from memory_kernel.pipeline.llm import JevSender
 from memory_kernel.runtime.engine import RuntimeEngine, RuntimeEngineError
 
@@ -143,7 +144,7 @@ from construction_games.interview.state import (
 from construction_games.seed.build import Grammar
 from construction_games.seed.model import SEED_FILE, Seed, load_seed
 from construction_games.seed.texts import SeedError
-from construction_games.usage import CostLimit, Tally, Used, figures
+from construction_games.usage import CostLimit, CutOff, Tally, Used, figures
 
 __all__ = ["THICK", "Analysis", "Noter", "analyse", "main", "report", "said"]
 
@@ -319,7 +320,7 @@ class _Once:
     """A proposer each distinct request reaches once in a run: a later pass that makes the same request again (a
     sentence its forms still do not read, a group still uncategorised) gets the first reply. A request that raised is
     not kept, so a later pass asks it again. It counts the requests sent on, those answered from earlier in the run,
-    and those that raised."""
+    and those that raised, and why each raised (``why``, by fixed reason: ``_reason``)."""
 
     def __init__(self, inner: object) -> None:
         self._inner: Any = inner
@@ -327,6 +328,7 @@ class _Once:
         self.sent: int = 0
         self.remembered: int = 0
         self.failed: int = 0
+        self.why: Counter[str] = Counter()
 
     def propose(self, *given: Any, **named: Any) -> Any:
         key = (given, tuple(sorted(named.items())))
@@ -336,14 +338,35 @@ class _Once:
         self.sent += 1
         try:
             found = cast(object, self._inner.propose(*given, **named))
-        except Exception:
+        except Exception as exc:
             self.failed += 1
+            self.why[_reason(exc)] += 1
             raise
         self._kept[key] = found
         return found
 
     def counts(self) -> tuple[int, int, int]:
         return self.sent, self.remembered, self.failed
+
+
+#: why a request to a proposer failed: fixed reasons, in the order a pass line says them
+FAILURES = (
+    "cut off by the output limit",
+    "no JSON in the reply",
+    "HTTP error",
+    "other",
+)
+
+
+def _reason(exc: Exception) -> str:
+    """The fixed reason (``FAILURES``) a proposer's request raised ``exc``."""
+    if isinstance(exc, CutOff):
+        return FAILURES[0]
+    if isinstance(exc, roles.NoJson):
+        return FAILURES[1]
+    if isinstance(exc, httpx.HTTPError):
+        return FAILURES[2]
+    return FAILURES[3]
 
 
 def _grow(
@@ -385,6 +408,7 @@ def _grow(
                 + "a pass builds the category grammars, which takes a few minutes."
             )
             before = (once_forms.counts(), once_groups.counts())
+            why_before = once_forms.why + once_groups.why
             spent = tally.total()
             child, report, grown = run_batch(
                 log, head, seed, once_forms, engine, store, once_groups, coded
@@ -409,6 +433,7 @@ def _grow(
                     groups,
                     remembered + kept,
                     tally.total().minus(spent),
+                    once_forms.why + once_groups.why - why_before,
                 )
             )
             if (report.new_forms, report.new_categories) == (0, 0) or should_stop(
@@ -426,19 +451,26 @@ def _pass_line(
     groups: int,
     remembered: int,
     used: Used,
+    why: Counter[str] | None = None,
 ) -> str:
     """What a pass did, said when it ends: what it sent to the proposers and what it answered from earlier in the run,
-    what it added, refused (by fixed reason) and failed, and what its requests used (``used``: requests, tokens in
-    and out, dollars). Counts and a version hash only."""
+    what it added, refused (by fixed reason) and failed (with why, by fixed reason: ``why``, ``FAILURES``), and what
+    its requests used (``used``: requests, tokens in and out, dollars). Counts and a version hash only."""
     refused = (
         "; ".join(f"{why} {n}" for why, n in sorted(report.refused.items())) or "none"
     )
+    failed = f"{report.proposer_errors + report.category_errors}"
+    reasons = "; ".join(
+        f"{r} {(why or {}).get(r, 0)}" for r in FAILURES if (why or {}).get(r)
+    )
+    if reasons:
+        failed += f" ({reasons})"
     return (
         f"Pass {passno} done, version {report.version[:12]}: {_plural(sentences, 'sentence', 'sentences')} and "
         f"{_plural(groups, 'group', 'groups')} sent to the proposers, {remembered} more answered from earlier in "
         f"this run; {_plural(report.new_forms, 'new form', 'new forms')} and "
         f"{_plural(report.new_categories, 'new category', 'new categories')}; refused: {refused}; "
-        f"failed: {report.proposer_errors + report.category_errors}; this pass used {figures(used)}."
+        f"failed: {failed}; this pass used {figures(used)}."
     )
 
 

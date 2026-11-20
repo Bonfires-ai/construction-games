@@ -80,6 +80,7 @@ __all__ = [
     "NOTE_PROMPT",
     "NoCategories",
     "NoForms",
+    "NoJson",
     "NoNotes",
     "NoPicks",
     "PICK_PROMPT",
@@ -174,12 +175,17 @@ def client(
     )
 
 
+class NoJson(ModelError):
+    """The reply has no text, or holds no JSON."""
+
+
 def reply_json(content: object) -> object:
     """The JSON a reply's text holds: the whole text, else the first fenced block that parses, else the span from the
-    first brace (or bracket) to the last. ``ModelError`` for a reply with none (its message holds no text)."""
+    first brace (or bracket) to the last. ``NoJson`` (a ``ModelError``) for a reply with none (its message holds no
+    text)."""
     text = content.strip() if isinstance(content, str) else ""
     if not text:
-        raise ModelError("the reply has no text")
+        raise NoJson("the reply has no text")
     tried = [text, *(found.group(1) for found in _FENCE.finditer(text))]
     for opener, closer in ("{}", "[]"):
         start, end = text.find(opener), text.rfind(closer)
@@ -190,7 +196,7 @@ def reply_json(content: object) -> object:
             return cast(object, json.loads(candidate))
         except ValueError:
             continue
-    raise ModelError("the reply holds no JSON")
+    raise NoJson("the reply holds no JSON")
 
 
 def _ask(

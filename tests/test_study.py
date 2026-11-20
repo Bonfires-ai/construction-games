@@ -41,10 +41,10 @@ from construction_games.growth.batch import BatchReport
 from construction_games.growth.replay import Replayed
 from construction_games.growth.versions import Versions, root
 from construction_games.interview.log import Event, InputLog, Line
-from construction_games.roles import NoCategories, NoForms, NoNotes, NoPicks
+from construction_games.roles import NoCategories, NoForms, NoJson, NoNotes, NoPicks
 from construction_games.seed.model import Seed
 from construction_games.study import analyse, main, said
-from construction_games.usage import Tally, Used
+from construction_games.usage import CutOff, ModelError, Tally, Used
 from tests.analysis.test_categories import agent_meaning
 from tests.growth.test_batch import SEED, TOPIC, asked, closed
 from tests.growth.test_batch import said as turn
@@ -382,6 +382,50 @@ def test_each_pass_says_when_it_begins_and_what_it_did_and_asks_nothing_twice_in
         + "earlier in this run; 0 new forms and 0 new categories; refused: none; failed: 0; this pass used "
         + "0 requests, 0 tokens in, 0 tokens out, $0.0000.",
     ]
+
+
+class FailingEachWay:
+    """A form proposer whose request for each sentence fails as the sentence says, or proposes nothing."""
+
+    FAILURES: dict[str, Exception] = {
+        "a reply cut off.": CutOff("the reply was cut off by the output limit"),
+        "a reply of prose.": NoJson("the reply holds no JSON"),
+        "a network down.": httpx.ConnectError("the network is down"),
+        "a broken form.": ModelError("the form is not one"),
+    }
+
+    def propose(self, text: str, *rest: object) -> None:
+        del rest
+        if text in self.FAILURES:
+            raise self.FAILURES[text]
+
+
+def test_a_pass_says_why_its_requests_failed_by_fixed_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Cut off by the output limit, no JSON in the reply, an HTTP error, or other: counts by fixed reason, never a
+    reply's words."""
+
+    def batch(log: InputLog, head: Any, seed: Any, forms: Any, *rest: Any) -> Any:
+        del log, rest
+        errors = 0
+        for sentence in [*FailingEachWay.FAILURES, "a readable sentence."]:
+            try:
+                forms.propose(sentence, "reason", ("reason",), None)
+            except Exception:
+                errors += 1
+        made = replace(report(0, 0), proposed=5, proposer_errors=errors)
+        return head, made, seed_categories(seed)
+
+    logged(tmp_path, *finished("s-1", "p-1"))
+    monkeypatch.setattr(study, "run_batch", batch)
+    lines: list[str] = []
+    _ = grow(tmp_path, FailingEachWay(), Asking(), lines)
+    assert (
+        "failed: 4 (cut off by the output limit 1; no JSON in the reply 1; HTTP error 1; other 1); this pass used"
+        in lines[1]
+    )
+    assert "a reply" not in lines[1]
 
 
 def test_a_pass_whose_every_model_call_failed_stops_the_analysis(

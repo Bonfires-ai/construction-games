@@ -238,6 +238,8 @@ def chose(s: Session, reply: Any) -> tuple[str, str | None, bool | None]:
         f"Place: 2\nQuestion: {WORDED}",
         f"I choose place 2.\n{WORDED}",
         f"2\n{WORDED}\n(This follows their thread.)",
+        f"2{WORDED}",
+        f"2\n2{WORDED}",
     ],
     ids=[
         "number-newline",
@@ -253,13 +255,16 @@ def chose(s: Session, reply: Any) -> tuple[str, str | None, bool | None]:
         "labelled",
         "a-sentence-naming-the-place",
         "a-note-after-the-question",
+        "number-glued-to-the-question",
+        "number-leaked-into-the-question",
     ],
 )
 def test_the_models_choice_and_question_are_read_in_whatever_shape_they_come(
     s: Session, reply: str
 ):
     """A number at the start of the reply (after markup or a label), then the question on the same line or the next:
-    the place is the model's, the question is that one line and nothing after it."""
+    the place is the model's, the question is that one line and nothing after it. A choice number glued to the
+    question's first capital, or repeated at the start of the question's line, is stripped from the wording."""
     assert chose(s, reply) == (WORDED, "objection", True)
 
 

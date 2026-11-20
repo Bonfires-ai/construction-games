@@ -293,11 +293,12 @@ def choice_block(places: Sequence[Place]) -> str:
 
 
 #: the head of the model's choice: a number of one or two digits at the start of the reply, after markup or a label
-#: ("**2**", "# 2", "Place: 2", "I choose place 2."), closed by a mark or the end of its line and never by a word
-#: ("3 things come to mind …" is a question, not a choice)
+#: ("**2**", "# 2", "Place: 2", "I choose place 2."), closed by a mark, the end of its line or a capital letter glued
+#: to it (a choice number leaked into the wording: "2When you say …"), and never by a word after a space ("3 things
+#: come to mind …" is a question, not a choice)
 _HEAD = re.compile(
     r"[\W_]*(?:(?:i\s+(?:choose|pick)\s+)?(?:place|choice|option|number)\b[\W_]*)?"
-    + r"(\d{1,2})(?!\d)(?:[^\w\n]*[.:)\]*\-–—][^\w\n]*|[^\w\n]*(?=\n|$))",
+    + r"(\d{1,2})(?!\d)(?:[^\w\n]*[.:)\]*\-–—][^\w\n]*|[^\w\n]*(?=\n|$)|(?=(?-i:[A-Z])))",
     re.IGNORECASE,
 )
 #: markup, and the label "Question:", before the question itself
@@ -309,7 +310,9 @@ def _chosen(content: object) -> tuple[int | None, str | None]:
     for its shape. With a number at the start (``_HEAD``): the index of that place, whatever its range (the harness
     is the one guard), and the question, which is the rest of that line or else the next line with words, and only
     that line (None when there is none: the place is then asked with the template's question). With no number: no
-    place, and the whole reply is the question. ``ModelError`` for a reply with no text."""
+    place, and the whole reply is the question. The chosen number leaked into the wording, glued to its first capital
+    ("2When …", on the number's line or the question's), is stripped from it. ``ModelError`` for a reply with no
+    text."""
     text = content.strip() if isinstance(content, str) else ""
     if not text:
         raise ModelError("the choice came back with no text")
@@ -318,7 +321,13 @@ def _chosen(content: object) -> tuple[int | None, str | None]:
         return None, text
     rest = [line.strip() for line in text[head.end() :].splitlines() if line.strip()]
     question = _LABEL.sub("", rest[0], count=1) if rest else ""
-    return int(head.group(1)) - 1, question or None
+    number = head.group(1)
+    if (
+        question.startswith(number)
+        and question[len(number) : len(number) + 1].isupper()
+    ):
+        question = question[len(number) :]
+    return int(number) - 1, question or None
 
 
 def _failed(exc: BaseException) -> None:
