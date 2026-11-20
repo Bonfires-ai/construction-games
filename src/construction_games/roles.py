@@ -1,0 +1,352 @@
+"""The model roles of a study, on OpenRouter behind one flag (``--model``, the same model id for every role; without it
+every role is its offline stand-in and nothing is sent anywhere):
+
+* the interviewer: ``interview.agent.ModelAgent`` (it notes, through the harness's ``propose_fill``, the readings the
+  forms missed, and chooses where the conversation goes); offline, ``TemplateAgent``;
+* ``ModelAnswerer``: the group agent's answerer (``agent.answer.Answerer``): a ``Brief`` into ``Draft``s; offline,
+  ``web.server.NoAccount`` (the records alone);
+* ``ModelFormProposer``: the batch's gap proposer (``growth.batch.GapProposer``): a sentence the forms could not read
+  into a form; offline, ``NoForms``;
+* ``ModelCategoryProposer``: the batch's category proposer (``analysis.categories.CategoryProposer``): the texts no
+  category reads into labelled groups; offline, ``NoCategories``;
+* ``ModelNoter``: the analyst (``study analyse``): of a member check's correction no form read, the words that are the
+  corrected line's reading, word for word; offline, ``NoNotes``.
+
+Each of the four here makes one request: a system message (its prompt, a constant of this module) and a user message
+(what it is given, as JSON), and reads the reply's text as JSON leniently (``reply_json``: the whole text, else a
+fenced block, else the span from the first brace or bracket to the last). A reply that is not JSON of the role's shape
+raises ``interview.agent.ModelError``, and so does a refusal; an HTTP failure raises httpx's error. The caller does
+what it already does with a raise: ``agent.answer`` shows the records alone (``NO_ACCOUNT``), the batch counts a
+proposer error (``proposer_errors``, ``category_errors``) and goes on, the analysis counts the correction as unread.
+Every proposal still goes through the guards already built (``model.form_problems``, ``versions.extend``, the
+category checks, the harness's bounds on a note): a model proposes, the code decides.
+
+What is sent: interview turns (a sentence, the fills' words, a correction and the words it replaces), the seed's
+labels, claims and quotations, and findings (a brief's records). Never a token, a person id or a session id. The key
+is the client's ``Authorization`` header (``client``, from ``OPENROUTER_API_KEY``, read by the command): nothing here
+logs it or puts it in a message; a failure is logged by its type alone.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Sequence
+from typing import Any, cast
+
+import httpx
+
+from construction_games.agent.answer import ANSWERER_PROMPT
+from construction_games.agent.harness import Brief, Draft
+from construction_games.interview.agent import COMPLETIONS, ModelError, first_message
+from construction_games.interview.chat import OPENROUTER_URL
+from construction_games.seed.model import Form, Step
+
+__all__ = [
+    "ANSWER_FORMAT",
+    "CATEGORY_PROMPT",
+    "FORM_PROMPT",
+    "ModelAnswerer",
+    "ModelCategoryProposer",
+    "ModelFormProposer",
+    "ModelNoter",
+    "NOTE_PROMPT",
+    "NoCategories",
+    "NoForms",
+    "NoNotes",
+    "client",
+    "reply_json",
+]
+
+#: what the answerer is told beside ``agent.answer.ANSWERER_PROMPT``: the shape to reply in
+ANSWER_FORMAT = """
+Reply with JSON only, nothing else: {"paragraphs": [{"text": "...", "references": ["r1"], "quotations": [0]}]}, \
+the quotations by their numbers (an empty list for none)."""
+
+#: what the gap proposer is told
+FORM_PROMPT = """\
+You grow a grammar that reads what people say in qualitative interviews. You are given one sentence a person said \
+that the grammar could not read, the state they had been asked about (or null), the states open in their view then, \
+and sometimes an example: a reading of that sentence, with its state, what it is about and the person's exact words \
+for it. Propose one form: a sentence pattern that reads this sentence, and sentences like it, into such a reading.
+
+A form's text is the sentence with its changing parts as slots: {X} for what the reading is about, {Y} for the \
+reading's words, written {Y:clause} when those words are a clause. Keep the words around the slots as the person \
+said them; what the person is talking about goes in the slots, never in the form. Each step calls one tool with its \
+arguments, each argument either a slot of the text, written {X} or {Y} with no kind, or words of the form's text. \
+The tool of each state: meaning: mean; position: hold; reason: ground; objection: object; example: exemplify; \
+condition: qualify; link: link. Every tool takes about and text, and link also takes to. A form that only makes sense \
+as an answer to the state asked is an answer form: give answers that state, one step, its about the literal asked \
+and its text the form's one slot.
+
+Reply with JSON only, nothing else: {"form": {"text": "...", "steps": [{"tool": "...", "args": {"about": "...", \
+"text": "..."}}], "answers": null}}, or {"form": null} when no form would read it well."""
+
+#: what the category proposer is told
+CATEGORY_PROMPT = """\
+You sort what people said in qualitative interviews into shared categories. You are given a topic, a state (what \
+kind of statement these are: a meaning of the topic, a position on it, a reason, an objection, an example, a \
+condition or a link) and texts people said, one per reading, none of them in a category yet. Group the texts that \
+say the same thing in other words, and name each group.
+
+A label is a short plain name for what its group holds, at most 80 characters, in your own words: no quotation marks \
+of any kind, and never four or more words in a row from a text. A group's texts are copied exactly as given, each \
+text in one group at most; leave out a text that fits no group. A group holds two texts or more.
+
+Reply with JSON only, nothing else: {"categories": [{"label": "...", "texts": ["...", "..."]}]}, or \
+{"categories": []} when no group fits."""
+
+#: what the analyst is told
+NOTE_PROMPT = """\
+You read one correction a person made to their view, after a qualitative interview. They were shown a line of their \
+view (its state, what it is about, and their words) and wrote what they would say instead. Copy, word for word from \
+the correction, the words that are the line's new reading: what they now say for that state on that subject. Copy \
+exactly, without changing a letter, and never a bare yes or no. For a link, also say what it connects to.
+
+Reply with JSON only, nothing else: {"quote": "...", "to": null}, or {"quote": null} when the correction says \
+nothing of that kind."""
+
+_FENCE = re.compile(r"```[a-zA-Z]*\s*(.*?)```", re.S)
+
+
+def client(key: str, transport: httpx.BaseTransport | None = None) -> httpx.Client:
+    """The client every role and the interviewer send through: OpenRouter, the key as the bearer header, a minute's
+    timeout. ``transport`` is for tests (a scripted one); none sends over the network."""
+    return httpx.Client(
+        base_url=OPENROUTER_URL,
+        headers={"Authorization": f"Bearer {key}"},
+        timeout=60.0,
+        transport=transport,
+    )
+
+
+def reply_json(content: object) -> object:
+    """The JSON a reply's text holds: the whole text, else the first fenced block that parses, else the span from the
+    first brace (or bracket) to the last. ``ModelError`` for a reply with none (its message holds no text)."""
+    text = content.strip() if isinstance(content, str) else ""
+    if not text:
+        raise ModelError("the reply has no text")
+    tried = [text, *(found.group(1) for found in _FENCE.finditer(text))]
+    for opener, closer in ("{}", "[]"):
+        start, end = text.find(opener), text.rfind(closer)
+        if 0 <= start < end:
+            tried.append(text[start : end + 1])
+    for candidate in tried:
+        try:
+            return cast(object, json.loads(candidate))
+        except ValueError:
+            continue
+    raise ModelError("the reply holds no JSON")
+
+
+def _ask(on: httpx.Client, model: str, system: str, given: object) -> object:
+    """One request: the role's prompt, what it is given as JSON; the reply's JSON (``reply_json``)."""
+    body = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": json.dumps(given, ensure_ascii=False)},
+        ],
+    }
+    response = on.post(COMPLETIONS, json=body)
+    _ = response.raise_for_status()
+    return reply_json(first_message(cast(object, response.json())).get("content"))
+
+
+def _strings(value: object) -> list[str]:
+    if not isinstance(value, list) or not all(
+        isinstance(v, str) for v in cast(list[object], value)
+    ):
+        raise ModelError("a list of texts is not one")
+    return list(cast(list[str], value))
+
+
+def _field(value: object, name: str) -> object:
+    if not isinstance(value, dict):
+        raise ModelError("the reply is not an object")
+    return cast(dict[str, Any], value).get(name)
+
+
+class ModelAnswerer:
+    """The group agent's answerer (see the module docstring): given the brief, it is asked for paragraphs, each with
+    its text, the references of the records it rests on and the numbers of the quotations it chooses."""
+
+    def __init__(self, model: str, on: httpx.Client) -> None:
+        self._model: str = model
+        self._client: httpx.Client = on
+
+    def write(self, brief: Brief) -> list[Draft]:
+        given = {
+            "question": brief.question,
+            "records": [
+                {"reference": o.reference, "kind": o.kind, "sentence": o.sentence}
+                for o in brief.records
+            ],
+            "claims": [{"label": c.label, "claim": c.text} for c in brief.claims],
+            "quotations": [
+                {
+                    "number": n.number,
+                    "label": n.quotation.on,
+                    "work": n.quotation.work,
+                    "passage": n.quotation.passage,
+                    "text": n.quotation.text,
+                }
+                for n in brief.quotations
+            ],
+            "counted": brief.counted,
+        }
+        found = _ask(self._client, self._model, ANSWERER_PROMPT + ANSWER_FORMAT, given)
+        paragraphs = _field(found, "paragraphs")
+        if not isinstance(paragraphs, list):
+            raise ModelError("the reply holds no paragraphs")
+        drafts: list[Draft] = []
+        for paragraph in cast(list[object], paragraphs):
+            text = _field(paragraph, "text")
+            quoted = _field(paragraph, "quotations") or []
+            if not isinstance(text, str) or not isinstance(quoted, list):
+                raise ModelError("a paragraph is not one")
+            numbers = cast(list[object], quoted)
+            if not all(type(at) is int for at in numbers):
+                raise ModelError("a quotation number is not one")
+            references = _strings(_field(paragraph, "references"))
+            drafts.append(
+                Draft(text, tuple(references), tuple(cast(list[int], numbers)))
+            )
+        return drafts
+
+
+class ModelFormProposer:
+    """The batch's gap proposer (see the module docstring): one form, or None when the model proposes none."""
+
+    def __init__(self, model: str, on: httpx.Client) -> None:
+        self._model: str = model
+        self._client: httpx.Client = on
+
+    def propose(
+        self,
+        text: str,
+        asked: str | None,
+        states: Sequence[str],
+        example: tuple[str, str, str] | None = None,
+    ) -> Form | None:
+        given: dict[str, object] = {
+            "sentence": text,
+            "asked": asked,
+            "open": list(states),
+        }
+        if example is not None:
+            state, about, words = example
+            given["example"] = {"state": state, "about": about, "words": words}
+        found = _ask(self._client, self._model, FORM_PROMPT, given)
+        if not isinstance(found, dict) or "form" not in found:
+            raise ModelError("the reply holds no form")
+        form = _field(found, "form")
+        if form is None:
+            return None
+        written, steps, answers = (
+            _field(form, k) for k in ("text", "steps", "answers")
+        )
+        if not isinstance(written, str) or not isinstance(steps, list):
+            raise ModelError("the form is not one")
+        if answers is not None and not isinstance(answers, str):
+            raise ModelError("the form's answers is not a state")
+        made: list[Step] = []
+        for step in cast(list[object], steps):
+            tool, args = _field(step, "tool"), _field(step, "args")
+            if not isinstance(tool, str) or not isinstance(args, dict):
+                raise ModelError("a step is not one")
+            pairs = cast(dict[object, object], args)
+            if not all(
+                isinstance(k, str) and isinstance(v, str) for k, v in pairs.items()
+            ):
+                raise ModelError("a step's args are not words")
+            made.append(Step(tool, cast(dict[str, str], dict(pairs))))
+        return Form(written, tuple(made), answers)
+
+
+class ModelCategoryProposer:
+    """The batch's category proposer (see the module docstring): each group as its label and its texts."""
+
+    def __init__(self, model: str, on: httpx.Client) -> None:
+        self._model: str = model
+        self._client: httpx.Client = on
+
+    def propose(
+        self, texts: Sequence[str], state: str, topic: str
+    ) -> list[tuple[str, list[str]]]:
+        given = {"topic": topic, "state": state, "texts": list(texts)}
+        groups = _field(
+            _ask(self._client, self._model, CATEGORY_PROMPT, given), "categories"
+        )
+        if not isinstance(groups, list):
+            raise ModelError("the reply holds no categories")
+        made: list[tuple[str, list[str]]] = []
+        for group in cast(list[object], groups):
+            label = _field(group, "label")
+            if not isinstance(label, str):
+                raise ModelError("a category has no label")
+            made.append((label, _strings(_field(group, "texts"))))
+        return made
+
+
+class ModelNoter:
+    """The analyst (see the module docstring): the words of a correction that are the corrected line's reading, and a
+    link's target; None when the model notes none."""
+
+    def __init__(self, model: str, on: httpx.Client) -> None:
+        self._model: str = model
+        self._client: httpx.Client = on
+
+    def note(
+        self, topic: str, state: str, about: str, replaced: str, correction: str
+    ) -> tuple[str, str | None] | None:
+        given = {
+            "topic": topic,
+            "state": state,
+            "about": about,
+            "replaced": replaced,
+            "correction": correction,
+        }
+        found = _ask(self._client, self._model, NOTE_PROMPT, given)
+        if not isinstance(found, dict):
+            raise ModelError("the reply is not an object")
+        quote, to = _field(found, "quote"), _field(found, "to")
+        if quote is None:
+            return None
+        if not isinstance(quote, str) or (to is not None and not isinstance(to, str)):
+            raise ModelError("the note is not one")
+        return quote, to
+
+
+class NoForms:
+    """The gap proposer offline: it proposes nothing."""
+
+    def propose(
+        self,
+        text: str,
+        asked: str | None,
+        states: Sequence[str],
+        example: tuple[str, str, str] | None = None,
+    ) -> Form | None:
+        del text, asked, states, example
+        return None
+
+
+class NoCategories:
+    """The category proposer offline: it proposes nothing."""
+
+    def propose(
+        self, texts: Sequence[str], state: str, topic: str
+    ) -> list[tuple[str, list[str]]]:
+        del texts, state, topic
+        return []
+
+
+class NoNotes:
+    """The analyst offline: it notes nothing (a correction no form reads stays unread)."""
+
+    def note(
+        self, topic: str, state: str, about: str, replaced: str, correction: str
+    ) -> tuple[str, str | None] | None:
+        del topic, state, about, replaced, correction
+        return None

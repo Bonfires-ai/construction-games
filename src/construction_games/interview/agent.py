@@ -266,7 +266,7 @@ class ModelAgent:
             body["tools"] = [PROPOSE_FILL]
         response = self._client.post(COMPLETIONS, json=body)
         _ = response.raise_for_status()
-        return _message(cast(object, response.json()))
+        return first_message(cast(object, response.json()))
 
 
 def choice_block(places: Sequence[Place]) -> str:
@@ -332,8 +332,9 @@ def _object(value: object) -> Mapping[str, Any] | None:
     return cast(Mapping[str, Any], value) if isinstance(value, dict) else None
 
 
-def _message(data: object) -> Mapping[str, Any]:
-    """The first choice's message of a chat-completions response; ``ModelError`` when it is malformed or a refusal."""
+def first_message(data: object) -> Mapping[str, Any]:
+    """The first choice's message of a chat-completions response; ``ModelError`` when it is malformed or a refusal.
+    The study's other model roles read their replies with it too (``roles``)."""
     top = _object(data)
     choices = top.get("choices") if top is not None else None
     if not isinstance(choices, list) or not choices:
