@@ -280,7 +280,12 @@ def _parse(raw: dict[str, Any]) -> Snapshot:
     categories = CategorySet(
         held["hash"],
         held["parent"],
-        tuple(Category(**{**c, "forms": ()}) for c in held["categories"]),
+        tuple(
+            Category(
+                c["id"], c["label"], c["state"], c["topic"], (), c["source"], c["since"]
+            )
+            for c in held["categories"]
+        ),
     )
     findings = tuple(
         Finding(
