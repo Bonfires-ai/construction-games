@@ -2,9 +2,9 @@
 
 ``literature(seed, categories)`` is the only place that reads the seed's shape, so a seed change touches this one
 function. Of each category it reads only the id, topic, state, source, label and the works it cites with their
-quotations (a seed category cites one work or more, each with a quotation, a work cited at two passages with two; a
-batch category cites none: ``Literature.works`` and ``Literature.quotations``), and of the seed which pairs it declares
-opposed.
+passages and quotations (a seed category cites one work or more, each with a passage and a quotation, a work cited at
+two passages with two; a batch category cites none: ``Literature.works``, ``Literature.quotations`` and
+``Literature.sources``), and of the seed which pairs it declares opposed.
 
 Opposition is data, never inferred, and is kept as a relation over category nodes outside the group graph
 (``table.Table.edges``), so the graph stays acyclic. Three sources:
@@ -57,11 +57,11 @@ class Known:
 @dataclass(frozen=True)
 class Literature:
     """The categories by id, the opposed pairs the seed declares (each a sorted pair of ids) with their mark, and each
-    seed category's quotations as ``(work, quotation)`` in the order of its sources."""
+    seed category's sources as ``(work, passage, quotation)`` in their order."""
 
     categories: dict[str, Known]
     declared: dict[tuple[str, str], str]
-    quoted: dict[str, tuple[tuple[str, str], ...]] = field(default_factory=dict)
+    quoted: dict[str, tuple[tuple[str, str, str], ...]] = field(default_factory=dict)
 
     def known(self, category: str) -> Known:
         """The category ``category``. ``UnknownCategory`` when the category set does not hold it."""
@@ -80,10 +80,15 @@ class Literature:
     def quotations(self, category: str, work: str) -> tuple[str, ...]:
         """The quotations of ``work`` that ``category`` cites, in the order of its sources (two passages of one work
         give two); () when it does not cite that work. ``UnknownCategory`` when the category set does not hold it."""
-        _ = self.known(category)
         return tuple(
-            quote for cited, quote in self.quoted.get(category, ()) if cited == work
+            quote for cited, _, quote in self.sources(category) if cited == work
         )
+
+    def sources(self, category: str) -> tuple[tuple[str, str, str], ...]:
+        """Every source ``category`` cites as ``(work, passage, quotation)``, in its order; () for a batch category.
+        ``UnknownCategory`` when the category set does not hold it."""
+        _ = self.known(category)
+        return self.quoted.get(category, ())
 
 
 class UnknownCategory(ValueError):
@@ -93,10 +98,12 @@ class UnknownCategory(ValueError):
 def literature(seed: Seed, categories: CategorySet) -> Literature:
     """What the findings read of ``seed`` and ``categories`` (see the module docstring)."""
     quoted = {
-        c.id: tuple((s.work, s.quote) for s in c.sources) for c in seed.categories
+        c.id: tuple((s.work, s.passage, s.quote) for s in c.sources)
+        for c in seed.categories
     }
     works = {
-        cid: tuple(dict.fromkeys(w for w, _ in found)) for cid, found in quoted.items()
+        cid: tuple(dict.fromkeys(w for w, _, _ in found))
+        for cid, found in quoted.items()
     }
     known = {
         c.id: Known(c.id, c.topic, c.state, c.source, c.label, works.get(c.id, ()))

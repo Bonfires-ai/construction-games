@@ -495,7 +495,7 @@ def recheck(
     """Whether running ``finding``'s kind on ``table`` gives ``finding`` again, field for field and type for type
     (every slot, cell, construction id and count: ``2.0`` is not ``2``, ``False`` is not ``0``). False for an unknown
     kind, and for a table holding a category the set does not (``UnknownCategory``). Any other error of the kind is
-    raised: it is a fault, not a mismatch."""
+    raised: it is a fault, not a mismatch. ``bound`` is not compared: no kind sets it (``finding.Finding``)."""
     kind = _BY_KIND.get(finding.kind)
     if kind is None:
         return False

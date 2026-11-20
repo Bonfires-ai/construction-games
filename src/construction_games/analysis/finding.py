@@ -6,7 +6,9 @@ A ``Finding`` holds:
   words;
 * ``cells``: the (row, column) of every cell its statement rests on;
 * ``contributions``: their number;
-* ``constructions``: the opaque ids of the constructions on those cells' receipts.
+* ``constructions``: the opaque ids of the constructions on those cells' receipts;
+* ``bound``: set by the group agent's harness (``agent.harness.bounded``), never by a kind, on a divide whose counts are
+  bounds. It needs the sessions, which the table does not keep, so ``recheck`` does not compare it.
 
 A construction's name can embed a slug of a form's first literal, and a batch form is mined from people's words. So
 a finding never holds a name: each is ``construction_id(name)``, the first 12 hex digits of the sha256 of the name,
@@ -40,6 +42,7 @@ class Finding:
     constructions: tuple[str, ...]
     contributions: int
     cells: tuple[At, ...] = ()
+    bound: bool = False
 
 
 def construction_id(name: str) -> str:
