@@ -14,9 +14,12 @@ and the sentences the harness renders for the chosen ones (``agent.harness``), w
    it may carry) and returns ``Item``s: references in the order it chose, each with at most one quotation index, and
    no text. The real answerer is a model given ``ANSWERER_PROMPT``, wired in a later task; here it is a Protocol, faked
    in the tests. No model is called here.
-4. ``check`` keeps the valid items; the harness renders one sentence for each (``render``), with its chosen quotation.
-   These are the answer's ``sentences``, each with its reference at the same place in ``references``; ``dropped``
-   counts the items dropped. A recheck fault raises ``RecheckFault``: no answer.
+4. ``check`` keeps the valid items; the harness renders one sentence for each (``render``). These are the answer's
+   ``sentences``, each with, at the same place, its reference in ``references`` and its chosen quotation (or None) in
+   ``quotations``: a quotation is never part of a sentence, so the page can set it apart. ``dropped`` counts the items
+   dropped. When nothing is kept, ``note`` is a fixed line (``NOTHING_CHOSEN`` when the answerer chose nothing,
+   ``NOTHING_SHOWN`` when everything it chose was dropped) and ``forms`` lists the questions that can be asked. A
+   recheck fault raises ``RecheckFault``: no answer.
 
 The activation record (``activation``) holds the grammar hash, the opaque ids of the constructions behind the records
 the answer states, the number of contributions (distinct cells) they rest on, and per record its reference, its
@@ -37,6 +40,7 @@ from construction_games.agent.harness import (
     Ground,
     Item,
     Offer,
+    Quotation,
     bounded,
     check,
     offer,
@@ -48,7 +52,19 @@ from construction_games.agent.harness import (
 from construction_games.analysis.finding import Finding
 from construction_games.seed.build import Grammar
 
-__all__ = ["ANSWERER_PROMPT", "Answer", "Answerer", "activation", "answer"]
+__all__ = [
+    "ANSWERER_PROMPT",
+    "NOTHING_CHOSEN",
+    "NOTHING_SHOWN",
+    "Answer",
+    "Answerer",
+    "activation",
+    "answer",
+]
+
+#: the fixed line of an answer that shows no finding: the answerer chose none, or everything it chose was dropped
+NOTHING_CHOSEN = "Nothing was chosen from the findings this question matched."
+NOTHING_SHOWN = "The findings chosen for this question could not be shown."
 
 #: what the answerer (a model, wired in a later task) is told, with the offers of the records the question triggered
 ANSWERER_PROMPT = """\
@@ -75,13 +91,16 @@ class Answerer(Protocol):
 @dataclass(frozen=True)
 class Answer:
     """An answer: the rendered sentences, how many chosen items were dropped, the activation record, each sentence's
-    opaque reference (same order), and, when the question triggered nothing, the questions that can be asked."""
+    opaque reference and chosen quotation or None (same order), the questions that can be asked when no sentence is
+    shown, and a fixed line when the question matched but nothing is shown."""
 
     sentences: list[str]
     dropped: int
     activation: dict[str, object]
     references: list[str] = field(default_factory=list)
+    quotations: list[Quotation | None] = field(default_factory=list)
     forms: list[str] = field(default_factory=list)
+    note: str = ""
 
 
 def activation(grammar_hash: str, stated: Mapping[str, Finding]) -> dict[str, object]:
@@ -122,20 +141,25 @@ def answer(
         for at, f in enumerate(hits, start=1)
     }
     offers = [offer(reference, r, ground) for reference, r in records.items()]
-    kept, dropped = check(answerer.word(question, offers), records, ground)
-    sentences: list[str] = []
-    for item in kept:
-        record = records[item.reference]
-        quoted = (
-            None
-            if item.quotation is None
-            else quotations_for(record, ground)[item.quotation]
+    items = answerer.word(question, offers)
+    kept, dropped = check(items, records, ground)
+    if not kept:
+        return Answer(
+            [],
+            len(dropped),
+            activation(grammar.hash, {}),
+            forms=question_forms(findings),
+            note=NOTHING_SHOWN if items else NOTHING_CHOSEN,
         )
-        sentences.append(render(record, quoted))
+    quotations: list[Quotation | None] = []
+    for item in kept:
+        allowed = quotations_for(records[item.reference], ground)
+        quotations.append(None if item.quotation is None else allowed[item.quotation])
     stated = {item.reference: records[item.reference] for item in kept}
     return Answer(
-        sentences,
+        [render(records[item.reference]) for item in kept],
         len(dropped),
         activation(grammar.hash, stated),
         references=[item.reference for item in kept],
+        quotations=quotations,
     )

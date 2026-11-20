@@ -39,9 +39,10 @@ from construction_games.analysis.table import Session, build_table
 from construction_games.analysis.words import words
 from construction_games.interview.log import Event
 from construction_games.interview.schema import Status
+from construction_games.interview.state import squash
 from construction_games.seed.build import Grammar
 from construction_games.seed.model import Term
-from tests.analysis.test_findings import CATEGORIES, SEED, SIX, TABLE
+from tests.analysis.test_findings import CATEGORIES, SEED, SIX, TABLE, six
 from tests.analysis.test_table import E, built, by_words, entry, state
 
 FOUND = all_findings(TABLE, SEED, CATEGORIES)
@@ -75,7 +76,17 @@ def marked(found: Sequence[Finding], ground: Ground) -> list[Finding]:
 
 # -- the templates ---------------------------------------------------------------------------------------------------
 
-SHAPE = "the deepest reasoning under it is 3 levels and the widest is 4 branches"
+#: depth 3, breadth 4: the table's depth counts the position itself (table.py ``_shape``), and breadth counts its
+#: reasons, objections, conditions and links
+SHAPE = (
+    "statements under it go 2 levels down at the deepest (an example under a reason), and 4 is the largest number "
+    + "of reasons, objections, conditions and links a holder makes under it"
+)
+#: depth 2, breadth 1
+SHAPE_2_1 = (
+    "statements under it go 1 level down at the deepest (a reason, objection, condition or link), and 1 is the "
+    + "largest number of reasons, objections, conditions and links a holder makes under it"
+)
 RENDERED = {
     PLAIN: "On decentralization, 6 of the 6 who spoke here hold the meaning label of dm-plain; 1 of them has "
     + "confirmed it.",
@@ -93,13 +104,16 @@ RENDERED = {
     + "dm-plain; label of dp-yes; label of c-scale; label of p-neutral), and 2 of these are not held outside it (label "
     + "of dp-yes; label of p-neutral).",
     "same_position_different_meaning:ethereum:p-neutral": "On ethereum, 3 of the 6 who spoke here hold the position "
-    + "label of p-neutral but mean different things by ethereum: 2 mean label of m-tool and 1 means label of "
-    + f"m-commons; {SHAPE}.",
+    + "label of p-neutral; by the word ethereum, 2 of them mean label of m-tool and 1 means label of m-commons; "
+    + f"{SHAPE}.",
     "grounded_or_bare:ethereum:p-neutral": "On ethereum, 3 of the 6 who spoke here hold the position label of "
     + f"p-neutral; 2 of them give a reason for it and 1 does not; {SHAPE}.",
     "grounded_or_bare:ethereum:b-local": "On ethereum, 1 of the 6 who spoke here holds the position local first; 0 "
-    + "of them give a reason for it and 1 does not; the deepest reasoning under it is 2 levels and the widest is 1 "
-    + "branch.",
+    + f"of them give a reason for it and 1 does not; {SHAPE_2_1}.",
+    "grounded_or_bare:decentralization:dp-no": "On decentralization, 3 of the 6 who spoke here hold the position "
+    + "label of dp-no; 0 of them give a reason for it and 3 do not; 0 statements are made under it.",
+    "outside_literature:ethereum:position:b-local": "On ethereum, 1 of the 6 who spoke here holds the position local "
+    + f"first, a category grown from the interviews and outside the literature; {SHAPE_2_1}.",
     "conditions:ethereum:c-scale": "On ethereum, 5 of the 6 who spoke here set the condition label of c-scale; it "
     + "sits under the position label of p-neutral for 3 of them and under label of p-captured for 2.",
     "links:ethereum:l-dec": "On ethereum, 1 of the 2 who spoke here draws the link label of l-dec; it links ethereum "
@@ -141,10 +155,62 @@ def test_a_lone_dissent_says_opposes_only_when_its_categories_are_opposed():
     )
 
 
-def test_a_silence_where_nobody_spoke_says_so_and_never_n_of_m():
-    assert render(slots_of("silences:ethereum:reason", silent=2, spoke=0)) == (
-        "On ethereum, 2 people asked about the reason were silent; nobody has spoken on it yet."
+def test_a_lone_dissent_of_several_categories_names_them_in_the_plural():
+    lone = slots_of(
+        "lone_dissent:ethereum:condition:c-scale",
+        other_2="c-two",
+        other_2_label="label of c-two",
+        other_2_n=1,
     )
+    assert render(lone) == (
+        "On ethereum, 1 of the 6 who spoke here sets the conditions only if run locally and label of c-two where the "
+        "other 5 set the condition label of c-scale."
+    )
+    assert render(replace(lone, text_slots={**lone.text_slots, "opposed": 1})).endswith(
+        "; among these, a view opposes label of c-scale."
+    )
+
+
+def test_a_silence_where_no_reading_counts_says_only_that_and_never_n_of_m():
+    assert render(slots_of("silences:ethereum:reason", silent=2, spoke=0)) == (
+        "On ethereum, 2 people asked about the reason were silent; no reading here counts yet."
+    )
+
+
+def test_a_place_where_only_a_pending_person_spoke_says_no_reading_counts_yet():
+    """p1 was asked about a reason and gave nothing; p2's reason is an agent reading not yet confirmed (pending: p2
+    spoke). Then a lone p3, whose only position waits for confirmation: no reading counts anywhere. Never "nobody has
+    spoken" where a pending person has spoken."""
+    asked = (("reason", squash(E)),)
+    sessions = {
+        "s-1": built("p1", state(E, entry("position", "p1 holds"), asked=asked)),
+        "s-2": built(
+            "p2",
+            state(
+                E,
+                entry("position", "p2 holds"),
+                entry("reason", "p2 waits", agent=True),
+            ),
+        ),
+    }
+    table = build_table(
+        sessions, by_words({"p1 holds": "p-neutral", "p2 holds": "p-neutral"})
+    )
+    assert table.pending[(E, "reason")] == ("p2",)
+    silent = record("silences:ethereum:reason", all_findings(table, SEED, CATEGORIES))
+    assert (
+        render(silent)
+        == "On ethereum, 1 person asked about the reason was silent; no reading here counts yet."
+    )
+    alone = {"s-3": built("p3", state(E, entry("position", "p3 waits", agent=True)))}
+    waiting = build_table(alone, by_words({}))
+    assert waiting.pending[(E, "position")] == ("p3",)
+    rendered = [render(f) for f in all_findings(waiting, SEED, CATEGORIES)]
+    assert rendered[0] == "No reading counts yet, so viewpoints cannot be told apart."
+    assert (
+        "No reading counts yet where the categories of the work w-four sit." in rendered
+    )
+    assert not any("nobody" in s.casefold() or "spoken" in s for s in rendered)
 
 
 def test_an_unflagged_divide_counts_plainly():
@@ -155,14 +221,14 @@ def test_an_unflagged_divide_counts_plainly():
     )
 
 
-def test_an_empty_table_says_nobody_has_spoken_yet():
+def test_an_empty_table_says_no_reading_counts_yet():
     """No sessions: one not-separable viewpoint finding and one uptake finding per work, each a fixed sentence, never
     "of the 0"."""
     empty = build_table({}, by_words({}))
     rendered = [render(f) for f in all_findings(empty, SEED, CATEGORIES)]
-    assert rendered[0] == "Nobody has spoken yet, so viewpoints cannot be told apart."
+    assert rendered[0] == "No reading counts yet, so viewpoints cannot be told apart."
     assert (
-        "Nobody has spoken yet where the categories of the work w-one sit." in rendered
+        "No reading counts yet where the categories of the work w-one sit." in rendered
     )
     assert not any("of the 0" in sentence for sentence in rendered)
 
@@ -198,26 +264,29 @@ def test_pending_people_are_said_only_to_wait_and_are_in_no_count():
     )
 
 
-def test_a_chosen_quotation_is_appended_verbatim_with_its_category_work_and_passage():
-    found = record(PLAIN)
-    (quoted,) = quotations_for(found, GROUND)
-    assert render(found, quoted) == (
-        "On decentralization, 6 of the 6 who spoke here hold the meaning label of dm-plain; 1 of them has "
-        "confirmed it; on label of dm-plain, w-two (chapter one) writes: “an invented passage for dm-plain”."
-    )
-
-
 def test_a_quotation_on_a_record_of_several_categories_says_which_it_is_for():
-    """A divide holds two sides and their reasons: each quotation names the category it is attached through."""
+    """A divide holds two sides and their reasons: each quotation carries the label of the category it is attached
+    through, its work and passage, and its words verbatim. It is never part of the rendered sentence."""
     split = record(SPLIT)
-    assert [(q.on, q.work) for q in quotations_for(split, GROUND)] == [
-        ("label of p-captured", "w-two"),
-        ("label of p-neutral", "w-one"),
-        ("label of r-open", "w-one"),
-    ]
-    first = quotations_for(split, GROUND)[0]
-    assert render(split, first).endswith(
-        "; on label of p-captured, w-two (chapter one) writes: “an invented passage for p-captured”."
+    assert quotations_for(split, GROUND) == (
+        Quotation(
+            "w-two",
+            "chapter one",
+            "an invented passage for p-captured",
+            on="label of p-captured",
+        ),
+        Quotation(
+            "w-one",
+            "chapter one",
+            "an invented passage for p-neutral",
+            on="label of p-neutral",
+        ),
+        Quotation(
+            "w-one",
+            "chapter one",
+            "an invented passage for r-open",
+            on="label of r-open",
+        ),
     )
 
 
@@ -281,7 +350,7 @@ COMMONS = (
 
 
 def commons() -> tuple[dict[str, Session], list[Finding], Ground]:
-    """Three people hold m-commons in their own words, each three words or more."""
+    """Three people hold m-commons in their own words, three to five words each."""
     sessions = {
         f"s-{n}": built(f"p{n}", state(E, entry("meaning", t)))
         for n, t in enumerate(COMMONS, start=1)
@@ -292,39 +361,36 @@ def commons() -> tuple[dict[str, Session], list[Finding], Ground]:
 
 
 @pytest.mark.parametrize("fixture", ["six", "commons"])
-def test_no_rendered_sentence_holds_a_fill_a_person_or_an_unlisted_quotation(
-    fixture: str,
-):
-    """Over every finding and every quotation it may carry: no fill text of three words or more, no person or row id,
-    no quotation that is not verbatim an allowed one, and no quantity word ("nobody" only in "nobody has spoken")."""
+def test_no_rendered_sentence_holds_a_fill_a_person_or_a_quotation(fixture: str):
+    """Over every finding: no fill text of four words or more, no person or row id, no quotation mark (a chosen
+    quotation travels beside the sentence, never in it), and no quantity word.
+
+    Four words, not three: a short label naming a category will use words people said, and a label equal to a whole
+    fill is refused where categories are made (``categories.LABEL_IS_TEXT``); the renderer writes labels as they are.
+    """
     if fixture == "six":
-        sessions, found, ground = SIX.sessions, marked(FOUND, GROUND), GROUND
+        private = six(words="the fees run far too high")
+        sessions, table = private.sessions, private.table()
+        ground = ground_of(sessions, table, SEED, CATEGORIES)
+        found = marked(all_findings(table, SEED, CATEGORIES), ground)
     else:
         sessions, found, ground = commons()
     texts = [
         " ".join(t.casefold().split())
         for t in fill_texts(sessions)
-        if len(words(t)) >= 3
+        if len(words(t)) >= 4
     ]
     assert texts
     rows = ground.table.rows
     for f in found:
-        allowed = quotations_for(f, ground)
-        for quoted in [None, *allowed]:
-            sentence = render(f, quoted)
-            flat = " ".join(sentence.casefold().split())
-            assert not any(t in flat for t in texts)
-            assert not any(
-                re.search(rf"(?<![^\W_]){re.escape(r)}(?![^\W_])", sentence)
-                for r in rows
-            )
-            spans = [m.group(1) for m in re.finditer(r"“([^”]*)”", sentence)]
-            assert spans == ([] if quoted is None else [quoted.text])
-            assert all(span in [q.text for q in allowed] for span in spans)
-            said = set(words(sentence.replace(quoted.text, "") if quoted else sentence))
-            assert not said & (FORBIDDEN - {"nobody"}) and (
-                "nobody" not in said or "nobody has spoken" in flat
-            )
+        sentence = render(f)
+        flat = " ".join(sentence.casefold().split())
+        assert not any(t in flat for t in texts)
+        assert not any(
+            re.search(rf"(?<![^\W_]){re.escape(r)}(?![^\W_])", sentence) for r in rows
+        )
+        assert not re.search(r"[“”\"«»‘’]", sentence)
+        assert not set(words(sentence)) & FORBIDDEN
 
 
 # -- the check of the answerer's choice ------------------------------------------------------------------------------

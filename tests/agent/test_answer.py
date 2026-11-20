@@ -15,6 +15,8 @@ import pytest
 
 from construction_games.agent.answer import (
     ANSWERER_PROMPT,
+    NOTHING_CHOSEN,
+    NOTHING_SHOWN,
     Answer,
     Answerer,
     activation,
@@ -24,6 +26,7 @@ from construction_games.agent.harness import (
     FAULT,
     Item,
     Offer,
+    Quotation,
     RecheckFault,
     ground_of,
     question_forms,
@@ -99,15 +102,26 @@ def test_an_answer_renders_the_chosen_records_in_order():
     found = answer(
         "where does the group split on ethereum", FOUND, grammar(), said, GROUND
     )
-    split = RENDERED[SPLIT]
-    assert found.sentences[0].startswith(
-        split[:-1] + "; on label of p-captured, w-two (chapter one) writes: “"
+    assert found.sentences == [
+        RENDERED[SPLIT],
+        RENDERED["divides:objection:ethereum:position:p-neutral:o-fees"],
+    ]
+    # the chosen quotation travels beside its sentence, with its category's label, work and passage
+    assert found.quotations == [
+        Quotation(
+            "w-two",
+            "chapter one",
+            "an invented passage for p-captured",
+            on="label of p-captured",
+        ),
+        None,
+    ]
+    assert (found.references, found.dropped, found.forms, found.note) == (
+        ["r2", "r1"],
+        2,
+        [],
+        "",
     )
-    assert (
-        found.sentences[1]
-        == RENDERED["divides:objection:ethereum:position:p-neutral:o-fees"]
-    )
-    assert (found.references, found.dropped, found.forms) == (["r2", "r1"], 2, [])
     assert [
         r["reference"]
         for r in cast(list[dict[str, object]], found.activation["records"])
@@ -127,9 +141,30 @@ def test_unmatched_question_says_what_can_be_asked():
             "records": [],
         },
         references=[],
+        quotations=[],
         forms=question_forms(FOUND),
+        note="",
     )
     assert "where does the group split on ethereum" in found.forms
+
+
+def test_an_answerer_that_chooses_nothing_gives_a_fixed_line_and_the_forms():
+    """Chose nothing: a fixed line says so, beside the questions that can be asked. Chose only what is dropped: a fixed
+    line says the chosen findings could not be shown."""
+    question = "where does the group split on ethereum"
+    nothing = answer(question, FOUND, grammar(), Scripted(), GROUND)
+    assert (nothing.sentences, nothing.note, nothing.forms) == (
+        [],
+        NOTHING_CHOSEN,
+        question_forms(FOUND),
+    )
+    dropped = answer(question, FOUND, grammar(), Scripted(Item("r9")), GROUND)
+    assert (dropped.sentences, dropped.dropped, dropped.note, dropped.forms) == (
+        [],
+        1,
+        NOTHING_SHOWN,
+        question_forms(FOUND),
+    )
 
 
 def _strings(value: object) -> Iterator[str]:

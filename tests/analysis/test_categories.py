@@ -28,6 +28,7 @@ from construction_games.analysis.categories import (
     _candidate,  # pyright: ignore[reportPrivateUsage]
     COMPETES,
     COPIES_TEXT,
+    LABEL_IS_TEXT,
     LABEL_KNOWN,
     MALFORMED,
     PHRASING_MALFORMED,
@@ -764,6 +765,31 @@ def test_a_label_that_copies_four_words_of_its_texts_is_refused(
     assert (
         len(stub_categories.builds) == 2
     )  # the copying labels were refused before any build
+
+
+def test_a_label_that_is_a_whole_fill_is_refused(
+    stub_categories: StubCategories, caplog: pytest.LogCaptureFixture
+):
+    """A label shorter than the four-word run can still be a person's whole words: a label equal to a fill's text,
+    case and spacing aside, is refused under a fixed reason and never logged. Part of a fill is not refused here (the
+    run rule covers four words or more)."""
+    texts = ["zq lantern fund", "the zq lantern fund grows"]
+    replays = {f"s-{n}": agent_meaning(f"s-{n}", text) for n, text in enumerate(texts)}
+    proposer = proposing(
+        ("ZQ  Lantern Fund", list(texts)),
+        ("zq lantern fund grows", list(texts)),
+        ("lantern fund", list(texts)),
+    )
+    caplog.set_level(logging.DEBUG)
+    added = add_categories(
+        replays, grammar_with({}), seed_categories(SEED), proposer, NO_ENGINE, SINCE
+    )
+    assert added.refused == {LABEL_IS_TEXT: 1, COPIES_TEXT: 1}
+    assert [c.label for c in added.categories.categories[-added.new :]] == [
+        "lantern fund"
+    ]
+    assert "lantern" not in caplog.text
+    assert len(stub_categories.builds) == 1  # refused before any build
 
 
 def test_every_fill_the_table_counts_is_offered_to_the_proposer(

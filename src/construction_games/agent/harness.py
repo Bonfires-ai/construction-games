@@ -14,25 +14,29 @@ can be asked are then ``question_forms(findings)``: each form of a kind present,
 seed has no terms, so on the real data a question names categories by their labels alone.
 
 **Rendering** (``render``): one sentence per record from its kind's template, filled only from its ``text_slots``.
-Numbers are digits and labels are bare. No template uses a quantity word ("most", "all", "none", "majority", a share):
-only the fixed sentence for a place nobody has spoken on yet says "nobody". The wording rules:
+Numbers are digits, labels are bare, and no template uses a quantity word ("most", "all", "none", "majority", a share)
+or a quotation mark. A template says only what its slots hold. The wording rules:
 
-* a count is "n of the m who spoke here";
-* a silence says how many were silent and how many spoke, never "n of m"; with ``spoke`` 0, that nobody has spoken on
-  it yet;
+* a count is "n of the m who spoke here", m being the people whose reading there counts (``Table.spoke_here``);
+* a silence says how many were silent and how many spoke, never "n of m"; with ``spoke`` 0, that no reading there
+  counts yet (a person whose reading is pending may have spoken: the slots cannot say);
 * an objection divide: "n hold P; k of them raised O against it";
 * a lone dissent: "1 holds X where the other n hold c"; "opposes" only when ``opposed`` is 1;
 * pending people: only that their reading is not yet confirmed, in a clause of its own, from the ``pending`` slot;
   they are in no count;
 * a divide between two categories: when ``bound`` is set, every count of it says "up to";
-* a place where m is 0 (an empty table): a fixed sentence that nobody has spoken on it yet, never "of the 0".
+* what is said under a position, from ``depth`` and ``breadth`` (``_shape``): the levels below the position (depth
+  less the position itself) and what they hold, and the largest number of reasons, objections, conditions and links one
+  holder makes under it;
+* a place where m is 0 (an empty table, or only pending readings): a fixed sentence that no reading counts there yet,
+  never "of the 0".
 
-Slots no template renders: a divide's per-side depth and breadth, and a viewpoint's member rows (``row_*``), which never
-leave the module. A chosen quotation is appended verbatim inside one fixed pair of quotation marks, with the label of
-the category it is for, its work and its passage: "…; on <label>, <work> (<passage>) writes: “<quotation>”." The
-quotations allowed for a record come through one lookup (``Quotations``: category ids to quotations, each with its
-work and passage), today ``seed_quotations`` over ``analysis.literature``; ``quotations_for`` gives a record's, one
-category at a time in sorted order, each marked with its category's label, and the answerer picks by index.
+Slots no template renders: a divide's per-side depth and breadth, a lone dissent's depth and breadth, and a viewpoint's
+member rows (``row_*``), which never leave the module. A chosen quotation is never part of the sentence: the answer
+carries it beside the sentence, with the label of the category it is for, its work and its passage, so the page can set
+it apart. The quotations allowed for a record come through one lookup (``Quotations``: category ids to quotations, each
+with its work and passage), today ``seed_quotations`` over ``analysis.literature``; ``quotations_for`` gives a record's,
+one category at a time in sorted order, each marked with its category's label, and the answerer picks by index.
 
 **The answerer's choice** (``Item``: a record reference and at most one quotation index, no text) is checked by
 ``check``, each item dropped with a fixed reason at the first rule it fails:
@@ -56,6 +60,12 @@ built by hand), and a side row with no session on the topic, count as bounds too
 two categories has ``both``; an objection divide is never bounds. Known limit, not computed: the fold keeps the first
 receipt of a merged identity (the words of one form read from two sentences), so a literal reading of the second
 sentence leaves nothing in the state to find, and that divide is not flagged (the Task 12 re-review's X1).
+
+Known limit, not fixed: the same literal reading can make a finding of the wrong kind, which "up to" cannot repair. A
+counted reading by a form whose literal text is not in its sentence can put a person in a second category of a place,
+so one side's holders fall inside the other's: the divide between them disappears, and a consensus (or an objection
+divide, a lone dissent, or any other kind's counts) is reported for a category the person may not hold. No shipped form
+can do this today; a later change to how a reading's words are matched in its sentence closes it.
 
 Stated limit: nothing the model writes is shown, so it cannot misstate a finding; it can mislead only by what it
 leaves out and the order it picks.
@@ -380,9 +390,9 @@ def _verb(n: int, state: str) -> str:
     return one if n == 1 else more
 
 
-def _does(n: int, state: str, label: str) -> str:
-    """``n``'s verb and the state's noun before ``label``: "hold the position X"."""
-    noun = _VERB.get(state, ("", "", f"the {state}"))[2]
+def _does(n: int, state: str, label: str, many: bool = False) -> str:
+    """``n``'s verb and the state's noun (plural for ``many`` labels) before ``label``: "hold the position X"."""
+    noun = _VERB.get(state, ("", "", f"the {state}"))[2] + ("s" if many else "")
     return f"{_verb(n, state)} {noun} {label}"
 
 
@@ -415,14 +425,24 @@ def _listed(slots: Slots, prefix: str) -> list[tuple[str, str, int]]:
     return out
 
 
+#: what the levels below a position hold, by how many there are (the table's depth less the position itself)
+_BELOW = {1: "a reason, objection, condition or link", 2: "an example under a reason"}
+
+
 def _shape(slots: Slots) -> str:
-    """The depth and breadth clause, when the slots have them."""
+    """What is said under a position, when the slots have its depth and breadth: the most any holder's cell has
+    (``finding.shape``) of the table's ``Shape`` (``table._shape``). Depth counts the position itself: 1 alone, 2 with
+    a reason, objection, condition or link under it, 3 with a reason and an example under that reason's key. Breadth is
+    the number of distinct counted reasons, objections, conditions and links under it, for one holder."""
     if "depth" not in slots or "breadth" not in slots:
         return ""
-    depth, breadth = _int(slots, "depth"), _int(slots, "breadth")
+    below, breadth = _int(slots, "depth") - 1, _int(slots, "breadth")
+    if below < 1:
+        return f"; {breadth} statements are made under it"
+    held = f" ({_BELOW[below]})" if below in _BELOW else ""
     return (
-        f"; the deepest reasoning under it is {_plural(depth, 'level', 'levels')} and the widest is "
-        f"{_plural(breadth, 'branch', 'branches')}"
+        f"; statements under it go {_plural(below, 'level', 'levels')} down at the deepest{held}, and {breadth} is "
+        "the largest number of reasons, objections, conditions and links a holder makes under it"
     )
 
 
@@ -505,7 +525,7 @@ def _viewpoints(slots: Slots) -> str:
 def _not_separable(slots: Slots) -> str:
     people, pairs, sparse = (_int(slots, k) for k in ("people", "pairs", "sparse"))
     if people == 0:
-        return "Nobody has spoken yet, so viewpoints cannot be told apart"
+        return "No reading counts yet, so viewpoints cannot be told apart"
     out = f"Viewpoints cannot be told apart among the {people} who spoke here"
     if pairs:
         out += f": {sparse} of the {pairs} pairs of them share too little of what they said to be compared"
@@ -513,9 +533,14 @@ def _not_separable(slots: Slots) -> str:
 
 
 def _different_meaning(slots: Slots) -> str:
+    """n of the m hold the position; of them, how many mean each thing by the topic (the holders under a categorised
+    meaning, by their meaning: ``meaning_<i>_n``)."""
     meanings = _listed(slots, "meaning")
-    said = [f"{n} {'means' if n == 1 else 'mean'} {label}" for _, label, n in meanings]
-    out = f"{_holds(slots)} but mean different things by {slots['topic']}: {_and(said)}"
+    said = [
+        f"{n}{' of them' if at == 0 else ''} {'means' if n == 1 else 'mean'} {label}"
+        for at, (_, label, n) in enumerate(meanings)
+    ]
+    out = f"{_holds(slots)}; by the word {slots['topic']}, {_and(said)}"
     if sum(n for _, _, n in meanings) > _int(slots, "n"):
         out += " (someone who restated the meaning is counted under the meanings they gave)"
     return out + _shape(slots)
@@ -553,7 +578,7 @@ def _silences(slots: Slots) -> str:
     who = f"{_plural(silent, 'person', 'people')} asked about the {slots['state']} {'was' if silent == 1 else 'were'}"
     out = f"On {slots['topic']}, {who} silent"
     return out + (
-        "; nobody has spoken on it yet" if spoke == 0 else f", where {spoke} spoke"
+        "; no reading here counts yet" if spoke == 0 else f", where {spoke} spoke"
     )
 
 
@@ -570,7 +595,8 @@ def _lone_dissent(slots: Slots) -> str:
     others = [label for _, label, _ in _listed(slots, "other")]
     lone = m - n
     out = (
-        f"On {slots['topic']}, {lone} of the {m} who spoke here {_does(lone, state, _and(others))} where the other "
+        f"On {slots['topic']}, {lone} of the {m} who spoke here "
+        f"{_does(lone, state, _and(others), many=len(others) > 1)} where the other "
         f"{n} {_does(n, state, _str(slots, 'label'))}"
     )
     if _int(slots, "opposed") == 1:
@@ -611,32 +637,27 @@ _TEMPLATES: dict[str, Callable[[Slots], str]] = {
 }
 
 
-def _nobody(record: Finding) -> str | None:
-    """The fixed sentence for a place nobody has spoken on yet (m is 0), or None."""
+def _no_reading(record: Finding) -> str | None:
+    """The fixed sentence for a place where no reading counts yet (m is 0: a person whose reading is pending may have
+    spoken there), or None."""
     slots = record.text_slots
     if "m" not in slots or _int(slots, "m") != 0:
         return None
     if record.kind == "uptake_per_work":
-        return f"Nobody has spoken yet where the categories of the work {slots['work']} sit"
-    return f"Nobody has spoken on the {slots.get('state', '')} of {slots.get('topic', '')} yet"
+        return f"No reading counts yet where the categories of the work {slots['work']} sit"
+    return f"No reading on the {slots.get('state', '')} of {slots.get('topic', '')} counts yet"
 
 
-def render(record: Finding, quotation: Quotation | None = None) -> str:
-    """The one sentence shown for ``record`` (its kind's template over its ``text_slots`` and ``bound``), with
-    ``quotation`` appended verbatim, with its work and passage, when one was chosen. ``KeyError`` for a kind with no
+def render(record: Finding) -> str:
+    """The one sentence shown for ``record``: its kind's template over its ``text_slots`` and ``bound``. It holds no
+    quotation: a chosen one travels beside it (``agent.answer.Answer.quotations``). ``KeyError`` for a kind with no
     template."""
     slots = record.text_slots
-    said = _nobody(record)
+    said = _no_reading(record)
     if said is None and record.kind == "divides":
         said = _divides(slots, record.bound)
     elif said is None:
         said = _TEMPLATES[record.kind](slots)
-    if quotation is not None:
-        where = f" ({quotation.passage})" if quotation.passage else ""
-        on = f"on {quotation.on}, " if quotation.on else ""
-        said += f"; {on}{quotation.work}{where} writes: “{quotation.text}”"
-        if quotation.text.rstrip().endswith((".", "!", "?", "…")):
-            return said
     return said + "."
 
 

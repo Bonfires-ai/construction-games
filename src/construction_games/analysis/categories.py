@@ -55,6 +55,8 @@ order (so the identical words of two fills are two texts). Each proposed (label,
 - a label that shares no run of ``LABEL_RUN`` (four) consecutive words with a text it was proposed from, words being
   lower-cased runs of letters and digits compared whole (``analysis.words``: case, full stops, commas and hyphens
   aside) (``COPIES_TEXT``: a label is shown to the group agent in its findings, so it must not quote a person);
+- a label that is not the whole text of any fill of the batch's sessions, case and spacing aside (``squash``), so a
+  person's words of fewer than four are not shown as a label either (``LABEL_IS_TEXT``);
 - a label new for its topic and state, ignoring case and spacing (``LABEL_KNOWN``);
 - no phrasing whose skeleton another category of the group holds (``COMPETES``: the kernel would refuse it, and the
   text is that category's);
@@ -142,6 +144,7 @@ COMPETES = "a phrasing of it is another category's: it would compete"
 COPIES_TEXT = (
     "its label copies four or more consecutive words of a text it was proposed from"
 )
+LABEL_IS_TEXT = "its label is the whole text of a fill"
 #: why a seed phrasing was skipped, beside ``COMPETES``: fixed sentences that quote nothing from it
 PHRASING_MALFORMED = (
     "a phrasing is blank, too long, holds a kernel mark or is final marks alone"
@@ -313,7 +316,9 @@ def add_categories(
     accepted: list[Category] = []
     refused: Counter[str] = Counter()
     asked = errors = 0
-    for (topic, state), fills in _groups(replays).items():
+    groups = _groups(replays)
+    said = {squash(fill.text) for fills in groups.values() for fill in fills}
+    for (topic, state), fills in groups.items():
         held = [c for c in base.categories if (c.topic, c.state) == (topic, state)]
         taught = [c for c in held if c.forms]
         texts = _uncategorised(fills, topic, grammar, taught, engine)
@@ -332,6 +337,9 @@ def add_categories(
                 continue
             if _copies(candidate.label, texts):
                 refused[COPIES_TEXT] += 1
+                continue
+            if squash(candidate.label) in said:
+                refused[LABEL_IS_TEXT] += 1
                 continue
             if squash(candidate.label) in labels:
                 refused[LABEL_KNOWN] += 1
