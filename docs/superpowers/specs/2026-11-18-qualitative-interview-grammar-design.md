@@ -2,6 +2,38 @@
 
 Date: 2026-11-18. Status: draft for approval. Audience of the demo: the Bonfires team.
 
+## Amendment 2, 2026-11-20: two phases
+
+Decided by the operator: "to simplify this whole thing just like in qualitative research we should have 2 clearly
+defined phases. the interview is trying to get the data out through elicitation where the agent will use the grammar
+to navigate the conversation the user is proposing. then when thats finished we do a analyisis phase where we extract
+insights from the corpus as a whole"; "what i want is to simplify the build".
+
+This section wins over everything below it, including the amendment that follows.
+
+### Phase 1: the interview (elicitation)
+
+A person talks about a topic and leads the conversation. The interviewer uses the grammar to navigate it: the
+grammar's forms read each turn, and the interviewer may note a reading they missed, for one purpose only — to know
+where the conversation is on the map of the topic (which states are touched, thin or empty) and decide where to go
+next. A question may carry the person's own words. Nothing is put back to the person for approval, no reply is
+interpreted as a judgement of a reading, and the person does not see an analysis of themselves while they talk. The
+session ends when there is nothing left to ask, the budget is used, or the person says they are done. The transcript
+is the data.
+
+### Phase 2: analysis (the corpus as a whole)
+
+After interviews, one analysis step reads all the sessions together: it grows the grammar from what the forms could
+not read, until a pass adds nothing new; sorts the readings into the literature's categories and the ones the group
+adds; builds the findings; and gives the group agent the material for its account. Asking the group reads the
+latest analysis and says when it was made.
+
+### The member check comes after analysis
+
+Each person can open their view — how we have understood them, in their own words — and mark any line "not quite",
+with what they would say instead. That is recorded on their sessions; the next analysis leaves out what they
+rejected, reads their corrections, and learns from it which constructions read people well.
+
 ## Amendment, 2026-11-20: the purpose is qualitative research
 
 Decided by the operator: "we dont need the interviewee to parrot back the statements but understand whats the
