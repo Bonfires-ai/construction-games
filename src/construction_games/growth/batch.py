@@ -9,12 +9,12 @@ the category set grown under it, in this order:
    again, and no replay credits or debits a construction; a log from before grades were logged gives no standing) and
    each trial form is judged
    (``versions.promote``: trial to live, trial to withdrawn). Live and seed forms whose recomputed standing is failing
-   are ``flagged``, never withdrawn. Only the harness's grades move standing, and they are given at a person's member
-   check alone (``Harness.member_check``: a line left as it is credits the constructions that read it): no new rule is
+   are ``flagged``, never withdrawn. Only the logged grades move standing, and they are given at a person's member
+   check alone (``recap.member_check``: a line left as it is credits the constructions that read it): no new rule is
    needed here. A member check that lacks grades on the log is counted in ``ungraded_replies`` and the count logged:
    one whose ``answered`` record has more answers than its turn has ``graded`` events (``_ungraded``; what it answered
-   is taken from its record, never from the head's reading, so the count is the same under every head). There is none
-   unless the process stopped, or the log could not be written, between a record and its last grade. A trial form
+   is taken from its record, never from the head's reading, so the count is the same under every head). A member
+   check is one write, so there is none unless that write was torn, or the log is an older version's. A trial form
    is not promoted to live over one: when the names such a record's missing grades carry include one of the
    form's constructions, the form stays on trial in this batch (``held_back``); it is still withdrawn when its standing
    is failing, and the agent's reading (no names) holds nothing back.
@@ -704,11 +704,11 @@ def _flagged(
 def _ungraded(replays: Mapping[str, Replayed]) -> tuple[int, set[str]]:
     """How many member checks lack grades on their session's log, over ``replays``, and the construction names those
     missing grades could have named. A member check is judged by its ``answered`` record alone (``state.records``),
-    never by this replay's reading, so the count is the same under every head. The harness logs the record, then one
-    grade per recorded answer (``Harness.member_check``), so the count is 0 unless the process stopped, or the log
-    could not be written, between the record and its last grade: the log then holds fewer ``graded`` events for the
-    answering turn than the record has answers, and the names are the record's. A showing with no record answered
-    nothing (the fold applies nothing to it) and lacks nothing."""
+    never by this replay's reading, so the count is the same under every head. The record and one grade per recorded
+    answer are logged in one write (``recap.member_check``), so the count is 0 unless that write was torn or the log
+    is an older version's: the log then holds fewer ``graded`` events for the answering turn than the record has
+    answers, and the names are the record's. A showing with no record answered nothing (the fold applies nothing to
+    it) and lacks nothing."""
     count = 0
     names: set[str] = set()
     for replayed in replays.values():

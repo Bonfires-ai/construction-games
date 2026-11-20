@@ -1,7 +1,8 @@
-"""A person's view of a session: the lines a page shows them, in their own words, and how their member check grades
-each line. Pure. The harness logs the lines as shown (a ``recap`` event) and what the person answered (the ``answered``
-record) when the member check is given (``Harness.member_check``); the fold and the batch read that record and never
-this module's rule again.
+"""A person's view of a finished session and their member check of it: the lines a page shows them, in their own
+words (``lines``, ``layout``), whether the view is open for a check (``due``), and the check itself
+(``member_check``), which writes the lines as shown (a ``recap`` event) and what the person answered (the ``answered``
+record) to the session's log. The fold and the batch read that record and never this module's rule again. Nothing
+here is part of an interview: it runs over a closed session's log and a reader.
 
 The lines (``lines``). Every placed entry of the session whose status is ``proposed`` or ``confirmed`` (not a rejected,
 ``reopened``, one, not a withdrawn one, and not an unattached one), once, as its identity's parts ``(state, about,
@@ -19,9 +20,30 @@ The depths (``layout``): a line sits one level under the line it hangs under (an
 and at the top level when that line is not listed, never under another line. A page shows the words, the person's own
 (the bound span), with no paraphrase and no link target (the agent gives a link's target without quoting the turn).
 
-The member check (``checked``). The person saw every line and said which are not quite theirs, by place. A line they
-left as it is is confirmed. A rejected line is a ``correction`` when the forms read what they would say instead, at the
-line's place, as other words for the line's key (or, for a link, another target), else a ``rejection``.
+The member check (``member_check``). The person saw every line and said which are not quite theirs, by place: a page
+that knows which line they mean gives the places of the lines they reject and, for any of them, what they would say
+instead. In one write (``InputLog.extend``: the whole check reaches the log, or none of it) it logs:
+
+* a ``recap`` event: the lines as they were shown, with the reader's grammar hash;
+* a ``said`` event with no text: the person's answer, with no words invented for them;
+* its ``answered`` record: one answer per line, its place, its grade (``checked``) and the construction names the
+  grade credits or debits (those on the receipt of the line's entry; none when the agent read it, alone or as well).
+  A line left as it is is confirmed (``grade.CONFIRMED``); a rejected one is a ``correction`` when the forms read
+  what the person would say instead, at the line's place, as other words for the line's key (or, for a link, another
+  target), else a ``rejection``;
+* one ``graded`` event per answer: the grades are these events and nothing else (``grade.fold_grades`` reads them);
+* per correction, the person's own turn: an ``asked`` event at the line's place (its state and ``about``; its
+  ``text`` and ``turn`` name the line it replaces) and a ``said`` event holding their words, which the fold reads
+  there, so its reading takes the rejected line's place. One that holds no reading there is still logged, and the
+  line stays rejected: the next analysis reads it.
+
+The fold applies the record and nothing else: a confirmed line is confirmed, a corrected one withdrawn, a rejected one
+reopened, and neither of the last two counts. Everything is read before the write, so a check the engine cannot read
+now logs nothing.
+
+When a view is open for a check (``due``): the session is closed, the view holds a line, and either the person has
+answered no showing of it yet, or a later analysis changed it: the reader's grammar is not that of the showing they
+answered last, and the view holds a line no showing they answered put to them. So one check per showing that changed.
 """
 
 from __future__ import annotations
@@ -29,7 +51,8 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping, Sequence
 
 from construction_games.interview.grade import CONFIRMED, Grade
-from construction_games.interview.log import Line
+from construction_games.interview.log import Answer, Event, InputLog, Line
+from construction_games.interview.reader import Reader
 from construction_games.interview.schema import PARENT, STATES, TOOL_STATE
 from construction_games.interview.state import (
     Fill,
@@ -37,10 +60,30 @@ from construction_games.interview.state import (
     Key,
     Read,
     SessionState,
+    closed,
+    fold,
+    identity,
+    paired,
+    records,
     squash,
 )
 
-__all__ = ["checked", "identity_of", "layout", "line_of", "lines"]
+__all__ = [
+    "CheckRefused",
+    "checked",
+    "due",
+    "identity_of",
+    "layout",
+    "line_of",
+    "lines",
+    "member_check",
+    "showings",
+]
+
+
+class CheckRefused(RuntimeError):
+    """The member check cannot be given now, or names a place that is not a rejected line of the view. A fixed
+    message, never the person's words."""
 
 
 def line_of(fill: Fill) -> Line:
@@ -202,3 +245,132 @@ def _fills_otherwise(topic: str, reads: Sequence[Read], line: Line) -> bool:
         if (squash(effect.text), target) != said:
             return True
     return False
+
+
+def showings(events: Sequence[Event]) -> list[Event]:
+    """The showings of the session ``events`` the person answered: its ``recap`` events whose answer is recorded
+    (``state.paired``, ``state.records``), in order."""
+    recorded = records(events)
+    return [
+        move
+        for turn, move in paired(events)[0].items()
+        if move is not None and move.kind == "recap" and turn in recorded
+    ]
+
+
+def due(events: Sequence[Event], shown: Sequence[Line], grammar: str) -> bool:
+    """Whether the view ``shown`` (``lines`` of the session ``events`` as a reader of ``grammar`` reads it) is open
+    for a member check (see the module docstring): one check per showing that changed."""
+    if not closed(events) or not shown:
+        return False
+    answered = showings(events)
+    if not answered:
+        return True
+    if answered[-1].grammar == grammar:
+        return False
+    topic = events[0].topic
+    seen = {identity_of(line, topic) for move in answered for line in move.lines or ()}
+    return any(identity_of(line, topic) not in seen for line in shown)
+
+
+def member_check(
+    log: InputLog,
+    session: str,
+    reader: Reader,
+    rejected: Collection[int],
+    corrections: Mapping[int, str],
+) -> None:
+    """The person's member check of the session ``session`` of ``log``, as ``reader`` reads it (see the module
+    docstring): ``rejected`` the places, among the lines of its view (``lines``), of the lines the person says are not
+    quite theirs (none: that is their view); ``corrections`` what they would say instead, by place, for any of them.
+    Every line left as it is is confirmed. ``CheckRefused``, with nothing logged, unless the view is open for a check
+    (``due``), and for a place that is not a line or a correction of a line not rejected; ``EngineUnavailable``, with
+    nothing logged, when the session or a correction cannot be read now; whatever the one write raises, with nothing
+    logged."""
+    events = sorted(log.events(session), key=lambda event: event.seq)
+    topic = events[0].topic if events else ""
+    held: dict[tuple[str, Key | None], list[Read]] = {}
+
+    def read(text: str, asked: Key | None) -> list[Read]:
+        if (text, asked) not in held:
+            held[(text, asked)] = reader.read(text, asked)
+        return list(held[(text, asked)])
+
+    state = fold(events, read, topic)
+    shown = lines(state)
+    if not due(events, shown, reader.grammar):
+        raise CheckRefused("the view is not open for a member check")
+    places = set(rejected)
+    if any(not 0 <= at < len(shown) for at in places) or any(
+        at not in places for at in corrections
+    ):
+        raise CheckRefused("a place is not a rejected line of the view")
+    given = {at: text for at, text in sorted(corrections.items()) if text.strip()}
+    # every read first (each correction at its line's place, the answer's no words): nothing is logged before
+    reads = {
+        at: read(text, _key(topic, shown[at][0], shown[at][1]))
+        for at, text in given.items()
+    }
+    _ = read("", None)
+    entries = {
+        identity(entry): entry for fills in state.fills.values() for entry in fills
+    }
+    answers: tuple[Answer, ...] = tuple(
+        (at, grade, _credited(entries.get(identity_of(line, topic))))
+        for at, (line, grade) in enumerate(
+            zip(shown, checked(shown, places, reads, topic), strict=True)
+        )
+    )
+    first = max((event.seq for event in events), default=0) + 1
+    said = first + 1
+
+    def event(kind: str, seq: int, **fields: object) -> Event:
+        return Event(kind, session, events[0].person, events[0].topic, seq, **fields)  # pyright: ignore[reportArgumentType]
+
+    check = [
+        event("recap", first, lines=shown, grammar=reader.grammar),
+        event("said", said),  # the person said no words
+        event(
+            "answered",
+            said + 1,
+            turn=said,
+            reply="no" if places else "yes",
+            answers=answers,
+        ),
+        *(
+            event(
+                "graded",
+                said + 2 + at,
+                turn=said,
+                grade=grade,
+                constructions=names,
+                grammar=reader.grammar,
+            )
+            for at, grade, names in answers
+        ),
+    ]
+    for at, text in given.items():
+        state_name, about, turn, words, _ = shown[at]
+        at_seq = check[-1].seq + 1
+        check += [
+            event(
+                "asked",
+                at_seq,
+                state=state_name,
+                about=about,
+                text=words,
+                turn=turn,
+                grammar=reader.grammar,
+            ),
+            event("said", at_seq + 1, text=text),
+        ]
+    log.extend(check)
+
+
+def _credited(entry: Fill | None) -> tuple[str, ...]:
+    """The construction names a grade of ``entry`` credits or debits: those on its receipt; none when there is no such
+    entry, no construction read it, or the agent read it as well (``Fill.also_agent``: the person answered the agent's
+    reading, so no construction earned it, not even the form a batch grew from that very fill)."""
+    if entry is None or entry.receipt is None or entry.also_agent:
+        return ()
+    return entry.receipt.constructions

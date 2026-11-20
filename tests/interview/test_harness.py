@@ -16,7 +16,6 @@ from typing import Any
 import pytest
 
 from construction_games.interview.agent import TemplateAgent
-from construction_games.interview.grade import Standing
 from construction_games.interview.harness import (
     Harness,
     HarnessError,
@@ -32,7 +31,7 @@ from construction_games.interview.policy import (
     UNAVAILABLE_LINE,
 )
 from construction_games.interview.reader import EngineUnavailable
-from construction_games.interview.recap import lines
+from construction_games.interview.recap import lines, member_check
 from construction_games.interview.schema import STATES
 from construction_games.interview.state import (
     Effect,
@@ -202,7 +201,7 @@ Proposer = Callable[[Harness, str], None]
 
 
 class Session:
-    """A harness on a fresh log and standing ledger under ``tmp_path``, with its fake reader."""
+    """A harness on a fresh log under ``tmp_path``, with its fake reader."""
 
     def __init__(
         self,
@@ -212,7 +211,6 @@ class Session:
     ) -> None:
         self.reader: FakeReader = FakeReader()
         self.log: InputLog = InputLog(tmp_path / "logs" / f"{session}.jsonl")
-        self.standing_path: Path = tmp_path / "standing.json"
         self.session: str = session
         self.harness: Harness = self.new_harness(budget)
 
@@ -222,16 +220,12 @@ class Session:
             TOPIC,
             self.reader,  # pyright: ignore[reportArgumentType]
             self.log,
-            Standing(self.standing_path),
             session=self.session,
             budget=budget,
         )
 
     def events(self) -> list[Event]:
         return self.log.events(self.session)
-
-    def standing(self) -> Standing:
-        return Standing(self.standing_path)
 
     def exchange(self, *turns: str, propose: Proposer | None = None) -> list[Move]:
         """The moves for ``turns``, one ``turn`` + ``next`` each; between them ``propose`` (if given) may propose
@@ -396,7 +390,6 @@ def _on_flaky_log(s: Session, failures: int) -> tuple[Harness, FlakyLog]:
         TOPIC,
         s.reader,  # pyright: ignore[reportArgumentType]
         log,
-        Standing(s.standing_path),
         session=SESSION,
     )
     return harness, log
@@ -554,7 +547,6 @@ def test_a_failed_turn_is_marked_and_answers_nothing(s: Session):
         "nobody owns it",
     )
     _ = s.exchange(HOLD)  # the failed turn is read now, with the next one
-    assert not s.standing_path.exists()
     for state in (s.harness.state(), replayed(s)):
         entry = state.current("meaning", TOPIC)
         assert entry is not None
@@ -638,7 +630,6 @@ def test_a_marker_that_could_not_be_written_is_written_before_the_next_turn(s: S
         TOPIC,
         s.reader,  # pyright: ignore[reportArgumentType]
         log,
-        Standing(s.standing_path),
         session=SESSION,
     )
     _ = harness.start()
@@ -1033,7 +1024,6 @@ def test_a_session_is_questions_then_the_close(s: Session):
         said.append(agent.reply(s.harness, text))
     assert said[-1] == CLOSING_LINE and CLOSING_LINE not in said[:-1]
     assert [e.kind for e in s.events()] == ["asked", "said"] * 4 + ["closed"]
-    assert not s.standing_path.exists()
 
 
 @pytest.mark.parametrize("text", ["no", CORRECTION, NO_SLOW])
@@ -1048,7 +1038,6 @@ def test_a_no_to_a_question_that_carried_the_persons_words_rejects_nothing(
     held = s.harness.state().fills[("position", TOPIC)]
     assert ("too slow", "proposed") in [(f.text, f.status) for f in held]
     assert {e.kind for e in s.events()} == {"asked", "said"}
-    assert not s.standing_path.exists()
     assert fold(s.events(), s.reader.read_fn, TOPIC) == s.harness.state()
 
 
@@ -1236,7 +1225,6 @@ def test_the_harness_says_how_far_the_person_has_gone_after_the_turns_fills(
             TOPIC,
             s.reader,  # pyright: ignore[reportArgumentType]
             s.log,
-            Standing(s.standing_path),
             categories=[],  # pyright: ignore[reportCallIssue]
         )
 
@@ -1262,7 +1250,6 @@ def cited_harness(s: Session, cite: Cite) -> Harness:
         TOPIC,
         s.reader,  # pyright: ignore[reportArgumentType]
         s.log,
-        Standing(s.standing_path),
         session=SESSION,
         cited=cite,
     )
@@ -1330,9 +1317,7 @@ def test_the_demonstration_grammar_reads_a_meaning_and_an_asked_reason(
     reader = build_grammar(DEMO_SEED, interview_engine).reader()
     try:
         log = InputLog(tmp_path / "log.jsonl")
-        harness = Harness(
-            PERSON, TOPIC, reader, log, Standing(tmp_path / "standing.json"), budget=3
-        )
+        harness = Harness(PERSON, TOPIC, reader, log, budget=3)
         _ = harness.start()
         assert harness.next() == Move("ask", "meaning", TOPIC)
         _ = harness.turn("decentralization means nobody can switch it off")
@@ -1369,17 +1354,12 @@ def test_the_demonstration_grammar_reads_a_meaning_and_an_asked_reason(
         [form] = [
             name for name in meaning.receipt.constructions if name.startswith("means")
         ]
-        assert not (tmp_path / "standing.json").exists()
-        harness.member_check([], {})
-        assert Standing(tmp_path / "standing.json").tally(form)["elaborated_yes"] == 1
+        member_check(log, log.events()[0].session, reader, [], {})
+        graded = [(e.grade, e.constructions) for e in log.events() if e.kind == "graded"]  # fmt: skip
+        assert ("elaborated_yes", meaning.receipt.constructions) in graded
+        assert form in meaning.receipt.constructions and len(graded) == 3
         # a "no" the reader peels off "No one" judges nothing in an interview: ledger K11 cannot hurt one
-        again = Harness(
-            PERSON,
-            TOPIC,
-            reader,
-            InputLog(tmp_path / "again.jsonl"),
-            Standing(tmp_path / "standing.json"),
-        )
+        again = Harness(PERSON, TOPIC, reader, InputLog(tmp_path / "again.jsonl"))
         _ = again.start()
         _ = again.next()
         _ = again.turn("decentralization means nobody can switch it off")

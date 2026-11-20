@@ -14,7 +14,7 @@ import re
 import socket
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Container, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -123,8 +123,16 @@ class Silent:
         return []
 
 
+class Every:
+    """Every session: what the analysis has covered, in the tests that are not about waiting for it."""
+
+    def __contains__(self, session: object) -> bool:
+        return True
+
+
 class Site:
-    """The server over ``data`` on an ephemeral port, serving in a thread."""
+    """The server over ``data`` on an ephemeral port, serving in a thread. ``analysed`` is what the server is told an
+    analysis has covered: every session, until a test sets it to the session ids it wants."""
 
     def __init__(
         self, data: Path, interviewer: Agent | None = None, answerer: Any = None
@@ -132,12 +140,14 @@ class Site:
         self.data: Path = data
         self.grammar: FakeGrammar = fake_grammar()
         self.answerer: Any = answerer if answerer is not None else Silent()
+        self.analysed: Container[str] = Every()
         self.server = make_server(
             data,
             self.grammar,
             interviewer if interviewer is not None else TemplateAgent(),
             self.answerer,
             port=0,
+            analysed=lambda: self.analysed,
         )
         self.port: int = self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -827,27 +837,52 @@ THREE = [
 ]
 
 
-def test_a_finished_sessions_view_is_open_for_its_member_check(site: Site):
+def session_of(site: Site, token: str) -> str:
+    return cast(str, tokens_of(site.data)[token]["sessions"][-1])
+
+
+def test_my_view_waits_for_the_close_and_then_for_the_analysis(site: Site):
+    """The member check comes after analysis. A session still being talked is not on my view at all (the person sees
+    no analysis of themselves while they talk); a finished one the analysis has not covered says only that the view
+    will be ready; one it has covered shows the tree and its card."""
+    site.analysed = set()
     token = begun(site)
     for text in (MEANING, HOLD, BECAUSE):
         _ = say(site, token, text)
-    # before the interview is over the tree is shown as the live readings have it, and no check can be given
+    assert mine(site, token) == []  # open: not listed
+    logged = events_of(site.data, token)
+    assert check(site, token)[0] == 409
+    assert site.post(f"/api/s/{token}/end", {})[0] == 200
+    waiting = [{"topic": "decentralization", "nth": 0, "ready": False}]
+    assert mine(site, token) == waiting  # closed, not analysed: no tree, no card
+    assert "nobody owns it" not in json.dumps(site.get(f"/api/me/{token}"))
+    logged = events_of(site.data, token)
+    assert check(site, token)[0] == 409
+    assert events_of(site.data, token) == logged
+    site.analysed = {"s-another"}
+    assert mine(site, token) == waiting
+    site.analysed = {session_of(site, token)}
     assert mine(site, token) == [
         {
             "topic": "decentralization",
             "nth": 0,
+            "ready": True,
             "lines": THREE,
+            "pending": [],
             "shown": "g-fake",
-            "open": False,
+            "open": True,
             "checked": None,
         }
     ]
-    logged = events_of(site.data, token)
-    assert check(site, token)[0] == 409
-    assert events_of(site.data, token) == logged
-    assert site.post(f"/api/s/{token}/end", {})[0] == 200
-    (row,) = mine(site, token)
-    assert (row["lines"], row["open"], row["checked"]) == (THREE, True, None)
+    assert check(site, token) == (200, {"checked": "kept"})
+
+
+def test_none_is_analysed_unless_the_server_is_told(tmp_path: Path):
+    server = make_server(tmp_path, fake_grammar(), TemplateAgent(), Silent(), port=0)
+    try:
+        assert server.site.analysed() == ()  # pyright: ignore[reportAttributeAccessIssue]
+    finally:
+        server.server_close()
 
 
 def test_that_is_my_view_confirms_every_line_and_is_taken_once(site: Site):
@@ -878,7 +913,8 @@ def test_that_is_my_view_confirms_every_line_and_is_taken_once(site: Site):
     logged = events_of(site.data, token)
     assert check(site, token, (1, ""))[0] == 409  # sent once
     assert events_of(site.data, token) == logged
-    assert not (site.data / "checks.jsonl").exists()  # the record is on the session
+    # the record and the grades are on the session's log, and nowhere else
+    assert sorted(p.name for p in site.data.iterdir()) == ["logs", "tokens.json"]
 
 
 def test_not_quite_on_one_line_rejects_it_and_confirms_the_others(site: Site):
@@ -929,6 +965,16 @@ def test_a_correction_that_cannot_be_read_yet_is_kept_and_its_line_rejected(
     assert statuses_of(site, token)["too slow"] == "reopened"
     assert statuses_of(site, token)["handoffs"] == "reopened"
     assert [e.text for e in events_of(site.data, token) if e.kind == "said"][-1] == FINE
+    # it does not vanish: my view shows it as the person's own words for the line it replaces, not yet read
+    (row,) = mine(site, token)
+    assert [line["words"] for line in row["lines"]] == ["nobody owns it"]
+    assert row["pending"] == [
+        {"state": "position", "words": "too slow", "instead": FINE}
+    ]
+    # a correction the forms read is in the tree, and is not pending
+    other = _interviewed(site)
+    assert check(site, other, (1, COSTLY))[0] == 200
+    assert mine(site, other)[0]["pending"] == []
 
 
 def test_a_line_whose_words_hold_curly_quotes_is_rejected_by_place(site: Site):
@@ -976,11 +1022,16 @@ def test_a_member_check_that_cannot_be_taken_logs_nothing(site: Site):
     assert not any(e.kind == "recap" for e in events_of(site.data, stranger))
 
 
-def test_a_view_is_open_again_under_the_grammar_a_later_analysis_gave(tmp_path: Path):
+def test_a_later_analysis_reopens_a_card_only_when_it_changed_the_view(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """One check per showing that changed. After a later analysis (another grammar) that shows the person no line
+    they have not answered, the tree says they looked it over and has no card. After one that reads something new
+    (here, their own correction), the card is open again, on the lines as they now stand."""
     site = Site(tmp_path / "data")
     try:
         token = _interviewed(site)
-        assert check(site, token, (1, ""))[0] == 200
+        assert check(site, token, (1, FINE))[0] == 200  # no form reads the correction
     finally:
         site.stop()
     later = Site(tmp_path / "data")
@@ -988,17 +1039,35 @@ def test_a_view_is_open_again_under_the_grammar_a_later_analysis_gave(tmp_path: 
     try:
         (row,) = mine(later, token)
         assert [line["words"] for line in row["lines"]] == ["nobody owns it", "handoffs"]  # fmt: skip
-        assert (row["open"], row["checked"], row["shown"]) == (True, "corrected", "g-later")  # fmt: skip
-        # a page still open from before the analysis names lines of a view that is no longer shown: refused
+        assert (row["open"], row["checked"], row["shown"]) == (False, "corrected", "g-later")  # fmt: skip
         logged = events_of(later.data, token)
-        assert check(later, token, (1, ""), shown="g-fake")[0] == 409
+        assert check(later, token)[0] == 409
         assert events_of(later.data, token) == logged
-        assert check(later, token) == (200, {"checked": "kept"})
-        shown = [e for e in events_of(later.data, token) if e.kind == "recap"]
-        assert [e.grammar for e in shown] == ["g-fake", "g-later"]
-        assert mine(later, token)[0]["open"] is False
     finally:
         later.stop()
+    # the next analysis grew a form that reads the correction
+    read = [read_of(FINE, effect("hold", "decentralization", "fine for us", FINE))]
+    monkeypatch.setitem(EXTRA, FINE, read)
+    grown = Site(tmp_path / "data")
+    grown.grammar.fake.grammar = "g-grown"  # pyright: ignore[reportOptionalMemberAccess]
+    try:
+        (row,) = mine(grown, token)
+        assert [line["words"] for line in row["lines"]] == [
+            "nobody owns it",
+            "fine for us",
+            "handoffs",
+        ]
+        assert (row["open"], row["checked"], row["pending"]) == (True, "corrected", [])
+        # a page still open from before the analysis names lines of a view that is no longer shown: refused
+        assert check(grown, token, (1, ""), shown="g-later")[0] == 409
+        assert events_of(grown.data, token) == logged
+        assert check(grown, token) == (200, {"checked": "kept"})
+        shown = [e for e in events_of(grown.data, token) if e.kind == "recap"]
+        assert [e.grammar for e in shown] == ["g-fake", "g-grown"]
+        (row,) = mine(grown, token)
+        assert (row["open"], row["checked"]) == (False, "kept")
+    finally:
+        grown.stop()
 
 
 def test_my_view_is_the_persons_tree_across_their_sessions_with_the_words_behind_each_line(
@@ -1012,11 +1081,13 @@ def test_my_view_is_the_persons_tree_across_their_sessions_with_the_words_behind
         assert site.get(f"/api/s/{links[topic]}")[0] == 200
         for text in texts:
             _ = say(site, links[topic], text)
+        assert site.post(f"/api/s/{links[topic]}/end", {})[0] == 200
     assert (
         site.get(f"/api/s/{links['cosmolocalism']}")[0] == 200
-    )  # begun, nothing said yet
+    )  # begun, nothing said yet: not listed
     stranger = begun(site, "ethereum")
     _ = say(site, stranger, QUOTED_MEANING)
+    assert site.post(f"/api/s/{stranger}/end", {})[0] == 200
     status, view = site.get(f"/api/me/{links['decentralization']}")
     assert status == 200
     assert view == {
@@ -1024,8 +1095,10 @@ def test_my_view_is_the_persons_tree_across_their_sessions_with_the_words_behind
             {
                 "topic": "ethereum",
                 "nth": 0,
+                "ready": True,
+                "pending": [],
                 "shown": "g-fake",
-                "open": False,
+                "open": True,
                 "checked": None,
                 "lines": [
                     {
@@ -1039,8 +1112,10 @@ def test_my_view_is_the_persons_tree_across_their_sessions_with_the_words_behind
             {
                 "topic": "decentralization",
                 "nth": 0,
+                "ready": True,
+                "pending": [],
                 "shown": "g-fake",
-                "open": False,
+                "open": True,
                 "checked": None,
                 "lines": [
                     {
@@ -1085,7 +1160,8 @@ def test_each_of_a_persons_sessions_takes_its_own_member_check(site: Site):
         {"checked": "corrected"},
     )
     found = {row["topic"]: row for row in mine(site, any_link)}
-    assert set(found) == {"decentralization"}  # the other's one line was rejected
+    # every line of the other was rejected: its card stays, empty, and still says what the person did
+    assert (found["ethereum"]["lines"], found["ethereum"]["open"], found["ethereum"]["checked"]) == ([], False, "corrected")  # fmt: skip
     assert (found["decentralization"]["open"], found["decentralization"]["checked"]) == (True, None)  # fmt: skip
     assert check(site, any_link, topic="decentralization") == (200, {"checked": "kept"})
     assert [e.kind for e in events_of(site.data, links["ethereum"])].count("recap") == 1

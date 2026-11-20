@@ -1,17 +1,17 @@
 """The grades a person's member check gives the lines of their view, and the ledger that keeps the count for the
 constructions that read those lines.
 
-The grades are given once, when the member check is given (``Harness.member_check``, by ``recap.checked``), and
+The grades are given once, when the member check is given (``recap.member_check``, by ``recap.checked``), and
 recorded in its ``answered`` record: a line the person left as it is is confirmed (``CONFIRMED``); a rejected line is a
 ``correction`` when they said other words for it, else a ``rejection``. The state fold applies the recorded grade (a
 yes confirms, a correction withdraws, a rejection reopens) and judges nothing itself. Nothing in an interview grades:
 a turn there is a turn.
 
-``Standing`` is a small persistent ledger, per construction name: how often each grade was recorded and which persons
-said yes. ``fold_grades`` builds one from a log's ``graded`` events, the grades the harness logged when they were given
-(the batch's standing: a grade is never recomputed under another grammar). A later step reads it to decide when a
-trial form goes live (``ready``) or is withdrawn (``failing``). The file is JSON, rewritten atomically on every
-``record``; it lives under the git-ignored ``data/interview/``.
+``Standing`` is a small ledger, per construction name: how often each grade was recorded and which persons said yes.
+The grades themselves are the log's ``graded`` events and nothing else: no interview and no member check writes a
+ledger. The batch builds one, in a scratch file, with ``fold_grades`` (a grade is never recomputed under another
+grammar), and reads it to decide when a trial form goes live (``ready``) or is withdrawn (``failing``). The file is
+JSON, rewritten atomically on every ``record``.
 
 The two thresholds are written once, as ``ready_counts`` and ``failing_counts`` over grade counts and persons:
 ``Standing.ready`` and ``failing`` apply them to one name, ``growth.versions.promote`` to all of a form's names together.

@@ -13,7 +13,7 @@ The harness cites through the grammar's ``cite`` (forms by receipt, terms by loo
 map from the seed's categories. The grammar lives in this process only.
 
 The person gets a fresh id (``p-`` and 8 hex characters) that is never printed; the session's input log goes to
-``data/interview/logs/<session>.jsonl`` and the standing ledger to ``data/interview/standing.json``, both git-ignored.
+``data/interview/logs/<session>.jsonl``, which is git-ignored.
 The person's lines come from stdin, or from ``--script`` (one line per turn, blank lines skipped, each echoed); the
 interviewer's lines are printed. The chat ends at the closing line or when the lines run out. Without ``--model`` the
 interviewer is the ``TemplateAgent``; with it, the ``ModelAgent`` on OpenRouter, which needs ``OPENROUTER_API_KEY`` in
@@ -36,7 +36,6 @@ import httpx
 from memory_kernel.runtime.engine import RuntimeEngine, RuntimeEngineError
 
 from construction_games.interview.agent import Agent, ModelAgent, TemplateAgent
-from construction_games.interview.grade import Standing
 from construction_games.interview.harness import Harness
 from construction_games.interview.log import InputLog
 from construction_games.interview.policy import CLOSING_LINE
@@ -159,7 +158,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             topic,
             reader,
             InputLog(log_path),
-            Standing(INTERVIEW_DIR / "standing.json"),
             session=session,
             cited=grammar.cite,
         )

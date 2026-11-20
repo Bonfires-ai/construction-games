@@ -1,9 +1,10 @@
 """The harness an interviewing agent talks to: the only way the agent reaches a session's state graph.
 
-Two phases. The interview elicits: a person talks about a topic and the interviewer uses the grammar only to know where
-the conversation is on the topic's map, so it can decide where to go. Nothing is put back to the person for approval
-and no reply is read as a judgement of a reading: a turn is a turn. The analysis comes afterwards, over every session
-together, and then the person looks over their view and says what is not quite right (the member check, below).
+This module is the interview and nothing else. The interview elicits: a person talks about a topic and the
+interviewer uses the grammar only to know where the conversation is on the topic's map, so it can decide where to go.
+Nothing is put back to the person for approval, no reply is read as a judgement of a reading, and nothing is graded: a
+turn is a turn. The analysis comes afterwards, over every session together, and then the person looks over their view
+and says what is not quite right: the member check, which lives in ``recap`` and runs over a closed session's log.
 
 The interview, per person turn:
 
@@ -27,27 +28,6 @@ The interview, per person turn:
    * the closing line (``close``, logged as ``closed`` once per session) when no place is left or the budget is used.
      ``end()`` gives it when the person says they are done. A closed session asks nothing more;
    * after a turn that could not be read, the fixed failure line.
-
-The member check (``member_check``), after the interview: on a closed session, once per showing (the session's view
-under one grammar: ``member_checked``; the grammar a later analysis gives makes a new showing). The person saw their
-whole view, the lines ``recap.lines`` lists, and a page that knows which line they mean gives the places of the lines
-they reject and, for any of them, what they would say instead. The harness appends, in this order:
-
-* a ``recap`` event: the lines as they were shown, with the reader's grammar hash;
-* a ``said`` event with no text: the person's answer, with no words invented for them;
-* its ``answered`` record: one answer per line, its place, its grade and the construction names the grade credits or
-  debits (those on the receipt of the line's entry; none when the agent read it, alone or as well). A line left as it
-  is is confirmed (``grade.CONFIRMED``); a rejected one is a correction when the forms read the person's correction, at
-  the line's place, as other words for its key, else a rejection (``recap.checked``);
-* one ``graded`` event per answer, each recorded in the standing ledger against its names;
-* per correction, the person's own turn: an ``asked`` event at the line's place (its state and ``about``, carrying
-  nothing) and a ``said`` event holding their words, read there by the forms and then open to the interviewer's fills
-  (``fill``), so its reading takes the rejected line's place; one that holds no reading there is still logged, and the
-  line stays rejected.
-
-The fold applies the record and nothing else (``state.fold``): a confirmed line is confirmed, a corrected one
-withdrawn, a rejected one reopened, and neither of the last two counts. Every correction is read before anything is
-logged, so a member check the engine cannot read now logs nothing.
 
 The agent is not trusted, so the bounds live here: questions are budgeted, so every session reaches the closing line
 whatever fills the agent proposes, and one turn admits at most ``MAX_TURN_FILLS`` fills. Failed turns are bounded too:
@@ -101,12 +81,11 @@ import re
 import unicodedata
 import uuid
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from construction_games.interview.grade import Standing
-from construction_games.interview.log import Answer, Event, EventKind, InputLog, Line
+from construction_games.interview.log import Event, EventKind, InputLog
 from construction_games.interview.policy import (
     CLOSING_LINE,
     FAILED_LINE,
@@ -117,7 +96,7 @@ from construction_games.interview.policy import (
     probes,
 )
 from construction_games.interview.reader import EngineUnavailable, Reader
-from construction_games.interview.recap import checked, identity_of, lines
+from construction_games.interview.recap import identity_of
 from construction_games.interview.schema import PARENT
 from construction_games.interview.state import (
     Fill,
@@ -126,10 +105,10 @@ from construction_games.interview.state import (
     Refused,
     SessionState,
     admit_agent_fill,
+    closed,
     fold,
     identity,
     paired,
-    records,
     squash,
 )
 
@@ -208,25 +187,6 @@ def _failed_context() -> TurnContext:
 
 def _next_seq(events: list[Event]) -> int:
     return max((event.seq for event in events), default=0) + 1
-
-
-def closed(events: Iterable[Event]) -> bool:
-    """Whether the session ``events`` holds the close: the interview is over."""
-    return any(event.kind == "closed" for event in events)
-
-
-def member_checked(events: Iterable[Event], grammar: str) -> bool:
-    """Whether the session ``events`` had its member check under ``grammar``: its log holds a showing of that grammar
-    (a ``recap`` event) whose answer is recorded."""
-    events = list(events)
-    recorded = records(events)
-    return any(
-        move is not None
-        and move.kind == "recap"
-        and move.grammar == grammar
-        and turn in recorded
-        for turn, move in paired(events)[0].items()
-    )
 
 
 def wording_refused(move: Move, wording: str) -> Refused | None:
@@ -324,7 +284,6 @@ class Harness:
         topic: str,
         reader: Reader,
         log: InputLog,
-        standing: Standing,
         session: str | None = None,
         budget: int = 4,
         cited: Callable[[Fill], Sequence[Any]] | None = None,
@@ -334,7 +293,6 @@ class Harness:
         self._topic_key: str = squash(topic)
         self._reader: Reader = reader
         self._log: InputLog = log
-        self._standing: Standing = standing
         self._session: str = (
             session if session is not None else f"s-{uuid.uuid4().hex[:12]}"
         )
@@ -541,117 +499,6 @@ class Harness:
         """The latest fold of the session."""
         return self._state
 
-    # -- the member check, after the interview --------------------------------------------------------------------------
-
-    def member_check(
-        self,
-        rejected: Sequence[int],
-        corrections: Mapping[int, str],
-        fill: Callable[[Harness, str], None] | None = None,
-    ) -> None:
-        """The person's member check of this session's view (see the module docstring): ``rejected`` the places, among
-        the lines of the view (``recap.lines`` of the session as it stands), of the lines the person says are not quite
-        theirs (none: that is their view); ``corrections`` what they would say instead, by place, for any of them.
-        Every line left as it is is confirmed. ``fill`` (the interviewer's) may propose fills for each correction once
-        the forms have read it, as after any turn. ``HarnessError``, with nothing logged, unless the session is closed,
-        its view holds a line and was not yet checked under the reader's grammar (``member_checked``), and for a place
-        that is not a line or a correction of a line not rejected; ``EngineUnavailable``, with nothing logged, when the
-        session or a correction cannot be read now."""
-        if self._pending:
-            raise HarnessError(
-                "member_check: the previous turn has no move yet; call next() first"
-            )
-        events = self._events()
-        self._continued(events)
-        grammar = self._reader.grammar
-        if not closed(events) or member_checked(events, grammar):
-            raise HarnessError(
-                "member_check: the session is still open, or its view was already checked under this grammar"
-            )
-        state = self._fold(events)
-        shown = lines(state)
-        places = set(rejected)
-        if (
-            not shown
-            or any(not 0 <= at < len(shown) for at in places)
-            or any(at not in places for at in corrections)
-        ):
-            raise HarnessError("member_check: a place is not a rejected line of the view")  # fmt: skip
-        given = {at: text for at, text in sorted(corrections.items()) if text.strip()}
-        # every read first (each correction at its line's place, the answer's no words): nothing is logged before
-        reads = {
-            at: self._read(text, _key_in(self._topic_key, *shown[at][:2]))
-            for at, text in given.items()
-        }
-        _ = self._read("", None)
-        held = {identity(entry): entry for entry in _entries(state)}
-        answers: tuple[Answer, ...] = tuple(
-            (at, grade, _credited(held.get(identity_of(line, self._topic))))
-            for at, (line, grade) in enumerate(
-                zip(shown, checked(shown, places, reads, self._topic), strict=True)
-            )
-        )
-        first = _next_seq(events)
-        said = first + 1
-        self._log.append(self._event("recap", seq=first, lines=shown, grammar=grammar))
-        self._log.append(self._event("said", seq=said))  # the person said no words
-        self._log.append(
-            self._event(
-                "answered",
-                seq=said + 1,
-                turn=said,
-                reply="no" if places else "yes",
-                answers=answers,
-            )
-        )
-        for at, grade, constructions in answers:
-            self._log.append(
-                self._event(
-                    "graded",
-                    seq=said + 2 + at,
-                    turn=said,
-                    grade=grade,
-                    constructions=constructions,
-                    grammar=grammar,
-                )
-            )
-            if constructions:
-                self._standing.record(constructions, grade, self._person)
-        for at, text in given.items():
-            self._corrected(shown[at], text, fill)
-        self._state = self._fold(self._events())
-
-    def _corrected(
-        self, line: Line, text: str, fill: Callable[[Harness, str], None] | None
-    ) -> None:
-        """Log the person's correction of ``line`` as their turn, answering a question at the line's place (an
-        ``asked`` event of its state and ``about``, carrying nothing), so the fold reads it there; then let ``fill``
-        propose fills for it."""
-        now = self._events()
-        asked = self._event(
-            "asked",
-            seq=_next_seq(now),
-            state=line[0],
-            about=line[1],
-            grammar=self._reader.grammar,
-        )
-        turn = self._event("said", seq=asked.seq + 1, text=text)
-        self._log.append(asked)
-        self._log.append(turn)
-        self._state = self._fold([*now, asked, turn])
-        if fill is None:
-            return
-        self._fillable = True
-        try:
-            fill(self, text)
-        except Exception as exc:  # the interviewer's failure: the forms' reading stands
-            log.warning(
-                "harness: the interviewer's fills of a correction failed (%s)",
-                type(exc).__name__,
-            )
-        finally:
-            self._fillable = False
-
     # -- failure ------------------------------------------------------------------------------------------------------
 
     def _continued(self, events: Sequence[Event]) -> None:
@@ -726,14 +573,10 @@ class Harness:
         model: str | None = None,
         to: str | None = None,
         turn: int | None = None,
-        grade: str | None = None,
-        constructions: tuple[str, ...] | None = None,
         grammar: str | None = None,
-        lines: tuple[Line, ...] | None = None,
-        reply: str | None = None,
-        answers: tuple[Answer, ...] | None = None,
         chosen: bool | None = None,
     ) -> Event:
+        """An event of this session with the fields an interview logs."""
         return Event(
             kind=kind,
             session=self._session,
@@ -747,12 +590,7 @@ class Harness:
             model=model,
             to=to,
             turn=turn,
-            grade=grade,
-            constructions=constructions,
             grammar=grammar,
-            lines=lines,
-            reply=reply,
-            answers=answers,
             chosen=chosen,
         )
 
@@ -864,12 +702,3 @@ class Harness:
                 )
             )
         return Move("close", text=CLOSING_LINE)
-
-
-def _credited(entry: Fill | None) -> tuple[str, ...]:
-    """The construction names a grade of ``entry`` credits or debits: those on its receipt; none when there is no such
-    entry, no construction read it, or the agent read it as well (``Fill.also_agent``: the person answered the agent's
-    reading, so no construction earned it, not even the form a batch grew from that very fill)."""
-    if entry is None or entry.receipt is None or entry.also_agent:
-        return ()
-    return entry.receipt.constructions

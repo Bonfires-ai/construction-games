@@ -688,7 +688,6 @@ def test_chat_refuses_a_malformed_seed_before_the_engine(
 def test_the_model_sees_the_categories_the_persons_words_echoed(tmp_path: Path):
     import hashlib
 
-    from construction_games.interview.grade import Standing
     from construction_games.interview.harness import Harness
     from construction_games.seed.model import Category, Source
 
@@ -721,7 +720,6 @@ def test_the_model_sees_the_categories_the_persons_words_echoed(tmp_path: Path):
         TOPIC,
         s.reader,  # pyright: ignore[reportArgumentType]
         s.log,
-        Standing(s.standing_path),
         session=s.session,
         cited=lambda _fill: [echoed],
     )

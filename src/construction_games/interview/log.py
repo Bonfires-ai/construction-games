@@ -3,13 +3,15 @@
 Eight kinds of event are logged (a ninth, ``reflected``, is read and never written: below):
 
 * ``said``: a person's turn (``text``). With no ``text``: the person's answer at their member check, given by place
-  (``Harness.member_check``), for which no words are invented.
+  (``recap.member_check``), for which no words are invented.
 * ``asked``: an open question the interviewer asked about ``state`` and ``about`` before the next turn. When the
   question carried a reading in the person's own words (the entry the asked key hangs under), ``text`` is those
   words exactly and ``turn`` the ``seq`` of the ``said`` event they came from; a question that carried nothing (the
-  meaning's, or the place a member check's correction is read at) has neither. ``chosen`` says whether the place
-  asked about was the agent's choice among those the harness offered (true), or the first place because the agent
-  named none or one that was not offered (false); a log from before the agent chose has none.
+  meaning's) has neither. ``chosen`` says whether the place asked about was the agent's choice among those the
+  harness offered (true), or the first place because the agent named none or one that was not offered (false); a
+  log from before the agent chose has none. After the close, an ``asked`` event is the place a member check's
+  correction is read at (the turn after it): its ``state`` and ``about`` are the corrected line's, and its ``text``
+  and ``turn`` name that line (its words and the turn they came from); it has no ``chosen``.
 * ``recap``: a showing of the person's view at their member check, after the interview; ``lines`` names each line
   shown by its identity's parts: ``(state, about, turn, text, to)``, in the order shown (``recap.lines``). (A log
   from before the two phases holds one before its close: the interviewer's recap, answered by a typed reply.)
@@ -37,7 +39,7 @@ now. The kind is still parsed, so that a log holding one can be read and its ses
 ``state.fold`` raises on it); nothing migrates it.
 
 Each ``asked``, ``recap`` and ``closed`` event carries the ``grammar`` hash of the reader that gave it. A session is
-not tied to one grammar; a showing's hash says which grammar's view the person checked (``harness.member_checked``).
+not tied to one grammar; a showing's hash says which grammar's view the person checked (``recap.due``).
 
 Everything derived (fills, statuses) is recomputed from these by ``state.fold``. Torn means one thing to the reader
 and the writer: the bytes after the file's last newline, which only a crash in the middle of ``append`` leaves (it
@@ -50,6 +52,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal, cast
@@ -76,9 +79,9 @@ KINDS: tuple[EventKind, ...] = (
     "recap",
     "answered",
 )
-#: one line of a recap: a fill's identity parts ``(state, about, turn, text, to)``
+#: one line of a person's view, as a showing lists it: a fill's identity parts ``(state, about, turn, text, to)``
 Line = tuple[str, str, int, str, str | None]
-#: what a reply answered of one recap line: ``(index of the line, grade, construction names)``
+#: what a member check answered of one line shown: ``(index of the line, grade, construction names)``
 Answer = tuple[int, str, tuple[str, ...]]
 
 
@@ -229,20 +232,26 @@ def _parse(line: str) -> dict[str, object]:
 
 
 class InputLog:
-    """An append-only JSONL file of ``Event``s. ``append`` returns only once the line is on disk."""
+    """An append-only JSONL file of ``Event``s. A write returns only once its lines are on disk."""
 
     def __init__(self, path: Path) -> None:
         self.path: Path = Path(path)
 
     def append(self, event: Event) -> None:
-        """Write one event as a line, flush and fsync before returning. The log's directory is made if missing; a torn
-        last line left by a crash is cut off first, so the new line starts on a line of its own."""
+        """Write one event (``extend``)."""
+        self.extend([event])
+
+    def extend(self, events: Sequence[Event]) -> None:
+        """Write ``events``, one line each, in one write, then fsync before returning: events that belong together (a
+        member check's) reach the log together or, when the write fails, not at all. The log's directory is made if
+        missing; a torn last line left by a crash is cut off first, so the new lines start on a line of their own."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._cut_torn_tail()
-        line = json.dumps(asdict(event), ensure_ascii=False)
-        with self.path.open("a", encoding="utf-8") as handle:
-            _ = handle.write(line + "\n")
-            handle.flush()
+        text = "".join(
+            json.dumps(asdict(event), ensure_ascii=False) + "\n" for event in events
+        )
+        with self.path.open("ab", buffering=0) as handle:
+            _ = handle.write(text.encode("utf-8"))
             os.fsync(handle.fileno())
 
     def events(self, session: str | None = None) -> list[Event]:

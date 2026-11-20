@@ -57,6 +57,7 @@ from construction_games.growth.versions import (
 from construction_games.interview.grade import Standing, fold_grades
 from construction_games.interview.harness import Harness
 from construction_games.interview.log import Event, InputLog
+from construction_games.interview.recap import member_check
 from construction_games.interview.state import (
     Effect,
     Fill,
@@ -896,7 +897,6 @@ def interviewed(
             TOPIC,
             reader,
             log,
-            Standing(log.path.parent.parent / f"live-{person}.json"),
             session=f"s-{person}",
             budget=2,
         )
@@ -906,7 +906,7 @@ def interviewed(
             _ = harness.turn(text)
             kinds.append(harness.next().kind)
         if check:
-            harness.member_check([], {})
+            member_check(log, f"s-{person}", reader, [], {})
     finally:
         reader.close()
     return kinds
@@ -1011,9 +1011,9 @@ def answered_yes(seq: int) -> Event:
 def test_a_showing_with_no_record_answers_nothing_and_holds_nothing_back(
     kernel: StubKernel, tmp_path: Path
 ):
-    """The process stopped between the showing of p-3's view and its record: the fold applies nothing (it reads the
-    record and nothing else), nothing was graded, and the batch has nothing to count: p-3 gives the member check
-    again (``harness.member_checked`` is false), and ``QUICK`` goes live on the two yeses there are."""
+    """A showing of p-3's view with no record (a torn write, or an older version's log): the fold applies nothing (it
+    reads the record and nothing else), nothing was graded, and the batch has nothing to count: p-3's view is still
+    open for its member check (``recap.due``), and ``QUICK`` goes live on the two yeses there are."""
     head = head_with(trial=(QUICK,))
     log = a_log(tmp_path, *TWO_YESES, *RECAPPED_BY_P3)
     states = replayed(kernel, head, log)["s-3"].entries()

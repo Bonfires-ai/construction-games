@@ -6,7 +6,7 @@ the exact words it answered and is never moved onto other words, whatever this f
 
 A turn answers the ``asked`` or ``recap`` event before it (``paired``). A turn that answers a question is a turn and
 nothing more: it is read at the question's place, and no "yes" or "no" in it judges a reading. A ``recap`` event is a
-showing of the person's view at their member check, after the interview (``Harness.member_check``); the turn that
+showing of the person's view at their member check, after the interview (``recap.member_check``); the turn that
 answers it holds no words, and what it answered is its ``answered`` record (``records``), decided once, when it was
 given. The fold applies that record and nothing else: per recorded answer, the line it names is confirmed (a yes),
 withdrawn (a correction) or reopened (a rejection). So another grammar never moves an answer. A turn with no record
@@ -57,7 +57,7 @@ Key = tuple[str, str]
 Identity = tuple[str, str, int, str, str | None]
 Source = Literal["construction", "agent", "reply"]
 _OPEN: frozenset[Status] = frozenset({"open", "asked_empty", "reopened"})
-#: a recorded recap answer's grades (``grade.Grade``, which imports this module): those that confirm, and the others
+#: the grades a member check's record holds (``grade.Grade``): those that confirm, and the others
 _YESES = ("elaborated_yes", "bare_yes")
 _NOES = ("correction", "rejection")
 _SETTLED: dict[Status, int] = {"reopened": 0, "proposed": 1, "confirmed": 2}
@@ -128,8 +128,8 @@ class Fill:
     def provisional(self) -> bool:
         """A construction reading whose receipt is on trial, unless the agent read the same words from the same turn
         (that reading stands on its own). An agent or reply entry never is. It says where a form stands, not whether the
-        entry counts: the fold places a provisional entry and applies replies to it like any other, the recap lists it
-        and the table counts it. It is not part of ``identity``."""
+        entry counts: the fold places a provisional entry and applies a member check's answer to it like any other,
+        the person's view lists it and the table counts it. It is not part of ``identity``."""
         return (
             self.source == "construction"
             and self.receipt is not None
@@ -310,6 +310,11 @@ def paired(events: Iterable[Event]) -> tuple[dict[int, Event | None], Event | No
             else:
                 answers[event.seq], pending = pending, None
     return answers, pending
+
+
+def closed(events: Iterable[Event]) -> bool:
+    """Whether the session ``events`` holds the close: the interview is over."""
+    return any(event.kind == "closed" for event in events)
 
 
 def records(events: Iterable[Event]) -> dict[int, Event]:
