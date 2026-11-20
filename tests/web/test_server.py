@@ -433,6 +433,7 @@ def test_the_log_holds_the_route_status_and_timing_and_no_token_or_body(
         checked = {
             "topic": "decentralization",
             "nth": 0,
+            "shown": "g-fake",
             "not_quite": [{"line": 1, "instead": SECRET}],
         }
         _ = site.request("POST", f"/api/me/{token}/check", json.dumps(checked).encode())
@@ -787,14 +788,17 @@ def check(
     *not_quite: tuple[int, str],
     topic: str = "decentralization",
     nth: int = 0,
+    shown: str | None = None,
 ) -> tuple[int, dict[str, Any]]:
     """The page's member check of one session's view: the lines not quite right by their places, each with what the
-    person wrote instead."""
+    person wrote instead, and the showing they were looking at (``shown``: the one the server gives now, unless
+    given)."""
     status, view = site.post(
         f"/api/me/{token}/check",
         {
             "topic": topic,
             "nth": nth,
+            "shown": shown if shown is not None else site.grammar.fake.grammar,  # pyright: ignore[reportOptionalMemberAccess]
             "not_quite": [{"line": at, "instead": text} for at, text in not_quite],
         },
     )
@@ -830,6 +834,7 @@ def test_a_finished_sessions_view_is_open_for_its_member_check(site: Site):
             "topic": "decentralization",
             "nth": 0,
             "lines": THREE,
+            "shown": "g-fake",
             "open": False,
             "checked": None,
         }
@@ -951,6 +956,8 @@ def test_a_member_check_that_cannot_be_taken_logs_nothing(site: Site):
         {},
     ):
         assert site.post(f"/api/me/{token}/check", body)[0] == 400, body
+    unnamed = {"topic": "decentralization", "nth": 0, "not_quite": []}
+    assert site.post(f"/api/me/{token}/check", unnamed)[0] == 409  # of no showing
     assert check(site, token, (7, ""))[0] == 409  # no such line
     assert check(site, token, nth=1)[0] == 404  # no such session of theirs
     assert check(site, token, topic="ethereum")[0] == 404  # begun by nobody
@@ -978,7 +985,11 @@ def test_a_view_is_open_again_under_the_grammar_a_later_analysis_gave(tmp_path: 
     try:
         (row,) = mine(later, token)
         assert [line["words"] for line in row["lines"]] == ["nobody owns it", "handoffs"]  # fmt: skip
-        assert (row["open"], row["checked"]) == (True, "corrected")
+        assert (row["open"], row["checked"], row["shown"]) == (True, "corrected", "g-later")  # fmt: skip
+        # a page still open from before the analysis names lines of a view that is no longer shown: refused
+        logged = events_of(later.data, token)
+        assert check(later, token, (1, ""), shown="g-fake")[0] == 409
+        assert events_of(later.data, token) == logged
         assert check(later, token) == (200, {"checked": "kept"})
         shown = [e for e in events_of(later.data, token) if e.kind == "recap"]
         assert [e.grammar for e in shown] == ["g-fake", "g-later"]
@@ -1010,6 +1021,7 @@ def test_my_view_is_the_persons_tree_across_their_sessions_with_the_words_behind
             {
                 "topic": "ethereum",
                 "nth": 0,
+                "shown": "g-fake",
                 "open": False,
                 "checked": None,
                 "lines": [
@@ -1024,6 +1036,7 @@ def test_my_view_is_the_persons_tree_across_their_sessions_with_the_words_behind
             {
                 "topic": "decentralization",
                 "nth": 0,
+                "shown": "g-fake",
                 "open": False,
                 "checked": None,
                 "lines": [

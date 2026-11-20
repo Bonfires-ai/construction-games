@@ -99,7 +99,7 @@ function card(session) {
   tree.append(...session.lines.map((row, place) => checkLine(row, place, label)));
   send.addEventListener("click", async () => {
     send.disabled = true;
-    const body = { topic: session.topic, nth: session.nth, not_quite: open() };
+    const body = { topic: session.topic, nth: session.nth, shown: session.shown, not_quite: open() };
     const { status, data } = await call("POST", api + "/check", body);
     if (data && data.checked) {
       // sent once: the card stays exactly as the person left it, and can no longer be changed

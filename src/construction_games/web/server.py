@@ -12,7 +12,8 @@ Routes (a token is 32 hex characters):
     GET  /me/{token}             my view
     GET  /api/me/{token}         the person's view, session by session
     POST /api/me/{token}/check   the member check of one session's view:
-                                 {"topic": ..., "nth": ..., "not_quite": [{"line": <place>, "instead": ...}, ...]}
+                                 {"topic": ..., "nth": ..., "shown": ...,
+                                  "not_quite": [{"line": <place>, "instead": ...}, ...]}
     GET  /ask                    the group page
     POST /api/ask                a question: {"question": ...}
 
@@ -507,8 +508,9 @@ class Site:
     def mine(self, entry: Entry) -> Reply:
         """The person's view (any of their tokens names them): per session that holds a reading, its topic and its
         place among their sessions on it, its tree as this grammar reads it, each line with the words behind it,
-        whether its member check can be given now (``open``: the session is finished and its view was not yet checked
-        under this grammar) and what the last one said (``checked``: ``_summary``)."""
+        the grammar that read it (``shown``, which a member check gives back), whether its member check can be given
+        now (``open``: the session is finished and its view was not yet checked under this grammar) and what the last
+        one said (``checked``: ``_summary``)."""
         sessions: list[dict[str, object]] = []
         for topic, nth, session in self.tokens.sessions_of(entry.person):
             events = self._events(session)
@@ -521,6 +523,7 @@ class Site:
                         "topic": topic,
                         "nth": nth,
                         "lines": rows,
+                        "shown": self.reader.grammar,
                         "open": closed(events) and not done,
                         "checked": _summary(events),
                     }
@@ -531,13 +534,15 @@ class Site:
         """The member check of one of the person's sessions (``Harness.member_check``), named by its topic and place
         (``mine``): the lines the person says are not quite their view, by their places in the tree, each with what
         they wrote instead; none is "that is my view". Recorded on the session's log, with nothing else kept. 404 for
-        a session that is not theirs; 409, with nothing logged, when the session is still open, was already checked
-        under this grammar, or a place is not a line of it; 503, with nothing logged, when the engine cannot read it
-        now."""
+        a session that is not theirs; 409, with nothing logged, when the tree they were shown is not this grammar's
+        (``shown``: the places would name other lines), the session is still open, it was already checked under this
+        grammar, or a place is not a line of it; 503, with nothing logged, when the engine cannot read it now."""
         given = _not_quite(body)
         topic, nth = body.get("topic"), body.get("nth")
         if given is None or not isinstance(topic, str) or type(nth) is not int:
             return 400, {"error": "the member check was not understood"}
+        if body.get("shown") != self.reader.grammar:
+            return 409, {"error": "this view cannot be checked now"}
         session = next(
             (
                 held

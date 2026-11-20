@@ -24,7 +24,7 @@ which entries arrived. Words are found case and spacing aside, as the fold compa
 * An agent reading, besides: the span of each ``agent_fill`` event that gave it. A construction reading the agent
   also made has those spans as well.
 * A reply entry (confirmed or refused words the current grammar no longer gives): every place its words occur in
-  the turn they were read from. A recap line names a turn, not a place in it.
+  the turn they were read from. A line of a member check names a turn, not a place in it.
 * An agent or reply entry whose words cannot be found in its turn, or whose turn's text is not known (a state built
   by hand, with no events), has the whole turn.
 

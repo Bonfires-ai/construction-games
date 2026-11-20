@@ -37,8 +37,8 @@ session's contributions: the table counts those that count, and the category pro
 
 An entry *counts* (``statements.counts``) when it is live, proposed or confirmed, whoever read it: a seed or live
 form, a form on trial, or the agent. A reading stands on the person's words from the moment it is read; ``confirmed``
-only says the person confirmed it at their member check (the recap). A reopened entry (the person answered it with a
-bare "no") and a withdrawn one (the person corrected it) do not count.
+only says the person left it as it is at their member check. A reopened entry (the person said it is not quite their
+view) and a withdrawn one (the person corrected it) do not count.
 
 An unattached entry is never one. A counted statement *fills* its place and its standing entry is categorised: with
 a category it makes a cell; without one it makes no column and is counted in ``uncategorised``.
