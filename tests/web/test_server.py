@@ -38,6 +38,7 @@ from construction_games.interview.schema import TOPICS
 from construction_games.interview.state import Read, fold
 from construction_games.seed.build import Grammar
 from construction_games.seed.model import Seed
+from construction_games.usage import Tally
 from construction_games.web.server import TRY_AGAIN, main, make_server, mint
 from tests.interview.test_harness import (
     BECAUSE,
@@ -195,7 +196,11 @@ class Site:
     server is given: one that covers every session, until a test sets another (or None)."""
 
     def __init__(
-        self, data: Path, interviewer: Agent | None = None, answerer: Any = None
+        self,
+        data: Path,
+        interviewer: Agent | None = None,
+        answerer: Any = None,
+        tally: Tally | None = None,
     ) -> None:
         self.data: Path = data
         self.grammar: FakeGrammar = fake_grammar()
@@ -208,6 +213,7 @@ class Site:
             self.answerer,
             port=0,
             analysed=lambda: self.analysed,
+            tally=tally,
         )
         self.port: int = self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -1480,6 +1486,67 @@ def test_every_question_is_answered_from_the_findings(
     assert "entries offered, fallback chosen" in caplog.text
     assert "what is the weather" not in caplog.text
     assert site.post("/api/ask", {"question": "  "})[0] == 400
+
+
+def test_each_interview_turn_and_group_question_logs_the_figures_its_requests_used(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+):
+    """One line per interview turn and per group question: requests, tokens in and out, dollars. Never a word."""
+    import httpx
+
+    from construction_games.interview.agent import ModelAgent
+    from construction_games.roles import client
+    from construction_games.usage import body, send
+
+    usage = {"prompt_tokens": 40, "completion_tokens": 10, "cost": 0.0125}
+
+    def says(text: str) -> dict[str, Any]:
+        return {
+            "choices": [{"message": {"role": "assistant", "content": text}}],
+            "usage": usage,
+        }
+
+    replies = [says("1\nWhat does it mean to you?")] * 40
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=replies.pop(0))
+
+    tally = Tally()
+    on = client(KEY, transport=httpx.MockTransport(handle), tally=tally)
+
+    class Sending:
+        """An answerer whose one request goes through the same client (so the tally counts it)."""
+
+        def write(self, brief: Brief) -> list[Draft]:
+            del brief
+            _ = send(on, "writer", body("vendor/m", [], 3000))
+            return [Draft("A fixed paragraph.", ("r1",))]
+
+    caplog.set_level(logging.INFO)
+    site = Site(tmp_path / "data", ModelAgent("vendor/m", on), Sending(), tally=tally)
+    try:
+        _ = _two_people(site)
+        caplog.clear()
+        _ = say(site, begun(site), UNREAD)
+        turns = [r.getMessage() for r in caplog.records if "interview turn" in r.getMessage()]  # fmt: skip
+        caplog.clear()
+        status, _found = site.post("/api/ask", {"question": UNREAD_BY_CATEGORIES})
+    finally:
+        site.stop()
+        on.close()
+    assert status == 200
+    assert turns and all(
+        re.fullmatch(
+            r"interview turn used \d+ requests?, \d+ tokens in, \d+ tokens out, \$\d\.\d{4}",
+            line,
+        )
+        for line in turns
+    )
+    asked = [r.getMessage() for r in caplog.records if "group question" in r.getMessage()]  # fmt: skip
+    assert asked == [
+        "group question used 1 request, 40 tokens in, 10 tokens out, $0.0125"
+    ]
+    assert "fixed paragraph" not in caplog.text and "weather" not in caplog.text
 
 
 def test_a_writer_that_gives_nothing_usable_is_try_again_with_no_records():

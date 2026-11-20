@@ -92,14 +92,14 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlsplit
 
-import httpx
 from memory_kernel.runtime.engine import RuntimeEngine, RuntimeEngineError
 
 from construction_games import roles
@@ -138,6 +138,7 @@ from construction_games.interview.state import (
 from construction_games.seed.build import Grammar
 from construction_games.seed.model import SEED_FILE, Seed, load_seed
 from construction_games.seed.texts import SeedError
+from construction_games.usage import Billed, Tally, figures
 
 __all__ = [
     "MAX_BODY",
@@ -449,7 +450,11 @@ class Site:
         interviewer: Agent,
         answerer: Answerer,
         analysed: Analysed,
+        tally: Tally | None = None,
     ) -> None:
+        self.tally: Tally | None = (
+            tally  # what the model requests used, counted (``usage``)
+        )
         self.data_dir: Path = data_dir
         self.grammar: Grammar = grammar
         self.interviewer: Agent = interviewer
@@ -465,6 +470,19 @@ class Site:
         self.pages: dict[str, tuple[bytes, str]] = {
             name: _page(name) for name in ("interview", "me", "ask")
         }
+
+    @contextmanager
+    def metered(self, what: str) -> Iterator[None]:
+        """Logs, when the block ends, one line of the figures the model requests inside it used (``what``: an
+        interview turn, a group question): requests, tokens in and out, dollars; never a word of them."""
+        if self.tally is None:
+            yield
+            return
+        with self.tally.counting() as used:
+            try:
+                yield
+            finally:
+                _log.info("%s used %s", what, figures(used))
 
     def close(self) -> None:
         self.reader.close()
@@ -518,9 +536,10 @@ class Site:
         read = replace(self.grammar, hash=snapshot.grammar)
         ground = snapshot.ground()
         try:
-            given = answer(
-                question, list(snapshot.findings), read, self.answerer, ground
-            )
+            with self.metered("group question"):
+                given = answer(
+                    question, list(snapshot.findings), read, self.answerer, ground
+                )
         except RecheckFault:
             return 200, {"withheld": FAULT, "analysed": line(snapshot)}
         except AccountFailed:  # the reason is logged by ``agent.answer``, as counts
@@ -661,7 +680,8 @@ class Site:
         live.harness.move = None
         before = self._events(session)
         try:
-            line = self.interviewer.reply(live.harness, text)
+            with self.metered("interview turn"):
+                line = self.interviewer.reply(live.harness, text)
         except (
             Exception
         ) as error:  # the type alone: the message could hold what the person said
@@ -728,7 +748,8 @@ class Site:
             cited=self.grammar.cite,
         )
         try:
-            line = self.interviewer.reply(harness, None)
+            with self.metered("interview turn"):
+                line = self.interviewer.reply(harness, None)
         except OlderLog:
             _ = self.tokens.renew(entry)  # nothing of it is logged until it is begun
             return 200, _shown(entry.topic, changed=True)
@@ -940,6 +961,7 @@ def make_server(
     host: str = "127.0.0.1",
     port: int = PORT,
     analysed: Analysed = lambda: None,
+    tally: Tally | None = None,
 ) -> ThreadingHTTPServer:
     """The server over ``data_dir`` (tokens, the sessions' logs), reading with ``grammar`` (already built: this never
     starts an engine), interviewing with ``interviewer`` and answering the group's questions with ``answerer``.
@@ -947,7 +969,8 @@ def make_server(
     group's questions are answered from it, and my view shows a session's tree and takes its member check only once
     it has covered the session. Not yet serving: the caller runs ``serve_forever``."""
     return _Server(
-        (host, port), Site(data_dir, grammar, interviewer, answerer, analysed)
+        (host, port),
+        Site(data_dir, grammar, interviewer, answerer, analysed, tally),
     )
 
 
@@ -974,7 +997,7 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def roles_for(model: str, key: str, seed: Seed) -> tuple[Agent, Answerer, httpx.Client]:
+def roles_for(model: str, key: str, seed: Seed) -> tuple[Agent, Answerer, Billed]:
     """The interviewer and the group's answerer: ``ModelAgent`` (whose map is the seed's categories; it notes through
     the harness what the forms missed) and ``roles.ModelAnswerer`` (which also chooses what to read), on one
     OpenRouter client (returned, to close). There is no model-less mode: the agent is the interface."""
@@ -1054,6 +1077,7 @@ def main(argv: Sequence[str] | None = None, data_dir: Path = INTERVIEW_DIR) -> i
             host,
             port,
             analysed=lambda: snapshot,
+            tally=on.tally,
         )
         print(f"serving http://{host}:{port}/ask", file=sys.stderr)
         print(line(snapshot), file=sys.stderr)

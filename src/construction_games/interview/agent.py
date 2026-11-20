@@ -54,6 +54,12 @@ from construction_games.interview.policy import Coverage
 from construction_games.interview.schema import STATES
 from construction_games.interview.state import Fill, squash
 from construction_games.seed.model import Category
+from construction_games.usage import (
+    INTERVIEW_TOKENS,
+    ModelError,
+    body,
+    send,
+)
 
 log = logging.getLogger(__name__)
 
@@ -71,8 +77,6 @@ QUESTIONS: dict[str, str] = {
 CARRIED = "When you say “{quote}”, {question}"
 #: at most this many requests that offer the tool, per turn
 MAX_TOOL_ROUNDS = 4
-#: the chat-completions path under the client's base URL
-COMPLETIONS = "/chat/completions"
 #: what each state holds, for the model
 STATE_NOTES: dict[str, str] = {
     "meaning": "what the topic means to the person (about: the topic)",
@@ -143,10 +147,6 @@ class TemplateAgent:
     def reply(self, harness: Harness, person_text: str | None) -> str:
         _ = _begin(harness, person_text)
         return template_line(harness.next())  # the first place offered
-
-
-class ModelError(RuntimeError):
-    """The model's response could not be used (malformed, a refusal, or no text). The message holds no body."""
 
 
 @dataclass(frozen=True)
@@ -261,12 +261,12 @@ class ModelAgent:
     def _complete(
         self, messages: list[dict[str, Any]], *, tools: bool
     ) -> Mapping[str, Any]:
-        body: dict[str, Any] = {"model": self._model, "messages": messages}
-        if tools:
-            body["tools"] = [PROPOSE_FILL]
-        response = self._client.post(COMPLETIONS, json=body)
-        _ = response.raise_for_status()
-        return first_message(cast(object, response.json()))
+        request = (
+            body(self._model, messages, INTERVIEW_TOKENS, tools=[PROPOSE_FILL])
+            if tools
+            else body(self._model, messages, INTERVIEW_TOKENS)
+        )
+        return first_message(send(self._client, "interviewer", request))
 
 
 def choice_block(places: Sequence[Place]) -> str:

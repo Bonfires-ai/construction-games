@@ -43,9 +43,18 @@ import httpx
 
 from construction_games.agent.answer import ANSWERER_PROMPT
 from construction_games.agent.harness import Brief, Draft, MenuEntry
-from construction_games.interview.agent import COMPLETIONS, ModelError, first_message
+from construction_games.interview.agent import first_message
 from construction_games.interview.chat import OPENROUTER_URL
 from construction_games.seed.model import Form, Step
+from construction_games.usage import (
+    INTERVIEW_TOKENS,
+    WRITE_TOKENS,
+    Billed,
+    ModelError,
+    Tally,
+    send,
+)
+from construction_games.usage import body as usage_body
 
 _log = logging.getLogger(__name__)
 
@@ -125,14 +134,20 @@ Reply with JSON only, nothing else: a list of the numbers of the entries you pic
 _FENCE = re.compile(r"```[a-zA-Z]*\s*(.*?)```", re.S)
 
 
-def client(key: str, transport: httpx.BaseTransport | None = None) -> httpx.Client:
+def client(
+    key: str,
+    transport: httpx.BaseTransport | None = None,
+    tally: Tally | None = None,
+) -> Billed:
     """The client every role and the interviewer send through: OpenRouter, the key as the bearer header, a minute's
-    timeout. ``transport`` is for tests (a scripted one); none sends over the network."""
-    return httpx.Client(
+    timeout, and the tally of what is sent through it (``usage``; ``tally`` or a new one without a limit).
+    ``transport`` is for tests (a scripted one); none sends over the network."""
+    return Billed(
         base_url=OPENROUTER_URL,
         headers={"Authorization": f"Bearer {key}"},
         timeout=60.0,
         transport=transport,
+        tally=tally,
     )
 
 
@@ -155,18 +170,22 @@ def reply_json(content: object) -> object:
     raise ModelError("the reply holds no JSON")
 
 
-def _ask(on: httpx.Client, model: str, system: str, given: object) -> object:
-    """One request: the role's prompt, what it is given as JSON; the reply's JSON (``reply_json``)."""
-    body = {
-        "model": model,
-        "messages": [
-            {"role": "system", "content": system},
-            {"role": "user", "content": json.dumps(given, ensure_ascii=False)},
-        ],
-    }
-    response = on.post(COMPLETIONS, json=body)
-    _ = response.raise_for_status()
-    return reply_json(first_message(cast(object, response.json())).get("content"))
+def _ask(
+    on: httpx.Client,
+    model: str,
+    system: str,
+    given: object,
+    role: str,
+    limit: int = INTERVIEW_TOKENS,
+) -> object:
+    """One request, bounded and counted under ``role`` (``usage.send``): the role's prompt, what it is given as JSON;
+    the reply's JSON (``reply_json``)."""
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": system},
+        {"role": "user", "content": json.dumps(given, ensure_ascii=False)},
+    ]
+    sent = send(on, role, usage_body(model, messages, limit))
+    return reply_json(first_message(sent).get("content"))
 
 
 def _strings(value: object) -> list[str]:
@@ -205,7 +224,7 @@ class ModelAnswerer:
                 for e in menu
             ],
         }
-        found = _ask(self._client, self._model, CHOOSE_PROMPT, given)
+        found = _ask(self._client, self._model, CHOOSE_PROMPT, given, "choice")
         if isinstance(found, dict):  # an object holding the list is read too
             found = next(
                 (
@@ -239,7 +258,14 @@ class ModelAnswerer:
             ],
             "counted": brief.counted,
         }
-        found = _ask(self._client, self._model, ANSWERER_PROMPT + ANSWER_FORMAT, given)
+        found = _ask(
+            self._client,
+            self._model,
+            ANSWERER_PROMPT + ANSWER_FORMAT,
+            given,
+            "writer",
+            WRITE_TOKENS,
+        )
         paragraphs = _field(found, "paragraphs")
         if not isinstance(paragraphs, list):
             raise ModelError("the reply holds no paragraphs")
@@ -295,7 +321,7 @@ class ModelFormProposer:
         if example is not None:
             state, about, words = example
             given["example"] = {"state": state, "about": about, "words": words}
-        found = _ask(self._client, self._model, FORM_PROMPT, given)
+        found = _ask(self._client, self._model, FORM_PROMPT, given, "forms")
         if not isinstance(found, dict) or "form" not in found:
             raise ModelError("the reply holds no form")
         form = _field(found, "form")
@@ -334,7 +360,8 @@ class ModelCategoryProposer:
     ) -> list[tuple[str, list[str]]]:
         given = {"topic": topic, "state": state, "texts": list(texts)}
         groups = _field(
-            _ask(self._client, self._model, CATEGORY_PROMPT, given), "categories"
+            _ask(self._client, self._model, CATEGORY_PROMPT, given, "categories"),
+            "categories",
         )
         if not isinstance(groups, list):
             raise ModelError("the reply holds no categories")
@@ -365,7 +392,7 @@ class ModelNoter:
             "replaced": replaced,
             "correction": correction,
         }
-        found = _ask(self._client, self._model, NOTE_PROMPT, given)
+        found = _ask(self._client, self._model, NOTE_PROMPT, given, "notes")
         if not isinstance(found, dict):
             raise ModelError("the reply is not an object")
         quote, to = _field(found, "quote"), _field(found, "to")

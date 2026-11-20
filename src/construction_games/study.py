@@ -1,6 +1,6 @@
 """A study, between interview rounds: the analysis of the whole corpus, and how the study went.
 
-    python -m construction_games.study analyse [--model ID]   # grow, categorise, build the account's ground
+    python -m construction_games.study analyse [--model ID] [--max-cost DOLLARS]   # grow, categorise, build the ground
     python -m construction_games.study report                 # how the study went
 
 **Analyse** (``analyse``) reads every session the server logged under the data directory (``logs/<session>.jsonl``)
@@ -122,6 +122,7 @@ from construction_games.interview.state import (
 from construction_games.seed.build import Grammar
 from construction_games.seed.model import SEED_FILE, Seed, load_seed
 from construction_games.seed.texts import SeedError
+from construction_games.usage import CostLimit, Tally, Used, figures
 
 __all__ = ["THICK", "Analysis", "Noter", "analyse", "main", "report", "said"]
 
@@ -183,11 +184,13 @@ def analyse(
     noter: Noter,
     model: str = "",
     say: Callable[[str], None] = _silent,
+    tally: Tally | None = None,
 ) -> Analysis:
     """The analysis of the sessions under ``data_dir`` (see the module docstring) on ``engine``, which nothing else
     uses meanwhile, with the batch's proposers ``forms`` and ``grouper`` and the analyst ``noter`` (``model`` names
     it on the notes it logs); ``say`` is told, as it goes, what takes time (counts only). It touches no engine when
-    it has nothing new to read. ``ModelFailed`` when every model call of a pass failed: no snapshot is written."""
+    it has nothing new to read. ``ModelFailed`` when every model call of a pass failed: no snapshot is written.
+    ``tally`` counts the run's requests (``usage.Tally``); ``usage.CostLimit`` from it ends the analysis the same way."""
     held = _sessions(data_dir)
     older = {
         sid
@@ -220,7 +223,7 @@ def analyse(
     if not new:
         return replace(counted, standing=previous)
     head, reports = _grow(
-        data_dir, finished, seed, engine, versions, store, forms, grouper, say
+        data_dir, finished, seed, engine, versions, store, forms, grouper, say, tally
     )
     grammar = build_version(seed, head, engine)
     replays, notes = _read(finished, grammar, noter, model)
@@ -298,12 +301,15 @@ def _grow(
     forms: GapProposer,
     grouper: CategoryProposer,
     say: Callable[[str], None] = _silent,
+    tally: Tally | None = None,
 ) -> tuple[GrammarVersion, list[BatchReport]]:
     """Passes of the batch over the ``finished`` sessions until one adds no form and no category, or ``should_stop``;
     each child saved, the version first, then its category set (the stores' roots first when they are empty). Each
     proposer reaches a distinct request once in the run (``_Once``). Each pass says when it begins and what it did
     (``say``: counts only). ``ModelFailed`` when every request of a pass to the proposers failed, before anything of it
-    is saved. The final head and the passes' reports."""
+    is saved. ``tally`` is what the run's requests are counted in (a pass says what its own used; ``CostLimit`` from it
+    abandons the pass in hand, nothing of it saved). The final head and the passes' reports."""
+    tally = tally if tally is not None else Tally()
     head = versions.head()
     if head is None:
         head = root(seed)
@@ -322,6 +328,7 @@ def _grow(
                 + "a pass builds the category grammars, which takes a few minutes."
             )
             before = (once_forms.counts(), once_groups.counts())
+            spent = tally.total()
             child, report, grown = run_batch(
                 log, head, seed, once_forms, engine, store, once_groups
             )
@@ -337,7 +344,16 @@ def _grow(
             store.save(grown)
             head = child
             reports.append(report)
-            say(_pass_line(passno, report, sent, groups, remembered + kept))
+            say(
+                _pass_line(
+                    passno,
+                    report,
+                    sent,
+                    groups,
+                    remembered + kept,
+                    tally.total().minus(spent),
+                )
+            )
             if (report.new_forms, report.new_categories) == (0, 0) or should_stop(
                 reports
             ):
@@ -347,10 +363,16 @@ def _grow(
 
 
 def _pass_line(
-    passno: int, report: BatchReport, sentences: int, groups: int, remembered: int
+    passno: int,
+    report: BatchReport,
+    sentences: int,
+    groups: int,
+    remembered: int,
+    used: Used,
 ) -> str:
     """What a pass did, said when it ends: what it sent to the proposers and what it answered from earlier in the run,
-    what it added, refused (by fixed reason) and failed. Counts and a version hash only."""
+    what it added, refused (by fixed reason) and failed, and what its requests used (``used``: requests, tokens in
+    and out, dollars). Counts and a version hash only."""
     refused = (
         "; ".join(f"{why} {n}" for why, n in sorted(report.refused.items())) or "none"
     )
@@ -359,7 +381,7 @@ def _pass_line(
         f"{_plural(groups, 'group', 'groups')} sent to the proposers, {remembered} more answered from earlier in "
         f"this run; {_plural(report.new_forms, 'new form', 'new forms')} and "
         f"{_plural(report.new_categories, 'new category', 'new categories')}; refused: {refused}; "
-        f"failed: {report.proposer_errors + report.category_errors}."
+        f"failed: {report.proposer_errors + report.category_errors}; this pass used {figures(used)}."
     )
 
 
@@ -767,6 +789,13 @@ def _parser() -> argparse.ArgumentParser:
         "--model",
         help="an OpenRouter model id for every model role (needs OPENROUTER_API_KEY); required",
     )
+    _ = analysing.add_argument(
+        "--max-cost",
+        type=float,
+        default=None,
+        metavar="DOLLARS",
+        help="stop before the next model request once the run has cost this much (the pass in hand is not saved)",
+    )
     _ = commands.add_parser(
         "report", help="how the study went: counts, no interview text"
     )
@@ -829,7 +858,8 @@ def main(
     _ = os.environ.setdefault("MK_TURN_SPACY_MODEL", "en_core_web_sm")
     _ = os.environ.setdefault("HF_HUB_OFFLINE", "1")
     logging.basicConfig(level=logging.WARNING, format="%(message)s")
-    on = roles.client(key)
+    tally = Tally(cast(float | None, args.max_cost))
+    on = roles.client(key, tally=tally)
     engine = RuntimeEngine(port, ENGINE_DATA, out=data_dir / "engine")
     try:
         made = analyse(
@@ -841,7 +871,15 @@ def main(
             roles.ModelNoter(model, on),
             model,
             say=_progress,
+            tally=tally,
         )
+    except CostLimit as limit:
+        print(
+            f"The analysis stopped: the cost limit of ${limit.limit:.4f} was reached ({figures(limit.spent)}). "
+            + "The pass in hand was not saved; the passes before it are, and no snapshot was written.",
+            file=sys.stderr,
+        )
+        return 1
     except ModelFailed as failed:
         print(
             f"Every model call of pass {failed.passno} failed ({failed.calls} calls): check the model id and the "
@@ -862,6 +900,9 @@ def main(
             on.close()
     for row in said(made, data_dir):
         print(row)
+    print(f"Model use of this run: {figures(tally.total())}.")
+    for role, used in tally.by_role().items():
+        print(f"  {role}: {figures(used)}.")
     return 0
 
 

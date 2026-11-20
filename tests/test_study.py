@@ -11,9 +11,10 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
-from construction_games import study
+from construction_games import roles, study
 from construction_games.analysis.categories import Categories, seed_categories
 from construction_games.analysis.snapshot import SNAPSHOT, load, make, write
 from construction_games.growth.batch import BatchReport
@@ -21,6 +22,7 @@ from construction_games.growth.versions import Versions, root
 from construction_games.interview.log import Event, InputLog, Line
 from construction_games.roles import NoCategories, NoForms, NoNotes
 from construction_games.study import analyse, main, said
+from construction_games.usage import Tally, Used
 from tests.growth.test_batch import SEED, TOPIC, asked, closed
 from tests.growth.test_batch import said as turn
 from tests.growth.test_versions import UntouchableEngine
@@ -327,10 +329,12 @@ def test_each_pass_says_when_it_begins_and_what_it_did_and_asks_nothing_twice_in
     assert lines == [
         "Pass 1 begins over 2 finished sessions; a pass builds the category grammars, which takes a few minutes.",
         f"Pass 1 done, version {version}: 1 sentence and 1 group sent to the proposers, 0 more answered from "
-        + "earlier in this run; 1 new form and 0 new categories; refused: none; failed: 0.",
+        + "earlier in this run; 1 new form and 0 new categories; refused: none; failed: 0; this pass used "
+        + "0 requests, 0 tokens in, 0 tokens out, $0.0000.",
         "Pass 2 begins over 2 finished sessions; a pass builds the category grammars, which takes a few minutes.",
         f"Pass 2 done, version {version}: 0 sentences and 0 groups sent to the proposers, 2 more answered from "
-        + "earlier in this run; 0 new forms and 0 new categories; refused: none; failed: 0.",
+        + "earlier in this run; 0 new forms and 0 new categories; refused: none; failed: 0; this pass used "
+        + "0 requests, 0 tokens in, 0 tokens out, $0.0000.",
     ]
 
 
@@ -672,3 +676,133 @@ def test_the_report_before_any_analysis_says_so(
     assert lines[0] == "Sessions: 1 person; 1 finished session, 0 still open."
     assert "Grammar: the seed alone; no version saved yet." in lines
     assert "Analysis: nothing has been analysed yet." in lines
+
+
+# -- what the requests cost --------------------------------------------------------------------------------------------
+
+
+class Billing:
+    """A scripted OpenRouter that answers every request with ``{"form": null}`` and a usage of its own; it counts the
+    requests that reached it."""
+
+    def __init__(self, cost: float | None = 0.6) -> None:
+        self.cost: float | None = cost
+        self.seen: int = 0
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        self.seen += 1
+        usage: dict[str, Any] = {"prompt_tokens": 100, "completion_tokens": 20}
+        if self.cost is not None:
+            usage["cost"] = self.cost
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {"role": "assistant", "content": '{"form": null}'},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": usage,
+            },
+        )
+
+
+def spending(sentences: int) -> Any:
+    """A batch that sends ``sentences`` distinct sentences to the form proposer, then adds nothing."""
+
+    def batch(log: InputLog, head: Any, seed: Any, forms: Any, engine: Any, store: Any, grouper: Any) -> Any:  # fmt: skip
+        del log, engine, store, grouper
+        for n in range(sentences):
+            _ = forms.propose(f"an unread sentence {n}.", "reason", ("reason",), None)
+        return head, report(0, 0), seed_categories(seed)
+
+    return batch
+
+
+def test_a_pass_says_what_its_requests_used_apart_from_the_passes_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    logged(tmp_path, *finished("s-1", "p-1"))
+    billing, tally = Billing(0.005), Tally()
+    on = roles.client(KEY, transport=httpx.MockTransport(billing.handle), tally=tally)
+    forms = roles.ModelFormProposer("vendor/m", on)
+    monkeypatch.setattr(study, "run_batch", spending(1))
+    lines: list[str] = []
+    _ = study._grow(  # pyright: ignore[reportPrivateUsage]
+        tmp_path,
+        study._sessions(tmp_path),  # pyright: ignore[reportPrivateUsage]
+        SEED,
+        UntouchableEngine(),  # pyright: ignore[reportArgumentType]
+        Versions(tmp_path / "versions"),
+        Categories(tmp_path / "categories"),
+        forms,
+        Asking(),  # pyright: ignore[reportArgumentType]
+        say=lines.append,
+        tally=tally,
+    )
+    assert lines[1].endswith(
+        "this pass used 1 request, 100 tokens in, 20 tokens out, $0.0050."
+    )
+    assert tally.total() == Used(1, 100, 20, 0.005)
+
+
+def test_max_cost_stops_before_the_next_request_saves_nothing_of_the_pass_and_exits_1(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    logged(tmp_path, *finished("s-1", "p-1"))
+    billing = Billing(0.6)
+    made = roles.client
+    monkeypatch.setattr(
+        study.roles,
+        "client",
+        lambda key, transport=None, tally=None: made(
+            key, transport=httpx.MockTransport(billing.handle), tally=tally
+        ),
+    )
+    monkeypatch.setattr(study, "RuntimeEngine", StoppedEngine)
+    monkeypatch.setattr(study, "run_batch", spending(5))
+    monkeypatch.setenv("OPENROUTER_API_KEY", KEY)
+    code = main(
+        ["analyse", "--model", "vendor/m", "--max-cost", "1.0"],
+        data_dir=tmp_path,
+        port=free_port(),
+    )
+    out, err = capsys.readouterr()
+    assert (
+        code == 1 and billing.seen == 2
+    )  # 0.6, then 1.2 >= 1.0: the third is never sent
+    assert (
+        "the cost limit of $1.0000 was reached (2 requests, 200 tokens in, 40 tokens out, $1.2000)"
+        in err
+    )
+    assert KEY not in out + err and "an unread sentence" not in out + err
+    assert not (tmp_path / SNAPSHOT).exists()
+    head = Versions(tmp_path / "versions").head()
+    assert (
+        head is not None and head.parent is None
+    )  # the root only: nothing of the pass in hand
+
+
+def test_without_max_cost_there_is_no_limit_and_the_run_says_its_totals(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    logged(tmp_path, *finished("s-1", "p-1"))
+    billing, tally = Billing(5.0), Tally()
+    on = roles.client(KEY, transport=httpx.MockTransport(billing.handle), tally=tally)
+    monkeypatch.setattr(study, "run_batch", spending(3))
+    _ = study._grow(  # pyright: ignore[reportPrivateUsage]
+        tmp_path,
+        study._sessions(tmp_path),  # pyright: ignore[reportPrivateUsage]
+        SEED,
+        UntouchableEngine(),  # pyright: ignore[reportArgumentType]
+        Versions(tmp_path / "versions"),
+        Categories(tmp_path / "categories"),
+        roles.ModelFormProposer("vendor/m", on),
+        Asking(),  # pyright: ignore[reportArgumentType]
+        tally=tally,
+    )
+    assert billing.seen == 3 and tally.total().cost == 15.0
