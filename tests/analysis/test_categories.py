@@ -893,8 +893,8 @@ def test_every_fill_the_table_counts_is_offered_to_the_proposer(
 ):
     """The proposer is offered the entries that stand, as the table takes them (one definition, ``statements.standing``):
     under one key, two reasons of two turns and two reasons from two sentences of one answer are four texts, all of
-    which the table tallies as uncategorised. An unconfirmed agent reading stands too: Task 11 offers every fill not
-    withdrawn, though the table does not count it yet (it is pending there)."""
+    which the table tallies as uncategorised. An agent reading nothing confirmed stands and counts like them: a fifth
+    text, and a fifth uncategorised entry."""
     graph = state(
         E,
         entry("position", "it is fair"),
@@ -924,10 +924,7 @@ def test_every_fill_the_table_counts_is_offered_to_the_proposer(
     table = build_table(
         {"s-1": Session("p1", graph, events=())}, lambda fill, topic: None
     )
-    assert table.uncategorised[(E, "reason")] == {"p1": 4}
-    assert (
-        table.pending == {}
-    )  # the place has counted entries: the agent's reading waits beside them
+    assert table.uncategorised[(E, "reason")] == {"p1": 5}
     assert stub_categories.builds == []
 
 

@@ -3,10 +3,11 @@ rival stands. ``table`` counts the statements that count; the category proposer 
 
 Three things hold, and the rules below are there for them:
 
-1. One confirmed statement is one cell. It never puts a person in two categories of a place, so never on both sides
-   of a divide. (One shape is left open: see the end of "Where an entry's words are".)
-2. An entry that does not count never removes, moves or merges a counted statement. It does not count when it is the
-   agent's and unconfirmed, on trial (provisional), reopened or withdrawn.
+1. One statement is one cell. It never puts a person in two categories of a place, so never on both sides of a
+   divide. (One shape is left open: see the end of "Where an entry's words are".)
+2. A reading stands on its words (``counts``): an entry counts while it is live, proposed or confirmed, whoever read
+   it (a form, a form on trial, the agent). An entry the person rejected (reopened) or corrected (withdrawn) does not
+   count, and never removes, moves or merges a counted statement.
 3. Where the data cannot say which of two things happened, the two are taken as one statement: an undercount, never
    a double count.
 
@@ -23,7 +24,7 @@ which entries arrived. Words are found case and spacing aside, as the fold compa
 * An agent reading, besides: the span of each ``agent_fill`` event that gave it. A construction reading the agent
   also made has those spans as well.
 * A reply entry (confirmed or refused words the current grammar no longer gives): every place its words occur in
-  the turn they were read from. A reflection names a turn, not a place in it.
+  the turn they were read from. A recap line names a turn, not a place in it.
 * An agent or reply entry whose words cannot be found in its turn, or whose turn's text is not known (a state built
   by hand, with no events), has the whole turn.
 
@@ -44,9 +45,9 @@ part. Each group is one statement:
   then by key.
 * its ``keys`` are the keys of all its entries, so the children of each of those keys are its children.
 
-An entry that does not count is judged alone against the counted ones: it stands, uncounted, only when no counted
-entry of its state and turn is its rival. The uncounted entries left are grouped in the same way and the last of each
-group stands. They feed ``pending`` and the proposer, and nothing else.
+An entry that does not count (a rejected one: reopened) is judged alone against the counted ones: it stands,
+uncounted, only when no counted entry of its state and turn is its rival. The uncounted entries left are grouped in
+the same way and the last of each group stands. They are offered to the category proposer, and feed nothing else.
 
 **What this undercounts**, knowingly (rule 3). In each case two things a person may have meant are one statement:
 
@@ -56,7 +57,10 @@ group stands. They feed ``pending`` and the proposer, and nothing else.
 * a reading whose words are not found in its sentence, with every reading of that state in the sentence;
 * any entry whose words occur in two sentences of its turn, with the readings of both that overlap them ("It is
   cheap. It is cheap to fork.": the first sentence's reading is one statement with the second's);
-* an agent's confirmed span that crosses a sentence boundary, with the readings of both sentences;
+* an agent's span that crosses a sentence boundary, with the readings of both sentences (confirmed or not: the
+  agent's reading counts as it is read);
+* a form on trial's reading with a seed or live form's reading of overlapping words (which of them stands is decided
+  as above, so the trial form's words can be the ones categorised);
 * the same or overlapping words read under two keys of one state in one turn (also two links of the same words to
   two targets: the standing one's target is kept);
 * three readings where the first and the last overlap only the middle one;
@@ -94,10 +98,9 @@ class Statement:
 
 
 def counts(fill: Fill) -> bool:
-    """Whether an entry counts: not provisional, proposed or confirmed, and confirmed when the agent read it."""
-    if fill.provisional or fill.status not in ("proposed", "confirmed"):
-        return False
-    return fill.source != "agent" or fill.status == "confirmed"
+    """Whether an entry counts: it is live, proposed or confirmed, whoever read it (a form, a form on trial, the
+    agent). A rejected (reopened) or corrected (withdrawn) entry does not."""
+    return fill.status in ("proposed", "confirmed")
 
 
 def _occurrences(words: str, text: str) -> tuple[Span, ...]:

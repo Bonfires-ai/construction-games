@@ -23,8 +23,8 @@ A ``Finding`` (``analysis.finding``):
 Counts. Every count of people is of persons only, never of work rows. A count is "n of the m who spoke here", and it
 carries both numbers (``n``, ``m``), m being the persons who filled that place (``Table.spoke_here``).
 
-* ``silences`` counts ``silent`` (asked there, with no live entry there) beside ``spoke`` (who filled it). The silent
-  are not among those who spoke.
+* ``silences`` counts ``silent`` (asked there, with no counted entry there) beside ``spoke`` (who filled it). The
+  silent are not among those who spoke.
 * ``uptake_per_work``'s ``m`` is the persons who filled any place where one of the work's categories sits.
 * ``viewpoints``' ``m`` is the persons who filled any place, the people the clustering compares.
 * Findings over every topic have ``topic`` "".
@@ -44,8 +44,8 @@ in the group holds (only ``uptake_per_work``'s zeros cover the last).
 
 The kinds:
 
-* ``consensus``: a category held by everyone who filled its place, when two people or more did. ``pending`` says how
-  many more spoke there whose readings do not count yet, so a consensus is never shown without them.
+* ``consensus``: a category held by everyone who filled its place, when two people or more did. ``confirmed`` says
+  how many of them hold it by a reading they confirmed at their member check (information, not a condition).
 * ``divides``:
   - **seed** or **model**: two paired categories of one place, each held by someone who does not hold the other:
     "n_a hold a, n_b hold b, of the m who spoke here", with each side's reasons.
@@ -62,8 +62,7 @@ The kinds:
   none.
 * ``conditions``: each condition category, with the positions it sits under.
 * ``links``: each link category, with the topics it links to.
-* ``silences``: a place where people were asked and have no live entry. Someone whose reading there is pending
-  (unconfirmed, rejected or provisional) spoke and is not silent.
+* ``silences``: a place where people were asked and filled nothing (``Table.silent``: no counted entry there).
 * ``unanticipated``: a place where people filled with words no category reads (ruling 4's reading of "grouped gaps").
   It leaves out the sentences nothing read at all (``SessionState.gaps``): they never reach the table, and the batch
   grows forms from them.
@@ -154,8 +153,6 @@ def consensus(table: Table, seed: Seed, categories: CategorySet) -> list[Finding
             slots["confirmed"] = sum(
                 1 for row in holders if table.cells[(row, column)] == "confirmed"
             )
-        pending = table.pending.get((column[0], column[1]), ())
-        slots["pending"] = sum(1 for row in pending if table.kind[row] == "person")
         slots |= shape(table, column, holders)
         cells = ((r, column) for r in holders)
         out.append(make("consensus", column[0], column, slots, table, cells))

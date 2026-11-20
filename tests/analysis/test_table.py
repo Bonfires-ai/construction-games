@@ -500,14 +500,15 @@ def test_a_reading_inside_another_of_its_sentence_is_one_cell():
     assert (E, "reason", "r-part") not in table.columns
 
 
-def test_an_unconfirmed_agent_reading_never_removes_a_counted_cell():
-    """ "It is cheap. Nobody can fork it.", each sentence read by a form, and an unconfirmed agent reading, "cheap.
-    Nobody", whose words run from one reading into the other. The agent's reading does not count, so it takes no part
-    in deciding rivals: it joins nothing and displaces nothing, both counted cells stand, and the place is not pending
-    (it has counted entries)."""
+def test_a_rejected_agent_reading_never_removes_a_counted_cell():
+    """ "It is cheap. Nobody can fork it.", each sentence read by a form, and an agent reading, "cheap. Nobody", whose
+    words run from one reading into the other and which the person rejected at the recap. The rejected reading does
+    not count, so it takes no part in deciding rivals: it joins nothing and displaces nothing, and both counted cells
+    stand."""
     again = "It is cheap. Nobody can fork it."
     read = {
         **OPENING,
+        "no": "no",
         again: [
             ((0, 12), [("ground", "fees", "it is cheap")]),
             ((13, len(again)), [("ground", "fees", "nobody can fork it")]),
@@ -518,7 +519,12 @@ def test_an_unconfirmed_agent_reading_never_removes_a_counted_cell():
         said("s-1", 2, "it is fair"),
         said("s-1", 3, again),
     ]
-    session = folded([*opening, agent_fill(4, again, "cheap. Nobody")], read)
+    rejected = [
+        Event("recap", "s-1", "p1", E, 5, lines=(("reason", "fees", 3, "cheap. Nobody", None),)),
+        said("s-1", 6, "no"),
+        Event("answered", "s-1", "p1", E, 7, turn=6, reply="no", answers=((0, "rejection", ()),)),
+    ]  # fmt: skip
+    session = folded([*opening, agent_fill(4, again, "cheap. Nobody"), *rejected], read)
     assert len(session.state.entries("reason", "fees")) == 3
     table = table_of(
         {"s-1": session},
@@ -533,7 +539,6 @@ def test_an_unconfirmed_agent_reading_never_removes_a_counted_cell():
     reasons = {c[2]: v for (_, c), v in table.cells.items() if c[1] == "reason"}
     assert reasons == {"r-cheap": "holds", "r-fork": "holds"}
     assert table.shapes[("p1", (E, "position", "p-fair"))].breadth == 2
-    assert table.pending == {}
 
 
 def test_an_agent_entry_with_no_turn_text_is_one_statement_with_its_turns_readings():
@@ -573,20 +578,18 @@ def test_two_sessions_of_one_row_on_one_topic_give_one_cell():
     assert table.cells[("p1", (E, "position", "p1"))] == "confirmed"
 
 
-def test_provisional_withdrawn_and_unattached_fills_are_not_cells():
-    """None of these is categorised, makes a column, or counts the row among those who filled the place. A provisional
-    or reopened (a bare no) entry is still a live entry: the row spoke there, so it is pending there, has no cell in
-    that place's columns and is never silent there, though the condition was asked. A withdrawn entry is gone and an
-    unattached one was never placed: there the row was not asked. A provisional entry of a later turn does not hide an
-    earlier counted entry of its key."""
-    provisional = entry("position", "it is too slow", trial=True)
+def test_rejected_withdrawn_and_unattached_fills_are_not_cells():
+    """None of these is categorised, makes a column, or counts the row among those who filled the place. Where the
+    row's only reading was rejected (reopened: a bare no), corrected (withdrawn) or never placed (unattached), the row
+    filled nothing: asked and empty where a question there got nothing (the condition), else not asked."""
+    rejected = entry("position", "it is too slow", status="reopened")
     withdrawn = entry("reason", "nobody owns it", status="withdrawn")
     reopened = entry("condition", "if fees fall", status="reopened")
     stray = entry("objection", "it is captured", about="the merge")
     one = state(
         E,
         entry("meaning", "a shared computer"),
-        provisional,
+        rejected,
         withdrawn,
         reopened,
         asked=(("condition", E),),
@@ -599,7 +602,6 @@ def test_provisional_withdrawn_and_unattached_fills_are_not_cells():
         entry("reason", "nobody owns it, really"),
         entry("condition", "if fees fall, then"),
         entry("objection", "it is captured, some say"),
-        entry("position", "a trial form read this later", trial=True),
     )
     found = {
         "a shared computer": "m1",
@@ -633,21 +635,19 @@ def test_provisional_withdrawn_and_unattached_fills_are_not_cells():
         ]
     )
     assert table.cells[("p1", (E, "meaning", "m1"))] == "holds"
-    assert table.cell("p1", (E, "position", "p-slow")) is None
+    assert table.cells[("p1", (E, "position", "p-slow"))] == "not_asked"
     assert table.cells[("p1", (E, "reason", "r-owner"))] == "not_asked"
-    assert table.cell("p1", (E, "condition", "c-fees")) is None
+    assert table.cells[("p1", (E, "condition", "c-fees"))] == "asked_empty"
     assert table.cells[("p1", (E, "objection", "o-captured"))] == "not_asked"
     assert table.cells[("p2", (E, "position", "p-slow"))] == "holds"
     for place in ("position", "reason", "condition", "objection"):
         assert table.spoke[(E, place)] == ("p2",)
-    assert table.pending == {(E, "condition"): ("p1",), (E, "position"): ("p1",)}
-    assert table.silent == {}
+    assert table.silent == {(E, "condition"): ("p1",)}
 
 
-def test_a_rejected_reading_is_pending_and_never_a_silence():
-    """A bare "no" leaves the reflected reading reopened, whether or not the state was asked (the fold marks no key a
-    turn read; a volunteered reading is reflected too). The person spoke there: the place is pending for them, not
-    asked and empty. Only a question that got nothing is a silence."""
+def test_a_rejected_reading_fills_nothing_and_is_a_silence_only_where_a_question_got_nothing():
+    """A bare "no" leaves the reading reopened: it does not count, so the person filled nothing there. p1 was never
+    asked there with nothing coming back: not asked. p3 and p4 were (the fold's mark): asked and empty, a silence."""
     one = state(
         E,
         entry("position", "it is fair"),
@@ -683,17 +683,17 @@ def test_a_rejected_reading_is_pending_and_never_a_silence():
         },
     )
     column = (E, "reason", "r-owner")
-    assert table.cell("p1", column) is None
-    assert table.cell("p3", column) is None
+    assert table.cells[("p1", column)] == "not_asked"
+    assert table.cells[("p3", column)] == "asked_empty"
     assert table.cells[("p4", column)] == "asked_empty"
-    assert table.pending == {(E, "reason"): ("p1", "p3")}
-    assert table.silent == {(E, "reason"): ("p4",)}
+    assert table.spoke[(E, "reason")] == ("p2",)
+    assert table.silent == {(E, "reason"): ("p3", "p4")}
 
 
-def test_an_unconfirmed_agent_fill_is_not_a_cell():
-    """An agent-read fill counts once the person confirmed it. Until then it is no cell and fills nothing, but the
-    person spoke: the place is pending, not silent, even when the key the agent filled was asked (the fold then also
-    marks it asked and empty)."""
+def test_an_agent_fill_is_a_cell_confirmed_or_not():
+    """An agent-read fill counts from the moment it is read: a holds cell, and a confirmed one once the person
+    confirmed it at the recap. The person filled the place, so they are never silent there, even when the key the
+    agent filled was asked (the fold then also marks it asked and empty)."""
     waiting = entry("position", "fees are too high", agent=True)
     one = state(E, entry("meaning", "a computer"), waiting, asked=(("position", E),))
     other = state(
@@ -714,17 +714,16 @@ def test_an_unconfirmed_agent_fill_is_not_a_cell():
         return by_words(found)(fill, topic)
 
     table = build_table({"s-1": built("p1", one), "s-2": built("p2", other)}, watched)
-    assert "fees are too high" not in seen
-    assert table.cell("p1", (E, "position", "p-fees")) is None
+    assert "fees are too high" in seen
+    assert table.cells[("p1", (E, "position", "p-fees"))] == "holds"
     assert table.cells[("p2", (E, "position", "p-fees"))] == "confirmed"
-    assert table.spoke_here((E, "position")) == ["p2"]
-    assert table.pending == {(E, "position"): ("p1",)}
+    assert table.spoke_here((E, "position")) == ["p1", "p2"]
     assert table.silent == {}
 
 
-def test_an_agent_reading_counts_once_confirmed_at_the_recap():
-    """An agent-read fill counts once the person confirmed it, at its check or, here, at the recap. Carried in the
-    next question and let stand (uptake), it is confirmed by nothing: no cell, the place pending."""
+def test_an_agent_reading_is_a_holds_cell_until_the_recap_confirms_it():
+    """An agent-read fill carried in the next question and let stand (uptake) is confirmed by nothing: it counts, a
+    holds cell. Confirmed at the recap, its cell is confirmed."""
     words = "honestly the fees are too high"
     opening = [
         said("s-1", 1, "a shared computer"),
@@ -761,11 +760,9 @@ def test_an_agent_reading_counts_once_confirmed_at_the_recap():
     }
     fees = (E, "reason", "r-fees")
     table = table_of({"s-1": let_stand}, found)
-    assert table.cell("p1", fees) is None
-    assert table.pending == {(E, "reason"): ("p1",)}
+    assert table.cells[("p1", fees)] == "holds"
     table = table_of({"s-1": confirmed}, found)
     assert table.cells[("p1", fees)] == "confirmed"
-    assert table.pending == {}
 
 
 def test_an_uncategorised_fill_makes_no_column_and_is_tallied():
@@ -971,7 +968,7 @@ def test_no_edge_is_dropped_in_the_group_graph():
 def test_a_position_cell_has_its_depth_and_breadth():
     """Depth is the longest filled chain under a position (itself, a reason, its example), categorised or not; breadth
     the number of its children's counted entries (reasons, objections, conditions, links: two reasons are two
-    branches). A provisional child is not filled."""
+    branches). A child a form on trial read is filled like any other; a rejected one is not."""
     graph = state(
         E,
         entry("position", "it is fair"),
@@ -980,6 +977,7 @@ def test_a_position_cell_has_its_depth_and_breadth():
         entry("example", "an example nothing reads"),
         entry("condition", "if it stays cheap"),
         entry("link", "it ties to the next", trial=True, to=D),
+        entry("objection", "some call it unfair", status="reopened"),
         entry("position", "it is fair, too", about="the fees"),
     )
     table = table_of(
@@ -991,7 +989,7 @@ def test_a_position_cell_has_its_depth_and_breadth():
         },
     )
     assert table.shapes[("p1", (E, "position", "p-fair"))] == Shape(
-        3, 3, ("reason", "condition")
+        3, 4, ("reason", "condition", "link")
     )
     assert table.shapes[("p1", (E, "position", "p-other"))] == Shape(1, 0, ())
 
@@ -1041,12 +1039,81 @@ def test_the_cell_entries_are_what_the_table_categorises():
         sibling,
         later,
         entry("reason", "it is open", trial=True),
+        entry("objection", "it is closed", status="reopened"),
         asked=(("condition", E),),
     )
     sessions = {"s-1": built("p1", graph)}
     found = cell_entries(sessions)
-    assert sorted(found) == [(E, "meaning"), (E, "position")]
+    assert sorted(found) == [(E, "meaning"), (E, "position"), (E, "reason")]
     assert found[(E, "position")] == [held, later]
     lookup = {(E, fill): "c" for fills in found.values() for fill in fills}
     table = build_table(sessions, lambda fill, topic: lookup.get((topic, fill)))
-    assert table.columns == [(E, "meaning", "c"), (E, "position", "c")]
+    assert table.columns == [
+        (E, "meaning", "c"),
+        (E, "position", "c"),
+        (E, "reason", "c"),
+    ]
+
+
+# -- a reading stands on its words (the amendment of 2026-11-20) -----------------------------------------------------
+
+
+def test_a_reading_counts_whoever_read_it_and_without_any_confirmation():
+    """An entry counts while it is live, proposed or confirmed: the agent's with no confirmation, a form on trial's and
+    a seed form's alike. Each fills its place and is a cell."""
+    graph = state(
+        E,
+        entry("meaning", "a shared computer"),
+        entry("position", "fees are too high", agent=True),
+        entry("reason", "nobody owns it", trial=True),
+        entry("condition", "if fees fall", agent=True, status="confirmed"),
+    )
+    found = {
+        "a shared computer": "m1",
+        "fees are too high": "p-fees",
+        "nobody owns it": "r-owner",
+        "if fees fall": "c-fees",
+    }
+    table = table_of({"s-1": built("p1", graph)}, found)
+    assert {column[2]: cell for (_, column), cell in table.cells.items()} == {
+        "m1": "holds",
+        "p-fees": "holds",
+        "r-owner": "holds",
+        "c-fees": "confirmed",
+    }
+    for place in ("meaning", "position", "reason", "condition"):
+        assert table.spoke[(E, place)] == ("p1",)
+    assert not hasattr(table, "pending")
+
+
+def test_an_agent_reading_counts_until_it_is_rejected_at_the_recap():
+    """The agent read a reason and nothing confirmed it: it is a cell. At the recap the person says no to that line:
+    the reading is rejected and counts no more; the lines the reply did not name stand."""
+    words = "honestly the fees are too high"
+    opening = [
+        said("s-1", 1, "a shared computer"),
+        said("s-1", 2, "it is fair"),
+        said("s-1", 3, words),
+        agent_fill(4, words, "fees are too high"),
+    ]
+    found = {
+        "a shared computer": "m1",
+        "it is fair": "p-fair",
+        "fees are too high": "r-fees",
+    }
+    fees = (E, "reason", "r-fees")
+    table = table_of({"s-1": folded(opening, OPENING)}, found)
+    assert table.cells[("p1", fees)] == "holds"
+    assert table.spoke[(E, "reason")] == ("p1",)
+    lines = (
+        ("meaning", E, 1, "a shared computer", None),
+        ("position", "fees", 2, "it is fair", None),
+        ("reason", "fees", 3, "fees are too high", None),
+    )
+    recap = Event("recap", "s-1", "p1", E, 5, lines=lines)
+    no = Event("answered", "s-1", "p1", E, 7, turn=6, reply="no", answers=((2, "rejection", ()),))  # fmt: skip
+    rejected = folded([*opening, recap, said("s-1", 6, "no"), no], {**OPENING, "no": "no"})  # fmt: skip
+    table = table_of({"s-1": rejected}, found)
+    assert fees not in table.columns
+    assert (E, "reason") not in table.spoke
+    assert table.cells[("p1", (E, "position", "p-fair"))] == "holds"

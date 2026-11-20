@@ -2,7 +2,7 @@
 turns built to break the three guarantees the table gives.
 
 * One confirmed statement never puts a person on both sides of a divide.
-* An entry that does not count never removes, moves or merges a counted cell.
+* An entry that does not count (one the person rejected or corrected) never removes, moves or merges a counted cell.
 * Where the data cannot say which of two things happened, the table undercounts: one cell.
 
 Every sentence here is invented."""
@@ -363,13 +363,11 @@ CORRECTION = "no. fees are high"
 
 def other_key(what: str) -> Session:
     """The governance key reads ``OWNS`` and ``FIXES`` from ``BOTH``. ``what`` adds a reading of ``OWNS`` under the
-    fees key, read first, that does not count: on trial, answered with a bare "no", or corrected."""
+    fees key, read first, that does not count: answered with a bare "no", or corrected."""
     effects: list[Scripted] = list(GOVERNANCE)
     events = reason_turn(BOTH)
     script: dict[str, list[Sentence]] = dict(TWO_ABOUT)
-    if what == "provisional":
-        effects.insert(0, ("ground", "fees", OWNS, True))
-    elif what != "alone":
+    if what != "alone":
         effects.insert(0, ("ground", "fees", OWNS))
         events.append(event("reflected", 4, "reason", "fees", OWNS, 3))
         events.append(said("s-1", 5, "no" if what == "reopened" else CORRECTION))
@@ -384,9 +382,9 @@ def other_key(what: str) -> Session:
     return session(events, script)
 
 
-@pytest.mark.parametrize("what", ["provisional", "reopened", "withdrawn"])
+@pytest.mark.parametrize("what", ["reopened", "withdrawn"])
 def test_an_entry_of_another_key_that_does_not_count_changes_no_counted_cell(what: str):
-    """A reading under another key that is on trial, reopened or withdrawn takes no part in where a counted reading's
+    """A reading under another key that is reopened or withdrawn takes no part in where a counted reading's
     words are: the governance key's cells and edges are what they are without it."""
     alone = build_table({"s": other_key("alone")}, by_words(REASONS))
     table = build_table({"s": other_key(what)}, by_words(REASONS))
@@ -567,14 +565,22 @@ def test_words_that_recur_in_a_turn_are_found_whatever_their_case_and_spacing():
 
 
 def test_an_uncounted_reading_is_offered_unless_a_counted_reading_overlaps_it():
-    """Each uncounted reading is judged alone against the counted ones: the agent's unconfirmed reading of the second
-    sentence overlaps none, so it stands for the proposer, though another unconfirmed reading runs from the first
-    sentence into it."""
+    """Each uncounted reading is judged alone against the counted ones: the agent's reading of the second sentence,
+    which the person rejected, overlaps none, so it stands for the proposer, though another rejected reading runs from
+    the first sentence into it."""
     turn = "It is cheap. Nobody can fork it."
+    lines = (
+        ("reason", "fees", 3, "Nobody can fork it", None),
+        ("reason", "fees", 3, "cheap. Nobody", None),
+    )
+    no = ((0, "rejection", ()), (1, "rejection", ()))
     events = [
         *reason_turn(turn),
         agent(4, "reason", "fees", (13, len(turn) - 1)),
         agent(5, "reason", "fees", (6, 19)),
+        Event("recap", "s-1", "p1", E, 6, lines=lines),
+        said("s-1", 7, "no"),
+        Event("answered", "s-1", "p1", E, 8, turn=7, reply="no", answers=no),
     ]
     script: Script = {
         turn: [((0, 12), [("ground", "fees", "it is cheap")]), ((13, len(turn)), [])]

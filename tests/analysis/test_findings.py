@@ -17,8 +17,8 @@ p6      m-commons   b-local     (asked)              c-local                    
 w1      m-tool      p-captured  r-open                                           -
 ======  ==========  ==========  ========  =========  =========  ========  =====  ========  ======
 
-``*`` confirmed, ``^`` read by the agent (no receipt), ``?`` read by the agent and not confirmed (no cell: the place
-is pending for p2); w1 is a work. Every child is under the position of its topic.
+``*`` confirmed, ``^`` read by the agent (no receipt), ``?`` read by the agent and rejected by p2 (reopened: no cell,
+and p2 is not counted at that place); w1 is a work. Every child is under the position of its topic.
 The seed declares p-neutral against p-captured (cited) and dp-yes against dp-no (inferred); b-local, b-cost and c-local
 are batch categories. Works: w-one (m-tool, p-neutral, r-open, x-client, c-scale, l-dec), w-two (m-commons, p-captured,
 o-fees, dm-plain, dp-yes), w-three (dp-no) and w-four (p-never, which nobody holds)."""
@@ -167,7 +167,7 @@ ROWS: list[Spec] = [
                          h("reason", "r-open"), h("example", "x-client"), h("condition", "c-scale"),
                          h("objection", "o-fees"), h("link", "l-dec", to=D)], ()),
     ("p1", "person", D, [h("meaning", "dm-plain"), h("position", "dp-yes")], ()),
-    ("p2", "person", E, [h("meaning", "m-tool"), h("position", "p-neutral"), h("reason", None, agent=True),
+    ("p2", "person", E, [h("meaning", "m-tool"), h("position", "p-neutral"), h("reason", None, "reopened", agent=True),
                          h("example", "x-client"), h("condition", "c-scale"),
                          h("link", None, "confirmed", agent=True, to=D)], ()),
     ("p2", "person", D, [h("meaning", "dm-plain", "confirmed"), h("position", "dp-yes")], ()),
@@ -273,25 +273,27 @@ def test_consensus():
         f"cxn.dm-plain.p{n}" for n in range(1, 7)
     ]
     objection = one(found, "consensus:ethereum:objection:o-fees")
-    assert slots(objection, "n", "m", "pending") == (2, 2, 0)
+    assert slots(objection, "n", "m") == (2, 2)
     assert (
         "confirmed" not in objection.text_slots
     )  # an objects cell has no confirmed kind
 
 
-def test_a_consensus_says_how_many_readings_wait_there():
-    """Two people hold p-neutral and a third's position is an unconfirmed agent reading: a consensus of the two who
-    spoke, with one pending beside it."""
+def test_no_finding_carries_a_pending_slot():
+    """Two people hold p-neutral by a form's reading and a third by an agent reading nothing confirmed: the three are
+    counted alike, and no finding holds a slot for people read but not yet confirmed."""
     sessions = {
         "s-1": built("p1", state(E, entry("position", "p1 holds"))),
         "s-2": built("p2", state(E, entry("position", "p2 holds"))),
-        "s-3": built("p3", state(E, entry("position", "p3 waits", agent=True))),
+        "s-3": built("p3", state(E, entry("position", "p3 holds", agent=True))),
     }
-    table = build_table(
-        sessions, by_words({"p1 holds": "p-neutral", "p2 holds": "p-neutral"})
-    )
+    held = dict.fromkeys(("p1 holds", "p2 holds", "p3 holds"), "p-neutral")
+    table = build_table(sessions, by_words(held))
     (found,) = consensus(table, SEED, CATEGORIES)
-    assert slots(found, "n", "m", "pending") == (2, 2, 1)
+    assert slots(found, "n", "m", "confirmed") == (3, 3, 0)
+    everything = all_findings(TABLE, SEED, CATEGORIES)
+    for made in (*all_findings(table, SEED, CATEGORIES), *everything):
+        assert "pending" not in made.text_slots, made.id
 
 
 def test_divides():
@@ -344,7 +346,7 @@ def test_divides():
         1,
     )
     assert slots(people, "depth_a", "breadth_a", "depth_b", "breadth_b") == (3, 2, 3, 4)
-    # p3's reason has no category; p2's is the agent's, unconfirmed
+    # p3's reason has no category; p2's is the agent's, rejected by p2
     assert "reason_b_2" not in people.text_slots
     assert ("p1", (E, "reason", "r-open")) in people.cells
     d = one(found, "divides:seed:decentralization:position:dp-no:dp-yes")
@@ -496,7 +498,7 @@ def test_grounded_or_bare():
         ("grounded_or_bare:decentralization:dp-yes", (3, 0, 3)),
         ("grounded_or_bare:ethereum:b-local", (1, 0, 1)),
         ("grounded_or_bare:ethereum:p-captured", (2, 2, 0)),
-        # p3's reason is uncategorised: still a reason; p2's is unconfirmed: none yet
+        # p3's reason is uncategorised: still a reason; p2's was rejected: none
         ("grounded_or_bare:ethereum:p-neutral", (3, 2, 1)),
     ]
     assert slots(found[2], "depth", "breadth", "m") == (2, 1, 6)
@@ -530,13 +532,14 @@ def test_links():
 
 
 def test_silences():
-    """p6 was asked about the reason and gave nothing. p2 is not silent there: the agent read a reason, not yet
-    confirmed (pending)."""
+    """p6 was asked about the reason and gave nothing. p2, whose only reason was rejected, was not asked there: p2 is
+    neither silent nor among the four counted."""
     found = silences(TABLE, SEED, CATEGORIES)
     assert ids(found) == ["silences:ethereum:reason"]
     assert slots(found[0], "silent", "spoke") == (1, 4)
     assert found[0].cells == () and found[0].contributions == 0
-    assert TABLE.pending[(E, "reason")] == ("p2",)
+    assert TABLE.silent[(E, "reason")] == ("p6",)
+    assert "p2" not in TABLE.spoke[(E, "reason")]
 
 
 def test_unanticipated():
@@ -680,7 +683,7 @@ def test_outside_literature():
 
 def test_counts_are_of_people_who_filled_the_state():
     """m is the people who filled that state on that topic: six on the position, four on the reason (p6 was asked and
-    gave nothing; p2's reason waits for a confirmation), three on the example, two on the link; never everyone."""
+    gave nothing; p2 rejected the one reason read), three on the example, two on the link; never everyone."""
     by_id = {f.id: f for f in all_findings(TABLE, SEED, CATEGORIES)}
     assert by_id["outside_literature:ethereum:reason:b-cost"].text_slots["m"] == 4
     assert by_id["unanticipated:ethereum:example"].text_slots["m"] == 3

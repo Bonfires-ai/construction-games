@@ -40,8 +40,8 @@ again. A caller saves each store's root (``versions.root(seed)``, ``seed_categor
 ``category_base(store, seed)`` is the set a batch grows: the store's head, or the root when the store is empty.
 ``add_categories``, called by ``run_batch`` after the child's replay, once every read under the interview grammar is
 done, grows it. It takes the entry that stands for each statement of every session (``statements.standing`` with the
-replay's events, the table's own selection: each turn's reading of each statement, never a withdrawn one, and an
-agent's reading not yet confirmed among them where no counted reading overlaps its words), grouped by (topic, state)
+replay's events, the table's own selection: each turn's reading of each statement, never a withdrawn one, and a
+reading the person rejected among them where no counted reading overlaps its words), grouped by (topic, state)
 in order of first appearance, and keeps the uncategorised ones. So every fill the table tallies as uncategorised is
 offered. For a group with stored phrasings it builds that group's category grammar to know which. A group of at least
 ``MIN_TEXTS`` such fills is offered to the ``CategoryProposer`` once, with one text per fill, in session, key and turn

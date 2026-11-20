@@ -21,9 +21,8 @@ which rival stands, and what that undercounts). In short:
   not in the turn, read from two sentences).
 * **A statement keeps every key its entries were read under.** Its parents are the statements of those keys' parent
   keys, and its children the statements of their child keys.
-* **Only entries that count decide.** An entry that does not count (an unconfirmed agent reading, a provisional,
-  reopened or withdrawn one) never removes, moves or merges a counted statement. A live one still makes its place
-  ``pending`` where nothing there counts.
+* **Only entries that count decide.** An entry that does not count (one the person rejected or corrected: reopened
+  or withdrawn) never removes, moves or merges a counted statement.
 * **Separate contributions.** Entries whose words do not overlap are separate statements, whether they come from one
   sentence, from two sentences of one answer, or from two turns. Each is a cell in its own category's column and keeps
   its edge.
@@ -35,11 +34,10 @@ with every reading of its place and turn.
 ``statements.standing(graph, events)`` gives the entry that stands for each statement. It is the one definition of a
 session's contributions: the table counts those that count, and the category proposer is offered all of them.
 
-An entry *counts* (``statements.counts``) when it is:
-
-* not provisional (``Fill.provisional``: read through a form on trial);
-* proposed or confirmed (a reopened entry, which the person answered with a bare "no", does not count);
-* confirmed, when the agent read it (an agent-read fill counts only once the person confirmed it).
+An entry *counts* (``statements.counts``) when it is live, proposed or confirmed, whoever read it: a seed or live
+form, a form on trial, or the agent. A reading stands on the person's words from the moment it is read; ``confirmed``
+only says the person confirmed it at their member check (the recap). A reopened entry (the person answered it with a
+bare "no") and a withdrawn one (the person corrected it) do not count.
 
 An unattached entry is never one. A counted statement *fills* its place and its standing entry is categorised: with
 a category it makes a cell; without one it makes no column and is counted in ``uncategorised``.
@@ -51,13 +49,12 @@ Cells, for a row and a column ``(t, s, c)``:
 * ``holds``: such an entry is there, and none of them is confirmed;
 * ``objects``: ``s`` is ``objection`` and a counted objection of the row on ``t`` is categorised ``c``, whatever its
   status;
-* no cell (``Table.cell`` gives None): the row spoke at the place ``(t, s)`` (a live entry there), but holds nothing
-  in this column: it filled the place with other categories or none, or what it said there does not count yet
-  (``pending``);
-* ``asked_empty``: the row has no live entry at ``(t, s)``, and a question named a key of state ``s`` on ``t`` and got
-  nothing (the fold's ``asked_empty`` mark);
-* ``not_asked``: the row has no live entry at ``(t, s)`` and was never asked there (a row with no session on ``t``
-  included).
+* no cell (``Table.cell`` gives None): the row filled the place ``(t, s)`` (a counted entry there), but holds nothing
+  in this column: it filled the place with other categories or none;
+* ``asked_empty``: the row has no counted entry at ``(t, s)``, and a question named a key of state ``s`` on ``t`` and
+  got nothing (the fold's ``asked_empty`` mark);
+* ``not_asked``: the row has no counted entry at ``(t, s)`` and no question there went unanswered (a row with no
+  session on ``t`` included, and a row whose only reading there was rejected or is unattached).
 
 When two entries of one row land in one column (two turns, two keys, or two sessions on one topic), one cell stands,
 the more settled: confirmed over holds.
@@ -65,9 +62,8 @@ the more settled: confirmed over holds.
 What else is kept. Every place-level count comes with the rows behind it:
 
 * ``spoke``: the rows that filled each place;
-* ``pending``: the rows with a live entry there of which none counts yet (an unconfirmed agent reading, a rejected
-  reading, a provisional one). They spoke, so they are never silent;
-* ``silent``: the rows asked there that have no live entry there;
+* ``silent``: the rows asked there that filled nothing there (no counted entry: a row whose reading there was
+  rejected, or is unattached, and who was asked there, is among them);
 * ``uncategorised``: per place and row, the counted entries with no category.
 
 Beyond the counts:
@@ -191,7 +187,6 @@ class Table:
     cells: dict[At, Cell]
     kind: dict[str, RowKind]
     spoke: dict[Place, tuple[str, ...]]
-    pending: dict[Place, tuple[str, ...]]
     silent: dict[Place, tuple[str, ...]]
     uncategorised: dict[Place, dict[str, int]]
     constructions: dict[At, tuple[str, ...]]
@@ -312,7 +307,6 @@ class _Building:
     held: dict[At, Cell] = field(default_factory=dict)
     names: dict[At, set[str]] = field(default_factory=dict)
     spoke: dict[Place, set[str]] = field(default_factory=dict)
-    live: dict[Place, set[str]] = field(default_factory=dict)
     asked: dict[Place, set[str]] = field(default_factory=dict)
     uncategorised: dict[Place, Counter[str]] = field(default_factory=dict)
     edges: list[Edge] = field(default_factory=list)
@@ -330,9 +324,6 @@ def _add(b: _Building, sid: str, session: Session, categorise: Categorise) -> No
     under = _under(counted)
     category = [categorise(statement.fill, topic) for statement in counted]
     positions: dict[At, list[str]] = {}
-    for state, about in graph.fills:
-        if graph.entries(state, about):
-            b.live.setdefault((topic, state), set()).add(row)
     for n, statement in enumerate(counted):
         fill, state = statement.fill, statement.fill.state
         place = (topic, state)
@@ -382,15 +373,14 @@ def build_table(sessions: Mapping[str, Session], categorise: Categorise) -> Tabl
     rows = sorted(kind)
     columns = sorted({column for _, column in b.held})
     nothing: set[str] = set()
-    pending = {p: live - b.spoke.get(p, nothing) for p, live in b.live.items()}
-    silent = {p: asked - b.live.get(p, nothing) for p, asked in b.asked.items()}
+    silent = {p: asked - b.spoke.get(p, nothing) for p, asked in b.asked.items()}
     cells: dict[At, Cell] = {}
     for row in rows:
         for column in columns:
             place = (column[0], column[1])
             if (row, column) in b.held:
                 cells[(row, column)] = b.held[(row, column)]
-            elif row in b.live.get(place, nothing):
+            elif row in b.spoke.get(place, nothing):
                 continue
             elif row in silent.get(place, nothing):
                 cells[(row, column)] = "asked_empty"
@@ -402,7 +392,6 @@ def build_table(sessions: Mapping[str, Session], categorise: Categorise) -> Tabl
         cells=cells,
         kind={row: kind[row] for row in rows},
         spoke=_rows(b.spoke),
-        pending=_rows(pending),
         silent=_rows(silent),
         uncategorised={
             place: dict(sorted(tally.items()))

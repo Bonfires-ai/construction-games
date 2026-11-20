@@ -149,14 +149,12 @@ def test_unmatched_question_says_what_can_be_asked():
     assert "where does the group split on ethereum" in found.forms
 
 
-def test_every_answer_carries_what_counted_means_beside_its_sentences():
-    """One fixed line, its own field, in every answer: what "counted" means (the table's ``counts``) and that a reading
-    waiting for confirmation is in no count. It is never inside a sentence."""
+def test_every_answer_carries_what_is_counted_beside_its_sentences():
+    """One fixed line, its own field, in every answer: what every number counts (the table's ``counts``: a reading
+    stands on its words until the person rejects or corrects it). It is never inside a sentence."""
     assert COUNTED == (
-        "Counted means the table counts the reading: it is proposed or confirmed and not read through a form on trial, "
-        "and a reading the agent made counts only once the person has confirmed it. A reading of the agent's that "
-        "waits for confirmation, a reading on trial, and a reading declined, withdrawn or answered with a no are in no "
-        "count, and a person whose only readings at a place are of these kinds is not counted there."
+        "Every count is of readings that stand: a reading placed in a person's view, whoever read it, that the person "
+        "has not rejected or corrected."
     )
     question = "where does the group split on ethereum"
     shown = answer(question, FOUND, grammar(), Scripted(Item("r1")), GROUND)

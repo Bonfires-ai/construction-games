@@ -66,16 +66,14 @@ __all__ = [
 #: the fixed line of an answer that shows no finding: the answerer chose none, or everything it chose was dropped
 NOTHING_CHOSEN = "Nothing was chosen from the findings this question matched."
 NOTHING_SHOWN = "The findings chosen for this question could not be shown."
-#: what "counted" means in every sentence, carried by every answer for the page to show under it. It is the table's
-#: definition (analysis/table.py:38-42, ``statements.counts`` at analysis/statements.py:96-100): an entry counts when it
-#: is not provisional (read through a form on trial), its status is proposed or confirmed, and, when the agent read it,
-#: it is confirmed. A person counts at a place only through such an entry (``Table.spoke_here``, table.py:214-216); a
-#: person whose live entries there all fail it is ``pending`` (table.py:68-69), in no count.
+#: what every number in a sentence counts, carried by every answer for the page to show under it. It is the table's
+#: rule: ``statements.counts`` (analysis/statements.py:100-103) takes an entry whose status is proposed or confirmed,
+#: whoever read it, so not one the person rejected (reopened) or corrected (withdrawn); and only placed entries are
+#: taken as statements (``statements.statements`` walks ``graph.fills``, analysis/statements.py:189-192), so not an
+#: unattached one. A person is counted at a place through such an entry (``Table.spoke_here``).
 COUNTED = (
-    "Counted means the table counts the reading: it is proposed or confirmed and not read through a form on trial, "
-    "and a reading the agent made counts only once the person has confirmed it. A reading of the agent's that waits "
-    "for confirmation, a reading on trial, and a reading declined, withdrawn or answered with a no are in no count, "
-    "and a person whose only readings at a place are of these kinds is not counted there."
+    "Every count is of readings that stand: a reading placed in a person's view, whoever read it, that the person "
+    "has not rejected or corrected."
 )
 
 #: what the answerer (a model, wired in a later task) is told, with the offers of the records the question triggered
@@ -104,8 +102,8 @@ class Answerer(Protocol):
 class Answer:
     """An answer: the rendered sentences, how many chosen items were dropped, the activation record, each sentence's
     opaque reference and chosen quotation or None (same order), the questions that can be asked when no sentence is
-    shown, a fixed line when the question matched but nothing is shown, and the fixed line of what "counted" means
-    (``COUNTED``), to show under the answer."""
+    shown, a fixed line when the question matched but nothing is shown, and the fixed line of what every number
+    counts (``COUNTED``), to show under the answer."""
 
     sentences: list[str]
     dropped: int
