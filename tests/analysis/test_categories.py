@@ -820,7 +820,8 @@ QUOTED_LABELS = [
     "the 'zq' view",
     "the “zq” view",
     "the ‘zq’ view",
-    "people’s zq",
+    "the zqs' view",  # an apostrophe at a word's edge
+    "’zq view",
     "the «zq» view",
     "the ‹zq› view",
     "the „zq“ view",
@@ -837,18 +838,45 @@ QUOTED_LABELS = [
 def test_a_label_holding_a_quotation_mark_is_refused(stub_categories: StubCategories):
     """A label is written bare into the agent's sentences, where a quotation mark reads as a quotation: a batch label
     holding any quotation mark (straight or curly, single or double, guillemets, low marks, corner brackets, fullwidth
-    and ornament forms, an apostrophe included) is refused under a fixed reason."""
+    and ornament forms, an apostrophe at a word's edge) is refused under a fixed reason. An apostrophe between two
+    letters (a contraction or possessive) is no quotation mark: that label is accepted."""
     del stub_categories
     texts = ["zq beacon now", "the zq beacon grows"]
     replays = {f"s-{n}": agent_meaning(f"s-{n}", text) for n, text in enumerate(texts)}
     proposer = proposing(
-        *((label, list(texts)) for label in QUOTED_LABELS), ("zq beacon", list(texts))
+        *((label, list(texts)) for label in QUOTED_LABELS),
+        ("the zq’s beacon", list(texts)),
     )
     added = add_categories(
         replays, grammar_with({}), seed_categories(SEED), proposer, NO_ENGINE, SINCE
     )
     assert added.refused == {LABEL_QUOTES: len(QUOTED_LABELS)}
-    assert [c.label for c in added.categories.categories[-added.new :]] == ["zq beacon"]
+    assert [c.label for c in added.categories.categories[-added.new :]] == [
+        "the zq’s beacon"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "holds"),
+    [
+        ("people's view", False),
+        ("people’s view", False),
+        ("it's fine and it’s fair", False),
+        ("don't", False),
+        ("peoples' view", True),  # at a word's end
+        ("'tis", True),  # at a word's start
+        ("the ’90s view", True),  # before a digit, not between letters
+        ("a ' b", True),
+        ("'", True),
+        ("the ‘zq’ view", True),
+        ('the "zq" view', True),
+        ("the «zq» view", True),
+        ("the 「zq」 view", True),
+        ("no marks here", False),
+    ],
+)
+def test_an_apostrophe_between_two_letters_is_no_quotation_mark(text: str, holds: bool):
+    assert categories.quotation_mark_in(text) is holds
 
 
 def test_every_fill_the_table_counts_is_offered_to_the_proposer(

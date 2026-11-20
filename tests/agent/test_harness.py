@@ -34,6 +34,7 @@ from construction_games.agent.harness import (
     seed_quotations,
     triggered,
 )
+from construction_games.analysis.categories import quotation_mark_in
 from construction_games.analysis.findings import KINDS, Finding, all_findings
 from construction_games.analysis.table import Session, build_table
 from construction_games.analysis.words import words
@@ -470,8 +471,9 @@ def test_no_rendered_sentence_says_what_was_said_or_holds_a_fill_a_person_or_a_q
 
     * no verb of saying or doing (``SAYING``), so no sentence asserts or denies a statement the pending person made;
     * every count of people is of those counted ("n of the m counted …");
-    * no fill text of four words or more, no person or row id, no quotation mark (a chosen quotation travels beside the
-      sentence), and no quantity word.
+    * no fill text of four words or more, no person or row id, no quotation mark (``categories.quotation_mark_in``: an
+      apostrophe between two letters, as in a contraction or possessive, is none; a chosen quotation travels beside
+      the sentence), and no quantity word.
 
     Four words, not three: a short label naming a category will use words people said, and a label equal to a whole
     fill is refused where categories are made (``categories.LABEL_IS_TEXT``); the renderer writes labels as they are.
@@ -496,8 +498,16 @@ def test_no_rendered_sentence_says_what_was_said_or_holds_a_fill_a_person_or_a_q
         assert not any(
             re.search(rf"(?<![^\W_]){re.escape(r)}(?![^\W_])", sentence) for r in rows
         )
-        assert not re.search(r"[“”\"«»‘’]", sentence)
+        assert not quotation_mark_in(sentence)
         assert not set(words(sentence)) & FORBIDDEN
+
+
+def test_a_sentence_may_carry_an_apostrophe_inside_a_word_and_no_other_mark():
+    """A label's contraction or possessive stays in the sentence and is no quotation mark; the templates add none."""
+    for label in ("the people's commons", "the people’s commons", "it’s a commons"):
+        sentence = render(slots_of(PLAIN, label=label))
+        assert label in sentence and not quotation_mark_in(sentence)
+    assert quotation_mark_in(render(slots_of(PLAIN, label="the peoples' commons")))
 
 
 # -- the check of the answerer's choice ------------------------------------------------------------------------------

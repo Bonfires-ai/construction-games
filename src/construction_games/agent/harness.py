@@ -15,7 +15,8 @@ seed has no terms, so on the real data a question names categories by their labe
 
 **Rendering** (``render``): one sentence per record from its kind's template, filled only from its ``text_slots``.
 Numbers are digits, labels are bare, and no template uses a quantity word ("most", "all", "none", "majority", a share)
-or a quotation mark (a batch label never holds one: ``categories.LABEL_QUOTES``; some seed labels hold an apostrophe).
+or a quotation mark (``categories.quotation_mark_in``: an apostrophe between two letters, as in a contraction or
+possessive, is none). A batch label never holds one (``categories.LABEL_QUOTES``); the shipped seed's labels hold none.
 A template says only what its slots hold, and the slots count counted readings and counted statements only
 (``statements.counts``; ``agent.answer.COUNTED`` says what that means on the page). A person whose reading waits for
 confirmation is in none of them. So every template speaks of what is counted, never of what people said, made, gave,

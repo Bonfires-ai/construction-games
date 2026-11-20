@@ -49,8 +49,10 @@ order (so the identical words of two fills are two texts). Each proposed (label,
 
 - a label holding no quotation mark of any kind (``LABEL_QUOTES``): it is written bare into the group agent's sentences,
   where a mark reads as a quotation. Refused: every character of Unicode's Quotation_Mark property (straight and curly,
-  single and double, low marks, guillemets, corner brackets, fullwidth and vertical forms; an apostrophe too), any
-  initial or final quotation punctuation, and the quotation-mark ornaments (``_QUOTATION_MARKS``);
+  single and double, low marks, guillemets, corner brackets, fullwidth and vertical forms), any initial or final
+  quotation punctuation, and the quotation-mark ornaments (``_QUOTATION_MARKS``). An apostrophe (U+0027 or U+2019)
+  with a letter on both sides, a contraction or possessive, is no quotation mark; one at a word's edge is
+  (``quotation_mark_in``);
 - a label with phrasings, within the length caps of a seed's (``MALFORMED``). A phrasing drops the final marks the
   kernel drops when it reads the text, by the kernel's own rule (``_phrasing``: a dot the tagger keeps in its word,
   "etc.", stays), so the root taught from it reads the text it was copied from; and of the phrasings one kernel
@@ -159,6 +161,8 @@ _QUOTATION_MARKS = frozenset(
     + "「」『』〝〞〟﹁﹂﹃﹄＂＇｢｣"
     + "❛❜❝❞\U0001f676\U0001f677\U0001f678"
 )
+#: the apostrophes, which are no quotation mark between two letters (a contraction or possessive)
+_APOSTROPHES = frozenset("'’")
 #: why a seed phrasing was skipped, beside ``COMPETES``: fixed sentences that quote nothing from it
 PHRASING_MALFORMED = (
     "a phrasing is blank, too long, holds a kernel mark or is final marks alone"
@@ -454,11 +458,18 @@ def _ask(
 
 def quotation_mark_in(text: str) -> bool:
     """Whether ``text`` holds a quotation mark of any kind (``_QUOTATION_MARKS``, or a character of Unicode category
-    Pi or Pf)."""
-    return any(
-        ch in _QUOTATION_MARKS or unicodedata.category(ch) in ("Pi", "Pf")
-        for ch in text
-    )
+    Pi or Pf). An apostrophe (U+0027 or U+2019) with a letter on both sides, a contraction or possessive ("people's",
+    "it’s"), is no quotation mark; one at a word's edge is."""
+    for at, ch in enumerate(text):
+        if ch not in _QUOTATION_MARKS and unicodedata.category(ch) not in ("Pi", "Pf"):
+            continue
+        inside = (
+            0 < at < len(text) - 1 and text[at - 1].isalpha() and text[at + 1].isalpha()
+        )
+        if ch in _APOSTROPHES and inside:
+            continue
+        return True
+    return False
 
 
 def _copies(label: str, texts: Sequence[str]) -> bool:
