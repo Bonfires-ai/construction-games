@@ -49,7 +49,8 @@ sentences, connect them and smooth their wording. A sentence that names no findi
 is dropped, and so is a sentence that breaks any rule below.
 
 Every number in a sentence must be a count in its finding's slots. Write counts as digits. Use "all" only when n \
-equals m, and "none" or "nobody" only for a count of 0. Do not write "most", "half", "a third", "a majority", "many", \
+equals m, and "none" or "nobody" only for a count of 0 of the m who spoke here (write "0 hold both", never "nobody \
+holds both"). Do not write "most", "half", "a third", "a majority", "many", \
 "few", "several" or a percentage unless the counts make it exactly true; prefer the numbers.
 
 Every category label in a sentence must be one of its finding's labels. Write labels bare, never inside quotation \

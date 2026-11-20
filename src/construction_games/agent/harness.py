@@ -31,12 +31,14 @@ It is dropped at the first rule it fails, in this order, with a fixed reason tha
 ("twenty-one", "twenty one"), must each be a value of the slots; a decimal is no count and is dropped. Masked first,
 so not counted: the finding's own string slot values (a label holding a digit) and the citation (work id, passage) of
 a quotation the sentence carries. Each quantity word must hold for a count and its total in the slots (``n`` of
-``m``; ``n_a``, ``n_b``, ``both`` and ``k`` of ``m``; ``grounded``, ``bare`` and ``confirmed`` of ``n``; a listed
-count ``<x>_<i>_n`` of its side's ``n``; uptake's ``held`` of ``categories``; a viewpoint's ``distinct`` of ``held``):
+``m``; ``n_a``, ``n_b``, ``both`` and ``k`` of ``m``; ``grounded`` and ``bare`` of ``n``; a listed count
+``<x>_<i>_n`` of its side's count, ``other``'s of ``m``; uptake's ``held`` of ``categories``; a viewpoint's
+``distinct`` of ``held``). ``confirmed``, ``pending``, ``opposed``, depth and breadth are no such count.
 
-* "all", "every", "everyone", "everybody": a count equal to its total, above 0;
-* "none", "nobody", "no one", "noone": a count of 0 (silences' ``silent`` and ``spoke`` count too; ``pending``,
-  ``opposed``, depth and breadth do not);
+* "all", "every", "everyone", "everybody": a count of the ``m`` who spoke here equal to ``m``, above 0 (the ruling's
+  "n == m");
+* "none", "nobody", "no one", "noone": a count of the ``m`` who spoke here of 0, never ``both`` (0 on most divides,
+  whatever the sentence says it of), or silences' ``silent`` or ``spoke`` of 0;
 * "most", "majority": a count above half its total; "minority": above 0 and below half;
 * "half" ("a half", "one half"), "a third" or "one third", "two thirds", "a quarter" or "one quarter", "three
   quarters": exactly that share of its total;
@@ -44,7 +46,8 @@ count ``<x>_<i>_n`` of its side's ``n``; uptake's ``held`` of ``categories``; a 
   "handful", "dozen", "hundred", "thousand", "million" (and their plurals), "percent", "per cent", "%".
 
 Not covered: "some", "both", "only", "others", ordinals, and which count a quantity word or a number is about (only
-that some count makes it true).
+that some count makes it true: "half" said of the grounded holders passes on a record where ``n`` is half of ``m``;
+"nobody holds both" is refused, since ``both`` never licenses "none", and is written "0 hold both").
 
 **Labels.** The label and id of every category in the category set are searched for, as whole words with case,
 spacing and hyphens aside, outside quotation marks, once the finding's own string slot values are masked (longest
@@ -454,7 +457,7 @@ _SHARE: dict[str, int] = {
     "quarter": 4,
     "quarters": 4,
 }
-#: the total each count is of
+#: the total each count of people (or of a work's categories, or of a viewpoint's columns) is of
 _TOTAL: dict[str, str] = {
     "n": "m",
     "n_a": "m",
@@ -463,12 +466,14 @@ _TOTAL: dict[str, str] = {
     "k": "m",
     "grounded": "n",
     "bare": "n",
-    "confirmed": "n",
     "held": "categories",
     "distinct": "held",
 }
 _LISTED = re.compile(r"(?P<prefix>.+)_\d+_n")
 _LISTED_TOTAL: dict[str, str] = {"reason_a": "n_a", "reason_b": "n_b", "other": "m"}
+#: "all" and "none" speak of the m who spoke here; "none" never of ``both`` (0 on most divides, whatever is said)
+_OF_EVERYONE = "m"
+_NEVER_NONE = ("both",)
 #: place-level counts that can be 0 for "none" (they have no total)
 _PLACE_COUNTS = ("silent", "spoke")
 
@@ -539,30 +544,35 @@ def _total(key: str) -> str | None:
     return _LISTED_TOTAL.get(listed.group("prefix"), "n") if listed else None
 
 
-def _pairs(slots: Slots) -> list[tuple[int, int]]:
-    """Each count of the slots with its total."""
-    out: list[tuple[int, int]] = []
+def _pairs(slots: Slots, of: str | None = None) -> list[tuple[str, int, int]]:
+    """Each count of the slots as ``(key, count, total)``; only the counts of the total ``of`` when given."""
+    out: list[tuple[str, int, int]] = []
     for key, value in slots.items():
         total = _total(key)
-        of = slots.get(total) if total else None
+        whole = slots.get(total) if total else None
+        if of is not None and total != of:
+            continue
         if (
             isinstance(value, int)
-            and isinstance(of, int)
+            and isinstance(whole, int)
             and _is_int(value)
-            and _is_int(of)
+            and _is_int(whole)
         ):
-            out.append((value, of))
+            out.append((key, value, whole))
     return out
 
 
 def _holds(claim: _Claim, slots: Slots) -> bool:
     kind, k, d = claim
-    pairs = _pairs(slots)
+    pairs = [(c, t) for _, c, t in _pairs(slots)]
     if kind == "all":
-        return any(c == t > 0 for c, t in pairs)
+        return any(c == t > 0 for _, c, t in _pairs(slots, _OF_EVERYONE))
     if kind == "none":
-        place = [slots[key] for key in _PLACE_COUNTS if _is_int(slots.get(key))]
-        return any(c == 0 for c in [*(c for c, _ in pairs), *place])
+        people = [
+            c for key, c, _ in _pairs(slots, _OF_EVERYONE) if key not in _NEVER_NONE
+        ]
+        people += [slots[key] for key in _PLACE_COUNTS if _is_int(slots.get(key))]
+        return 0 in people
     if kind == "most":
         return any(2 * c > t for c, t in pairs)
     if kind == "minority":

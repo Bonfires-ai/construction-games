@@ -60,6 +60,12 @@ LONE = "lone_dissent:ethereum:condition:c-scale"
 GROUNDED = "grounded_or_bare:ethereum:p-neutral"
 #: silent 1, spoke 4
 SILENT = "silences:ethereum:reason"
+#: n_a 2, n_b 3, both 0, m 6
+SPLIT = "divides:seed:ethereum:position:p-captured:p-neutral"
+#: n 3, m 6, grounded 0, bare 3
+YES_BARE = "grounded_or_bare:decentralization:dp-yes"
+#: a work nobody takes up: n 0, m 6, categories 1, held 0
+UNTAKEN = "uptake_per_work:w-four"
 
 
 def grammar(*terms: Term) -> Grammar:
@@ -271,6 +277,14 @@ def test_a_number_word_is_checked_like_a_digit(sentence: str, expected: str | No
         (LONE, "Most of the 6 who spoke here hold label of c-scale.", None),
         (LONE, "Half of the 6 who spoke here hold label of c-scale.", QUANTIFIER),
         (LONE, "Nobody of the 6 who spoke here holds label of c-scale.", QUANTIFIER),
+        # "all" and "none" speak of the m who spoke here: both 0 on a divide, bare equal to n, never license them
+        (
+            SPLIT,
+            "Nobody of the 6 who spoke here holds label of p-captured.",
+            QUANTIFIER,
+        ),
+        (YES_BARE, "All of the 6 who spoke here hold label of dp-yes.", QUANTIFIER),
+        (UNTAKEN, "Nobody of the 6 who spoke here holds a category of w-four.", None),
         (LONE, "Many of the 6 who spoke here hold label of c-scale.", QUANTIFIER),
         (
             GROUNDED,
@@ -361,6 +375,9 @@ def test_a_pending_person_appears_in_no_count():
     )
     assert verdict(f"{head}; 1 more said nothing.", tool, records, ground) == PENDING
     assert verdict(f"{head}; 1 more was silent.", tool, records, ground) == SILENCE
+    # confirmed 0 (no reading here is confirmed) is not a count of people who hold it
+    nobody = "Nobody of the 2 who spoke here holds label of m-tool."
+    assert verdict(nobody, tool, records, ground) == QUANTIFIER
     assert (
         verdict(
             "2 of the 3 who spoke here hold label of m-tool.", tool, records, ground
