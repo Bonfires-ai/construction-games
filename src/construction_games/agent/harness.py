@@ -1,7 +1,8 @@
-"""The group agent's symbolic harness. The agent may state only the findings a question triggers, one sentence per
-record, and every number, category label and quotation it shows appears in that record (spec, "The agent and the
-harness"). So the answering model never writes a claim: it chooses and orders records, and the harness renders each
-sentence from a fixed template of the finding's kind.
+"""The group agent's symbolic harness. A question triggers findings, and each is a record: one sentence the harness
+renders from a fixed template of the finding's kind, every number and category label in it from that record (spec,
+"The agent and the harness"). Over the records the answering model writes an account (spec, "Amendment, 2026-11-20",
+"The account of the group"): paragraphs on how the group understands the topics, each naming the records it rests on.
+The harness renders every record itself and checks a paragraph only where it can check for certain (``check``).
 
 **Triggering** (``triggered``) is symbolic: no model decides which findings apply, nothing is taught to the kernel and
 no engine runs. A question is read through the question forms, one finding construction per kind (``QUESTION_FORMS``:
@@ -50,25 +51,38 @@ wording:
   would then need a word for it.
 
 Slots no template renders: a divide's per-side depth and breadth, a lone dissent's depth and breadth, and a viewpoint's
-member rows (``row_*``), which never leave the module. A chosen quotation is never part of the sentence: the answer
-carries it beside the sentence, with the label of the category it is for, its work and its passage, so the page can set
-it apart. The quotations allowed for a record come through one lookup (``Quotations``: category ids to quotations, each
-with its work and passage), today ``seed_quotations`` over ``analysis.literature``; ``quotations_for`` gives a record's,
-one category at a time in sorted order, each marked with its category's label, and the answerer picks by index.
+member rows (``row_*``), which never leave the module. A quotation is never part of a sentence or a paragraph: the
+answer carries a chosen one beside the paragraph that chose it, with the label of the category it is for, its work and
+its passage, so the page can set it apart. The quotations allowed for a record come through one lookup (``Quotations``:
+category ids to quotations, each with its work and passage), today ``seed_quotations`` over ``analysis.literature``;
+``quotations_for`` gives a record's, one category at a time in sorted order, each marked with its category's label.
 
-**The answerer's choice** (``Item``: a record reference and at most one quotation index, no text) is checked by
-``check``, each item dropped with a fixed reason at the first rule it fails:
+**What the answerer is given** (``Brief``, built by ``brief``): the question; per record (``Offer``) its opaque
+reference, its kind and the sentence the harness renders for it; the seed categories the records name (``Claim``), each
+once in the order the records name them, with its label and its claim; the quotations of those records, each once, in
+one list numbered from 0, each with the label it is for, its work and its passage; and the fixed line of what a count
+covers. A batch category has no claim and cites no work: its label is in the sentences, and nothing more of it is
+given. No finding id (a viewpoint's is its members' row ids; the others hold seed category ids), no row id, no category
+id, no slot and no contributor's words leave the module. A record is offered only when it rechecks against the table
+(``rechecks``, over ``analysis.findings.recheck``); one that does not is neither offered nor shown. A recheck that
+raises is a fault, not a mismatch: ``RecheckFault`` with the fixed message ``FAULT``, raised outside the handler and
+from None, so the kind's own exception travels neither as cause nor as context, and the answer fails.
 
-1. its reference is among the triggered records (``NOT_TRIGGERED``);
-2. its record was not chosen already (``REPEATED``: a record is rendered once);
-3. its finding rechecks against the table (``analysis.findings.recheck``; ``NOT_RECHECKED``). A recheck that raises is
-   a fault, not a dropped item: ``RecheckFault`` with the fixed message ``FAULT``, raised outside the handler and from
-   None, so the kind's own exception travels neither as cause nor as context, and the answer fails;
-4. its quotation index, when given, is one of its record's quotations (``QUOTATION``).
+**The account's check** (``check``). The answerer writes paragraphs (``Draft``: a text, the references of the records
+it rests on, and the numbers of the quotations it chooses). Each is dropped with a fixed reason at the first rule it
+fails, and these are the only rules:
 
-**What the answerer is shown** (``Offer``, built by ``offer``): per triggered record, its opaque reference, its kind,
-the sentence the harness would render for it, and its allowed quotations with their work and passage. No finding id
-(a viewpoint's is its members' row ids; the others hold seed category ids), no row id and no slot leaves the module.
+1. it names one record or more, and every reference it names was offered (``NO_RECORD``);
+2. every quotation number it chooses is one of the brief's: an int, never a bool, within the list (``QUOTATION``);
+3. its text holds no quotation mark (``QUOTE_MARK``, ``categories.quotation_mark_in``): a work is quoted by choosing,
+   and the quotation is shown set apart;
+4. its text shares no run of four words with a contributor's text (``CONTRIBUTOR``): the words of every entry of the
+   sessions, placed or unattached, of every status (its text, its about and its link target), compared as
+   ``analysis.words`` gives them, case and punctuation aside. A text of fewer than four words cannot be told from
+   ordinary words and is let through. This guards that the model's input is clean (nothing it is given holds a
+   contributor's words); it is not a filter on what the paragraph claims.
+
+No number, quantity word, label or meaning of a paragraph is checked.
 
 **Bounds** (``bounded``). The table can count one person on both sides of a divide when they have a counted
 construction reading, proposed or confirmed, whose words are not, as whole words, in the sentence it was read from (a
@@ -86,8 +100,9 @@ divide, a lone dissent, or any other kind's counts) is reported for a category t
 can do this today; a grown form with such a literal text could, from the moment it goes on trial (a form on trial's
 readings count like any other). A later change to how a reading's words are matched in its sentence closes it.
 
-Stated limit: nothing the model writes is shown, so it cannot misstate a finding; it can mislead only by what it
-leaves out and the order it picks.
+Stated limit: a paragraph is the model's paraphrase of its records and can drift from them (spec, "Amendment,
+2026-11-20", "The account of the group", 3). No rule above reads what it says; the records under it, rendered by the
+harness, are how a reader checks it.
 """
 
 from __future__ import annotations
@@ -96,35 +111,40 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 
-from construction_games.analysis.categories import CategorySet
+from construction_games.analysis.categories import CategorySet, quotation_mark_in
 from construction_games.analysis.finding import Finding, Slots
 from construction_games.analysis.findings import recheck
 from construction_games.analysis.literature import literature
 from construction_games.analysis.statements import counts
 from construction_games.analysis.table import Session, Table
+from construction_games.analysis.words import shares_run, words
 from construction_games.interview.schema import TOPICS
 from construction_games.seed.build import Grammar, terms_in
 from construction_games.seed.model import Seed, lookup_key
 
 __all__ = [
+    "CONTRIBUTOR",
     "FAULT",
-    "NOT_RECHECKED",
-    "NOT_TRIGGERED",
+    "NO_RECORD",
     "QUESTION_FORMS",
     "QUOTATION",
-    "REPEATED",
+    "QUOTE_MARK",
+    "Brief",
+    "Claim",
+    "Draft",
     "Ground",
-    "Item",
     "Offer",
     "Quotation",
     "Quotations",
     "RecheckFault",
     "bounded",
+    "brief",
     "check",
     "ground_of",
     "offer",
     "question_forms",
     "quotations_for",
+    "rechecks",
     "render",
     "seed_quotations",
     "triggered",
@@ -147,11 +167,13 @@ QUESTION_FORMS: dict[str, str] = {
 }
 _SLOT = "{topic}"
 
-#: why an item was dropped (fixed, no text)
-NOT_TRIGGERED = "it names no record the question triggered"
-REPEATED = "its record was already chosen"
-NOT_RECHECKED = "its finding does not recheck against the table"
-QUOTATION = "its quotation number is not one of its record's quotations"
+#: why a paragraph of the account was dropped (fixed, no text)
+NO_RECORD = "it names no record, or a record that was not offered"
+QUOTATION = "it chooses a quotation number that was not offered"
+QUOTE_MARK = "its text holds a quotation mark"
+CONTRIBUTOR = "its text holds four or more words in a row of a contributor's text"
+#: the shortest run of a contributor's words that drops a paragraph
+_CONTRIBUTOR_RUN = 4
 #: the message of a recheck fault
 FAULT = "a finding could not be rechecked against the table: the answer is withheld"
 
@@ -674,8 +696,8 @@ def _no_reading(record: Finding) -> str | None:
 
 def render(record: Finding) -> str:
     """The one sentence shown for ``record``: its kind's template over its ``text_slots`` and ``bound``. It holds no
-    quotation: a chosen one travels beside it (``agent.answer.Answer.quotations``). ``KeyError`` for a kind with no
-    template."""
+    quotation: a chosen one travels beside the paragraph that chose it (``agent.answer.Paragraph.quotations``).
+    ``KeyError`` for a kind with no template."""
     slots = record.text_slots
     sentence = _no_reading(record)
     if sentence is None and record.kind == "divides":
@@ -685,35 +707,76 @@ def render(record: Finding) -> str:
     return sentence + "."
 
 
-# -- what the answerer is shown, and what it chose -------------------------------------------------------------------
+# -- what the answerer is given, and the check of what it wrote ------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class Offer:
-    """What the answerer is shown of one triggered record: its opaque reference, its kind, the sentence that would be
-    shown for it, and the quotations it may carry (picked by index)."""
+    """What the answerer is given of one record: its opaque reference, its kind and the sentence shown for it."""
 
     reference: str
     kind: str
     sentence: str
-    quotations: tuple[Quotation, ...]
 
 
 @dataclass(frozen=True)
-class Item:
-    """What the answerer chose: one record, by its reference, and at most one of its quotations, by index."""
+class Claim:
+    """A seed category the records name, as the answerer is given it: its label and its claim (``text``)."""
 
-    reference: str
-    quotation: int | None = None
-
-
-def offer(reference: str, record: Finding, ground: Ground) -> Offer:
-    """What the answerer is shown of ``record`` under ``reference``."""
-    return Offer(reference, record.kind, render(record), quotations_for(record, ground))
+    label: str
+    text: str
 
 
-def _rechecks(record: Finding, ground: Ground) -> bool:
-    """``recheck``; a raise becomes ``RecheckFault``, raised outside the handler so nothing of it travels along."""
+@dataclass(frozen=True)
+class Brief:
+    """Everything the answerer is given (the module docstring): the question, the records, the seed categories they
+    name, their quotations (numbered from 0 by their place here), and the fixed line of what a count covers."""
+
+    question: str
+    records: tuple[Offer, ...]
+    claims: tuple[Claim, ...]
+    quotations: tuple[Quotation, ...]
+    counted: str
+
+
+@dataclass(frozen=True)
+class Draft:
+    """A paragraph the answerer wrote: its text, the references of the records it rests on, and the numbers of the
+    quotations it chooses (places in ``Brief.quotations``)."""
+
+    text: str
+    references: tuple[str, ...]
+    quotations: tuple[int, ...] = ()
+
+
+def offer(reference: str, record: Finding) -> Offer:
+    """What the answerer is given of ``record`` under ``reference``."""
+    return Offer(reference, record.kind, render(record))
+
+
+def brief(
+    question: str, records: Mapping[str, Finding], ground: Ground, counted: str
+) -> Brief:
+    """What the answerer is given for ``question`` over ``records`` (by reference, in order), with ``counted``."""
+    seeded = {c.id: c for c in ground.seed.categories}
+    named = {
+        cid: None
+        for r in records.values()
+        for cid in sorted(_strings(r.text_slots) & seeded.keys())
+    }
+    quotations = {q: None for r in records.values() for q in quotations_for(r, ground)}
+    return Brief(
+        question,
+        tuple(offer(reference, r) for reference, r in records.items()),
+        tuple(Claim(seeded[cid].label, seeded[cid].claim) for cid in named),
+        tuple(quotations),
+        counted,
+    )
+
+
+def rechecks(record: Finding, ground: Ground) -> bool:
+    """Whether ``record`` rechecks against the table (``analysis.findings.recheck``); a raise becomes
+    ``RecheckFault``, raised outside the handler so nothing of it travels along."""
     try:
         found: bool | None = recheck(
             record, ground.table, ground.seed, ground.categories
@@ -725,36 +788,53 @@ def _rechecks(record: Finding, ground: Ground) -> bool:
     return found
 
 
+def _contributor_words(sessions: Mapping[str, Session]) -> list[tuple[str, ...]]:
+    """The words (``analysis.words``) of every entry of ``sessions``, placed or unattached, of every status: its text,
+    its about and its link target; each distinct run once, those shorter than ``_CONTRIBUTOR_RUN`` left out."""
+    found: dict[tuple[str, ...], None] = {}
+    for session in sessions.values():
+        graph = session.state
+        placed = [fill for entries in graph.fills.values() for fill in entries]
+        for fill in (*placed, *graph.unattached):
+            for text in (fill.text, fill.about, fill.to or ""):
+                said = words(text)
+                if len(said) >= _CONTRIBUTOR_RUN:
+                    found.setdefault(said, None)
+    return list(found)
+
+
+def _dropped_for(
+    draft: Draft, given: Brief, offered: set[str], contributed: list[tuple[str, ...]]
+) -> str | None:
+    """Why ``draft`` is dropped, at the first rule it fails (the module docstring), or None."""
+    if not draft.references or not set(draft.references) <= offered:
+        return NO_RECORD
+    if any(
+        type(at) is not int or not 0 <= at < len(given.quotations)
+        for at in draft.quotations
+    ):
+        return QUOTATION
+    if quotation_mark_in(draft.text):
+        return QUOTE_MARK
+    written = words(draft.text)
+    if any(shares_run(written, said, _CONTRIBUTOR_RUN) for said in contributed):
+        return CONTRIBUTOR
+    return None
+
+
 def check(
-    items: Sequence[Item], records: Mapping[str, Finding], ground: Ground
-) -> tuple[list[Item], list[tuple[Item, str]]]:
-    """The items kept, and the ones dropped with their reason, each in order (the module docstring); ``records`` are
-    the triggered records by reference. ``RecheckFault`` when a finding's recheck raises."""
-    kept: list[Item] = []
-    dropped: list[tuple[Item, str]] = []
-    chosen: set[str] = set()
-    rechecked: dict[str, bool] = {}
-    for item in items:
-        record = records.get(item.reference)
-        reason: str | None = None
-        if record is None:
-            reason = NOT_TRIGGERED
-        elif item.reference in chosen:
-            reason = REPEATED
-        else:
-            if item.reference not in rechecked:
-                rechecked[item.reference] = _rechecks(record, ground)
-            index = item.quotation
-            allowed = quotations_for(record, ground)
-            if not rechecked[item.reference]:
-                reason = NOT_RECHECKED
-            elif index is not None and (
-                type(index) is not int or not 0 <= index < len(allowed)
-            ):
-                reason = QUOTATION
+    drafts: Sequence[Draft], given: Brief, ground: Ground
+) -> tuple[list[Draft], list[tuple[Draft, str]]]:
+    """The paragraphs kept, and the ones dropped with their reason, each in order (the module docstring); ``given`` is
+    what the answerer was given, and ``ground`` holds the sessions whose entries' words a paragraph may not hold."""
+    offered = {o.reference for o in given.records}
+    contributed = _contributor_words(ground.sessions)
+    kept: list[Draft] = []
+    dropped: list[tuple[Draft, str]] = []
+    for draft in drafts:
+        reason = _dropped_for(draft, given, offered, contributed)
         if reason is None:
-            chosen.add(item.reference)
-            kept.append(item)
+            kept.append(draft)
         else:
-            dropped.append((item, reason))
+            dropped.append((draft, reason))
     return kept, dropped

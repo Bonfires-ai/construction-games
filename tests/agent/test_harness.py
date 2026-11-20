@@ -1,6 +1,6 @@
 """The group agent's harness: which findings a question triggers (read symbolically, through question forms built from
-the finding kinds), the one sentence it renders for each from a fixed template of its kind, and the check of what the
-answerer chose (a record reference and at most one allowed quotation, no text).
+the finding kinds), the one sentence it renders for each from a fixed template of its kind, and the four checks of
+the paragraphs an answerer writes over them.
 
 The fixture is the findings tests' (``tests/analysis/test_findings.py``): six invented people and one work, every word,
 label, quotation and work invented. Its sessions are built by hand with no events, so no reading's words can be found
@@ -17,19 +17,21 @@ import pytest
 
 from construction_games.agent import harness
 from construction_games.agent.harness import (
-    NOT_RECHECKED,
-    NOT_TRIGGERED,
+    CONTRIBUTOR,
+    NO_RECORD,
     QUESTION_FORMS,
     QUOTATION,
-    REPEATED,
+    QUOTE_MARK,
+    Draft,
     Ground,
-    Item,
     Quotation,
     bounded,
+    brief,
     check,
     ground_of,
     question_forms,
     quotations_for,
+    rechecks,
     render,
     seed_quotations,
     triggered,
@@ -822,37 +824,50 @@ def test_a_sentence_may_carry_an_apostrophe_inside_a_word_and_no_other_mark():
     assert quotation_mark_in(render(slots_of(PLAIN, label="the peoples' commons")))
 
 
-# -- the check of the answerer's choice ------------------------------------------------------------------------------
+# -- the check of the account ----------------------------------------------------------------------------------------
 
 
-def test_the_check_keeps_valid_choices_and_drops_the_rest_with_fixed_reasons():
+def test_the_check_keeps_paragraphs_on_offered_records_and_drops_the_rest_with_fixed_reasons():
+    """Each paragraph is dropped at the first rule it fails: it names a record, and only records offered; each
+    quotation number it chooses is one offered (an int, never a bool); and its text holds no quotation mark (an
+    apostrophe inside a word is none). Nothing else of the text is read."""
     records = {"r1": record(PLAIN), "r2": record("consensus:ethereum:objection:o-fees")}
-    items = [
-        Item("r1", 0),
-        Item("r9"),
-        Item(
-            "r2", 0
-        ),  # the objection category cites w-two once: index 0 is its quotation
-        Item("r2", 1),
-        Item("r1"),
-        Item("r2", -1),
+    given = brief("a question", records, GROUND, "what is counted")
+    assert len(given.quotations) == 2
+    kept_drafts = [
+        Draft("All six hold it, which is most of the group.", ("r1",)),
+        Draft("Two records and the second quotation.", ("r2", "r1"), (1,)),
+        Draft("The group's one meaning, quoted twice.", ("r1",), (0, 0)),
     ]
-    kept, dropped = check(items, records, GROUND)
-    assert kept == [Item("r1", 0), Item("r2", 0)]
-    assert dropped == [
-        (Item("r9"), NOT_TRIGGERED),
-        (Item("r2", 1), REPEATED),
-        (Item("r1"), REPEATED),
-        (Item("r2", -1), REPEATED),
+    bad = [
+        (Draft("No record.", ()), NO_RECORD),
+        (Draft("A record not offered.", ("r1", "r9")), NO_RECORD),
+        (Draft("A quotation past the end.", ("r1",), (2,)), QUOTATION),
+        (Draft("A negative quotation number.", ("r1",), (-1,)), QUOTATION),
+        (Draft("A bool for a number.", ("r1",), (True,)), QUOTATION),
+        (Draft("It is “plain”.", ("r1",)), QUOTE_MARK),
+        (Draft("It is “plain”, and rests on nothing offered.", ("r9",)), NO_RECORD),
     ]
-    kept, dropped = check([Item("r2", 1), Item("r2", True)], records, GROUND)
-    assert kept == [] and [why for _, why in dropped] == [QUOTATION, QUOTATION]
+    kept, dropped = check([*kept_drafts, *(d for d, _ in bad)], given, GROUND)
+    assert kept == kept_drafts
+    assert dropped == bad
 
 
-def test_a_record_that_no_longer_rechecks_is_dropped():
+def test_the_check_drops_a_paragraph_holding_four_words_in_a_row_of_a_contributors_text():
+    """The words of every entry of the sessions, compared as ``analysis.words`` gives them: four in a row of one text
+    drop the paragraph; a text of three words is let through, as ordinary words."""
+    _, found, ground = commons()
+    records = {"r1": next(f for f in found if f.kind == "consensus")}
+    given = brief("a question", records, ground, "what is counted")
+    held = Draft("They see A commons, held in common.", ("r1",))
+    short = Draft("They use three plain words for it.", ("r1",))
+    kept, dropped = check([held, short], given, ground)
+    assert (kept, dropped) == ([short], [(held, CONTRIBUTOR)])
+
+
+def test_a_record_that_no_longer_rechecks_does_not_stand():
     tampered = replace(record(PLAIN), text_slots={**record(PLAIN).text_slots, "n": 5})
-    kept, dropped = check([Item("r1")], {"r1": tampered}, GROUND)
-    assert (kept, dropped) == ([], [(Item("r1"), NOT_RECHECKED)])
+    assert rechecks(record(PLAIN), GROUND) and not rechecks(tampered, GROUND)
 
 
 # -- bounds ----------------------------------------------------------------------------------------------------------

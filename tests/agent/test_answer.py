@@ -1,14 +1,17 @@
-"""The group agent's answer: the findings a question triggers, offered to an answerer (faked here: no model, no
-network) as opaque references with the sentence each would render; the answerer chooses and orders references, with
-at most one allowed quotation each; the harness renders the sentences shown; and the activation record beside them.
+"""The group agent's answer: the records a question triggers (each rechecked, given an opaque reference and rendered
+by the harness), and an account over them written by an answerer (faked here: no model, no network) as paragraphs,
+each naming the records it rests on and choosing offered quotations by number; the harness keeps a paragraph only
+where its four checks pass; and the activation record beside the records.
 
 The fixture is the findings tests' six invented people (``tests/analysis/test_findings.py``)."""
 
 from __future__ import annotations
 
 import json
+import logging
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator
+from dataclasses import asdict, fields, replace
 from typing import cast
 
 import pytest
@@ -16,16 +19,18 @@ import pytest
 from construction_games.agent.answer import (
     ANSWERER_PROMPT,
     COUNTED,
-    NOTHING_CHOSEN,
-    NOTHING_SHOWN,
+    NO_ACCOUNT,
     Answer,
     Answerer,
+    Paragraph,
     activation,
     answer,
 )
 from construction_games.agent.harness import (
     FAULT,
-    Item,
+    Brief,
+    Claim,
+    Draft,
     Offer,
     Quotation,
     RecheckFault,
@@ -43,7 +48,7 @@ from construction_games.analysis.table import Table
 from construction_games.seed.model import Seed
 from tests.agent.test_harness import (
     GROUND,
-    PLAIN,
+    RAISED,
     RENDERED,
     SPLIT,
     fill_texts,
@@ -53,85 +58,195 @@ from tests.analysis.test_findings import CATEGORIES, SEED, TABLE, six
 
 FOUND = all_findings(TABLE, SEED, CATEGORIES)
 DECENTRALIZATION_CONSENSUS = "what does the group agree on about decentralization"
+ETHEREUM_SPLIT = "where does the group split on ethereum"
 VIEWPOINTS = "which viewpoints does the group hold"
 
 
+def quoted(id: str, work: str) -> Quotation:
+    """The fixture's one quotation of the seed category ``id``, marked with its label."""
+    return Quotation(
+        work, "chapter one", f"an invented passage for {id}", on=f"label of {id}"
+    )
+
+
 class Scripted:
-    """An answerer that chooses what it was given to choose, and keeps what it was shown."""
+    """An answerer that writes the paragraphs it was given to write, and keeps what it was given."""
 
-    def __init__(self, *chosen: Item):
-        self.chosen: list[Item] = list(chosen)
-        self.shown: list[list[Offer]] = []
+    def __init__(self, *written: Draft):
+        self.written: list[Draft] = list(written)
+        self.given: list[Brief] = []
 
-    def word(self, question: str, offers: Sequence[Offer]) -> list[Item]:
-        del question
-        self.shown.append(list(offers))
-        return list(self.chosen)
+    def write(self, brief: Brief) -> list[Draft]:
+        self.given.append(brief)
+        return list(self.written)
 
 
 class Silent:
-    """An answerer that must not be asked."""
+    """An answerer that counts the times it is asked."""
 
-    def word(self, question: str, offers: Sequence[Offer]) -> list[Item]:
-        del question, offers
-        raise AssertionError("the answerer was asked")
+    def __init__(self) -> None:
+        self.asked: int = 0
+
+    def write(self, brief: Brief) -> list[Draft]:
+        del brief
+        self.asked += 1
+        return []
+
+
+class Failing:
+    """An answerer whose model fails, with private words in its error."""
+
+    def write(self, brief: Brief) -> list[Draft]:
+        del brief
+        raise RuntimeError("zqx private words")
 
 
 def test_scripted_answerers_are_answerers():
-    answerers: list[Answerer] = [Scripted(), Silent()]
-    assert len(answerers) == 2
+    answerers: list[Answerer] = [Scripted(), Silent(), Failing()]
+    assert len(answerers) == 3
 
 
-def test_the_answerer_is_shown_references_kinds_sentences_and_quotations():
+def test_the_answerer_is_given_the_question_records_claims_quotations_and_what_is_counted():
+    """Ruling 2: the question; per record its reference, kind and rendered sentence; the seed categories the records
+    name, each once in the order the records name them, with label and claim; their quotations, numbered from 0 in one
+    list, each with the label it is for, its work and passage; and the fixed line of what a count covers. Nothing
+    else."""
     said = Scripted()
-    _ = answer(DECENTRALIZATION_CONSENSUS, FOUND, grammar(), said, GROUND)
-    ((offer,),) = said.shown
-    assert (offer.reference, offer.kind, offer.sentence) == (
-        "r1",
-        "consensus",
-        RENDERED[PLAIN],
-    )
-    assert [(q.on, q.work, q.passage) for q in offer.quotations] == [
-        ("label of dm-plain", "w-two", "chapter one")
-    ]
-
-
-def test_an_answer_renders_the_chosen_records_in_order():
-    """The answerer chose the bounds divide (with its first quotation), a reference it was not given, the divide again
-    and an objection divide: two sentences, rendered by the harness, two dropped."""
-    said = Scripted(Item("r2", 0), Item("r7"), Item("r2"), Item("r1"))
-    found = answer(
-        "where does the group split on ethereum", FOUND, grammar(), said, GROUND
-    )
-    assert found.sentences == [
-        RENDERED[SPLIT],
-        RENDERED["divides:objection:ethereum:position:p-neutral:o-fees"],
-    ]
-    # the chosen quotation travels beside its sentence, with its category's label, work and passage
-    assert found.quotations == [
-        Quotation(
-            "w-two",
-            "chapter one",
-            "an invented passage for p-captured",
-            on="label of p-captured",
+    _ = answer(ETHEREUM_SPLIT, FOUND, grammar(), said, GROUND)
+    (given,) = said.given
+    assert given == Brief(
+        question=ETHEREUM_SPLIT,
+        records=(
+            Offer("r1", "divides", RENDERED[RAISED]),
+            Offer("r2", "divides", RENDERED[SPLIT]),
         ),
-        None,
-    ]
-    assert (found.references, found.dropped, found.forms, found.note) == (
-        ["r2", "r1"],
-        2,
-        [],
-        "",
+        claims=tuple(
+            Claim(f"label of {id}", f"the claim of {id}")
+            for id in ("o-fees", "p-neutral", "r-open", "p-captured")
+        ),
+        quotations=(
+            quoted("o-fees", "w-two"),
+            quoted("p-neutral", "w-one"),
+            quoted("r-open", "w-one"),
+            quoted("p-captured", "w-two"),
+        ),
+        counted=COUNTED,
     )
+    assert [f.name for f in fields(Brief)] == [
+        "question",
+        "records",
+        "claims",
+        "quotations",
+        "counted",
+    ]
+    assert [f.name for f in fields(Offer)] == ["reference", "kind", "sentence"]
+    assert [f.name for f in fields(Claim)] == ["label", "text"]
+
+
+def test_the_records_are_every_triggered_record_and_the_account_its_kept_paragraphs():
+    """Two layers: every triggered record's sentence, rendered by the harness and in reference order, whatever the
+    answerer wrote; and the account, the paragraphs that rest on offered records, in the order written. A paragraph
+    with no reference, or with one not offered, is dropped and the rest are kept."""
+    said = Scripted(
+        Draft("The group divides on what the tool is for.", ("r2",)),
+        Draft("A paragraph that rests on nothing.", ()),
+        Draft("A paragraph that rests on a record not offered.", ("r1", "r9")),
+        Draft("Those who hold it neutral give a reason.", ("r1",), (1,)),
+    )
+    found = answer(ETHEREUM_SPLIT, FOUND, grammar(), said, GROUND)
+    assert (found.sentences, found.references) == (
+        [RENDERED[RAISED], RENDERED[SPLIT]],
+        ["r1", "r2"],
+    )
+    assert found.account == [
+        Paragraph("The group divides on what the tool is for.", ["r2"], []),
+        Paragraph(
+            "Those who hold it neutral give a reason.",
+            ["r1"],
+            [quoted("p-neutral", "w-one")],
+        ),
+    ]
+    assert (found.dropped, found.note, found.forms) == (2, "", [])
     assert [
         r["reference"]
         for r in cast(list[dict[str, object]], found.activation["records"])
-    ] == ["r2", "r1"]
+    ] == ["r1", "r2"]
+
+
+def test_a_paragraphs_records_are_exactly_the_ones_it_named_in_the_answers_order():
+    said = Scripted(
+        Draft("Both records, named backwards and twice.", ("r2", "r1", "r2"))
+    )
+    found = answer(ETHEREUM_SPLIT, FOUND, grammar(), said, GROUND)
+    assert [p.references for p in found.account] == [["r1", "r2"]]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The group calls it “a commons”.",
+        'The group calls it "a commons".',
+        "The group calls it 'a commons'.",
+        "The group calls it «a commons».",
+        "The group calls it ‘plain’ and leaves it there.",
+    ],
+)
+def test_a_quotation_mark_in_the_text_drops_the_paragraph(text: str):
+    """Quoting is done by choosing an offered quotation, shown set apart: a mark in the text drops the paragraph."""
+    said = Scripted(
+        Draft(text, ("r1",)), Draft("The group's one meaning stands.", ("r1",))
+    )
+    found = answer(DECENTRALIZATION_CONSENSUS, FOUND, grammar(), said, GROUND)
+    assert [p.text for p in found.account] == ["The group's one meaning stands."]
+    assert found.dropped == 1
+
+
+def test_four_words_in_a_row_of_a_contributors_text_drop_the_paragraph():
+    """Every fill of this fixture reads "the fees run far too high n.k": four of its words in a row drop a paragraph,
+    whatever their case and punctuation; three are let through."""
+    private = six(words="the fees run far too high")
+    table = private.table()
+    ground = ground_of(private.sessions, table, SEED, CATEGORIES)
+    said = Scripted(
+        Draft("The Fees, run far apart here.", ("r1",)),
+        Draft("Here the fees run high, and the group divides.", ("r1",)),
+    )
+    found = answer(
+        ETHEREUM_SPLIT, all_findings(table, SEED, CATEGORIES), grammar(), said, ground
+    )
+    assert [p.text for p in found.account] == [
+        "Here the fees run high, and the group divides."
+    ]
+    assert found.dropped == 1
+
+
+def test_a_failing_answerer_gives_the_records_and_the_note(
+    caplog: pytest.LogCaptureFixture,
+):
+    """The model fails, returns nothing, or returns only paragraphs that are dropped: the answer is the records alone,
+    with the fixed note, and no forms. The failure is logged by its type alone."""
+    caplog.set_level(logging.WARNING)
+    failed = answer(ETHEREUM_SPLIT, FOUND, grammar(), Failing(), GROUND)
+    nothing = answer(ETHEREUM_SPLIT, FOUND, grammar(), Scripted(), GROUND)
+    dropped = answer(
+        ETHEREUM_SPLIT, FOUND, grammar(), Scripted(Draft("x", ("r9",))), GROUND
+    )
+    for alone in (failed, nothing, dropped):
+        assert (alone.sentences, alone.references) == (
+            [RENDERED[RAISED], RENDERED[SPLIT]],
+            ["r1", "r2"],
+        )
+        assert (alone.account, alone.note, alone.forms) == ([], NO_ACCOUNT, [])
+    assert (failed.dropped, nothing.dropped, dropped.dropped) == (0, 0, 1)
+    assert "RuntimeError" in caplog.text and "zqx" not in caplog.text
+    assert "zqx" not in json.dumps(asdict(failed))
 
 
 def test_unmatched_question_says_what_can_be_asked():
     """Nothing triggered: no answerer is asked, and the answer lists the questions the findings can answer."""
-    found = answer("what is the weather like", FOUND, grammar(), Silent(), GROUND)
+    silent = Silent()
+    found = answer("what is the weather like", FOUND, grammar(), silent, GROUND)
+    assert silent.asked == 0
     assert found == Answer(
         sentences=[],
         dropped=0,
@@ -142,11 +257,28 @@ def test_unmatched_question_says_what_can_be_asked():
             "records": [],
         },
         references=[],
-        quotations=[],
+        account=[],
         forms=question_forms(FOUND),
         note="",
     )
-    assert "where does the group split on ethereum" in found.forms
+    assert ETHEREUM_SPLIT in found.forms
+
+
+def test_a_record_that_no_longer_rechecks_is_neither_offered_nor_shown():
+    """A triggered record that does not recheck against the table is left out before anything is offered: the rest
+    are numbered from r1."""
+    tampered = replace(
+        record_of(RAISED), text_slots={**record_of(RAISED).text_slots, "n": 5}
+    )
+    stale = [tampered if f.id == RAISED else f for f in FOUND]
+    said = Scripted(Draft("The group divides.", ("r1",)))
+    found = answer(ETHEREUM_SPLIT, stale, grammar(), said, GROUND)
+    assert said.given[0].records == (Offer("r1", "divides", RENDERED[SPLIT]),)
+    assert (found.sentences, found.references) == ([RENDERED[SPLIT]], ["r1"])
+
+
+def record_of(id: str) -> Finding:
+    return next(f for f in FOUND if f.id == id)
 
 
 def test_every_answer_carries_what_is_counted_beside_its_sentences():
@@ -157,31 +289,35 @@ def test_every_answer_carries_what_is_counted_beside_its_sentences():
         "Every number counts what people said, read from their own words, leaving out what a person rejected or "
         "corrected and what does not connect to the rest of their view."
     )
-    question = "where does the group split on ethereum"
-    shown = answer(question, FOUND, grammar(), Scripted(Item("r1")), GROUND)
+    shown = answer(
+        ETHEREUM_SPLIT, FOUND, grammar(), Scripted(Draft("x", ("r1",))), GROUND
+    )
     unmatched = answer("what is the weather like", FOUND, grammar(), Silent(), GROUND)
-    nothing = answer(question, FOUND, grammar(), Scripted(), GROUND)
+    nothing = answer(ETHEREUM_SPLIT, FOUND, grammar(), Scripted(), GROUND)
     assert {a.counted for a in (shown, unmatched, nothing)} == {COUNTED}
     assert not any(COUNTED in s for s in shown.sentences)
 
 
-def test_an_answerer_that_chooses_nothing_gives_a_fixed_line_and_the_forms():
-    """Chose nothing: a fixed line says so, beside the questions that can be asked. Chose only what is dropped: a fixed
-    line says the chosen findings could not be shown."""
-    question = "where does the group split on ethereum"
-    nothing = answer(question, FOUND, grammar(), Scripted(), GROUND)
-    assert (nothing.sentences, nothing.note, nothing.forms) == (
-        [],
-        NOTHING_CHOSEN,
-        question_forms(FOUND),
-    )
-    dropped = answer(question, FOUND, grammar(), Scripted(Item("r9")), GROUND)
-    assert (dropped.sentences, dropped.dropped, dropped.note, dropped.forms) == (
-        [],
-        1,
-        NOTHING_SHOWN,
-        question_forms(FOUND),
-    )
+def test_the_answer_round_trips_through_json():
+    """The answer is plain JSON: lists, never tuples, all the way down, its account's quotations included."""
+    said = Scripted(Draft("Two records and one quotation.", ("r1", "r2"), (3,)))
+    found = answer(ETHEREUM_SPLIT, FOUND, grammar(), said, GROUND)
+    plain = asdict(found)
+    assert json.loads(json.dumps(plain)) == plain
+    assert plain["account"] == [
+        {
+            "text": "Two records and one quotation.",
+            "references": ["r1", "r2"],
+            "quotations": [
+                {
+                    "work": "w-two",
+                    "passage": "chapter one",
+                    "text": "an invented passage for p-captured",
+                    "on": "label of p-captured",
+                }
+            ],
+        }
+    ]
 
 
 def _strings(value: object) -> Iterator[str]:
@@ -210,7 +346,7 @@ def test_activation_has_no_text_fields():
     found = all_findings(table, SEED, CATEGORIES)
     ground = ground_of(private.sessions, table, SEED, CATEGORIES)
     asked = answer(
-        VIEWPOINTS, found, grammar(), Scripted(Item("r1"), Item("r2")), ground
+        VIEWPOINTS, found, grammar(), Scripted(Draft("x", ("r1", "r2"))), ground
     )
     assert len(asked.sentences) == 2 and asked.references == ["r1", "r2"]
     record = asked.activation
@@ -218,7 +354,7 @@ def test_activation_has_no_text_fields():
     assert set(record) == {"grammar", "constructions", "contributions", "records"}
     names = set(construction_names(table).values())
     texts = set(fill_texts(private.sessions))
-    out = json.dumps([record, asked.references, asked.sentences])
+    out = json.dumps(asdict(asked))
     assert not any(s in names or s in texts for s in _strings(record))
     assert "zqx" not in out and "qzv" not in out and "viewpoints:" not in out
     assert not any(_whole(row, out) for row in table.rows)
@@ -228,20 +364,17 @@ def test_activation_has_no_text_fields():
     assert all(str(c).startswith("cx-") for c in cast(list[object], constructions))
 
 
-def test_nothing_shown_to_the_answerer_holds_a_person_a_row_a_finding_id_or_a_fill():
+def test_nothing_given_to_the_answerer_holds_a_person_a_row_a_finding_id_or_a_contributors_words():
     private = six(words="zqx private words", name="qzv-slug-of-words")
     table = private.table()
     found = all_findings(table, SEED, CATEGORIES)
     ground = ground_of(private.sessions, table, SEED, CATEGORIES)
-    for question in (
-        VIEWPOINTS,
-        "where does the group split on ethereum",
-        DECENTRALIZATION_CONSENSUS,
-    ):
+    for question in (VIEWPOINTS, ETHEREUM_SPLIT, DECENTRALIZATION_CONSENSUS):
         said = Scripted()
         _ = answer(question, found, grammar(), said, ground)
-        shown = repr(said.shown)
-        assert said.shown[0]
+        (given,) = said.given
+        shown = repr(given)
+        assert given.records
         assert "zqx" not in shown and "qzv" not in shown
         assert not any(_whole(row, shown) for row in table.rows)
         assert not any(f.id in shown for f in found)
@@ -249,8 +382,8 @@ def test_nothing_shown_to_the_answerer_holds_a_person_a_row_a_finding_id_or_a_fi
 
 def test_the_offer_of_a_bounds_divide_says_up_to():
     said = Scripted()
-    _ = answer("where does the group split on ethereum", FOUND, grammar(), said, GROUND)
-    by_ref = {o.reference: o.sentence for o in said.shown[0]}
+    _ = answer(ETHEREUM_SPLIT, FOUND, grammar(), said, GROUND)
+    by_ref = {o.reference: o.sentence for o in said.given[0].records}
     assert by_ref["r2"] == RENDERED[SPLIT] and "up to 2 of the 6" in by_ref["r2"]
 
 
@@ -274,7 +407,11 @@ def test_a_recheck_fault_fails_the_whole_answer(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setitem(findings._BY_KIND, "consensus", broken)  # pyright: ignore[reportPrivateUsage]
     with pytest.raises(RecheckFault) as fault:
         _ = answer(
-            DECENTRALIZATION_CONSENSUS, FOUND, grammar(), Scripted(Item("r1")), GROUND
+            DECENTRALIZATION_CONSENSUS,
+            FOUND,
+            grammar(),
+            Scripted(Draft("x", ("r1",))),
+            GROUND,
         )
     assert str(fault.value) == FAULT
     assert fault.value.__cause__ is None and fault.value.__context__ is None
@@ -283,12 +420,25 @@ def test_a_recheck_fault_fails_the_whole_answer(monkeypatch: pytest.MonkeyPatch)
 @pytest.mark.parametrize(
     "rule",
     [
-        "Choose the records that answer the question",
-        "order them",
-        "at most one quotation",
-        "Return references only",
-        "Write no text of your own",
+        # ruling 3, in its order
+        "Write for a colleague who wants to understand the group",
+        "the viewpoints present and how each reasons",
+        "where they agree and where they pull apart",
+        "how they sit against what the literature holds",
+        "what is thin or missing",
+        "Say it plainly, in a few short paragraphs",
+        "Rest every paragraph on records and name them",
+        "Use numbers only as the records give them",
+        "prefer describing to tallying",
+        "this is a small group",
+        "Quote a work only by choosing one of the offered quotations",
+        "it is shown set apart, not typed into the text",
+        "Say nothing the records do not support",
+        "say so when the records are too thin to answer",
+        # what the harness checks, and the shape of the reply
+        "Write no quotation marks at all",
+        "Return an ordered list of paragraphs",
     ],
 )
-def test_the_answerers_prompt_says_how_to_choose(rule: str):
+def test_the_answerers_prompt_says_each_instruction(rule: str):
     assert rule in ANSWERER_PROMPT

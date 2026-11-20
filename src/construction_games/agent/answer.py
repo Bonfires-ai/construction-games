@@ -1,51 +1,58 @@
-"""The group agent's answer: the findings a question triggers, offered to an answerer that chooses and orders them,
-and the sentences the harness renders for the chosen ones (``agent.harness``), with the activation record beside them.
+"""The group agent's answer, in two layers: the records a question triggers, each a sentence the harness renders
+(``agent.harness``), with the activation record beside them; and over them an account written by an answerer, a few
+paragraphs on how the group understands the topics, each naming the records it rests on.
 
 ``answer(question, findings, grammar, answerer, ground)``:
 
-1. ``triggered`` reads the question symbolically. When it triggers nothing, no answerer is asked: the answer has no
+1. ``triggered`` reads the question symbolically, and each finding it triggers is rechecked against the table
+   (``rechecks``); one that does not recheck is left out. When none is left, no answerer is asked: the answer has no
    sentences, and ``forms`` lists the questions that can be asked (``question_forms``).
-2. Each triggered record gets an opaque reference, its index in this answer ("r1", "r2", …, in ``findings`` order),
-   and is marked ``bound`` where its divide counts are bounds (``bounded``). An index, not a digest of the finding id:
-   a viewpoint's finding id is its members' row ids, and a digest of row ids can be matched by anyone who can guess
-   them, while an index says nothing beyond its place in this answer, which is all the page needs to pair a sentence
-   with its activation entry.
-3. The answerer is shown one ``Offer`` per record (reference, kind, the sentence that would be shown, the quotations
-   it may carry) and returns ``Item``s: references in the order it chose, each with at most one quotation index, and
-   no text. The real answerer is a model given ``ANSWERER_PROMPT``, wired in a later task; here it is a Protocol, faked
-   in the tests. No model is called here.
-4. ``check`` keeps the valid items; the harness renders one sentence for each (``render``). These are the answer's
-   ``sentences``, each with, at the same place, its reference in ``references`` and its chosen quotation (or None) in
-   ``quotations``: a quotation is never part of a sentence, so the page can set it apart. ``dropped`` counts the items
-   dropped. When nothing is kept, ``note`` is a fixed line (``NOTHING_CHOSEN`` when the answerer chose nothing,
-   ``NOTHING_SHOWN`` when everything it chose was dropped) and ``forms`` lists the questions that can be asked. A
-   recheck fault raises ``RecheckFault``: no answer.
+2. Each record gets an opaque reference, its index in this answer ("r1", "r2", …, in ``findings`` order), and is marked
+   ``bound`` where its divide counts are bounds (``bounded``). An index, not a digest of the finding id: a viewpoint's
+   finding id is its members' row ids, and a digest of row ids can be matched by anyone who can guess them, while an
+   index says nothing beyond its place in this answer, which is all the page needs to pair a paragraph with its records
+   and a record with its activation entry.
+3. The records are the answer's ``sentences`` (``render``), each with its reference at the same place in
+   ``references``: every record, whatever the answerer writes.
+4. The answerer is given a ``Brief`` (``brief``: the question, each record's reference, kind and sentence, the seed
+   categories the records name with label and claim, their quotations numbered from 0, and ``COUNTED``) and returns
+   ``Draft``s: paragraphs, each a text, the references it rests on, and the numbers of the quotations it chooses. The
+   real answerer is a model given ``ANSWERER_PROMPT``, wired in a later task; here it is a Protocol, faked in the tests.
+   No model is called here.
+5. ``check`` keeps a paragraph only where its four rules pass. The kept ones, in the order written, are the
+   ``account``: each a ``Paragraph`` with its text, the references it named (each once, in the answer's order) and its
+   chosen quotations, set apart from the text. ``dropped`` counts the paragraphs dropped.
+6. When the answerer raises (logged by the error's type alone), returns nothing, or returns only paragraphs that are
+   dropped, the answer is the records alone, with the fixed line ``NO_ACCOUNT`` in ``note`` and no forms. A recheck
+   fault raises ``RecheckFault``: no answer.
 
 The activation record (``activation``) holds the grammar hash, the opaque ids of the constructions behind the records
-the answer states, the number of contributions (distinct cells) they rest on, and per record its reference, its
+the answer shows, the number of contributions (distinct cells) they rest on, and per record its reference, its
 construction ids and its contributions (``len(cells)``). It holds no finding id, no row id, no construction name, no
-label and no text, and it is plain JSON: lists, never tuples.
+label and no text. The activation record and the answer are plain JSON (``dataclasses.asdict``): lists, never tuples.
 
-Stated limit: nothing the model writes is shown, so it cannot misstate a finding; it can mislead only by what it
-leaves out and the order it picks.
+Stated limit: a paragraph is the model's paraphrase of its records and can drift from them (spec, "Amendment,
+2026-11-20", "The account of the group", 3). The harness checks only what it can check for certain, never what a
+paragraph says; the records under each paragraph are how a reader checks it.
 """
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Protocol
 
 from construction_games.agent.harness import (
+    Brief,
+    Draft,
     Ground,
-    Item,
-    Offer,
     Quotation,
     bounded,
+    brief,
     check,
-    offer,
     question_forms,
-    quotations_for,
+    rechecks,
     render,
     triggered,
 )
@@ -55,17 +62,18 @@ from construction_games.seed.build import Grammar
 __all__ = [
     "ANSWERER_PROMPT",
     "COUNTED",
-    "NOTHING_CHOSEN",
-    "NOTHING_SHOWN",
+    "NO_ACCOUNT",
     "Answer",
     "Answerer",
+    "Paragraph",
     "activation",
     "answer",
 ]
 
-#: the fixed line of an answer that shows no finding: the answerer chose none, or everything it chose was dropped
-NOTHING_CHOSEN = "Nothing was chosen from the findings this question matched."
-NOTHING_SHOWN = "The findings chosen for this question could not be shown."
+_log = logging.getLogger(__name__)
+
+#: the fixed line of an answer with no account: the answerer failed, wrote nothing, or wrote only what was dropped
+NO_ACCOUNT = "No account could be given for this question: the records are shown alone."
 #: what every number in a sentence counts, carried by every answer for the page to show under it. It is the table's
 #: rule: ``statements.counts`` (analysis/statements.py:100-103) takes an entry whose status is proposed or confirmed,
 #: whoever read it, so not one the person rejected (reopened) or corrected (withdrawn); and only placed entries are
@@ -78,40 +86,59 @@ COUNTED = (
     "corrected and what does not connect to the rest of their view."
 )
 
-#: what the answerer (a model, wired in a later task) is told, with the offers of the records the question triggered
+#: what the answerer (a model, wired in a later task) is told, with the ``Brief`` of the question
 ANSWERER_PROMPT = """\
-You choose which findings about a group of people answer a question. For each finding the question triggered you are \
-given its reference, its kind, the sentence that will be shown for it, and the quotations of written works it may \
-carry, each with its work and passage, numbered from 0.
+You answer a team's question about how a group of people understand a set of topics. You are given the question; the \
+records it matched, each with its reference (r1, r2, …), its kind and its sentence; the categories of the literature \
+those records name, each with its label and the claim the works hold; the quotations of the works you may choose, \
+numbered from 0, each with the label it is for, its work and its passage; and a line saying what every number in the \
+records counts.
 
-Choose the records that answer the question and order them as the answer should run. To a record you may attach at \
-most one quotation, by its number. Return references only: an ordered list of items, each a reference and optionally \
-a quotation number. Write no text of your own: the sentences shown are the ones given, and nothing you write is shown.
+Write for a colleague who wants to understand the group: the viewpoints present and how each reasons, where they \
+agree and where they pull apart, how they sit against what the literature holds, and what is thin or missing. Say it \
+plainly, in a few short paragraphs.
 
-A reference you were not given, or a quotation number not listed for its record, is dropped. A record chosen twice \
-is shown once.
+Rest every paragraph on records and name them: give each paragraph the references of the records it rests on. Use \
+numbers only as the records give them, and prefer describing to tallying: this is a small group. Quote a work only by \
+choosing one of the offered quotations by its number: it is shown set apart, not typed into the text. Write no \
+quotation marks at all, not even around a label. Say nothing the records do not support, and say so when the records \
+are too thin to answer.
+
+Return an ordered list of paragraphs, each with its text, the references of the records it rests on, and the numbers \
+of the quotations it chooses, if any. A paragraph that names no record, names one you were not given, chooses a \
+quotation that was not offered or holds a quotation mark is not shown.
 """
 
 
 class Answerer(Protocol):
-    """Chooses and orders the records that answer ``question``, from what it is shown of them: references with at most
-    one quotation index each, no text."""
+    """Writes the account of a question from what it is given (``Brief``): paragraphs, each naming the records it rests
+    on and the numbers of the quotations it chooses."""
 
-    def word(self, question: str, offers: Sequence[Offer]) -> list[Item]: ...
+    def write(self, brief: Brief) -> list[Draft]: ...
+
+
+@dataclass(frozen=True)
+class Paragraph:
+    """A paragraph of the account as shown: the answerer's text, the references of the records it rests on (each once,
+    in the answer's order), and the quotations it chose, set apart from the text."""
+
+    text: str
+    references: list[str]
+    quotations: list[Quotation] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
 class Answer:
-    """An answer: the rendered sentences, how many chosen items were dropped, the activation record, each sentence's
-    opaque reference and chosen quotation or None (same order), the questions that can be asked when no sentence is
-    shown, a fixed line when the question matched but nothing is shown, and the fixed line of what every number
-    counts (``COUNTED``), to show under the answer."""
+    """An answer: every record's rendered sentence, how many paragraphs were dropped, the activation record, each
+    sentence's opaque reference (same order), the account (the paragraphs kept), the questions that can be asked when
+    no record is shown, a fixed line when the records are shown with no account (``NO_ACCOUNT``), and the fixed line of
+    what every number counts (``COUNTED``), to show under the answer."""
 
     sentences: list[str]
     dropped: int
     activation: dict[str, object]
     references: list[str] = field(default_factory=list)
-    quotations: list[Quotation | None] = field(default_factory=list)
+    account: list[Paragraph] = field(default_factory=list)
     forms: list[str] = field(default_factory=list)
     note: str = ""
     counted: str = COUNTED
@@ -145,35 +172,42 @@ def answer(
 ) -> Answer:
     """The answer to ``question`` from ``findings`` (the module docstring); ``grammar`` reads the question and its hash
     goes into the activation record. ``RecheckFault`` when a finding's recheck raises."""
-    hits = triggered(question, findings, grammar)
-    if not hits:
+    standing = [
+        f for f in triggered(question, findings, grammar) if rechecks(f, ground)
+    ]
+    if not standing:
         return Answer(
             [], 0, activation(grammar.hash, {}), forms=question_forms(findings)
         )
     records = {
         f"r{at}": replace(f, bound=bounded(f, ground))
-        for at, f in enumerate(hits, start=1)
+        for at, f in enumerate(standing, start=1)
     }
-    offers = [offer(reference, r, ground) for reference, r in records.items()]
-    items = answerer.word(question, offers)
-    kept, dropped = check(items, records, ground)
-    if not kept:
-        return Answer(
-            [],
-            len(dropped),
-            activation(grammar.hash, {}),
-            forms=question_forms(findings),
-            note=NOTHING_SHOWN if items else NOTHING_CHOSEN,
+    given = brief(question, records, ground, COUNTED)
+    try:
+        drafts = answerer.write(given)
+    except Exception as error:  # the model failed: the records are shown alone
+        _log.warning(
+            "answer: the answerer failed (%s); the records are shown alone",
+            type(error).__name__,
         )
-    quotations: list[Quotation | None] = []
-    for item in kept:
-        allowed = quotations_for(records[item.reference], ground)
-        quotations.append(None if item.quotation is None else allowed[item.quotation])
-    stated = {item.reference: records[item.reference] for item in kept}
+        drafts = []
+    kept, dropped = check(drafts, given, ground)
     return Answer(
-        [render(records[item.reference]) for item in kept],
+        [render(r) for r in records.values()],
         len(dropped),
-        activation(grammar.hash, stated),
-        references=[item.reference for item in kept],
-        quotations=quotations,
+        activation(grammar.hash, records),
+        references=list(records),
+        account=[_paragraph(d, records, given) for d in kept],
+        note="" if kept else NO_ACCOUNT,
+    )
+
+
+def _paragraph(draft: Draft, records: Mapping[str, Finding], given: Brief) -> Paragraph:
+    """``draft`` as shown: its references each once in the answer's order, its quotation numbers resolved."""
+    named = set(draft.references)
+    return Paragraph(
+        draft.text,
+        [reference for reference in records if reference in named],
+        [given.quotations[at] for at in dict.fromkeys(draft.quotations)],
     )
