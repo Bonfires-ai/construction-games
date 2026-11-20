@@ -44,21 +44,26 @@ voice, and the page keeps the person's text. When the interviewer raises after t
 session goes on from its log at once (``_after_failure``), so the turn is never sent twice; the thread is kept
 whenever a harness is dropped.
 
-My view is how we have understood the person, and it comes after analysis. The server is told which sessions an
-analysis has covered (``analysed``, given to ``make_server``: a callable that gives their ids; none unless told). A
-session still being talked is not on my view at all. A finished one the analysis has not covered says only that the
-view will be ready (``ready`` false: no tree). One it has covered shows its tree as this grammar reads it
-(``_tree``), each line with the words it was read from, and the corrections the person wrote that no reading holds
-yet, as their own words (``_pending``). Its tree is the member check (``recap.member_check``) while the view is open
-for one (``open``: ``recap.due``, one check per showing that changed): the page knows which line a person means, so
-it sends the lines that are not quite their view by their places, each with what they wrote instead (none: "that is
-my view"). The check is recorded on the session's own log, in one write. ``checked`` is what the last one said, read
-from that record: ``kept`` (every line) or ``corrected`` (``_summary``). A session is named by its topic and its place
-among the person's sessions on it, never by an id. Asking the group is ``agent.answer.answer`` over the findings of
-every session logged under ``data_dir``, as they stand at the question (``Site._ground``).
+My view is how we have understood the person, and it comes after analysis. The server is given the latest analysis
+(``analysed``, given to ``make_server``: a callable that gives the snapshot, ``analysis.snapshot``; none unless given;
+``main`` reads the data dir's at start). A session still being talked is not on my view at all, nor one an older
+version logged. A finished one the analysis has not covered says only that the view will be ready (``ready`` false:
+no tree). One it has covered shows its tree as this grammar reads it (``_tree``), each line with the words it was read
+from, and the corrections the person wrote that no reading holds yet, as their own words (``_pending``). Its tree is
+the member check (``recap.member_check``) while the view is open for one (``open``: ``recap.due``, one check per
+showing that changed, against the analysis that covered it): the page knows which line a person means, so it sends
+the lines that are not quite their view by their places, each with what they wrote instead (none: "that is my view"),
+and gives back the showing it was shown (``shown``: this grammar and that analysis). The check is recorded on the
+session's own log, in one write. ``checked`` is what the last one said, read from that record: ``kept`` (every line)
+or ``corrected`` (``_summary``). A session is named by its topic and its place among the person's sessions on it,
+never by an id. Asking the group is ``agent.answer.answer`` over the latest analysis's findings and their ground, under
+the line of when it was made and how many people it covers (``analysis.snapshot.line``): the server never categorises
+and builds no category grammar.
 
 Rules. One process, one engine, one lock around every route that reads the kernel or writes: two people answering at
-once are served in order. A request body is capped at ``MAX_BODY`` bytes (413 beyond it, read no further). The request
+once are served in order. A question to the group reads only the snapshot and is answered outside the lock. The
+interviewer's turn stays under it: its reply runs the harness's reads and its model's calls in turn, and the reader is
+the one engine's. A request body is capped at ``MAX_BODY`` bytes (413 beyond it, read no further). The request
 log carries the route pattern (``/api/s/{token}/say``, never the path, which holds the token), the status and the time
 taken; an error is logged by its type alone: never a token, a body or what a person said. ``http.server``'s own request
 lines are silenced, since they print the path, and its own error answers (``send_error``) carry the same headers as
@@ -80,8 +85,8 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import Callable, Container, Sequence
-from dataclasses import asdict, dataclass, field
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import asdict, dataclass, field, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, cast
@@ -90,20 +95,9 @@ from urllib.parse import urlsplit
 from memory_kernel.runtime.engine import RuntimeEngine, RuntimeEngineError
 
 from construction_games.agent.answer import Answerer, answer
-from construction_games.agent.harness import (
-    FAULT,
-    Brief,
-    Draft,
-    Ground,
-    RecheckFault,
-    ground_of,
-)
-from construction_games.analysis.categories import categorise, seed_categories
-from construction_games.analysis.finding import Finding
-from construction_games.analysis.findings import all_findings
-from construction_games.analysis.table import build_table, sessions_of
-from construction_games.growth.replay import Replayed, cached, replay
-from construction_games.growth.replay import sessions as logged_sessions
+from construction_games.agent.harness import FAULT, Brief, Draft, RecheckFault
+from construction_games.analysis.snapshot import Snapshot, line, load
+from construction_games.growth.replay import cached
 from construction_games.interview.agent import Agent, TemplateAgent
 from construction_games.interview.chat import DATA_DIR as ENGINE_DATA
 from construction_games.interview.chat import INTERVIEW_DIR
@@ -114,6 +108,7 @@ from construction_games.interview.policy import FAILED_LINE, UNAVAILABLE_LINE
 from construction_games.interview.reader import EngineUnavailable, Reader
 from construction_games.interview.recap import (
     CheckRefused,
+    corrections,
     due,
     layout,
     lines,
@@ -129,7 +124,6 @@ from construction_games.interview.state import (
     fold,
     paired,
     records,
-    squash,
 )
 from construction_games.seed.build import Grammar, build_grammar
 from construction_games.seed.model import SEED_FILE, Seed, load_seed
@@ -184,8 +178,8 @@ _BARE_CSP = (
 )
 
 Reply = tuple[int, dict[str, object]]
-#: gives the ids of the sessions an analysis has covered, as they stand when it is called
-Analysed = Callable[[], Container[str]]
+#: gives the latest analysis (``analysis.snapshot``), or None while nothing has been analysed
+Analysed = Callable[[], Snapshot | None]
 
 
 # -- tokens ----------------------------------------------------------------------------------------------------------
@@ -387,27 +381,19 @@ def _summary(events: Sequence[Event]) -> str | None:
 
 
 def _pending(events: Sequence[Event], state: SessionState) -> list[dict[str, object]]:
-    """The corrections the person wrote at a member check that no reading holds yet, so that they do not vanish from
-    their view: for each turn after the close that answers a correction's place (an ``asked`` event naming the line
-    it replaces) and left no standing entry there, the line's state, the words it replaced and the person's own
-    words. The next analysis reads them."""
-    said = {event.seq: event.text or "" for event in events if event.kind == "said"}
-    end = next((event.seq for event in events if event.kind == "closed"), None)
-    found: list[dict[str, object]] = []
-    for turn, move in paired(events)[0].items():
-        if end is None or move is None or move.kind != "asked" or move.seq < end:
-            continue
-        state_name = move.state or ""
-        about = state.topic if state_name == "meaning" else squash(move.about or "")
-        read = any(
-            fill.turn == turn and fill.status in ("proposed", "confirmed")
-            for fill in state.fills.get((state_name, about), [])
-        )
-        if said[turn] and not read:
-            found.append(
-                {"state": state_name, "words": move.text or "", "instead": said[turn]}
-            )
-    return found
+    """The corrections the person wrote at a member check that no reading holds yet (``recap.corrections``), so that
+    they do not vanish from their view: the line's state, the words it replaced and the person's own words. The next
+    analysis reads them."""
+    return [
+        {"state": asked.state or "", "words": asked.text or "", "instead": said.text}
+        for asked, said, read in corrections(events, state)
+        if not read
+    ]
+
+
+def _older(events: Sequence[Event]) -> bool:
+    """Whether a session's log holds a ``reflected`` event: an older version's, left out everywhere."""
+    return any(event.kind == "reflected" for event in events)
 
 
 def _not_quite(body: dict[str, object]) -> tuple[list[int], dict[int, str]] | None:
@@ -459,6 +445,8 @@ class Site:
         self.interviewer: Agent = interviewer
         self.answerer: Answerer = answerer
         self.analysed: Analysed = analysed
+        # the seed the grammar grew from: its claims and quotations, for an answer's ground
+        self.seed: Seed = Seed(tuple(grammar.categories.values()), (), grammar.terms)
         self.reader: Reader = grammar.reader()
         self.read: ReadFn = cached(self.reader.read)
         self.tokens: Tokens = Tokens(data_dir / "tokens.json")
@@ -484,10 +472,11 @@ class Site:
         self, pattern: str, token: str | None, body: dict[str, object] | None
     ) -> Reply:
         """The JSON route ``pattern``, under the one lock: every kernel read, every turn and every write is served in
-        order."""
+        order. A question to the group is not: it reads the latest analysis alone (no engine, no write), so its
+        answerer's model call holds no one up."""
+        if pattern == "/api/ask":
+            return self.ask(body or {})
         with self.lock:
-            if pattern == "/api/ask":
-                return self.ask(body or {})
             entry = self.tokens.entry(token) if token is not None else None
             if token is not None and entry is None:
                 return 404, NOT_FOUND
@@ -506,61 +495,60 @@ class Site:
     # -- the group ---------------------------------------------------------------------------------------------------
 
     def ask(self, body: dict[str, object]) -> Reply:
-        """The group agent's answer to a question (``agent.answer``), as plain JSON: the account and the records under
-        it, or the records alone with the fixed note, or the questions that can be asked; a withheld answer is its
-        fixed message alone. No person id, row id or contributor's words are in it (``agent.answer``)."""
+        """The group agent's answer to a question (``agent.answer``) from the latest analysis (``analysis.snapshot``:
+        its findings and their ground, read under the grammar it names), as plain JSON: the account and the records
+        under it, or the records alone with the fixed note, or the questions that can be asked; a withheld answer is
+        its fixed message alone. Every answer carries ``analysed``, the plain line of when that analysis was made and
+        how many people it covers; with no analysis, that line alone (``NOT_ANALYSED``). No person id, row id or
+        contributor's words are in it (``agent.answer``). The server never categorises: the analysis did."""
         question = body.get("question")
         if not isinstance(question, str) or not question.strip():
             return 400, {"error": "no question was asked"}
-        findings, ground = self._ground()
+        snapshot = self.analysed()
+        if snapshot is None:
+            return 200, {"analysed": line(None)}
+        read = replace(self.grammar, hash=snapshot.grammar)
+        ground = snapshot.ground(self.seed)
         try:
-            given = answer(question, findings, self.grammar, self.answerer, ground)
+            given = answer(
+                question, list(snapshot.findings), read, self.answerer, ground
+            )
         except RecheckFault:
-            return 200, {"withheld": FAULT}
-        return 200, cast(dict[str, object], asdict(given))
-
-    def _ground(self) -> tuple[list[Finding], Ground]:
-        """The findings over every session logged under the data dir, as they stand now, and what they rest on. Each
-        session is replayed under this grammar (one whose log an older version wrote is left out, as the batch leaves
-        it out); the table categorises a reading by the categories its form carries (``categories.categorise`` with
-        no category reader: a category grammar would need the one engine, which holds the interview grammar); the
-        seed's categories are the grammar's."""
-        replays: dict[str, Replayed] = {}
-        for path in sorted((self.data_dir / "logs").glob("*.jsonl")):
-            try:
-                found = logged_sessions(InputLog(path))
-            except ValueError as error:
-                _log.warning("a session log was left out (%s)", type(error).__name__)
-                continue
-            for session, events in found.items():
-                if not any(event.kind == "reflected" for event in events):
-                    replays[session] = replay(events, self.read)
-        sessions = sessions_of(replays)
-        table = build_table(
-            sessions, lambda fill, topic: categorise(fill, topic, self.grammar)
-        )
-        seed = Seed(tuple(self.grammar.categories.values()), (), self.grammar.terms)
-        held = seed_categories(seed)
-        found_now = all_findings(table, seed, held)
-        return found_now, ground_of(sessions, table, seed, held)
+            return 200, {"withheld": FAULT, "analysed": line(snapshot)}
+        return 200, {
+            **cast(dict[str, object], asdict(given)),
+            "analysed": line(snapshot),
+        }
 
     # -- my view -----------------------------------------------------------------------------------------------------
 
+    def _covered(self) -> Mapping[str, int]:
+        """The sessions the latest analysis covered, each with the last ``seq`` of it that analysis read."""
+        snapshot = self.analysed()
+        return snapshot.sessions if snapshot is not None else {}
+
+    def _shown(self, since: int) -> str:
+        """What names the tree a person is shown of a session: the grammar that read it and the analysis that covered
+        it (``since``, the last ``seq`` of the session it read). A member check gives it back: an analysis can change a
+        tree under the same grammar, and the places of another tree name other lines."""
+        return f"{self.reader.grammar}:{since}"
+
     def mine(self, entry: Entry) -> Reply:
         """The person's view (any of their tokens names them): per finished session, its topic and its place among
-        their sessions on it, and whether an analysis has covered it (``ready``). When one has: its tree as this
+        their sessions on it, and whether the latest analysis has covered it (``ready``). When it has: its tree as this
         grammar reads it, each line with the words behind it; the corrections no reading holds yet (``_pending``); the
-        grammar that read it (``shown``, which a member check gives back); whether its member check can be given now
-        (``open``: ``recap.due``); and what the last one said (``checked``: ``_summary``). A session still being
-        talked is not listed."""
-        analysed = self.analysed()
+        showing (``shown``: ``_shown``, which a member check gives back); whether its member check can be given now
+        (``open``: ``recap.due``, against that analysis); and what the last one said (``checked``: ``_summary``). A
+        session still being talked is not listed, nor one an older version logged (left out everywhere)."""
+        covered = self._covered()
         sessions: list[dict[str, object]] = []
         for topic, nth, session in self.tokens.sessions_of(entry.person):
             events = self._events(session)
-            if not closed(events):
+            if not closed(events) or _older(events):
                 continue
             row: dict[str, object] = {"topic": topic, "nth": nth, "ready": False}
-            if session in analysed:
+            if session in covered:
+                since = covered[session]
                 state = self._replayed(events)
                 said = {e.seq: e.text or "" for e in events if e.kind == "said"}
                 row = {
@@ -568,8 +556,8 @@ class Site:
                     "ready": True,
                     "lines": _tree(state, said),
                     "pending": _pending(events, state),
-                    "shown": self.reader.grammar,
-                    "open": due(events, lines(state), self.reader.grammar),
+                    "shown": self._shown(since),
+                    "open": due(events, lines(state), since),
                     "checked": _summary(events),
                 }
             sessions.append(row)
@@ -579,16 +567,14 @@ class Site:
         """The member check of one of the person's sessions (``recap.member_check``), named by its topic and place
         (``mine``): the lines the person says are not quite their view, by their places in the tree, each with what
         they wrote instead; none is "that is my view". Recorded on the session's log, in one write, with nothing else
-        kept. 404 for a session that is not theirs; 409, with nothing logged, when no analysis has covered the session,
-        the tree they were shown is not this grammar's (``shown``: the places would name other lines), the view is not
-        open for a check (``recap.due``), or a place is not a line of it; 503, with nothing logged, when the engine
-        cannot read it now or the write fails (the check given again is then the whole of it)."""
+        kept. 404 for a session that is not theirs; 409, with nothing logged, when the latest analysis has not covered
+        the session, the tree they were shown is not this one (``shown``: the places would name other lines), the view
+        is not open for a check (``recap.due``), or a place is not a line of it; 503, with nothing logged, when the
+        engine cannot read it now or the write fails (the check given again is then the whole of it)."""
         given = _not_quite(body)
         topic, nth = body.get("topic"), body.get("nth")
         if given is None or not isinstance(topic, str) or type(nth) is not int:
             return 400, {"error": "the member check was not understood"}
-        if body.get("shown") != self.reader.grammar:
-            return 409, {"error": "this view cannot be checked now"}
         session = next(
             (
                 held
@@ -599,10 +585,13 @@ class Site:
         )
         if session is None:
             return 404, NOT_FOUND
-        if session not in self.analysed():
+        covered = self._covered()
+        if session not in covered or body.get("shown") != self._shown(covered[session]):
             return 409, {"error": "this view cannot be checked now"}
         try:
-            member_check(self._log(session), session, self.reader, *given)
+            member_check(
+                self._log(session), session, self.reader, *given, covered[session]
+            )
         except CheckRefused:
             return 409, {"error": "this view cannot be checked now"}
         except (EngineUnavailable, OSError) as error:
@@ -940,13 +929,13 @@ def make_server(
     answerer: Answerer,
     host: str = "127.0.0.1",
     port: int = PORT,
-    analysed: Analysed = tuple,
+    analysed: Analysed = lambda: None,
 ) -> ThreadingHTTPServer:
     """The server over ``data_dir`` (tokens, the sessions' logs), reading with ``grammar`` (already built: this never
     starts an engine), interviewing with ``interviewer`` and answering the group's questions with ``answerer``.
-    ``analysed`` gives, each time it is called, the ids of the sessions an analysis has covered: my view shows a
-    session's tree and takes its member check only then; none unless given. Not yet serving: the caller runs
-    ``serve_forever``."""
+    ``analysed`` gives, each time it is called, the latest analysis (``analysis.snapshot``; None unless given): the
+    group's questions are answered from it, and my view shows a session's tree and takes its member check only once
+    it has covered the session. Not yet serving: the caller runs ``serve_forever``."""
     return _Server(
         (host, port), Site(data_dir, grammar, interviewer, answerer, analysed)
     )
@@ -1011,8 +1000,15 @@ def main(argv: Sequence[str] | None = None, data_dir: Path = INTERVIEW_DIR) -> i
             return 1
         for text, reason in grammar.refused:
             print(f"the kernel refused {text!r}: {reason}", file=sys.stderr)
+        snapshot = load(data_dir)
         server = make_server(
-            data_dir, grammar, TemplateAgent(), NoAccount(), host, port
+            data_dir,
+            grammar,
+            TemplateAgent(),
+            NoAccount(),
+            host,
+            port,
+            analysed=lambda: snapshot,
         )
         print(f"serving http://{host}:{port}/ask", file=sys.stderr)
         server.serve_forever()

@@ -14,8 +14,8 @@ import re
 import socket
 import threading
 import time
-from collections.abc import Container, Iterator
-from dataclasses import dataclass
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -23,6 +23,10 @@ import pytest
 
 from construction_games.agent.answer import COUNTED, NO_ACCOUNT
 from construction_games.agent.harness import FAULT, Brief, Draft, RecheckFault
+from construction_games.analysis.categories import categorise, seed_categories
+from construction_games.analysis.snapshot import NOT_ANALYSED, Snapshot, line, make
+from construction_games.analysis.table import sessions_of
+from construction_games.growth.replay import replay, sessions
 from construction_games.interview.agent import Agent, TemplateAgent
 from construction_games.interview.harness import Harness
 from construction_games.interview.log import Event, InputLog
@@ -31,6 +35,7 @@ from construction_games.interview.reader import Reader
 from construction_games.interview.schema import TOPICS
 from construction_games.interview.state import Read, fold
 from construction_games.seed.build import Grammar
+from construction_games.seed.model import Seed
 from construction_games.web.server import TRY_AGAIN, main, make_server, mint
 from tests.interview.test_harness import (
     BECAUSE,
@@ -123,16 +128,53 @@ class Silent:
         return []
 
 
-class Every:
-    """Every session: what the analysis has covered, in the tests that are not about waiting for it."""
+#: when the tests' analyses were made
+MADE = "2026-11-20T10:04:31+00:00"
+#: the fake grammar's seed: no category, no term
+NO_SEED = Seed((), (), ())
+
+
+class Everyone(dict[str, int]):
+    """Every session, as an analysis that read none of it covers it: what the analysis has covered, in the tests that
+    are not about it."""
 
     def __contains__(self, session: object) -> bool:
         return True
 
+    def __missing__(self, session: str) -> int:
+        return 0
+
+
+def covering(sessions: Mapping[str, int]) -> Snapshot:
+    """An analysis that covered ``sessions`` (each with the last ``seq`` of it read) and found nothing."""
+    empty = make({}, lambda fill, topic: None, NO_SEED, seed_categories(NO_SEED), made=MADE, grammar="g-fake")  # fmt: skip
+    return replace(empty, sessions=sessions)
+
+
+def analysed(site: "Site") -> Snapshot:
+    """An analysis of every session logged under the site's data dir, as ``study analyse`` makes one but with no
+    engine: replayed under the fake grammar, each reading categorised by the categories its form carries (none
+    here), the session read up to its last event."""
+    read = site.grammar.fake.read_fn  # pyright: ignore[reportOptionalMemberAccess]
+    replays = {
+        sid: replay(events, read)
+        for path in sorted((site.data / "logs").glob("*.jsonl"))
+        for sid, events in sessions(InputLog(path)).items()
+    }
+    return make(
+        sessions_of(replays),
+        lambda fill, topic: categorise(fill, topic, site.grammar),
+        NO_SEED,
+        seed_categories(NO_SEED),
+        made=MADE,
+        grammar=site.grammar.hash,
+        covered={sid: found.events[-1].seq for sid, found in replays.items()},
+    )
+
 
 class Site:
-    """The server over ``data`` on an ephemeral port, serving in a thread. ``analysed`` is what the server is told an
-    analysis has covered: every session, until a test sets it to the session ids it wants."""
+    """The server over ``data`` on an ephemeral port, serving in a thread. ``analysed`` is the latest analysis the
+    server is given: one that covers every session, until a test sets another (or None)."""
 
     def __init__(
         self, data: Path, interviewer: Agent | None = None, answerer: Any = None
@@ -140,7 +182,7 @@ class Site:
         self.data: Path = data
         self.grammar: FakeGrammar = fake_grammar()
         self.answerer: Any = answerer if answerer is not None else Silent()
-        self.analysed: Container[str] = Every()
+        self.analysed: Snapshot | None = covering(Everyone())
         self.server = make_server(
             data,
             self.grammar,
@@ -443,7 +485,7 @@ def test_the_log_holds_the_route_status_and_timing_and_no_token_or_body(
         checked = {
             "topic": "decentralization",
             "nth": 0,
-            "shown": "g-fake",
+            "shown": "g-fake:0",
             "not_quite": [{"line": 1, "instead": SECRET}],
         }
         _ = site.request("POST", f"/api/me/{token}/check", json.dumps(checked).encode())
@@ -805,13 +847,17 @@ def check(
 ) -> tuple[int, dict[str, Any]]:
     """The page's member check of one session's view: the lines not quite right by their places, each with what the
     person wrote instead, and the showing they were looking at (``shown``: the one the server gives now, unless
-    given)."""
+    given; for a session my view does not show, the grammar's under an analysis that read none of it)."""
+    rows = site.get(f"/api/me/{token}")[1].get("sessions", [])
+    now = next(
+        (r.get("shown") for r in rows if (r["topic"], r["nth"]) == (topic, nth)), None
+    )
     status, view = site.post(
         f"/api/me/{token}/check",
         {
             "topic": topic,
             "nth": nth,
-            "shown": shown if shown is not None else site.grammar.fake.grammar,  # pyright: ignore[reportOptionalMemberAccess]
+            "shown": shown or now or f"{site.grammar.fake.grammar}:0",  # pyright: ignore[reportOptionalMemberAccess]
             "not_quite": [{"line": at, "instead": text} for at, text in not_quite],
         },
     )
@@ -845,7 +891,7 @@ def test_my_view_waits_for_the_close_and_then_for_the_analysis(site: Site):
     """The member check comes after analysis. A session still being talked is not on my view at all (the person sees
     no analysis of themselves while they talk); a finished one the analysis has not covered says only that the view
     will be ready; one it has covered shows the tree and its card."""
-    site.analysed = set()
+    site.analysed = None
     token = begun(site)
     for text in (MEANING, HOLD, BECAUSE):
         _ = say(site, token, text)
@@ -859,9 +905,9 @@ def test_my_view_waits_for_the_close_and_then_for_the_analysis(site: Site):
     logged = events_of(site.data, token)
     assert check(site, token)[0] == 409
     assert events_of(site.data, token) == logged
-    site.analysed = {"s-another"}
+    site.analysed = covering({"s-another": 3})
     assert mine(site, token) == waiting
-    site.analysed = {session_of(site, token)}
+    site.analysed = covering({session_of(site, token): 9})
     assert mine(site, token) == [
         {
             "topic": "decentralization",
@@ -869,7 +915,7 @@ def test_my_view_waits_for_the_close_and_then_for_the_analysis(site: Site):
             "ready": True,
             "lines": THREE,
             "pending": [],
-            "shown": "g-fake",
+            "shown": "g-fake:9",
             "open": True,
             "checked": None,
         }
@@ -880,7 +926,7 @@ def test_my_view_waits_for_the_close_and_then_for_the_analysis(site: Site):
 def test_none_is_analysed_unless_the_server_is_told(tmp_path: Path):
     server = make_server(tmp_path, fake_grammar(), TemplateAgent(), Silent(), port=0)
     try:
-        assert server.site.analysed() == ()  # pyright: ignore[reportAttributeAccessIssue]
+        assert server.site.analysed() is None  # pyright: ignore[reportAttributeAccessIssue]
     finally:
         server.server_close()
 
@@ -1025,21 +1071,24 @@ def test_a_member_check_that_cannot_be_taken_logs_nothing(site: Site):
 def test_a_later_analysis_reopens_a_card_only_when_it_changed_the_view(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    """One check per showing that changed. After a later analysis (another grammar) that shows the person no line
-    they have not answered, the tree says they looked it over and has no card. After one that reads something new
-    (here, their own correction), the card is open again, on the lines as they now stand."""
+    """One check per showing that changed. After a later analysis (another grammar; it read the check) that shows the
+    person no line they have not answered, the tree says they looked it over and has no card. After one that reads
+    something new (here, their own correction), the card is open again, on the lines as they now stand."""
     site = Site(tmp_path / "data")
     try:
         token = _interviewed(site)
         assert check(site, token, (1, FINE))[0] == 200  # no form reads the correction
     finally:
         site.stop()
+    read_up_to = {session_of(site, token): events_of(site.data, token)[-1].seq}
     later = Site(tmp_path / "data")
     later.grammar.fake.grammar = "g-later"  # pyright: ignore[reportOptionalMemberAccess]
+    later.analysed = covering(read_up_to)
     try:
         (row,) = mine(later, token)
         assert [line["words"] for line in row["lines"]] == ["nobody owns it", "handoffs"]  # fmt: skip
-        assert (row["open"], row["checked"], row["shown"]) == (False, "corrected", "g-later")  # fmt: skip
+        assert (row["open"], row["checked"]) == (False, "corrected")
+        assert row["shown"] == f"g-later:{read_up_to[session_of(later, token)]}"
         logged = events_of(later.data, token)
         assert check(later, token)[0] == 409
         assert events_of(later.data, token) == logged
@@ -1050,6 +1099,7 @@ def test_a_later_analysis_reopens_a_card_only_when_it_changed_the_view(
     monkeypatch.setitem(EXTRA, FINE, read)
     grown = Site(tmp_path / "data")
     grown.grammar.fake.grammar = "g-grown"  # pyright: ignore[reportOptionalMemberAccess]
+    grown.analysed = covering(read_up_to)
     try:
         (row,) = mine(grown, token)
         assert [line["words"] for line in row["lines"]] == [
@@ -1059,7 +1109,8 @@ def test_a_later_analysis_reopens_a_card_only_when_it_changed_the_view(
         ]
         assert (row["open"], row["checked"], row["pending"]) == (True, "corrected", [])
         # a page still open from before the analysis names lines of a view that is no longer shown: refused
-        assert check(grown, token, (1, ""), shown="g-later")[0] == 409
+        stale = f"g-later:{read_up_to[session_of(grown, token)]}"
+        assert check(grown, token, (1, ""), shown=stale)[0] == 409
         assert events_of(grown.data, token) == logged
         assert check(grown, token) == (200, {"checked": "kept"})
         shown = [e for e in events_of(grown.data, token) if e.kind == "recap"]
@@ -1097,7 +1148,7 @@ def test_my_view_is_the_persons_tree_across_their_sessions_with_the_words_behind
                 "nth": 0,
                 "ready": True,
                 "pending": [],
-                "shown": "g-fake",
+                "shown": "g-fake:0",
                 "open": True,
                 "checked": None,
                 "lines": [
@@ -1114,7 +1165,7 @@ def test_my_view_is_the_persons_tree_across_their_sessions_with_the_words_behind
                 "nth": 0,
                 "ready": True,
                 "pending": [],
-                "shown": "g-fake",
+                "shown": "g-fake:0",
                 "open": True,
                 "checked": None,
                 "lines": [
@@ -1188,10 +1239,12 @@ class Scripted:
 
 
 def _two_people(site: Site) -> list[str]:
+    """Two people's turns, then an analysis of them, which the site is given."""
     one, other = begun(site), begun(site)
     for text in (MEANING, HOLD):
         _ = say(site, one, text)
     _ = say(site, other, OWN_MEANING)
+    site.analysed = analysed(site)
     return [one, other]
 
 
@@ -1218,6 +1271,9 @@ def test_asking_the_group_gives_the_account_over_its_records_and_nothing_of_a_pe
     ]
     assert found["activation"]["grammar"] == "g-fake"
     assert (found["note"], found["forms"], found["counted"]) == ("", [], COUNTED)
+    assert found["analysed"] == (
+        "From the analysis made on 20 November 2026 at 10:04 UTC, which covers 2 people."
+    )
     assert len(scripted.given) == 1
     body = json.dumps(found)
     for words in (
@@ -1260,5 +1316,129 @@ def test_a_withheld_answer_says_its_fixed_message_only(
     monkeypatch.setattr("construction_games.web.server.answer", withheld)
     assert site.post("/api/ask", {"question": UNREAD_BY_CATEGORIES}) == (
         200,
-        {"withheld": FAULT},
+        {"withheld": FAULT, "analysed": line(site.analysed)},
     )
+
+
+def test_with_no_analysis_the_group_page_says_the_material_has_not_been_analysed_yet(
+    site: Site,
+):
+    _ = _two_people(site)
+    site.analysed = None
+    assert site.post("/api/ask", {"question": UNREAD_BY_CATEGORIES}) == (
+        200,
+        {"analysed": NOT_ANALYSED},
+    )
+    assert site.answerer.asked == 0
+
+
+def test_the_answer_comes_from_the_analysis_not_from_the_logs_as_they_are_now(
+    site: Site,
+):
+    """Turns given after the analysis are in no answer until the next one: the server reads, it does not analyse."""
+    _ = _two_people(site)
+    before = site.post("/api/ask", {"question": UNREAD_BY_CATEGORIES})
+    third = begun(site)
+    _ = say(site, third, QUOTED_MEANING)
+    assert site.post("/api/ask", {"question": UNREAD_BY_CATEGORIES}) == before
+    site.analysed = analysed(site)
+    after = site.post("/api/ask", {"question": UNREAD_BY_CATEGORIES})[1]
+    assert after["analysed"].endswith("which covers 3 people.")
+
+
+def test_the_server_never_builds_a_category_grammar(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+):
+    """Whatever it serves (an interview, my view, a member check, a question to the group), the server builds no
+    category grammar: the analysis categorised, and the snapshot holds what it found."""
+    built: list[object] = []
+
+    def builder(*args: object, **kwargs: object) -> object:
+        built.append(args)
+        raise AssertionError("the server built a category grammar")
+
+    for where in ("category_grammar", "categories"):
+        monkeypatch.setattr(
+            f"construction_games.analysis.{where}.build_categories", builder
+        )
+    token = _interviewed(site)
+    assert mine(site, token)[0]["ready"]
+    assert check(site, token)[0] == 200
+    _ = _two_people(site)
+    assert site.post("/api/ask", {"question": UNREAD_BY_CATEGORIES})[0] == 200
+    assert built == []
+
+
+def test_a_question_to_the_group_is_answered_while_a_turn_holds_the_lock(site: Site):
+    """The answer reads the snapshot alone, so it waits for no interview (ruling 4)."""
+    _ = _two_people(site)
+    held = cast(Any, site.server).site.lock
+    held.acquire()
+    try:
+        status, found = site.post("/api/ask", {"question": UNREAD_BY_CATEGORIES})
+    finally:
+        held.release()
+    assert status == 200 and found["sentences"]
+
+
+def test_an_analysis_that_reads_a_correction_under_the_same_grammar_reopens_the_card(
+    tmp_path: Path,
+):
+    """An analysis notes the analyst's reading of a correction no form read (an ``agent_fill`` naming its turn) and
+    leaves the grammar as it was: under it, the reading is in the tree, the correction no longer pending, and the
+    card open again, once."""
+    site = Site(tmp_path / "data")
+    try:
+        token = _interviewed(site)
+        assert check(site, token, (1, FINE))[0] == 200
+        [pending] = mine(site, token)[0]["pending"]
+        assert pending["instead"] == FINE
+    finally:
+        site.stop()
+    log = InputLog(tmp_path / "data" / "logs" / f"{session_of(site, token)}.jsonl")
+    last = log.events()[-1]
+    start = FINE.index("fine for us")
+    note = replace(
+        last,
+        kind="agent_fill",
+        seq=last.seq + 1,
+        text=None,
+        state="position",
+        about="decentralization",
+        span=(start, start + len("fine for us")),
+        model="m-analyst",
+        turn=last.seq,
+    )
+    log.append(note)
+    again = Site(tmp_path / "data")
+    again.analysed = covering({session_of(again, token): note.seq})
+    try:
+        (row,) = mine(again, token)
+        assert [line["words"] for line in row["lines"]] == [
+            "nobody owns it",
+            "fine for us",
+            "handoffs",
+        ]
+        assert (row["open"], row["pending"]) == (True, [])
+        assert check(again, token) == (200, {"checked": "kept"})
+        assert not mine(again, token)[0]["open"]
+    finally:
+        again.stop()
+
+
+def test_a_session_an_older_version_logged_is_not_on_my_view(tmp_path: Path):
+    data = tmp_path / "data"
+    token = mint(data)["decentralization"]
+    session = "s-000000000old"
+    person = tokens_of(data)[token]["person"]
+    held = json.loads((data / "tokens.json").read_text(encoding="utf-8"))
+    held[token]["sessions"] = [session]
+    (data / "tokens.json").write_text(json.dumps(held), encoding="utf-8")
+    log = InputLog(data / "logs" / f"{session}.jsonl")
+    log.append(Event("reflected", session, person, TOPIC, 1, state="meaning", about=TOPIC))  # fmt: skip
+    log.append(Event("closed", session, person, TOPIC, 2))
+    site = Site(data)
+    try:
+        assert mine(site, token) == []
+    finally:
+        site.stop()

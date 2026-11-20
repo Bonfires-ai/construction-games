@@ -89,8 +89,9 @@ function forms(given) {
   return [el("p", { className: "soft", text: "That question matches nothing yet. These can be asked:" }), el("div", { className: "forms" }, ...buttons)];
 }
 
-function render(answer) {
+function shown(answer) {
   if (answer.withheld) return [el("p", { className: "notice", text: answer.withheld })];
+  if (!answer.sentences) return [];
   if (!answer.sentences.length) return forms(answer.forms || []);
   if (!answer.account.length) {
     return [el("p", { className: "soft", text: answer.note }), records(answer, answer.references, true)];
@@ -99,6 +100,11 @@ function render(answer) {
     el("p", { text: paragraph.text }),
     ...paragraph.quotations.map((quoted) => quotation(quoted.text, quoted.work, quoted.passage)),
     records(answer, paragraph.references, false)));
+}
+
+/* the answer, then the plain line of the analysis it comes from (when it was made, how many people it covers) */
+function render(answer) {
+  return [...shown(answer), el("p", { className: "soft small", text: answer.analysed })];
 }
 
 async function ask() {
@@ -110,7 +116,7 @@ async function ask() {
   const { data } = await call("POST", "/api/ask", { question: text });
   busy = false;
   byId("ask").disabled = false;
-  if (data && (data.withheld || data.sentences)) byId("answer").replaceChildren(...render(data));
+  if (data && data.analysed) byId("answer").replaceChildren(...render(data));
   else showNotice((data && data.notice) || TRY_AGAIN);
 }
 

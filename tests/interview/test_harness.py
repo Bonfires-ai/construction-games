@@ -1354,7 +1354,7 @@ def test_the_demonstration_grammar_reads_a_meaning_and_an_asked_reason(
         [form] = [
             name for name in meaning.receipt.constructions if name.startswith("means")
         ]
-        member_check(log, log.events()[0].session, reader, [], {})
+        member_check(log, log.events()[0].session, reader, [], {}, 0)
         graded = [(e.grade, e.constructions) for e in log.events() if e.kind == "graded"]  # fmt: skip
         assert ("elaborated_yes", meaning.receipt.constructions) in graded
         assert form in meaning.receipt.constructions and len(graded) == 3

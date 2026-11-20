@@ -26,6 +26,7 @@ from construction_games.interview.policy import CLOSING_LINE
 from construction_games.interview.reader import EngineUnavailable
 from construction_games.interview.recap import (
     CheckRefused,
+    corrections,
     due,
     layout,
     lines,
@@ -134,14 +135,17 @@ def check(
     rejected: Sequence[int] = (),
     corrections: Mapping[int, str] | None = None,
     log: InputLog | None = None,
+    since: int = 0,
 ) -> None:
-    """The member check of the session, as the my-view route gives it: over its log, with the reader there is."""
+    """The member check of the session, as the my-view route gives it: over its log, with the reader there is, under
+    the analysis that read the session up to ``since`` (by default, one that read none of it)."""
     member_check(
         log or s.log,
         s.session,
         s.reader,  # pyright: ignore[reportArgumentType]
         rejected,
         corrections or {},
+        since,
     )
 
 
@@ -267,7 +271,7 @@ def test_a_member_check_on_an_open_session_is_refused(s: Session):
     _ = s.opened()
     _ = s.exchange(MEANING, HOLD)
     before = s.events()
-    assert not due(before, lines(state(s)), "g-fake")
+    assert not due(before, lines(state(s)), 0)
     with pytest.raises(CheckRefused):
         check(s)
     assert s.events() == before
@@ -295,34 +299,92 @@ def test_a_place_that_is_not_a_rejected_line_is_refused(
 
 
 def test_a_view_is_checked_again_only_when_a_later_analysis_changed_it(s: Session):
-    """One check per showing that changed. The same grammar: never again. Another grammar that shows no line the
-    person has not answered: not again. Another grammar that reads something new (here, their own correction): a new
+    """One check per showing that changed. Under the analysis it was given under (one that read the session up to
+    before the check): never again. A later analysis (it read the check) that shows no line the person has not
+    answered: not again. A later one that reads something new (here, their own correction, by a grown form): a new
     showing, of the lines as they then stand."""
     _ = interviewed(s)
-    assert due(s.events(), lines(state(s)), "g-fake")
+    assert due(s.events(), lines(state(s)), 0)
     check(s, [1], {1: FINE})  # no form reads the correction yet
     once = s.events()
-    assert not due(once, lines(state(s)), "g-fake")
+    assert not due(once, lines(state(s)), 0)
     with pytest.raises(CheckRefused):
         check(s)
+    read = once[-1].seq  # a later analysis read the session up to here
     s.reader = LaterGrammar()
     assert [line[3] for line in lines(state(s))] == ["nobody owns it", "handoffs"]
-    assert not due(once, lines(state(s)), "g-later")
+    assert not due(once, lines(state(s)), read)
     with pytest.raises(CheckRefused):
-        check(s)
+        check(s, since=read)
     assert s.events() == once
     s.reader = LaterReads()
     shown = lines(state(s))
     assert [line[3] for line in shown] == ["nobody owns it", "fine for us", "handoffs"]
-    assert due(once, shown, "g-grown")
-    check(s)
+    assert due(once, shown, read)
+    check(s, since=read)
     showings = [e for e in s.events() if e.kind == "recap"]
     assert [e.grammar for e in showings] == ["g-fake", "g-grown"]
     assert showings[1].lines == shown
     assert records(s)[1][0] == "yes"
     assert statuses(s)["too slow"] == "reopened"  # what was rejected stays so
     assert statuses(s)["fine for us"] == "confirmed"
-    assert not due(s.events(), lines(state(s)), "g-grown")
+    assert not due(s.events(), lines(state(s)), read)
+
+
+def test_a_later_analysis_that_reads_a_correction_under_the_same_grammar_opens_the_view(
+    s: Session,
+):
+    """An analysis can change a view without changing the grammar: it notes a reading of a correction no form read
+    (an ``agent_fill`` naming the correction's turn). The view is open again under that analysis (it read the session
+    up to its note), and not under the one before it."""
+    _ = interviewed(s)
+    check(s, [1], {1: FINE})
+    before = s.events()
+    turn = before[-1].seq  # the correction's turn
+    start = FINE.index("fine for us")
+    s.log.append(
+        Event(
+            "agent_fill",
+            s.session,
+            before[0].person,
+            TOPIC,
+            turn + 1,
+            state="position",
+            about="decentralization",
+            span=(start, start + len("fine for us")),
+            model="m-analyst",
+            turn=turn,
+        )
+    )
+    shown = lines(state(s))
+    assert [line[3] for line in shown] == ["nobody owns it", "fine for us", "handoffs"]
+    assert not due(
+        s.events(), shown, before[0].seq
+    )  # the analysis the check was given under
+    assert due(
+        s.events(), shown, turn + 1
+    )  # the one that read the check and noted the reading
+    check(s, since=turn + 1)
+    assert statuses(s)["fine for us"] == "confirmed"
+
+
+def test_a_correction_is_unread_until_a_reading_from_its_own_turn_stands_at_its_place(
+    s: Session,
+):
+    """A member check's corrections (``recap.corrections``): each correction turn with the line's place it answers,
+    and whether a reading from that turn stands there: a form's reading, or the analyst's note of it."""
+    _ = interviewed(s)
+    check(s, [1, 2], {1: FINE, 2: COSTLY})
+    found = corrections(s.events(), state(s))
+    assert [(a.state, a.text, w.text, read) for a, w, read in found] == [
+        ("position", "too slow", FINE, False),
+        (
+            "reason",
+            "handoffs",
+            COSTLY,
+            False,
+        ),  # read as a position, not at the reason's place
+    ]
 
 
 def test_a_correction_no_form_reads_leaves_the_line_rejected_and_keeps_its_words(

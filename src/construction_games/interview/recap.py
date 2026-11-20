@@ -42,8 +42,14 @@ reopened, and neither of the last two counts. Everything is read before the writ
 now logs nothing.
 
 When a view is open for a check (``due``): the session is closed, the view holds a line, and either the person has
-answered no showing of it yet, or a later analysis changed it: the reader's grammar is not that of the showing they
-answered last, and the view holds a line no showing they answered put to them. So one check per showing that changed.
+answered no showing of it yet, or a later analysis changed it: the showing they answered last came before the latest
+analysis that covered the session (that analysis read it), and the view holds a line no showing they answered put to
+them. An analysis can change a view under the same grammar (it notes a reading of a correction no form read), so an
+analysis is named by what it read of the session, not by a grammar hash. So one check per showing that changed.
+
+The corrections (``corrections``): each turn a member check logged for a correction, with whether a reading from it
+stands at its line's place; one that holds none is shown on my view as the person's own words until an analysis reads
+it (``study analyse``: the forms, else the analyst's note).
 """
 
 from __future__ import annotations
@@ -71,6 +77,7 @@ from construction_games.interview.state import (
 __all__ = [
     "CheckRefused",
     "checked",
+    "corrections",
     "due",
     "identity_of",
     "layout",
@@ -258,19 +265,45 @@ def showings(events: Sequence[Event]) -> list[Event]:
     ]
 
 
-def due(events: Sequence[Event], shown: Sequence[Line], grammar: str) -> bool:
-    """Whether the view ``shown`` (``lines`` of the session ``events`` as a reader of ``grammar`` reads it) is open
-    for a member check (see the module docstring): one check per showing that changed."""
+def due(events: Sequence[Event], shown: Sequence[Line], since: int) -> bool:
+    """Whether the view ``shown`` (``lines`` of the session ``events`` as the reader there is reads it) is open for a
+    member check (see the module docstring): one check per showing that changed. ``since`` names the latest analysis
+    that covered the session: the ``seq`` of the last event of it that analysis read. A showing answered after it was
+    answered under that analysis; one it read came before it."""
     if not closed(events) or not shown:
         return False
     answered = showings(events)
     if not answered:
         return True
-    if answered[-1].grammar == grammar:
+    if answered[-1].seq > since:
         return False
     topic = events[0].topic
     seen = {identity_of(line, topic) for move in answered for line in move.lines or ()}
     return any(identity_of(line, topic) not in seen for line in shown)
+
+
+def corrections(
+    events: Sequence[Event], state: SessionState
+) -> list[tuple[Event, Event, bool]]:
+    """The corrections the person wrote at the session's member checks, in order: each turn after the close that
+    answers a correction's place (an ``asked`` event after the close, naming the line it replaces) and holds words,
+    as that ``asked`` event, the ``said`` event and whether a reading from that turn stands at that place in
+    ``state`` (proposed or confirmed: a form's reading, or the analyst's note of it)."""
+    said = {event.seq: event for event in events if event.kind == "said"}
+    end = next((event.seq for event in events if event.kind == "closed"), None)
+    found: list[tuple[Event, Event, bool]] = []
+    for turn, move in paired(events)[0].items():
+        if end is None or move is None or move.kind != "asked" or move.seq < end:
+            continue
+        if not (said[turn].text or "").strip():
+            continue
+        place = _key(state.topic, move.state or "", move.about or "")
+        read = any(
+            fill.turn == turn and fill.status in ("proposed", "confirmed")
+            for fill in state.fills.get(place, [])
+        )
+        found.append((move, said[turn], read))
+    return found
 
 
 def member_check(
@@ -279,14 +312,15 @@ def member_check(
     reader: Reader,
     rejected: Collection[int],
     corrections: Mapping[int, str],
+    since: int,
 ) -> None:
     """The person's member check of the session ``session`` of ``log``, as ``reader`` reads it (see the module
     docstring): ``rejected`` the places, among the lines of its view (``lines``), of the lines the person says are not
-    quite theirs (none: that is their view); ``corrections`` what they would say instead, by place, for any of them.
-    Every line left as it is is confirmed. ``CheckRefused``, with nothing logged, unless the view is open for a check
-    (``due``), and for a place that is not a line or a correction of a line not rejected; ``EngineUnavailable``, with
-    nothing logged, when the session or a correction cannot be read now; whatever the one write raises, with nothing
-    logged."""
+    quite theirs (none: that is their view); ``corrections`` what they would say instead, by place, for any of them;
+    ``since`` the last ``seq`` of the session the latest analysis that covered it read (``due``). Every line left as
+    it is is confirmed. ``CheckRefused``, with nothing logged, unless the view is open for a check (``due``), and for a
+    place that is not a line or a correction of a line not rejected; ``EngineUnavailable``, with nothing logged, when
+    the session or a correction cannot be read now; whatever the one write raises, with nothing logged."""
     events = sorted(log.events(session), key=lambda event: event.seq)
     topic = events[0].topic if events else ""
     held: dict[tuple[str, Key | None], list[Read]] = {}
@@ -298,7 +332,7 @@ def member_check(
 
     state = fold(events, read, topic)
     shown = lines(state)
-    if not due(events, shown, reader.grammar):
+    if not due(events, shown, since):
         raise CheckRefused("the view is not open for a member check")
     places = set(rejected)
     if any(not 0 <= at < len(shown) for at in places) or any(

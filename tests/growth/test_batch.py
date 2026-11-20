@@ -933,7 +933,7 @@ def interviewed(
             _ = harness.turn(text)
             kinds.append(harness.next().kind)
         if check:
-            member_check(log, f"s-{person}", reader, [], {})
+            member_check(log, f"s-{person}", reader, [], {}, 0)
     finally:
         reader.close()
     return kinds
