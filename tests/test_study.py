@@ -237,6 +237,131 @@ def test_passes_run_until_one_adds_nothing_or_growth_stops(
     assert Categories(tmp_path / "categories").head() == seed_categories(SEED)
 
 
+class Asking:
+    """A proposer that counts the requests it is given, and raises on each when it ``fails`` (a model that cannot be
+    reached)."""
+
+    def __init__(self, fails: bool = False) -> None:
+        self.calls: int = 0
+        self.fails: bool = fails
+
+    def propose(self, *given: object) -> None:
+        del given
+        self.calls += 1
+        if self.fails:
+            raise RuntimeError("the model cannot be reached")
+
+
+def asking(added: list[tuple[int, int]]) -> Any:
+    """A batch that asks the same two things each pass, as the real one asks again what its forms still do not read:
+    one sentence of the form proposer, one group of the category proposer; a raise is counted, as the batch counts it.
+    Each pass adds what ``added`` says."""
+    left = list(added)
+
+    def batch(log: InputLog, head: Any, seed: Any, forms: Any, engine: Any, store: Any, grouper: Any) -> Any:  # fmt: skip
+        del log, engine, store
+        errors = [0, 0]
+        for at, ask in enumerate(
+            (
+                lambda: forms.propose(
+                    "an unread sentence.", "reason", ("reason",), None
+                ),  # fmt: skip
+                lambda: grouper.propose(("a text", "another text"), "position", TOPIC),
+            )
+        ):
+            try:
+                ask()
+            except Exception:
+                errors[at] += 1
+        new_forms, new_categories = left.pop(0)
+        made = BatchReport(root(SEED).hash, 0.0, 0.0, 0.0, new_forms, new_categories, [], [], proposed=1,  # fmt: skip
+                           proposer_errors=errors[0], category_errors=errors[1])  # fmt: skip
+        return head, made, seed_categories(seed)
+
+    return batch
+
+
+def grow(data: Path, forms: Any, grouper: Any, said_lines: list[str]) -> Any:
+    return study._grow(  # pyright: ignore[reportPrivateUsage]
+        data,
+        study._sessions(data),  # pyright: ignore[reportPrivateUsage]
+        SEED,
+        UntouchableEngine(),  # pyright: ignore[reportArgumentType]
+        Versions(data / "versions"),
+        Categories(data / "categories"),
+        forms,
+        grouper,
+        say=said_lines.append,
+    )
+
+
+def test_each_pass_says_when_it_begins_and_what_it_did_and_asks_nothing_twice_in_a_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """A pass can take minutes: it says when it begins and, when it ends, what it sent to the proposers and what it
+    added, refused and failed. A request a later pass of the same run makes again (its sentence still unread) gets
+    the first reply, and is not sent again."""
+    logged(tmp_path, *finished("s-1", "p-1"), *finished("s-2", "p-2"))
+    monkeypatch.setattr(study, "run_batch", asking([(1, 0), (0, 0)]))
+    forms, grouper, lines = Asking(), Asking(), []
+    _, reports = grow(tmp_path, forms, grouper, lines)
+    assert (len(reports), forms.calls, grouper.calls) == (2, 1, 1)
+    version = root(SEED).hash[:12]
+    assert lines == [
+        "Pass 1 begins over 2 finished sessions; a pass builds the category grammars, which takes a few minutes.",
+        f"Pass 1 done, version {version}: 1 sentence and 1 group sent to the proposers, 0 more answered from "
+        + "earlier in this run; 1 new form and 0 new categories; refused: none; failed: 0.",
+        "Pass 2 begins over 2 finished sessions; a pass builds the category grammars, which takes a few minutes.",
+        f"Pass 2 done, version {version}: 0 sentences and 0 groups sent to the proposers, 2 more answered from "
+        + "earlier in this run; 0 new forms and 0 new categories; refused: none; failed: 0.",
+    ]
+
+
+def test_a_pass_whose_every_model_call_failed_stops_the_analysis(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """A wrong model id or a bad key fails every call: such a pass adds nothing, which is no saturation. The analysis
+    stops with the number of calls that failed, and keeps nothing of that pass."""
+    logged(tmp_path, *finished("s-1", "p-1"))
+    monkeypatch.setattr(study, "run_batch", asking([(0, 0)]))
+    with pytest.raises(study.ModelFailed) as stopped:
+        _ = grow(tmp_path, Asking(fails=True), Asking(fails=True), [])
+    assert (stopped.value.passno, stopped.value.calls) == (1, 2)
+    monkeypatch.setattr(study, "run_batch", asking([(0, 0)]))
+    _, reports = grow(
+        tmp_path, Asking(fails=True), Asking(), []
+    )  # one failed of two: a pass like any other
+    assert reports[0].proposer_errors == 1
+
+
+class StoppedEngine:
+    """An engine never started: the command only stops it."""
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        del args, kwargs
+
+    def stop(self) -> None:
+        return None
+
+
+def test_when_every_model_call_failed_the_command_says_so_and_writes_no_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    logged(tmp_path, *finished("s-1", "p-1"))
+
+    def failing(*args: object, **kwargs: object) -> object:
+        raise study.ModelFailed(1, 7)
+
+    monkeypatch.setattr(study, "RuntimeEngine", StoppedEngine)
+    monkeypatch.setattr(study, "analyse", failing)
+    assert main(["analyse"], data_dir=tmp_path, port=free_port()) == 1
+    assert capsys.readouterr().err.strip() == (
+        "Every model call of pass 1 failed (7 calls): check the model id and the key. The passes before it are "
+        + "saved; no snapshot was written, and the last one stands."
+    )
+    assert not (tmp_path / SNAPSHOT).exists()
+
+
 def test_what_analyse_says_holds_counts_and_hashes_and_no_word_of_an_interview(
     tmp_path: Path,
 ):
@@ -247,11 +372,8 @@ def test_what_analyse_says_holds_counts_and_hashes_and_no_word_of_an_interview(
         1, 1, 0, 0, passes=(one, report(0, 0)), corrections=(1, 1, 0), snapshot=snapshot
     )
     lines = said(made, tmp_path)
-    assert lines[1] == (
-        f"Pass 1, version {root(SEED).hash[:12]}: 1 new form and 0 new categories from 0 proposals; refused: none; "
-        + "failed: 0."
-    )
-    assert "The grammar stopped finding anything new after 2 passes." in lines
+    assert lines[1] == "The grammar stopped finding anything new after 2 passes."
+    assert not any(line.startswith("Pass ") for line in lines)  # each said as it ended
     assert (
         "Corrections: 1 read by the grammar's forms, 1 noted by the analyst, 0 left unread."
         in lines

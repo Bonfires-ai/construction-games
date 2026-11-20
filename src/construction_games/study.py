@@ -17,7 +17,11 @@ left for the next analysis. The analysis covers the finished ones:
    directory, removed after), each grown from the head of the saved versions (``versions/``: the seed's root saved
    first when there is none) and of the category store (``categories/``), each child saved, the version first, then
    its category set (``run_batch``'s docstring). It runs to saturation: until a pass adds no form and no category, or
-   ``should_stop`` (the last two added no category).
+   ``should_stop`` (the last two added no category). A pass can take many minutes (one model request per sentence
+   the forms do not read, then the category grammars), so each says when it begins and, when it ends, what it sent,
+   added, refused and failed. A request a later pass of the same run makes again (its sentence still unread) is
+   answered from the first reply, not sent again (``_Once``). A pass whose every model request failed (a wrong model
+   id, a bad key) is no saturation: the analysis stops there (``ModelFailed``), with no snapshot written.
 3. The final grammar is built and the covered sessions replayed under it. Each member check's correction no reading
    holds yet (``recap.corrections``) goes to the analyst (``roles.ModelNoter``, offline ``NoNotes``): what it notes is
    held to an interviewer's bounds (a quote found word for word in the correction, not a bare yes or no, a reachable
@@ -47,11 +51,11 @@ import os
 import socket
 import sys
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Protocol, cast
+from typing import Any, Protocol, cast
 
 import httpx
 from memory_kernel.runtime.engine import RuntimeEngine, RuntimeEngineError
@@ -166,6 +170,10 @@ def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
+def _silent(line: str) -> None:
+    del line
+
+
 def analyse(
     data_dir: Path,
     seed: Seed,
@@ -174,10 +182,12 @@ def analyse(
     grouper: CategoryProposer,
     noter: Noter,
     model: str = "",
+    say: Callable[[str], None] = _silent,
 ) -> Analysis:
     """The analysis of the sessions under ``data_dir`` (see the module docstring) on ``engine``, which nothing else
     uses meanwhile, with the batch's proposers ``forms`` and ``grouper`` and the analyst ``noter`` (``model`` names
-    it on the notes it logs). It touches no engine when it has nothing new to read."""
+    it on the notes it logs); ``say`` is told, as it goes, what takes time (counts only). It touches no engine when
+    it has nothing new to read. ``ModelFailed`` when every model call of a pass failed: no snapshot is written."""
     held = _sessions(data_dir)
     older = {
         sid
@@ -210,11 +220,12 @@ def analyse(
     if not new:
         return replace(counted, standing=previous)
     head, reports = _grow(
-        data_dir, finished, seed, engine, versions, store, forms, grouper
+        data_dir, finished, seed, engine, versions, store, forms, grouper, say
     )
     grammar = build_version(seed, head, engine)
     replays, notes = _read(finished, grammar, noter, model)
     categories = category_base(store, seed)
+    say("Categorising every reading with the category grammars: this takes a few minutes.")  # fmt: skip
     made = _now()
     snapshot = make(
         sessions_of(replays),
@@ -235,6 +246,48 @@ def analyse(
     return replace(counted, passes=tuple(reports), corrections=notes, snapshot=snapshot)
 
 
+class ModelFailed(RuntimeError):
+    """Every request of one pass to the proposers failed (a wrong model id, a bad key, an outage): the pass added
+    nothing, and that is no saturation. Nothing of that pass is kept and no snapshot is written. A fixed message of
+    counts."""
+
+    def __init__(self, passno: int, calls: int) -> None:
+        super().__init__(f"every model call of pass {passno} failed ({calls} calls)")
+        self.passno: int = passno
+        self.calls: int = calls
+
+
+class _Once:
+    """A proposer each distinct request reaches once in a run: a later pass that makes the same request again (a
+    sentence its forms still do not read, a group still uncategorised) gets the first reply. A request that raised is
+    not kept, so a later pass asks it again. It counts the requests sent on, those answered from earlier in the run,
+    and those that raised."""
+
+    def __init__(self, inner: object) -> None:
+        self._inner: Any = inner
+        self._kept: dict[object, object] = {}
+        self.sent: int = 0
+        self.remembered: int = 0
+        self.failed: int = 0
+
+    def propose(self, *given: Any, **named: Any) -> Any:
+        key = (given, tuple(sorted(named.items())))
+        if key in self._kept:
+            self.remembered += 1
+            return self._kept[key]
+        self.sent += 1
+        try:
+            found = cast(object, self._inner.propose(*given, **named))
+        except Exception:
+            self.failed += 1
+            raise
+        self._kept[key] = found
+        return found
+
+    def counts(self) -> tuple[int, int, int]:
+        return self.sent, self.remembered, self.failed
+
+
 def _grow(
     data_dir: Path,
     finished: Mapping[str, tuple[Path, tuple[Event, ...]]],
@@ -244,34 +297,70 @@ def _grow(
     store: Categories,
     forms: GapProposer,
     grouper: CategoryProposer,
+    say: Callable[[str], None] = _silent,
 ) -> tuple[GrammarVersion, list[BatchReport]]:
     """Passes of the batch over the ``finished`` sessions until one adds no form and no category, or ``should_stop``;
-    each child saved, the version first, then its category set (the stores' roots first when they are empty). The
-    final head and the passes' reports."""
+    each child saved, the version first, then its category set (the stores' roots first when they are empty). Each
+    proposer reaches a distinct request once in the run (``_Once``). Each pass says when it begins and what it did
+    (``say``: counts only). ``ModelFailed`` when every request of a pass to the proposers failed, before anything of it
+    is saved. The final head and the passes' reports."""
     head = versions.head()
     if head is None:
         head = root(seed)
         versions.save(head)
     if store.head() is None:
         store.save(seed_categories(seed))
+    once_forms, once_groups = _Once(forms), _Once(grouper)
     log = InputLog(data_dir / f".analysis-{uuid.uuid4().hex}.jsonl")
     reports: list[BatchReport] = []
     try:
         log.extend([event for _, events in finished.values() for event in events])
         while True:
-            child, report, grown = run_batch(
-                log, head, seed, forms, engine, store, grouper
+            passno = len(reports) + 1
+            say(
+                f"Pass {passno} begins over {_plural(len(finished), 'finished session', 'finished sessions')}; "
+                + "a pass builds the category grammars, which takes a few minutes."
             )
+            before = (once_forms.counts(), once_groups.counts())
+            child, report, grown = run_batch(
+                log, head, seed, once_forms, engine, store, once_groups
+            )
+            (sent, remembered, failed), (groups, kept, groups_failed) = (
+                tuple(now - then for now, then in zip(after, earlier, strict=True))
+                for after, earlier in zip(
+                    (once_forms.counts(), once_groups.counts()), before, strict=True
+                )
+            )
+            if sent + groups and failed + groups_failed == sent + groups:
+                raise ModelFailed(passno, sent + groups)
             versions.save(child)
             store.save(grown)
             head = child
             reports.append(report)
+            say(_pass_line(passno, report, sent, groups, remembered + kept))
             if (report.new_forms, report.new_categories) == (0, 0) or should_stop(
                 reports
             ):
                 return head, reports
     finally:
         log.path.unlink(missing_ok=True)
+
+
+def _pass_line(
+    passno: int, report: BatchReport, sentences: int, groups: int, remembered: int
+) -> str:
+    """What a pass did, said when it ends: what it sent to the proposers and what it answered from earlier in the run,
+    what it added, refused (by fixed reason) and failed. Counts and a version hash only."""
+    refused = (
+        "; ".join(f"{why} {n}" for why, n in sorted(report.refused.items())) or "none"
+    )
+    return (
+        f"Pass {passno} done, version {report.version[:12]}: {_plural(sentences, 'sentence', 'sentences')} and "
+        f"{_plural(groups, 'group', 'groups')} sent to the proposers, {remembered} more answered from earlier in "
+        f"this run; {_plural(report.new_forms, 'new form', 'new forms')} and "
+        f"{_plural(report.new_categories, 'new category', 'new categories')}; refused: {refused}; "
+        f"failed: {report.proposer_errors + report.category_errors}."
+    )
 
 
 def _read(
@@ -480,18 +569,7 @@ def said(analysis: Analysis, data_dir: Path) -> list[str]:
         return out
     if not analysis.covered:
         out.append("Nothing to analyse yet: the snapshot says so.")
-    for n, report in enumerate(analysis.passes, start=1):
-        refused = (
-            "; ".join(f"{why} {count}" for why, count in sorted(report.refused.items()))
-            or "none"
-        )
-        failed = report.proposer_errors + report.category_errors
-        out.append(
-            f"Pass {n}, version {report.version[:12]}: {_plural(report.new_forms, 'new form', 'new forms')} and "
-            f"{_plural(report.new_categories, 'new category', 'new categories')} from "
-            f"{_plural(report.proposed, 'proposal', 'proposals')}; refused: {refused}; failed: {failed}."
-        )
-    if analysis.passes:
+    if analysis.passes:  # each pass said what it did as it ended (``_pass_line``)
         last = analysis.passes[-1]
         if (last.new_forms, last.new_categories) == (0, 0):
             out.append(
@@ -695,6 +773,11 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _progress(line: str) -> None:
+    """A line of what the analysis is doing, printed at once (a pass can take many minutes)."""
+    print(line, flush=True)
+
+
 def _in_use(port: int) -> bool:
     """Whether something listens on ``port`` on this machine."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
@@ -749,6 +832,7 @@ def main(
                 roles.ModelCategoryProposer(model, on),
                 roles.ModelNoter(model, on),
                 model,
+                say=_progress,
             )
         else:
             made = analyse(
@@ -758,7 +842,15 @@ def main(
                 roles.NoForms(),
                 roles.NoCategories(),
                 roles.NoNotes(),
+                say=_progress,
             )
+    except ModelFailed as failed:
+        print(
+            f"Every model call of pass {failed.passno} failed ({failed.calls} calls): check the model id and the "
+            + "key. The passes before it are saved; no snapshot was written, and the last one stands.",
+            file=sys.stderr,
+        )
+        return 1
     except _FAULTS as exc:
         print(
             f"The analysis stopped: {type(exc).__name__}. What it saved before stands.",
