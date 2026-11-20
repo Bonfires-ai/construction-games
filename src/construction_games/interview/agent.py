@@ -293,14 +293,16 @@ def choice_block(places: Sequence[Place]) -> str:
 
 
 #: the head of the model's choice: a number of one or two digits at the start of the reply, after markup or a label
-#: ("**2**", "# 2", "Place: 2", "I choose place 2."), closed by a mark, the end of its line or a capital letter glued
+#: ("**2**", "# 2", "Place: 2", "I choose place 2."), closed by a mark, the end of its line or a capitalised word glued
 #: to it (a choice number leaked into the wording: "2When you say …"), and never by a word after a space ("3 things
-#: come to mind …" is a question, not a choice)
+#: come to mind …" is a question, not a choice) or a word the figure opens ("3D printing …", "5G …")
 _HEAD = re.compile(
     r"[\W_]*(?:(?:i\s+(?:choose|pick)\s+)?(?:place|choice|option|number)\b[\W_]*)?"
-    + r"(\d{1,2})(?!\d)(?:[^\w\n]*[.:)\]*\-–—][^\w\n]*|[^\w\n]*(?=\n|$)|(?=(?-i:[A-Z])))",
+    + r"(\d{1,2})(?!\d)(?:[^\w\n]*[.:)\]*\-–—][^\w\n]*|[^\w\n]*(?=\n|$)|(?=(?-i:[A-Z][a-z])))",
     re.IGNORECASE,
 )
+#: a capitalised word: a capital, then a small letter
+_CAPITALISED = re.compile(r"[A-Z][a-z]")
 #: markup, and the label "Question:", before the question itself
 _LABEL = re.compile(r"[\s*#>`\-]*(?:question\b[\s:*\-]*)?", re.IGNORECASE)
 
@@ -310,9 +312,9 @@ def _chosen(content: object) -> tuple[int | None, str | None]:
     for its shape. With a number at the start (``_HEAD``): the index of that place, whatever its range (the harness
     is the one guard), and the question, which is the rest of that line or else the next line with words, and only
     that line (None when there is none: the place is then asked with the template's question). With no number: no
-    place, and the whole reply is the question. The chosen number leaked into the wording, glued to its first capital
-    ("2When …", on the number's line or the question's), is stripped from it. ``ModelError`` for a reply with no
-    text."""
+    place, and the whole reply is the question. The chosen number leaked into the wording, glued to its first word when
+    that word is capitalised ("2When …", on the number's line or the question's; never "3D …"), is stripped from it.
+    ``ModelError`` for a reply with no text."""
     text = content.strip() if isinstance(content, str) else ""
     if not text:
         raise ModelError("the choice came back with no text")
@@ -322,10 +324,7 @@ def _chosen(content: object) -> tuple[int | None, str | None]:
     rest = [line.strip() for line in text[head.end() :].splitlines() if line.strip()]
     question = _LABEL.sub("", rest[0], count=1) if rest else ""
     number = head.group(1)
-    if (
-        question.startswith(number)
-        and question[len(number) : len(number) + 1].isupper()
-    ):
+    if question.startswith(number) and _CAPITALISED.match(question, len(number)):
         question = question[len(number) :]
     return int(number) - 1, question or None
 

@@ -275,9 +275,23 @@ def test_a_question_with_no_number_is_asked_about_the_first_place(s: Session):
     assert chose(s, worded) == (worded, "reason", False)
 
 
-def test_a_question_that_opens_with_a_figure_is_no_choice(s: Session):
-    worded = "3 things come to mind when you say “too slow”: which matters to you?"
+@pytest.mark.parametrize(
+    "worded",
+    [
+        "3 things come to mind when you say “too slow”: which matters to you?",
+        "3D printing came up when you said “too slow”: what does it mean to you?",
+    ],
+)
+def test_a_question_that_opens_with_a_figure_is_no_choice(s: Session, worded: str):
+    """A figure with a space after it, or one that opens a word ("3D", "5G"), is no choice and no leaked number."""
     assert chose(s, worded) == (worded, "reason", False)
+
+
+def test_a_question_that_opens_with_a_word_holding_the_chosen_number_keeps_it(
+    s: Session,
+):
+    worded = "3D printing came up when you said “too slow”: what would someone who disagrees say?"
+    assert chose(s, f"2\n2D{worded[2:]}")[0] == f"2D{worded[2:]}"
 
 
 @pytest.mark.parametrize("number", [0, 4, 99])
