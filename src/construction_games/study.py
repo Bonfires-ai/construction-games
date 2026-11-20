@@ -47,7 +47,7 @@ import os
 import socket
 import sys
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -104,13 +104,21 @@ from construction_games.interview.chat import PORT as ENGINE_PORT
 from construction_games.interview.harness import REPLY_WORDS
 from construction_games.interview.log import Event, InputLog
 from construction_games.interview.reader import EngineUnavailable
-from construction_games.interview.recap import corrections
-from construction_games.interview.state import Fill, admit_agent_fill, closed, squash
+from construction_games.interview.recap import corrections, showings
+from construction_games.interview.schema import STATES, TOPICS
+from construction_games.interview.state import (
+    Fill,
+    admit_agent_fill,
+    closed,
+    paired,
+    records,
+    squash,
+)
 from construction_games.seed.build import Grammar
 from construction_games.seed.model import SEED_FILE, Seed, load_seed
 from construction_games.seed.texts import SeedError
 
-__all__ = ["Analysis", "Noter", "analyse", "main", "said"]
+__all__ = ["THICK", "Analysis", "Noter", "analyse", "main", "report", "said"]
 
 _log = logging.getLogger(__name__)
 
@@ -494,6 +502,152 @@ def said(analysis: Analysis, data_dir: Path) -> list[str]:
     return out
 
 
+# -- how the study went ------------------------------------------------------------------------------------------------
+
+#: the people a place needs to be thick (thin: one; empty: none)
+THICK = 2
+
+
+def report(data_dir: Path) -> list[str]:
+    """How the study went, as ``study report`` prints it (counts, opaque ids and fixed words only):
+
+    * people and sessions, from the logs (a session an older version logged left out, in one line);
+    * the member check, from the records on the sessions: of the people with a finished session, who has looked over
+      their view (at least one answered showing) and who has not; and of the lines put to them, how many were kept
+      (left as they were), corrected (rejected with what they would say instead: a correction's turn) and rejected
+      (with nothing instead);
+    * the grammar: the head of the saved versions, its grown forms live, on trial and withdrawn, and how many versions
+      were saved;
+    * per grammar version an analysis read with (``Snapshot.read``, the earlier analyses' rows first), how much of what
+      people said its forms read and how many of the readings were its forms', the interviewer's notes and a member
+      check's: did it grow to read more;
+    * whether the grammar stopped finding anything new (the last analysis's passes and what the last added);
+    * every topic × state place, by how many people hold a reading there (``Table.spoke_here``): thick (``THICK`` or
+      more), thin (one) or empty;
+    * how many categories the group's readings touched (the table's columns), of the seed's and of the grown.
+
+    The last four come from the latest analysis (``analysis.snapshot``): computing them from the saved versions alone
+    would need the engine, so the analysis measures them and keeps them."""
+    held = _sessions(data_dir)
+    older = {
+        sid
+        for sid, (_, events) in held.items()
+        if any(e.kind == "reflected" for e in events)
+    }
+    sessions = {sid: events for sid, (_, events) in held.items() if sid not in older}
+    done = {sid: events for sid, events in sessions.items() if closed(events)}
+    people = {events[0].person for events in sessions.values()}
+    finished_by = {events[0].person for events in done.values()}
+    looked = {events[0].person for events in done.values() if showings(events)}
+    out = [
+        f"Sessions: {_plural(len(people), 'person', 'people')}; "
+        f"{_plural(len(done), 'finished session', 'finished sessions')}, {len(sessions) - len(done)} still open."
+    ]
+    if older:
+        out.append(
+            f"Left out: {_plural(len(older), 'session', 'sessions')} logged by an older version."
+        )
+    left = len(finished_by - looked)
+    out.append(
+        f"Member check: {len(looked)} of the {_plural(len(finished_by), 'person', 'people')} with a finished session "
+        f"{'has' if len(looked) == 1 else 'have'} looked over their view; {left} {'has' if left == 1 else 'have'} not."
+    )
+    kept, corrected, rejected = _lines_looked_over(done.values())
+    out.append(
+        f"Lines looked over: {kept} kept, {corrected} corrected, {rejected} rejected."
+    )
+    out.append(_grammar_line(Versions(data_dir / "versions")))
+    snapshot = load(data_dir)
+    if snapshot is None:
+        return [*out, "Analysis: nothing has been analysed yet."]
+    out.append("Read per grammar version, of what people said:")
+    out += [
+        f"  {row.version[:12]} ({_plural(row.sessions, 'session', 'sessions')}): its forms read {row.read} of "
+        f"{_plural(row.sentences, 'sentence', 'sentences')} ({round(100 * row.read / row.sentences) if row.sentences else 0}%); "  # fmt: skip
+        f"of the readings, {row.forms} by the forms, {row.interviewer} noted by the interviewer, "
+        f"{row.member_check} from a member check."
+        for row in snapshot.read
+    ]
+    forms, categories = snapshot.added
+    stopped = (
+        "yes"
+        if (forms, categories) == (0, 0)
+        else "no, growth was stopped: the last two passes added no category"
+    )
+    added = (
+        "nothing"
+        if (forms, categories) == (0, 0)
+        else f"{_plural(forms, 'form', 'forms')} and {_plural(categories, 'category', 'categories')}"
+    )
+    out.append(
+        f"Did the grammar stop finding anything new: {stopped}; the analysis made on {_when(snapshot)} ran "
+        f"{_plural(snapshot.passes, 'pass', 'passes')} and the last added {added}."
+    )
+    out.append(
+        f"Places, by how many people hold a reading there (thick: {THICK} or more; thin: 1; empty: none):"
+    )
+    for topic in TOPICS:
+        places = [
+            (state, len(snapshot.table.spoke_here((topic, state)))) for state in STATES
+        ]
+        out.append(
+            f"  {topic}: "
+            + ", ".join(
+                f"{state} {n} {'thick' if n >= THICK else 'thin' if n == 1 else 'empty'}"
+                for state, n in places
+            )
+        )
+    seeded = {c.id for c in snapshot.categories.categories if c.source == "seed"}
+    grown = {c.id for c in snapshot.categories.categories} - seeded
+    touched = {column[2] for column in snapshot.table.columns}
+    out.append(
+        f"Categories the group's readings touched: {len(touched & seeded)} of the {len(seeded)} from the seed, "
+        f"{len(touched & grown)} of the {len(grown)} grown."
+    )
+    return out
+
+
+def _lines_looked_over(sessions: Iterable[Sequence[Event]]) -> tuple[int, int, int]:
+    """Of the lines the member checks put to people (their ``answered`` records): kept, corrected (rejected with a
+    correction: a turn with words after the close, answering an ``asked`` event there) and rejected with nothing
+    instead."""
+    kept = noes = corrected = 0
+    for events in sessions:
+        for record in records(events).values():
+            for _, grade, _ in record.answers or ():
+                if grade in ("elaborated_yes", "bare_yes"):
+                    kept += 1
+                else:
+                    noes += 1
+        end = next(e.seq for e in events if e.kind == "closed")
+        said_at = {e.seq: e for e in events if e.kind == "said"}
+        corrected += sum(
+            1
+            for turn, move in paired(events)[0].items()
+            if move is not None
+            and move.kind == "asked"
+            and move.seq > end
+            and (said_at[turn].text or "").strip()
+        )
+    return kept, corrected, noes - corrected
+
+
+def _grammar_line(versions: Versions) -> str:
+    """The head of the saved versions, its grown forms by status, and how many versions were saved."""
+    head = versions.head()
+    if head is None:
+        return "Grammar: the seed alone; no version saved yet."
+    saved, at = 1, head
+    while at.parent is not None:
+        at = versions.load(at.parent)
+        saved += 1
+    return (
+        f"Grammar: version {head.hash[:12]} ({_plural(saved, 'version', 'versions')} saved): "
+        f"{_plural(len(head.live), 'grown form', 'grown forms')} live, {len(head.trial)} on trial, "
+        f"{len(head.withdrawn)} withdrawn."
+    )
+
+
 # -- the command -------------------------------------------------------------------------------------------------------
 
 
@@ -509,6 +663,9 @@ def _parser() -> argparse.ArgumentParser:
     _ = analysing.add_argument(
         "--model",
         help="an OpenRouter model id for every model role (needs OPENROUTER_API_KEY); without it, none",
+    )
+    _ = commands.add_parser(
+        "report", help="how the study went: counts, no interview text"
     )
     return parser
 
@@ -526,8 +683,13 @@ def main(
     port: int = ENGINE_PORT,
 ) -> int:
     """``analyse``: refused while ``port`` (the engine's) is in use; then the key, when ``--model`` names a model; then
-    the seed, the engine on ``port`` and the analysis, the engine stopped in ``finally``."""
+    the seed, the engine on ``port`` and the analysis, the engine stopped in ``finally``. ``report``: no engine, no
+    model (``report``)."""
     args = _parser().parse_args(argv)
+    if cast(str, args.command) == "report":
+        for row in report(data_dir):
+            print(row)
+        return 0
     if _in_use(port):
         print(
             f"The interview server is running: the engine's port {port} is in use. Stop the server, then analyse.",

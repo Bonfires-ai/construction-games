@@ -258,3 +258,157 @@ def test_what_analyse_says_holds_counts_and_hashes_and_no_word_of_an_interview(
     )
     assert lines[-1].startswith("The analysis covers 0 people: ")
     assert "nobody owns it" not in json.dumps(lines)
+
+
+# -- the report ----------------------------------------------------------------------------------------------------------
+
+MEANS = "decentralization means nobody owns it."
+COSTS = "Decentralization is too costly."
+LINES = (
+    ("meaning", TOPIC, 2, "nobody owns it", None),
+    ("position", TOPIC, 2, "too slow", None),
+)
+
+
+def looked_over(
+    session: str, person: str, grades: tuple[str, ...], instead: str | None = None
+) -> list[Event]:
+    """A finished session and the member check of its view: the lines shown, the answer, its record and grades, and,
+    with ``instead``, a correction of the first rejected line."""
+    answers = tuple((at, grade, ()) for at, grade in enumerate(grades))
+    reply = "yes" if all(g == "elaborated_yes" for g in grades) else "no"
+    check = [
+        Event(
+            "recap",
+            session,
+            person,
+            TOPIC,
+            4,
+            lines=LINES[: len(grades)],
+            grammar="v-1",
+        ),
+        Event("said", session, person, TOPIC, 5),
+        Event(
+            "answered", session, person, TOPIC, 6, turn=5, reply=reply, answers=answers
+        ),
+        *(
+            Event(
+                "graded",
+                session,
+                person,
+                TOPIC,
+                7 + at,
+                grade=g,
+                turn=5,
+                constructions=(),
+            )
+            for at, g in enumerate(grades)
+        ),
+    ]
+    if instead is not None:
+        at = next(n for n, g in enumerate(grades) if g != "elaborated_yes")
+        state, about, words_turn, words, _ = LINES[at]
+        seq = check[-1].seq + 1
+        check += [
+            Event(
+                "asked",
+                session,
+                person,
+                TOPIC,
+                seq,
+                state=state,
+                about=about,
+                text=words,
+                turn=words_turn,
+            ),
+            Event("said", session, person, TOPIC, seq + 1, text=instead),
+        ]
+    return [
+        asked(session, person, 1, "meaning", TOPIC),
+        turn(session, person, 2, MEANS),
+        closed(session, person, 3),
+        *check,
+    ]
+
+
+def studied(data: Path) -> None:
+    """Four finished sessions (three looked over: all kept; one line corrected; one line rejected), one open, one an
+    older version logged; the seed's root saved; the snapshot tests' analysis."""
+    from tests.analysis.test_findings import SEED as FOUND_SEED
+    from tests.analysis.test_snapshot import made
+
+    logged(
+        data,
+        *looked_over("s-1", "p-1", ("elaborated_yes", "elaborated_yes")),
+        *looked_over("s-2", "p-2", ("elaborated_yes", "rejection"), instead=COSTS),
+        *looked_over("s-3", "p-3", ("rejection",)),
+        *finished("s-4", "p-4"),
+        asked("s-5", "p-5", 1, "meaning", TOPIC),
+        Event("reflected", "s-old", "p-6", TOPIC, 1, state="meaning", about=TOPIC),
+    )
+    Versions(data / "versions").save(root(FOUND_SEED))
+    _ = write(made(), data)
+
+
+def test_the_report_says_how_the_study_went_in_counts_and_opaque_ids(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    """People and sessions; the member check (lines kept, corrected, rejected; who has looked over their view and who
+    has not); per grammar version, how much of what people said its forms read and the interviewer read; whether the
+    grammar stopped finding anything new; which places are thick, thin or empty; the categories touched. Old logs are
+    left out, in one line."""
+    from tests.analysis.test_findings import SEED as FOUND_SEED
+
+    studied(tmp_path)
+    assert main(["report"], data_dir=tmp_path) == 0
+    printed = capsys.readouterr().out
+    lines = printed.splitlines()
+    kept = load(tmp_path)
+    assert kept is not None
+    for expected in (
+        "Sessions: 5 people; 4 finished sessions, 1 still open.",
+        "Left out: 1 session logged by an older version.",
+        "Member check: 3 of the 4 people with a finished session have looked over their view; 1 has not.",
+        "Lines looked over: 3 kept, 1 corrected, 1 rejected.",
+        f"Grammar: version {root(FOUND_SEED).hash[:12]} (1 version saved): 0 grown forms live, 0 on trial, 0 withdrawn.",  # fmt: skip
+        "Read per grammar version, of what people said:",
+        "  v-1 (2 sessions): its forms read 6 of 9 sentences (67%); of the readings, 5 by the forms, 2 noted by the "
+        + "interviewer, 1 from a member check.",
+        "Did the grammar stop finding anything new: yes; the analysis made on 20 November 2026 at 10:04 UTC ran 2 "
+        + "passes and the last added nothing.",
+        "Places, by how many people hold a reading there (thick: 2 or more; thin: 1; empty: none):",
+    ):
+        assert expected in lines, expected
+    table = kept.table
+    eth = [
+        len(table.spoke_here(("ethereum", s)))
+        for s in ("meaning", "position", "reason")
+    ]
+    assert lines[
+        lines.index(
+            "Places, by how many people hold a reading there (thick: 2 or more; thin: 1; empty: none):"
+        )
+        + 1
+    ].startswith(  # fmt: skip
+        f"  ethereum: meaning {eth[0]} thick, position {eth[1]} thick, reason {eth[2]} thick"
+    )
+    assert "  cosmolocalism: meaning 0 empty" in printed
+    seeded = {c.id for c in kept.categories.categories if c.source == "seed"}
+    touched = {column[2] for column in table.columns}
+    assert (
+        f"Categories the group's readings touched: {len(touched & seeded)} of the {len(seeded)} from the seed, "
+        f"{len(touched - seeded)} of the {len(kept.categories.categories) - len(seeded)} grown."
+    ) in lines
+    for words in (MEANS, COSTS, "nobody owns it", "too slow", "p-1", "s-1"):
+        assert words not in printed
+
+
+def test_the_report_before_any_analysis_says_so(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    logged(tmp_path, *finished("s-1", "p-1"))
+    assert main(["report"], data_dir=tmp_path) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "Sessions: 1 person; 1 finished session, 0 still open."
+    assert "Grammar: the seed alone; no version saved yet." in lines
+    assert "Analysis: nothing has been analysed yet." in lines
