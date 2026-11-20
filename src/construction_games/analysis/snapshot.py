@@ -78,7 +78,8 @@ class VersionRead:
     """How much of what people said one grammar version read, over the sessions of the analysis made at ``made`` that
     read with it: of the ``sentences`` people said (a reply token alone is none), how many its forms read (``read``);
     and of the readings that stand or were rejected (not withdrawn), how many its forms made (``forms``), the
-    interviewer noted (``interviewer``) and a member check added (``member_check``: a line the person kept that this
+    interviewer noted (``interviewer``: of an interview turn), the analyst noted (``analyst``: of a member check's
+    correction, after the close) and a member check added (``member_check``: a line the person kept that this
     grammar's forms no longer read)."""
 
     version: str
@@ -88,6 +89,7 @@ class VersionRead:
     read: int
     forms: int
     interviewer: int
+    analyst: int
     member_check: int
 
 

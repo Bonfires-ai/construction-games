@@ -407,13 +407,19 @@ def _categorised(
 def _version_read(
     head: GrammarVersion, made: str, replays: Mapping[str, Replayed]
 ) -> VersionRead:
-    """How much of what people said ``head`` read over ``replays`` (``VersionRead``)."""
-    entries = [
-        f
-        for found in replays.values()
-        for f in found.entries()
-        if f.status != "withdrawn"
-    ]
+    """How much of what people said ``head`` read over ``replays`` (``VersionRead``). An agent's entry from a turn after
+    the session's close (a member check's correction) is the analyst's note; one from before, the interviewer's."""
+    entries: list[
+        tuple[Fill, bool]
+    ] = []  # each entry not withdrawn, and whether its turn came after the close
+    for found in replays.values():
+        end = next((e.seq for e in found.events if e.kind == "closed"), None)
+        entries += [
+            (f, end is not None and f.turn > end)
+            for f in found.entries()
+            if f.status != "withdrawn"
+        ]
+    noted = [after for f, after in entries if f.source == "agent"]
     units = [
         unit
         for found in replays.values()
@@ -427,9 +433,10 @@ def _version_read(
         sessions=len(replays),
         sentences=len(units),
         read=sum(1 for unit in units if not unit.unread),
-        forms=sum(1 for f in entries if f.source == "construction"),
-        interviewer=sum(1 for f in entries if f.source == "agent"),
-        member_check=sum(1 for f in entries if f.source == "reply"),
+        forms=sum(1 for f, _ in entries if f.source == "construction"),
+        interviewer=noted.count(False),
+        analyst=noted.count(True),
+        member_check=sum(1 for f, _ in entries if f.source == "reply"),
     )
 
 
@@ -567,12 +574,16 @@ def report(data_dir: Path) -> list[str]:
     if snapshot is None:
         return [*out, "Analysis: nothing has been analysed yet."]
     out.append("Read per grammar version, of what people said:")
+    out.append(
+        "  (each row is one analysis, over the sessions finished by then: rows over different sessions are not like "
+        + "for like)"
+    )
     out += [
         f"  {row.version[:12]}, in the analysis of {_when(row.made)} "
         f"({_plural(row.sessions, 'session', 'sessions')}): its forms read {row.read} of "
         f"{_plural(row.sentences, 'sentence', 'sentences')} ({round(100 * row.read / row.sentences) if row.sentences else 0}%); "  # fmt: skip
         f"of the readings, {row.forms} by the forms, {row.interviewer} noted by the interviewer, "
-        f"{row.member_check} from a member check."
+        f"{row.analyst} noted by the analyst, {row.member_check} from a member check."
         for row in snapshot.read
     ]
     forms, categories = snapshot.added

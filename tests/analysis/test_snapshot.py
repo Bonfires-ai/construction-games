@@ -27,7 +27,19 @@ from tests.analysis.test_table import by_words
 
 MADE = "2026-11-20T10:04:31+00:00"
 COVERED = {"s-0": 11, "s-1": 7}
-READ = (VersionRead("v-1", MADE, 2, 9, 6, 5, 2, 1),)
+READ = (
+    VersionRead(
+        version="v-1",
+        made=MADE,
+        sessions=2,
+        sentences=9,
+        read=6,
+        forms=5,
+        interviewer=2,
+        analyst=1,
+        member_check=1,
+    ),
+)
 
 
 def made() -> Snapshot:

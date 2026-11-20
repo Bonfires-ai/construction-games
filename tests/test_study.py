@@ -372,8 +372,11 @@ def test_the_report_says_how_the_study_went_in_counts_and_opaque_ids(
         "Lines looked over: 3 kept, 1 corrected, 1 rejected.",
         f"Grammar: version {root(FOUND_SEED).hash[:12]} (1 version saved): 0 grown forms live, 0 on trial, 0 withdrawn.",  # fmt: skip
         "Read per grammar version, of what people said:",
+        "  (each row is one analysis, over the sessions finished by then: rows over different sessions are not like "
+        + "for like)",
         "  v-1, in the analysis of 20 November 2026 at 10:04 UTC (2 sessions): its forms read 6 of 9 sentences "
-        + "(67%); of the readings, 5 by the forms, 2 noted by the interviewer, 1 from a member check.",
+        + "(67%); of the readings, 5 by the forms, 2 noted by the interviewer, 1 noted by the analyst, 1 from a "
+        + "member check.",
         "Did the grammar stop finding anything new: yes; the analysis made on 20 November 2026 at 10:04 UTC ran 2 "
         + "passes and the last added nothing.",
         "Places, by how many people hold a reading there (thick: 2 or more; thin: 1; empty: none):",
@@ -423,6 +426,52 @@ def showing(
             answers=answers,
         ),  # fmt: skip
     ]
+
+
+def test_the_analysts_notes_are_counted_apart_from_the_interviewers():
+    """A note on an interview turn is the interviewer's; one on a correction after the close is the analyst's."""
+    from construction_games.growth.replay import replay
+    from construction_games.interview.state import Read
+
+    turn_text, correction = (
+        "decentralization means nobody owns it.",
+        "It is fine for us.",
+    )
+
+    def nothing(text: str, asked: tuple[str, str] | None) -> list[Read]:
+        return [Read(text, (), None, True)] if text else []
+
+    def note(seq: int, text: str, words: str, turn: int) -> Event:
+        """A meaning noted in ``text`` (the turn ``turn``)."""
+        start = text.index(words)
+        span = (start, start + len(words))
+        return Event("agent_fill", "s-1", "p-1", TOPIC, seq, state="meaning", about=TOPIC, span=span, model="m", turn=turn)  # fmt: skip
+
+    events = [
+        asked("s-1", "p-1", 1, "meaning", TOPIC),
+        turn("s-1", "p-1", 2, turn_text),
+        note(3, turn_text, "nobody owns it", 2),  # the interviewer's
+        closed("s-1", "p-1", 4),
+        *showing(
+            "s-1", 5, (("meaning", TOPIC, 2, "nobody owns it", None),), ("rejection",)
+        ),  # fmt: skip
+        Event(
+            "asked",
+            "s-1",
+            "p-1",
+            TOPIC,
+            8,
+            state="meaning",
+            about=TOPIC,
+            text="nobody owns it",
+            turn=2,
+        ),  # fmt: skip
+        Event("said", "s-1", "p-1", TOPIC, 9, text=correction),
+        note(10, correction, "fine for us", 9),  # the analyst's
+    ]
+    row = study._version_read(root(SEED), MADE, {"s-1": replay(events, nothing)})  # pyright: ignore[reportPrivateUsage]
+    assert (row.forms, row.interviewer, row.analyst, row.member_check) == (0, 1, 1, 0)
+    assert (row.made, row.sessions, row.sentences, row.read) == (MADE, 1, 2, 0)
 
 
 def test_a_line_looked_over_twice_counts_once_by_its_latest_answer(tmp_path: Path):
