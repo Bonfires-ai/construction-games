@@ -86,17 +86,29 @@ def test_a_snapshot_holds_the_seeds_labels_claims_and_quotations_and_no_phrasing
     assert (kept.seed.forms, kept.seed.terms) == ((), ())
 
 
-def test_a_snapshot_holds_no_person_id_and_no_word_of_a_turn(tmp_path: Path):
+def test_a_snapshot_holds_no_person_id_and_its_readings_no_session_id(tmp_path: Path):
     """Its rows are pseudonyms given in the snapshot (``row-<n>``, the person ids sorted); a category keeps no
-    phrasing; of the sessions only the ground's facts are kept, the runs of words as digests."""
-    _ = write(made(), tmp_path)
+    phrasing. Each counted reading is kept with its words (the operator's decision of 2026-11-20 replaces "no word of a
+    turn": the group agent reads what people said, without ids), its place, its category, its sentiment and a
+    pseudonym for its person (``P<n>``, in order of first appearance), and reads back as it was."""
+    kept = made()
+    _ = write(kept, tmp_path)
     text = (tmp_path / SNAPSHOT).read_text(encoding="utf-8")
-    for session in SIX.sessions.values():
+    readings = json.loads(text)["readings"]
+    for sid, session in SIX.sessions.items():
         assert f'"{session.row}"' not in text
-    for words in SIX.texts:
-        assert words not in text
+        assert sid not in json.dumps(readings)
+    assert all(
+        set(r) == {"row", "person", "topic", "state", "category", "sentiment", "words"}
+        for r in readings
+    )
+    people = list(dict.fromkeys(r.person for r in kept.readings))
+    assert people == [f"P{n}" for n in range(1, len(people) + 1)]
+    assert len({(r.row, r.person) for r in kept.readings}) == len(people)
+    assert kept.readings and {r.words for r in kept.readings} <= set(SIX.texts)
     loaded = load(tmp_path)
     assert loaded is not None
+    assert loaded.readings == kept.readings
     assert loaded.table.rows == [f"row-{n}" for n in range(1, 8)]
     assert all(not category.forms for category in loaded.categories.categories)
     assert {c.id for c in loaded.categories.categories} == {

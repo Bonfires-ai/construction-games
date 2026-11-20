@@ -116,6 +116,7 @@ from construction_games.analysis.categories import (
     Categories,
     CategoryProposer,
     CategorySet,
+    CodedAs,
     add_categories,
     category_base,
 )
@@ -283,13 +284,14 @@ def run_batch(
     engine: RuntimeEngine,
     categories: Categories,
     category_proposer: CategoryProposer,
+    coded: CodedAs | None = None,
 ) -> tuple[GrammarVersion, BatchReport, CategorySet]:
     """One batch over every session of ``log``, grown from ``head`` (see the module docstring): the child, the report,
     and the head of ``categories`` grown with the categories ``category_proposer`` makes (that head itself, or the
-    seed's root when the store is empty, if it makes none). It saves neither: the caller saves the child, then the
-    category set. ``SeedError``, before the engine is touched, when ``seed`` is not the seed ``head`` grows from;
-    ``BatchError`` on an engine fault or a broken category store. The child's grammar may be stale when it returns:
-    build it again before reading."""
+    seed's root when the store is empty, if it makes none; ``coded``, the analysis's codes, goes to
+    ``add_categories``). It saves neither: the caller saves the child, then the category set. ``SeedError``, before
+    the engine is touched, when ``seed`` is not the seed ``head`` grows from; ``BatchError`` on an engine fault or a
+    broken category store. The child's grammar may be stale when it returns: build it again before reading."""
     if grammar_hash(seed) != head.seed_hash:
         raise SeedError(
             f"version {head.hash} grows from another seed than the one given"
@@ -306,6 +308,7 @@ def run_batch(
             Standing(scratch),
             categories,
             category_proposer,
+            coded,
         )
     except _FAULTS as exc:
         fault = type(exc).__name__
@@ -325,6 +328,7 @@ def _run(
     standing: Standing,
     categories: Categories,
     category_proposer: CategoryProposer,
+    coded: CodedAs | None = None,
 ) -> tuple[GrammarVersion, BatchReport, CategorySet]:
     # a broken store ends the batch before any engine work
     grown_from = category_base(categories, seed)
@@ -400,7 +404,7 @@ def _run(
     refused[KERNEL_REFUSED] += len(added) - len(new) - len(taken)
     # every read under the interview grammar is done: a category grammar may now be built on the engine
     categorised = add_categories(
-        after, built, grown_from, category_proposer, engine, child.hash
+        after, built, grown_from, category_proposer, engine, child.hash, coded
     )
     report = replace(
         _report(child, before, after, flagged, refused),

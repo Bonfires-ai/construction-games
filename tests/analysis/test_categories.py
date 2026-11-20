@@ -656,31 +656,76 @@ def test_batch_category_is_marked(tmp_path: Path):
     assert made.id not in {c.id for c in SEED.categories}
 
 
-def test_a_proposed_category_that_reads_fewer_than_two_of_its_texts_is_refused(
+def test_a_proposed_category_that_reads_none_of_its_texts_is_refused(
     tmp_path: Path, stub_categories: StubCategories
 ):
+    """A category may read a single text (``MIN_TEXTS`` is 1); one that reads none of its texts is refused."""
     log = two_meanings(tmp_path)
     interview = StubKernel()
     head = root(SEED)
     replays = replayed(interview, head, log)
     grammar = interview.build(SEED, head, None)
     base = seed_categories(SEED)
-    one = ("ownerless", ["nobody owns it"])
     unread = ("shared", ["shared control is good", "nobody controls it"])
+    added = add_categories(
+        replays, grammar, base, proposing(unread), NO_ENGINE, head.hash
+    )
+    assert counts(added) == (0, 1, 0, {READS_TOO_FEW: 1})
+    assert added.categories is base  # nothing accepted: the set it grew from
+    one = ("ownerless", ["nobody owns it"])
     added = add_categories(
         replays, grammar, base, proposing(one, unread), NO_ENGINE, head.hash
     )
-    assert counts(added) == (0, 1, 0, {READS_TOO_FEW: 2})
-    assert added.categories is base  # nothing accepted: the set it grew from
-    both = ("both", ["nobody owns it", "shared control"])
-    added = add_categories(
-        replays, grammar, base, proposing(one, both), NO_ENGINE, head.hash
-    )
     assert counts(added) == (1, 1, 0, {READS_TOO_FEW: 1})
     assert added.categories.parent == base.hash
-    assert added.categories.categories[-1].label == "both"
+    assert added.categories.categories[-1].label == "ownerless"
     # one build per proposal, each beside the categories kept so far
-    assert len(stub_categories.builds) == 4
+    assert len(stub_categories.builds) == 3
+
+
+def test_a_single_uncategorised_reading_is_offered_to_the_proposer_alone():
+    """ "None of these" leaves a reading to the category proposer, which may make a category for a single text."""
+    proposer = proposing()
+    added = add_categories(
+        {"s-1": agent_meaning("s-1", "nobody runs it")},
+        grammar_with({}),
+        seed_categories(SEED),
+        proposer,
+        NO_ENGINE,
+        SINCE,
+    )
+    assert proposer.calls == [CategoryCall(("nobody runs it",), "meaning", TOPIC)]
+    assert counts(added) == (0, 1, 0, {})
+
+
+def test_a_reading_coded_to_a_category_is_not_offered_again():
+    """``categorise``'s last step is the reading's code: a reading the picker coded to a category is that category's
+    from then on, so the proposer is not offered it; one coded "none of these" (no category) is."""
+    replays = {
+        sid: agent_meaning(sid, words)
+        for sid, words in (("s-1", "nobody runs it"), ("s-2", "it has no boss"))
+    }
+    seen: list[tuple[str, str]] = []
+
+    def coded(sid: str, fill: Fill) -> str | None:
+        seen.append((sid, fill.text))
+        return "c-slow" if sid == "s-1" else None
+
+    proposer = proposing()
+    _ = add_categories(
+        replays,
+        grammar_with({}),
+        seed_categories(SEED),
+        proposer,
+        NO_ENGINE,
+        SINCE,
+        coded,
+    )
+    assert proposer.calls == [CategoryCall(("it has no boss",), "meaning", TOPIC)]
+    assert seen == [("s-1", "nobody runs it"), ("s-2", "it has no boss")]
+    fill = replays["s-1"].state.fills[("meaning", TOPIC)][0]
+    assert categorise(fill, TOPIC, grammar_with({}), None, "c-slow") == "c-slow"
+    assert categorise(fill, TOPIC, grammar_with({}), None) is None
 
 
 def test_only_uncategorised_fills_are_offered_and_a_proposal_is_checked(
@@ -920,7 +965,11 @@ def test_every_fill_the_table_counts_is_offered_to_the_proposer(
         "one answer, second",
         "the agent's own reading",
     )
-    assert proposer.calls == [CategoryCall(reasons, "reason", E)]
+    # the position alone is a group too: a single text is offered (``MIN_TEXTS`` is 1)
+    assert proposer.calls == [
+        CategoryCall(("it is fair",), "position", E),
+        CategoryCall(reasons, "reason", E),
+    ]
     table = build_table(
         {"s-1": Session("p1", graph, events=())}, lambda fill, topic: None
     )

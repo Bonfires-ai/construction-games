@@ -145,6 +145,7 @@ __all__ = [
     "Offer",
     "Quotation",
     "Quotations",
+    "Reading",
     "RecheckFault",
     "bounded",
     "brief",
@@ -350,6 +351,22 @@ def seed_quotations(seed: Seed, categories: CategorySet) -> Quotations:
         return tuple(dict.fromkeys(found))
 
     return lookup
+
+
+@dataclass(frozen=True)
+class Reading:
+    """One counted reading as an analysis keeps it (``analysis.snapshot``): its row (the table's ``row-<n>``, which a
+    record's cells name), a pseudonym for its person stable inside the snapshot only (``person``: ``P1``, ``P2``, … in
+    order of first appearance), its place, its category (None: none), its sentiment (None: not coded) and its words,
+    the span it stands on as the person wrote it."""
+
+    row: str
+    person: str
+    topic: str
+    state: str
+    category: str | None
+    sentiment: str | None
+    words: str
 
 
 @dataclass(frozen=True)

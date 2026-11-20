@@ -200,7 +200,9 @@ def test_a_small_study_runs_end_to_end_offline(
     assert second.snapshot is not None and len(second.passes) >= 1
     assert progress[0].startswith("Pass 1 begins over 3 finished sessions;")
     assert progress[1].startswith("Pass 1 done, version ")
-    assert progress[-1].startswith("Categorising every reading")
+    assert progress[-2].startswith("Categorising every reading")
+    # the offline picker codes each reading no category reads "none of these", and every reading "neutral"
+    assert progress[-1].startswith("Coded ") and " 0 picks failed;" in progress[-1]
     assert second.corrections == (
         1,
         0,

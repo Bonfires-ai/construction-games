@@ -5,9 +5,12 @@ pass, and its passes to saturation (the batch scripted). The whole path on the e
 from __future__ import annotations
 
 import json
+import os
 import signal
 import socket
-from collections.abc import Iterator
+from collections import Counter
+from collections.abc import Iterator, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -15,17 +18,37 @@ import httpx
 import pytest
 
 from construction_games import roles, study
-from construction_games.analysis.categories import Categories, seed_categories
+from construction_games.analysis.categories import (
+    Categories,
+    Category,
+    CategorySet,
+    grown,
+    seed_categories,
+)
+from construction_games.analysis.codes import (
+    CODES,
+    NONE_OF_THESE,
+    SENTIMENTS,
+    Code,
+    Coded,
+    key,
+    load_codes,
+    save_codes,
+)
 from construction_games.analysis.snapshot import SNAPSHOT, load, make, write
+from construction_games.analysis.table import sessions_of
 from construction_games.growth.batch import BatchReport
+from construction_games.growth.replay import Replayed
 from construction_games.growth.versions import Versions, root
 from construction_games.interview.log import Event, InputLog, Line
 from construction_games.roles import NoCategories, NoForms, NoNotes, NoPicks
+from construction_games.seed.model import Seed
 from construction_games.study import analyse, main, said
 from construction_games.usage import Tally, Used
+from tests.analysis.test_categories import agent_meaning
 from tests.growth.test_batch import SEED, TOPIC, asked, closed
 from tests.growth.test_batch import said as turn
-from tests.growth.test_versions import UntouchableEngine
+from tests.growth.test_versions import UntouchableEngine, category, grammar_with
 
 KEY = "sk-or-test-0123456789abcdef"
 MADE = "2026-11-20T10:04:31+00:00"
@@ -193,6 +216,28 @@ def test_a_new_session_or_a_member_check_the_last_analysis_has_not_read_runs_a_p
         _ = offline(tmp_path)
 
 
+def test_readings_left_uncoded_run_the_analysis_and_an_older_snapshot_is_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Uncoded readings count as work, as a new session does; a snapshot of the older shape (no readings) does not
+    read, so it stands for nothing read and the analysis runs and replaces it."""
+    logged(tmp_path, *finished("s-1", "p-1"))
+    standing = make({}, lambda f, t: None, SEED, seed_categories(SEED), made=MADE, grammar="v-1", covered={"s-1": 3})  # fmt: skip
+
+    def grown(*args: object) -> object:
+        raise Ran
+
+    monkeypatch.setattr(study, "_grow", grown)
+    _ = write(replace(standing, uncoded=2), tmp_path)
+    with pytest.raises(Ran):
+        _ = offline(tmp_path)
+    older = json.loads((tmp_path / SNAPSHOT).read_text(encoding="utf-8"))
+    del older["readings"], older["uncoded"]
+    _ = (tmp_path / SNAPSHOT).write_text(json.dumps(older), encoding="utf-8")
+    with pytest.raises(Ran):
+        _ = offline(tmp_path)
+
+
 def report(new_forms: int, new_categories: int) -> BatchReport:
     return BatchReport(
         root(SEED).hash, 0.0, 0.0, 0.0, new_forms, new_categories, [], []
@@ -278,8 +323,8 @@ def asking(added: list[tuple[int, int]]) -> Any:
     Each pass adds what ``added`` says."""
     left = list(added)
 
-    def batch(log: InputLog, head: Any, seed: Any, forms: Any, engine: Any, store: Any, grouper: Any) -> Any:  # fmt: skip
-        del log, engine, store
+    def batch(log: InputLog, head: Any, seed: Any, forms: Any, engine: Any, store: Any, grouper: Any, *coded: Any) -> Any:  # fmt: skip
+        del log, engine, store, coded
         errors = [0, 0]
         for at, ask in enumerate(
             (
@@ -721,6 +766,157 @@ def test_the_report_before_any_analysis_says_so(
     assert "Analysis: nothing has been analysed yet." in lines
 
 
+# -- coding the readings -----------------------------------------------------------------------------------------------
+
+#: a seed of two meaning categories no form carries, so no category reads a reading and each is picked
+MEANINGS = Seed(
+    categories=(category("c-owned", "meaning"), category("c-shared", "meaning")),
+    forms=(),
+    terms=(),
+)
+OWNED = "label of c-owned: the claim of c-owned"
+
+
+class Picking:
+    """A picker that takes the option starting with ``category`` and the sentiment ``sentiment``, or fails every pick
+    (``fails``); it keeps what each pick was given."""
+
+    def __init__(
+        self, category: str = OWNED, sentiment: str = "critical", fails: bool = False
+    ) -> None:
+        self.wanted: tuple[str, str] = (category, sentiment)
+        self.fails: bool = fails
+        self.given: list[tuple[str, str, tuple[str, ...]]] = []
+
+    def pick(self, text: str, question: str, options: Sequence[str]) -> int | None:
+        self.given.append((text, question, tuple(options)))
+        if self.fails:
+            return None
+        return next(
+            (at for at, o in enumerate(options) if o.startswith(self.wanted)), None
+        )
+
+
+def two_meanings() -> dict[str, Replayed]:
+    return {
+        "s-1": agent_meaning("s-1", "nobody runs it"),
+        "s-2": agent_meaning("s-2", "it has no boss"),
+    }
+
+
+def coding(
+    categories: CategorySet, picker: Picking, codes: dict[str, Code]
+) -> tuple[Any, Any, Any]:
+    return study._categorised(  # pyright: ignore[reportPrivateUsage]
+        two_meanings(),
+        grammar_with({}),
+        categories,
+        UntouchableEngine(),  # pyright: ignore[reportArgumentType]
+        MEANINGS,
+        picker,
+        codes,
+    )
+
+
+def test_a_reading_no_category_reads_is_picked_into_a_seed_category_and_coded_once():
+    """Every reading the table tallies is coded: when no category reads it, its category is picked among its topic
+    and state's (a seed one as label and claim) and "none of these"; then its sentiment among the four. The pick is
+    the reading's category in the table and in a finding that names the category. A coded reading is never sent
+    again."""
+    picker, codes = Picking(), {}
+    categorised, felt, made = coding(seed_categories(MEANINGS), picker, codes)
+    text, asked, options = picker.given[0]
+    assert (text, options) == (
+        "nobody runs it",
+        (OWNED, "label of c-shared: the claim of c-shared", NONE_OF_THESE),
+    )
+    assert "meaning" in asked and TOPIC in asked
+    assert (
+        picker.given[1][2]
+        == SENTIMENTS
+        == ("in favour", "critical", "mixed", "neutral")
+    )
+    assert len(picker.given) == 4
+    assert sorted(codes.values(), key=str) == [Code("c-owned", "critical")] * 2
+    assert made == Coded(seed=2, sentiments=Counter({"critical": 2}))
+    snapshot = make(sessions_of(two_meanings()), categorised, MEANINGS, seed_categories(MEANINGS), made=MADE, grammar="v-1", sentiment=felt)  # fmt: skip
+    assert snapshot.table.holders((TOPIC, "meaning", "c-owned")) == ["row-1", "row-2"]
+    assert any(
+        f.kind == "consensus" and f.text_slots["category"] == "c-owned"
+        for f in snapshot.findings
+    )
+    assert [(r.category, r.sentiment) for r in snapshot.readings] == [("c-owned", "critical")] * 2  # fmt: skip
+    again = Picking()
+    _, _, nothing = coding(seed_categories(MEANINGS), again, codes)
+    assert (again.given, nothing) == ([], Coded())
+
+
+def test_a_grown_category_is_offered_as_its_label_and_a_failed_pick_leaves_the_reading_uncoded():
+    grown_one = Category(  # no phrasings: no category grammar is built, so no category reads the readings
+        "cat-1", "Nobody in charge", "meaning", TOPIC, (), "batch", "v-1"
+    )
+    held = grown(seed_categories(MEANINGS), [grown_one])
+    picker, codes = Picking("Nobody in charge", "neutral"), {}
+    categorised, _, made = coding(held, picker, codes)
+    assert picker.given[0][2][2:] == ("Nobody in charge", NONE_OF_THESE)
+    assert made == Coded(grown=2, sentiments=Counter({"neutral": 2}))
+    failing, none = Picking(fails=True), {}
+    categorised, felt, made = coding(held, failing, none)
+    assert (none, made) == ({}, Coded(failed=2))
+    fill = two_meanings()["s-1"].state.fills[("meaning", TOPIC)][0]
+    assert (categorised(fill, TOPIC), felt(fill, TOPIC)) == (None, None)
+
+
+def test_the_coding_line_says_what_was_coded_in_counts():
+    made = Coded(seed=2, grown=1, none=3, failed=1, sentiments=Counter({"critical": 4, "mixed": 2}))  # fmt: skip
+    assert study._coding_line(made, Used(7, 700, 7, 0.0021)) == (  # pyright: ignore[reportPrivateUsage]
+        "Coded 6 readings: 2 to a seed category, 1 to a grown one, 3 to none of these; 1 pick failed; "
+        + "sentiment: in favour 0, critical 4, mixed 2, neutral 0; this used 7 requests, 700 tokens in, "
+        + "7 tokens out, $0.0021."
+    )
+
+
+def test_the_codes_file_keeps_each_code_by_what_identifies_its_reading_and_survives_a_crash_mid_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    fill = two_meanings()["s-1"].state.fills[("meaning", TOPIC)][0]
+    at = key("s-1", fill)
+    assert at.startswith(f"s-1|{fill.turn}|meaning|") and "nobody" not in at
+    save_codes(tmp_path, {at: Code("c-owned", "critical")})
+    assert json.loads((tmp_path / CODES).read_text(encoding="utf-8")) == {
+        at: {"category": "c-owned", "sentiment": "critical"}
+    }
+
+    def crash(*args: object) -> None:
+        raise OSError("the disk is gone")
+
+    monkeypatch.setattr(os, "replace", crash)
+    with pytest.raises(OSError):
+        save_codes(tmp_path, {at: Code(None, "neutral")})
+    monkeypatch.undo()
+    assert load_codes(tmp_path) == {at: Code("c-owned", "critical")}
+    assert sorted(p.name for p in tmp_path.iterdir()) == [CODES]
+    assert load_codes(tmp_path / "none") == {}
+
+
+def test_the_report_says_per_topic_the_sentiments_and_where_the_readings_sit(
+    tmp_path: Path,
+):
+    categorised, felt, _ = coding(seed_categories(MEANINGS), Picking(), {})
+    _ = write(make(sessions_of(two_meanings()), categorised, MEANINGS, seed_categories(MEANINGS), made=MADE, grammar="v-1", sentiment=felt), tmp_path)  # fmt: skip
+    lines = study.report(tmp_path)
+    assert (
+        "Readings per topic, by sentiment and by where their category comes from:"
+        in lines
+    )
+    assert (
+        f"  {TOPIC}: in favour 0, critical 2, mixed 0, neutral 0, not coded 0; 2 in seed categories, 0 in grown "
+        + "ones, 0 in none."
+    ) in lines
+    assert "  ethereum: in favour 0, critical 0, mixed 0, neutral 0, not coded 0; 0 in seed categories, 0 in grown ones, 0 in none." in lines  # fmt: skip
+    assert not any("nobody runs it" in line for line in lines)
+
+
 # -- what the requests cost --------------------------------------------------------------------------------------------
 
 
@@ -754,8 +950,8 @@ class Billing:
 def spending(sentences: int) -> Any:
     """A batch that sends ``sentences`` distinct sentences to the form proposer, then adds nothing."""
 
-    def batch(log: InputLog, head: Any, seed: Any, forms: Any, engine: Any, store: Any, grouper: Any) -> Any:  # fmt: skip
-        del log, engine, store, grouper
+    def batch(log: InputLog, head: Any, seed: Any, forms: Any, engine: Any, store: Any, grouper: Any, *coded: Any) -> Any:  # fmt: skip
+        del log, engine, store, grouper, coded
         for n in range(sentences):
             _ = forms.propose(f"an unread sentence {n}.", "reason", ("reason",), None)
         return head, report(0, 0), seed_categories(seed)

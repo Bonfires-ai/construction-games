@@ -9,10 +9,11 @@ up. A session an older version logged (a ``reflected`` event) is left out and co
 left for the next analysis. The analysis covers the finished ones:
 
 1. When it has nothing new to read (no finished session it has not covered, no event of a covered one after what it
-   read: a member check, most often), it says so and leaves the snapshot as it is. When no session has finished, it
-   writes a snapshot that covers none, and says so. Otherwise it runs at least one pass: the operator's running the
-   command is what makes an analysis due (the batch's ``due`` rule, three new sessions, is not consulted), and a member
-   check the last analysis has not read is something new.
+   read: a member check, most often) and the last snapshot left no reading uncoded, it says so and leaves the snapshot
+   as it is. When no session has finished, it writes a snapshot that covers none, and says so. Otherwise it runs at
+   least one pass: the operator's running the command is what makes an analysis due (the batch's ``due`` rule, three
+   new sessions, is not consulted), and a member check the last analysis has not read is something new, and so are
+   readings left uncoded. A snapshot of an older shape (one that does not read) stands for nothing read: replaced.
 2. Passes of the batch (``growth.batch.run_batch``) over one log of the covered sessions (a scratch file under the data
    directory, removed after), each grown from the head of the saved versions (``versions/``: the seed's root saved
    first when there is none) and of the category store (``categories/``), each child saved, the version first, then
@@ -28,11 +29,17 @@ left for the next analysis. The analysis covers the finished ones:
    key with an ``about``) and logged on the session's own log as an ``agent_fill`` that names the correction's turn
    (``turn``), so the fold reads it against that turn whatever came after. The record of the member check is not
    moved: a correction only the analyst reads keeps its grade (``rejection``).
-4. The table is built with every fill categorised by the categories the final set holds (``categories.categorise``,
-   each topic and state's category grammar built on the engine once every read is done), and the snapshot written
-   (``analysis.snapshot``): the findings, their ground, the grammar, the covered sessions with the last ``seq`` read of
-   each, how many passes ran and what the last added, and how much of what people said this grammar's forms and the
-   interviewer read (``VersionRead``, after the earlier analyses' rows).
+4. Every reading the table tallies is coded (``analysis.codes``, by the ``--picker``): one no category reads gets a
+   category picked among its topic and state's or "none of these" (left to the category proposer, which may make a
+   category of a single text), and every reading a sentiment. A code is made once per reading and kept in
+   ``codes.json``; the batches are given the codes, so a reading coded to a category is not offered to the category
+   proposer again. It says what it coded (``_coding_line``: counts only).
+5. The table is built with every fill categorised by the categories the final set holds (``categories.categorise``,
+   each topic and state's category grammar built on the engine once every read is done, else the reading's code), and
+   the snapshot written (``analysis.snapshot``): the findings, their ground, the grammar, the covered sessions with the
+   last ``seq`` read of each, how many passes ran and what the last added, how much of what people said this grammar's
+   forms and the interviewer read (``VersionRead``, after the earlier analyses' rows), and each counted reading with
+   its words, category and sentiment.
 
 **Report** (``report``) prints how the study went from the logs, the saved versions and the snapshot (below). Counts
 and opaque ids only, never a word of an interview.
@@ -52,6 +59,7 @@ import signal
 import socket
 import sys
 import uuid
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -66,6 +74,7 @@ from construction_games.analysis.categories import (
     Categories,
     CategoryProposer,
     CategorySet,
+    CodedAs,
     categorise,
     category_base,
     seed_categories,
@@ -74,7 +83,17 @@ from construction_games.analysis.category_grammar import (
     CategoryReader,
     build_categories,
 )
-from construction_games.analysis.codes import Picker
+from construction_games.analysis.codes import (
+    SENTIMENTS,
+    Code,
+    Coded,
+    Picker,
+    code,
+    key,
+    load_codes,
+    options,
+    save_codes,
+)
 from construction_games.analysis.snapshot import (
     SNAPSHOT,
     Snapshot,
@@ -190,10 +209,12 @@ def analyse(
     tally: Tally | None = None,
 ) -> Analysis:
     """The analysis of the sessions under ``data_dir`` (see the module docstring) on ``engine``, which nothing else
-    uses meanwhile, with the batch's proposers ``forms`` and ``grouper`` and the analyst ``noter`` (``model`` names
-    it on the notes it logs); ``say`` is told, as it goes, what takes time (counts only). It touches no engine when
-    it has nothing new to read. ``ModelFailed`` when every model call of a pass failed: no snapshot is written.
-    ``tally`` counts the run's requests (``usage.Tally``); ``usage.CostLimit`` from it ends the analysis the same way."""
+    uses meanwhile, with the batch's proposers ``forms`` and ``grouper``, the analyst ``noter`` (``model`` names it on
+    the notes it logs) and the ``picker`` that codes the readings; ``say`` is told, as it goes, what takes time (counts
+    only). It touches no engine when it has nothing new to read. ``ModelFailed`` when every model call of a pass
+    failed: no snapshot is written. ``tally`` counts the run's requests (``usage.Tally``); ``usage.CostLimit`` from it
+    ends the analysis the same way (the codes made so far are kept)."""
+    tally = tally if tally is not None else Tally()
     held = _sessions(data_dir)
     older = {
         sid
@@ -209,7 +230,12 @@ def analyse(
         open=len(held) - len(older) - len(finished),
         older=len(older),
     )
-    previous = load(data_dir)
+    try:
+        previous = load(data_dir)
+    except (
+        ValueError
+    ):  # an older shape (or a broken file): it stands for nothing read, and is replaced
+        previous = None
     versions = Versions(data_dir / "versions")
     store = Categories(data_dir / "categories")
     if not finished:
@@ -223,19 +249,43 @@ def analyse(
         for sid, (_, events) in finished.items()
         if sid not in read_before or events[-1].seq > read_before[sid]
     ]
-    if not new:
+    if not new and not (previous is not None and previous.uncoded):
         return replace(counted, standing=previous)
+    codes = load_codes(data_dir)
+
+    def coded(sid: str, fill: Fill) -> str | None:
+        found = codes.get(key(sid, fill))
+        return found.category if found is not None else None
+
     head, reports = _grow(
-        data_dir, finished, seed, engine, versions, store, forms, grouper, say, tally
+        data_dir,
+        finished,
+        seed,
+        engine,
+        versions,
+        store,
+        forms,
+        grouper,
+        say,
+        tally,
+        coded,
     )
     grammar = build_version(seed, head, engine)
     replays, notes = _read(finished, grammar, noter, model)
     categories = category_base(store, seed)
     say("Categorising every reading with the category grammars: this takes a few minutes.")  # fmt: skip
+    spent = tally.total()
+    try:
+        categorised, felt, made_codes = _categorised(
+            replays, grammar, categories, engine, seed, picker, codes
+        )
+    finally:  # the codes made so far are kept, whatever stops the analysis
+        save_codes(data_dir, codes)
+    say(_coding_line(made_codes, tally.total().minus(spent)))
     made = _now()
     snapshot = make(
         sessions_of(replays),
-        _categorised(replays, grammar, categories, engine),
+        categorised,
         seed,
         categories,
         made=made,
@@ -247,6 +297,8 @@ def analyse(
             *(previous.read if previous is not None else ()),
             _version_read(head, made, replays),
         ),
+        sentiment=felt,
+        uncoded=made_codes.failed,
     )
     _ = write(snapshot, data_dir)
     return replace(counted, passes=tuple(reports), corrections=notes, snapshot=snapshot)
@@ -305,13 +357,15 @@ def _grow(
     grouper: CategoryProposer,
     say: Callable[[str], None] = _silent,
     tally: Tally | None = None,
+    coded: CodedAs | None = None,
 ) -> tuple[GrammarVersion, list[BatchReport]]:
     """Passes of the batch over the ``finished`` sessions until one adds no form and no category, or ``should_stop``;
     each child saved, the version first, then its category set (the stores' roots first when they are empty). Each
     proposer reaches a distinct request once in the run (``_Once``). Each pass says when it begins and what it did
     (``say``: counts only). ``ModelFailed`` when every request of a pass to the proposers failed, before anything of it
     is saved. ``tally`` is what the run's requests are counted in (a pass says what its own used; ``CostLimit`` from it
-    abandons the pass in hand, nothing of it saved). The final head and the passes' reports."""
+    abandons the pass in hand, nothing of it saved). ``coded`` (the readings' codes) goes to each batch, so a reading
+    coded to a category is not offered to the category proposer. The final head and the passes' reports."""
     tally = tally if tally is not None else Tally()
     head = versions.head()
     if head is None:
@@ -333,7 +387,7 @@ def _grow(
             before = (once_forms.counts(), once_groups.counts())
             spent = tally.total()
             child, report, grown = run_batch(
-                log, head, seed, once_forms, engine, store, once_groups
+                log, head, seed, once_forms, engine, store, once_groups, coded
             )
             (sent, remembered, failed), (groups, kept, groups_failed) = (
                 tuple(now - then for now, then in zip(after, earlier, strict=True))
@@ -492,12 +546,24 @@ def _categorised(
     grammar: Grammar,
     categories: CategorySet,
     engine: RuntimeEngine,
-) -> Categorise:
-    """The table's categorise callable: each entry the table will categorise (``cell_entries``) categorised now, one
-    topic and state's category grammar at a time (built only where the set holds phrasings), as a lookup."""
+    seed: Seed,
+    picker: Picker,
+    codes: dict[str, Code],
+) -> tuple[Categorise, Categorise, Coded]:
+    """The table's categorise callable and the readings' sentiments, as lookups: each entry the table will categorise
+    (``cell_entries``) categorised now, one topic and state's category grammar at a time (built only where the set
+    holds phrasings), and coded by ``picker`` when ``codes`` holds no code of it (``analysis.codes.code``: its
+    category when none reads it, its sentiment), each code made added to ``codes``; then its category is the one read,
+    else its code's (``categorise``'s last step). What was coded, as counts."""
+    entries: dict[Place, list[tuple[str, Fill]]] = {}
+    for sid, session in sessions_of(replays).items():
+        for place, fills in cell_entries({sid: session}).items():
+            entries.setdefault(place, []).extend((sid, fill) for fill in fills)
+    source = {c.id: c.source for c in categories.categories}
     found: dict[tuple[str, Fill], str | None] = {}
-    entries: dict[Place, list[Fill]] = cell_entries(sessions_of(replays))
-    for (topic, state), fills in entries.items():
+    felt: dict[tuple[str, Fill], str | None] = {}
+    made = Coded()
+    for (topic, state), pairs in sorted(entries.items()):
         taught = [
             c
             for c in categories.categories
@@ -510,12 +576,50 @@ def _categorised(
                 raise SeedError("a stored category is no longer taught by the kernel")
             reader = built.reader()
         try:
-            for fill in fills:
-                found[(topic, fill)] = categorise(fill, topic, grammar, reader)
+            read = [categorise(fill, topic, grammar, reader) for _, fill in pairs]
         finally:
             if reader is not None:
                 reader.close()
-    return lambda fill, topic: found.get((topic, fill))
+        choices = options(categories, seed, topic, state)
+        for (sid, fill), category in zip(pairs, read, strict=True):
+            at = key(sid, fill)
+            if at not in codes:
+                given = code(
+                    fill.text, topic, state, None if category else choices, picker
+                )
+                if given is None:
+                    made.failed += 1
+                else:
+                    codes[at] = given
+                    made.sentiments[given.sentiment] += 1
+                    picked = source.get(given.category or "")
+                    if category is None and picked is None:
+                        made.none += 1
+                    elif category is None and picked == "seed":
+                        made.seed += 1
+                    elif category is None:
+                        made.grown += 1
+            held = codes.get(at)
+            found[(topic, fill)] = category or (held.category if held else None)
+            felt[(topic, fill)] = held.sentiment if held else None
+    return (
+        lambda fill, topic: found.get((topic, fill)),
+        lambda fill, topic: felt.get((topic, fill)),
+        made,
+    )
+
+
+def _coding_line(made: Coded, used: Used) -> str:
+    """What the coding did, said when it ends: the readings coded, by where their category was picked (a seed
+    category, a grown one, "none of these"; the rest were read by a category already), the picks that failed, the
+    sentiments chosen, and what the picks used. Counts only."""
+    sentiments = ", ".join(f"{s} {made.sentiments[s]}" for s in SENTIMENTS)
+    coded = sum(made.sentiments.values())
+    return (
+        f"Coded {_plural(coded, 'reading', 'readings')}: {made.seed} to a seed category, {made.grown} to a grown one, "
+        f"{made.none} to none of these; {_plural(made.failed, 'pick', 'picks')} failed; sentiment: {sentiments}; "
+        f"this used {figures(used)}."
+    )
 
 
 def _version_read(
@@ -640,9 +744,11 @@ def report(data_dir: Path) -> list[str]:
     * whether the grammar stopped finding anything new (the last analysis's passes and what the last added);
     * every topic × state place, by how many people hold a reading there (``Table.spoke_here``): thick (``THICK`` or
       more), thin (one) or empty;
+    * per topic, the readings' sentiments and how many sit in seed categories, grown ones and none
+      (``Snapshot.readings``);
     * how many categories the group's readings touched (the table's columns), of the seed's and of the grown.
 
-    The last four come from the latest analysis (``analysis.snapshot``): computing them from the saved versions alone
+    The last five come from the latest analysis (``analysis.snapshot``): computing them from the saved versions alone
     would need the engine, so the analysis measures them and keeps them."""
     held = _sessions(data_dir)
     older = {
@@ -717,6 +823,20 @@ def report(data_dir: Path) -> list[str]:
                 f"{state} {n} {'thick' if n >= THICK else 'thin' if n == 1 else 'empty'}"
                 for state, n in places
             )
+        )
+    source = {c.id: c.source for c in snapshot.categories.categories}
+    out.append(
+        "Readings per topic, by sentiment and by where their category comes from:"
+    )
+    for topic in TOPICS:
+        held = [r for r in snapshot.readings if r.topic == topic]
+        felt = Counter(r.sentiment for r in held)
+        sits = Counter(source.get(r.category or "", "none") for r in held)
+        out.append(
+            f"  {topic}: "
+            + ", ".join(f"{s} {felt[s]}" for s in SENTIMENTS)
+            + f", not coded {felt[None]}; {sits['seed']} in seed categories, {sits['batch']} in grown ones, "
+            f"{sits['none']} in none."
         )
     seeded = {c.id for c in snapshot.categories.categories if c.source == "seed"}
     grown = {c.id for c in snapshot.categories.categories} - seeded

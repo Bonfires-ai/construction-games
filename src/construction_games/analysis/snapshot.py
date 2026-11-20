@@ -20,14 +20,21 @@ the grammar it ended with, and a categorise callable; ``load`` reads it back, fi
   quotation), place in the tree and oppositions, and none of its everyday phrasings: the claims and quotations a
   record may show, and what a finding is rechecked against (every work, every declared opposition);
 * the ground's facts of the sessions (``agent.harness.Ground``): ``said``, the digests of the contributors' runs of
-  four words; ``topics`` and ``literal``, where a row has a session and a literal reading.
+  four words; ``topics`` and ``literal``, where a row has a session and a literal reading;
+* ``readings``: each counted reading (``readings``: the reading that stands for each counted statement, the table's
+  own selection), as ``agent.harness.Reading``: its row, a pseudonym for its person (``P1``, ``P2``, … in order of
+  first appearance, stable inside this snapshot only), its topic and state, its category (or none), its sentiment (or
+  none: not coded, ``analysis.codes``) and its words, the span it stands on as the person wrote it; ``uncoded``: how
+  many readings have no code (a failed pick), which makes the next analysis due.
 
 So ``Snapshot.ground`` needs nothing beyond the snapshot. What it does not hold. No person id: a row is a pseudonym
 given in this snapshot (``row-<n>``, ``n`` the place of the row among the sorted person ids: ``renamed``), so the
-table, the findings (a viewpoint's id is its members' rows) and the facts all name rows by it. No word of a turn: the
-runs are digests. The table's construction names are kept as the kernel gives them (a finding is rechecked by
-re-running its kind on the table, which hashes them again, ``analysis.finding.make``); a name can embed a slug of a
-grown form's first literal, which the form's version file holds too.
+table, the findings (a viewpoint's id is its members' rows), the facts and the readings all name rows by it; a
+reading's person is ``P<n>``. No token, and no session id beyond ``sessions``'s keys. People's words are in it, in
+``readings`` alone (an operator's decision of 2026-11-20: the group agent reads what people said, without ids). The
+table's construction names are kept as the kernel gives them (a finding is rechecked by re-running its kind on the
+table, which hashes them again, ``analysis.finding.make``); a name can embed a slug of a grown form's first literal,
+which the form's version file holds too.
 """
 
 from __future__ import annotations
@@ -39,10 +46,16 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
 
-from construction_games.agent.harness import Ground, ground_of, seed_quotations
+from construction_games.agent.harness import (
+    Ground,
+    Reading,
+    ground_of,
+    seed_quotations,
+)
 from construction_games.analysis.categories import Category, CategorySet
 from construction_games.analysis.finding import Finding
 from construction_games.analysis.findings import all_findings
+from construction_games.analysis.statements import spans
 from construction_games.analysis.table import (
     Categorise,
     Edge,
@@ -50,6 +63,7 @@ from construction_games.analysis.table import (
     Shape,
     Table,
     build_table,
+    cell_entries,
 )
 from construction_games.growth.versions import write_atomically
 from construction_games.seed.model import Category as SeedCategory
@@ -63,6 +77,7 @@ __all__ = [
     "line",
     "load",
     "make",
+    "readings",
     "renamed",
     "write",
 ]
@@ -111,6 +126,8 @@ class Snapshot:
     said: frozenset[str] = frozenset()
     topics: frozenset[tuple[str, str]] = frozenset()
     literal: frozenset[tuple[str, str, str]] = frozenset()
+    readings: tuple[Reading, ...] = ()
+    uncoded: int = 0
 
     def ground(self) -> Ground:
         """What ``agent.answer.answer`` checks against, from the snapshot alone: the table, the seed's categories (their
@@ -147,10 +164,13 @@ def make(
     passes: int = 0,
     added: tuple[int, int] = (0, 0),
     read: tuple[VersionRead, ...] = (),
+    sentiment: Categorise = lambda fill, topic: None,
+    uncoded: int = 0,
 ) -> Snapshot:
     """The snapshot of ``sessions`` (those the analysis covered, replayed under ``grammar``): rows renamed
-    (``renamed``), the table built with ``categorise``, its findings against ``seed`` and ``categories``, and the
-    ground's facts; ``covered`` gives each session's last ``seq`` read."""
+    (``renamed``), the table built with ``categorise``, its findings against ``seed`` and ``categories``, the ground's
+    facts, and each counted reading (``readings``) with its category and its sentiment (``sentiment``, a lookup like
+    ``categorise``); ``covered`` gives each session's last ``seq`` read, ``uncoded`` how many readings have no code."""
     rows = renamed(sessions)
     table = build_table(rows, categorise)
     ground = ground_of(rows, table, seed, categories)
@@ -173,7 +193,42 @@ def make(
         said=ground.said,
         topics=ground.topics,
         literal=ground.literal,
+        readings=readings(rows, categorise, sentiment),
+        uncoded=uncoded,
     )
+
+
+def readings(
+    rows: Mapping[str, Session], categorise: Categorise, sentiment: Categorise
+) -> tuple[Reading, ...]:
+    """Each counted reading of ``rows`` (the sessions, rows renamed): the reading that stands for each counted statement
+    (``table.cell_entries``), session by session, each with its row, a pseudonym for its person (``P<n>``, in order of
+    first appearance), its place, its category, its sentiment and its words: the first span it stands on in its turn
+    (``statements.spans``), as the person wrote it, or its own words when the turn's text is not known or the span is
+    the whole turn."""
+    people: dict[str, str] = {}
+    out: list[Reading] = []
+    for sid, session in rows.items():
+        turns = {e.seq: e.text for e in session.events if e.kind == "said" and e.text}
+        where = spans(session.state, session.events)
+        for (topic, state), fills in cell_entries({sid: session}).items():
+            for fill in fills:
+                person = people.setdefault(session.row, f"P{len(people) + 1}")
+                text = turns.get(fill.turn, "")
+                start, end = where[fill][0]
+                said = text[start:end] if end <= len(text) else fill.text
+                out.append(
+                    Reading(
+                        session.row,
+                        person,
+                        topic,
+                        state,
+                        categorise(fill, topic),
+                        sentiment(fill, topic),
+                        said,
+                    )
+                )
+    return tuple(out)
 
 
 def line(snapshot: Snapshot | None) -> str:
@@ -262,6 +317,8 @@ def _dump(s: Snapshot) -> dict[str, object]:
         "said": sorted(s.said),
         "topics": sorted(list(x) for x in s.topics),
         "literal": sorted(list(x) for x in s.literal),
+        "readings": [asdict(r) for r in s.readings],
+        "uncoded": s.uncoded,
     }
 
 
@@ -350,4 +407,6 @@ def _parse(raw: dict[str, Any]) -> Snapshot:
         said=frozenset(raw["said"]),
         topics=frozenset((row, topic) for row, topic in raw["topics"]),
         literal=frozenset((row, topic, state) for row, topic, state in raw["literal"]),
+        readings=tuple(Reading(**r) for r in raw["readings"]),
+        uncoded=int(raw["uncoded"]),
     )

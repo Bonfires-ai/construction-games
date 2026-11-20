@@ -10,10 +10,11 @@ and later tasks can build a table of who holds what and compare people.
    categories (``Grammar.cite``) are not the construction's and are not used.
 2. Else the category a category construction reads the fill's text as (``category_grammar``: path A, decided by the
    probe in that module's docstring), when it is of the fill's topic and state.
-3. Else None.
+3. Else the reading's code: the category the analysis's picker coded it to (``analysis.codes``), when it was coded to
+   one; else None.
 
 A provisional fill is categorised like any other. Nothing here logs, grades or credits anything: membership is derived
-from the store and the grammar, never logged, so it is replayable.
+from the store, the grammar and the codes file, never logged, so it is replayable.
 
 A ``Category`` (defined beside the grammar that teaches its phrasings, ``category_grammar``) is ``(id, label, state,
 topic, forms, source, since)``; its id is what ``categorise`` gives, its label only a name.
@@ -42,10 +43,11 @@ again. A caller saves each store's root (``versions.root(seed)``, ``seed_categor
 done, grows it. It takes the entry that stands for each statement of every session (``statements.standing`` with the
 replay's events, the table's own selection: each turn's reading of each statement, never a withdrawn one, and a
 reading the person rejected among them where no counted reading overlaps its words), grouped by (topic, state)
-in order of first appearance, and keeps the uncategorised ones. So every fill the table tallies as uncategorised is
-offered. For a group with stored phrasings it builds that group's category grammar to know which. A group of at least
-``MIN_TEXTS`` such fills is offered to the ``CategoryProposer`` once, with one text per fill, in session, key and turn
-order (so the identical words of two fills are two texts). Each proposed (label, phrasings) is checked, in order:
+in order of first appearance, and keeps the uncategorised ones (a fill the picker coded to a category is categorised:
+the last step above). So every fill the table tallies as uncategorised is offered. For a group with stored phrasings it
+builds that group's category grammar to know which. A group of at least ``MIN_TEXTS`` (one: a single text is enough)
+such fills is offered to the ``CategoryProposer`` once, with one text per fill, in session, key and turn order (so the
+identical words of two fills are two texts). Each proposed (label, phrasings) is checked, in order:
 
 - a label with phrasings, within the length caps of a seed's (``MALFORMED``). A phrasing drops the final marks the
   kernel drops when it reads the text, by the kernel's own rule (``_phrasing``: a dot the tagger keeps in its word,
@@ -71,7 +73,7 @@ order (so the identical words of two fills are two texts). Each proposed (label,
   text is that category's);
 - every phrasing taught by the group's category grammar built with the group's categories so far and this one last
   (the build's reason);
-- and it must read at least ``MIN_TEXTS`` of the texts it was proposed from (``READS_TOO_FEW``).
+- and it must read at least ``MIN_TEXTS`` of the texts it was proposed from: one (``READS_TOO_FEW``).
 
 The categories accepted are one child of the set it grew from, in ``Added.categories`` (that set itself when none
 is).
@@ -94,7 +96,7 @@ import logging
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast
@@ -132,6 +134,7 @@ __all__ = [
     "Category",
     "CategoryProposer",
     "CategorySet",
+    "CodedAs",
     "add_categories",
     "categorise",
     "category_base",
@@ -142,14 +145,17 @@ __all__ = [
 ]
 
 SOURCES: tuple[Source, ...] = ("seed", "batch")
-#: the fewest uncategorised fills a group needs to be offered, and the fewest of them a new category must read
-MIN_TEXTS = 2
+#: the category a fill of a session was coded to by the analysis's picker (``analysis.codes``), or None
+CodedAs = Callable[[str, Fill], "str | None"]
+#: the fewest uncategorised fills a group needs to be offered, and the fewest of them a new category must read: a
+#: category may be made for a single text
+MIN_TEXTS = 1
 #: the file in a category directory that names the head
 HEAD = "HEAD"
 #: why a proposed category was refused, beside the build's reasons: fixed sentences that quote nothing from it
 MALFORMED = "it is not a label with phrasings"
 LABEL_KNOWN = "its label is not new for its state"
-READS_TOO_FEW = "it reads fewer than two of the texts it was proposed from"
+READS_TOO_FEW = "it reads none of the texts it was proposed from"
 COMPETES = "a phrasing of it is another category's: it would compete"
 COPIES_TEXT = (
     "its label copies four or more consecutive words of a text it was proposed from"
@@ -269,12 +275,16 @@ def grown(base: CategorySet, added: Sequence[Category]) -> CategorySet:
 
 
 def categorise(
-    fill: Fill, topic: str, grammar: Grammar, reader: CategoryReader | None = None
+    fill: Fill,
+    topic: str,
+    grammar: Grammar,
+    reader: CategoryReader | None = None,
+    coded: str | None = None,
 ) -> str | None:
     """The id of ``fill``'s category (see the module docstring), ``topic`` being its session's: always one of that topic
     and the fill's state. ``grammar`` is the interview grammar that read it (only its citations are used: no engine);
     ``reader`` reads with the category grammar of the fill's topic and state, or is None when that group has no
-    phrasings."""
+    phrasings; ``coded`` is the category the analysis's picker coded the reading to (``analysis.codes``), if any."""
     if fill.receipt is not None:
         for category in grammar.categories_for(fill.receipt):
             if (category.topic, category.state) == (topic, fill.state):
@@ -283,7 +293,7 @@ def categorise(
         found = reader.read(fill.text)
         if found is not None and (found.topic, found.state) == (topic, fill.state):
             return found.id
-    return None
+    return coded
 
 
 class CategoryProposer(Protocol):
@@ -333,20 +343,22 @@ def add_categories(
     proposer: CategoryProposer,
     engine: RuntimeEngine,
     since: str,
+    coded: CodedAs | None = None,
 ) -> Added:
     """Grow ``base`` (``category_base``) with the categories ``proposer`` makes over the uncategorised fills of
-    ``replays`` (every session replayed under ``grammar``), each with ``since`` (see the module docstring). It saves
-    nothing: the caller saves the version ``since`` names, then ``Added.categories``. Every read under ``grammar`` must
-    be done: a category grammar built on ``engine`` makes it stale."""
+    ``replays`` (every session replayed under ``grammar``), each with ``since`` (see the module docstring); ``coded``
+    gives the category a fill of a session was coded to (``categorise``'s last step), so a fill coded to a category is
+    not offered. It saves nothing: the caller saves the version ``since`` names, then ``Added.categories``. Every read
+    under ``grammar`` must be done: a category grammar built on ``engine`` makes it stale."""
     accepted: list[Category] = []
     refused: Counter[str] = Counter()
     asked = errors = 0
     groups = _groups(replays)
-    said = {words(fill.text) for fills in groups.values() for fill in fills}
+    said = {words(fill.text) for fills in groups.values() for _, fill in fills}
     for (topic, state), fills in groups.items():
         held = [c for c in base.categories if (c.topic, c.state) == (topic, state)]
         taught = [c for c in held if c.forms]
-        texts = _uncategorised(fills, topic, grammar, taught, engine)
+        texts = _uncategorised(fills, topic, grammar, taught, engine, coded)
         if len(texts) < MIN_TEXTS:
             continue
         asked += 1
@@ -407,27 +419,30 @@ def _check_seed(seed: Seed, base: CategorySet) -> None:
             raise SeedError(f"category set {base.hash}: {OTHER_SEED}")
 
 
-def _groups(replays: Mapping[str, Replayed]) -> dict[tuple[str, str], list[Fill]]:
+def _groups(
+    replays: Mapping[str, Replayed],
+) -> dict[tuple[str, str], list[tuple[str, Fill]]]:
     """The entry that stands for each statement of every session (``statements.standing``, the table's own
-    selection), by (topic, state), in order of first appearance."""
-    groups: dict[tuple[str, str], list[Fill]] = {}
-    for found in replays.values():
+    selection), with its session, by (topic, state), in order of first appearance."""
+    groups: dict[tuple[str, str], list[tuple[str, Fill]]] = {}
+    for sid, found in replays.items():
         topic = found.state.topic
         for fills in standing(found.state, found.events).values():
             for fill in fills:
-                groups.setdefault((topic, fill.state), []).append(fill)
+                groups.setdefault((topic, fill.state), []).append((sid, fill))
     return groups
 
 
 def _uncategorised(
-    fills: Sequence[Fill],
+    fills: Sequence[tuple[str, Fill]],
     topic: str,
     grammar: Grammar,
     taught: Sequence[Category],
     engine: RuntimeEngine,
+    coded: CodedAs | None = None,
 ) -> list[str]:
-    """The texts of the ``fills`` (one topic and state) that ``categorise`` gives no category, with the category
-    grammar of ``taught`` (built only when there is one) as the reader."""
+    """The texts of the ``fills`` (one topic and state, each with its session) that ``categorise`` gives no category,
+    with the category grammar of ``taught`` (built only when there is one) as the reader and ``coded``'s codes."""
     reader: CategoryReader | None = None
     if taught:
         built = build_categories(taught, engine)
@@ -435,7 +450,12 @@ def _uncategorised(
             raise SeedError(STORED_REFUSED)
         reader = built.reader()
     try:
-        return [f.text for f in fills if categorise(f, topic, grammar, reader) is None]
+        return [
+            f.text
+            for sid, f in fills
+            if categorise(f, topic, grammar, reader, coded(sid, f) if coded else None)
+            is None
+        ]
     finally:
         if reader is not None:
             reader.close()
