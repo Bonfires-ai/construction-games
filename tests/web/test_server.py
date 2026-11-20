@@ -252,7 +252,7 @@ class FailsOnce:
         if person_text == self.text and not self.failed:
             self.failed = True
             if self.after:
-                _ = harness.turn(person_text)
+                _ = harness.turn(self.text)
             raise RuntimeError(SECRET)
         return TemplateAgent().reply(harness, person_text)
 

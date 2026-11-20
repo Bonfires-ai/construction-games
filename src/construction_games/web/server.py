@@ -640,7 +640,7 @@ class Site:
         if not any(e.seq not in failed for e in logged):
             self.kept[session] = live.thread
             return 503, {"notice": TRY_AGAIN}
-        thread = [*live.thread, {"who": "you", "text": text}]
+        thread: list[dict[str, object]] = [*live.thread, {"who": "you", "text": text}]
         begun = self._begin(entry, session, after, thread)
         if not isinstance(begun, _Live):
             return begun
@@ -680,9 +680,9 @@ class Site:
             self.kept[session] = live.thread
             _ = self.live.pop(session, None)
             return 503, {"notice": TRY_AGAIN}
-        live.thread += [
+        live.thread.extend(
             {"who": "you", "text": corrections[at]} for at in sorted(corrections)
-        ]
+        )
         move = checked.move
         live.thread.append(
             {"who": "interviewer", "kind": move.kind, "text": move.text, "quote": None}
