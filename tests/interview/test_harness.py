@@ -1030,7 +1030,7 @@ def test_an_agent_read_entry_records_no_standing(tmp_path: Path):
 def test_a_reading_the_agent_also_made_records_no_standing(s: Session):
     """The agent proposes, word for word, what a seed form read: the entry is one (``also_agent``);
     a yes to it at the recap answered the agent's reading as much as the construction's, so no construction is
-    credited (``reply_grades``)."""
+    credited (``harness.answered``)."""
     _ = s.opened()
     _ = s.harness.turn(MEANING)
     added = s.harness.propose_fill("meaning", TOPIC, "nobody owns it", "model-a")

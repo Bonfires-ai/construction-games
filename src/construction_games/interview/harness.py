@@ -39,8 +39,8 @@ understands talk the grammar cannot read yet, but it never writes the state itse
    lines as they now stand. At the bound the session closes with nothing confirmed. After a turn that could not be
    read, it is the fixed failure line. The unavailable close (below) logs nothing: that session did not finish.
 
-What a reply answers and credits (``answered``: ``reply_grades`` for a carried reading, ``recap_answered`` for the
-recap). A turn's reply is its first sentence read as a reply, after only leading sentences
+What a reply answers and credits (``answered``: a carried reading itself, the recap through ``recap_answered``). A
+turn's reply is its first sentence read as a reply, after only leading sentences
 the kernel applied no root to (``state.reply_of``): "Okay. Yes." is a yes, while in "Because of the handoffs. No one
 …" a root read the first sentence (as a reason when one was asked; else through the answer form, gated off), which
 ends the search, so the "No" the reader peels off "No one" replies nothing. Uptake (a turn that answers a question, a "yes" included)
@@ -77,7 +77,7 @@ and only the turn being appended is graded (or, on a resume, a turn the log ends
 when it is given, as ``graded`` events right after the reply's record, one per answer it holds (in line order for a
 recap), each with the construction names it credits or debits: those of the answered entry, in the fold as it stood
 before the reply, when it has a receipt (a construction read it) and no ``agent_fill`` event also produced it; none
-for an agent-read entry and a construction reading the agent also made word for word (``reply_grades``).
+for an agent-read entry and a construction reading the agent also made word for word (``answered``).
 A resume never grades an earlier turn again, so each reply is logged at most once. The standing ledger records the
 same grade against the same names (nothing when there are none). The batch's standing is the fold of the logged
 grades (``grade.fold_grades``): a grade is a fact about what the person said to what was put to them under the grammar
@@ -454,44 +454,13 @@ def asked_of(events: Iterable[Event], topic: str) -> dict[int, Key | None]:
     }
 
 
-def reply_grades(
-    before: Sequence[Event], text: str, read: ReadFn, topic: str
-) -> list[tuple[tuple[str, ...], Grade]]:
-    """The grades the turn ``text``, logged after ``before`` (its session's events, in ``seq`` order), would be given
-    for a carried reading, computed afresh, each with the construction names it debits: what ``answered`` records when
-    the turn is given (the harness logs that record once and grades from it; nothing reads this again). The turn is
-    read with ``pending_asked`` and answers the event ``state.paired`` gives it:
-
-    * a question that carried a reading (``state.carried``): one grade for a "no" (a correction or a rejection of the
-      carried words: the person correcting us unasked); none for anything else, a "yes" included (uptake);
-    * the recap: none here (``recap_answered``);
-    * anything else, or a turn that holds no reply: none.
-
-    A no names the constructions on the receipt of the answered entry, as the fold of ``before`` with ``read`` holds
-    it; none when the entry has no receipt (an agent-read entry, or words no reading gave) and when an ``agent_fill``
-    event also produced it (``Fill.also_agent``): the person answered the agent's reading, so no construction is
-    credited or debited with it, not even the form a batch grew from that very fill."""
-    pending = _pending(before)
-    held_words = carried(pending, topic) if pending is not None else None
-    if pending is None or held_words is None:
-        return []
-    topic_key = squash(topic)
-    (state, about), words, turn = held_words
-    reads = read(text, _asked_in(topic_key, pending))
-    verdict = grade(reads, asked=(state, about), words=words)
-    if verdict is None or verdict in YESES:
-        return []  # uptake
-    same = _identity_in(topic_key, state, about, turn, words, None)
-    return [(_names_in(before, read, topic)(same), verdict)]
-
-
 def recap_answered(
     before: Sequence[Event], text: str, read: ReadFn, topic: str
 ) -> tuple[Literal["yes", "no"] | None, tuple[Answer, ...]]:
     """What the turn ``text``, logged after ``before`` (whose pending event is a ``recap``), answers, as its
     ``answered`` record holds it: its reply word (``state.reply_of``) and, per line ``recap.verdicts`` answers, the
     line's place in the recap, its grade and the construction names on the receipt of its entry in the fold of
-    ``before`` (none for the agent's reading: see ``reply_grades``). Nothing when no recap is pending."""
+    ``before`` (none for the agent's reading: see ``answered``). Nothing when no recap is pending."""
     pending = _pending(before)
     if pending is None or pending.kind != "recap":
         return None, ()
@@ -513,18 +482,33 @@ def answered(
     """What the turn ``text``, logged after ``before`` (its session's events, in ``seq`` order), answers of what the
     pending move put to the person (``state.put``), as its ``answered`` record holds it: its reply word
     (``state.reply_of``) and, per thing it answers, the thing's place among those put, its grade and the construction
-    names that grade credits or debits. The recap's lines as ``recap_answered`` answers them; a carried
-    reading's one line (place 0) as ``reply_grades`` grades it, so uptake and a turn that is no reply answer nothing.
-    Nothing when the pending move put nothing. The harness decides this once, when the turn is given, and logs it;
-    the fold, the batch and the next move read the record, never this."""
+    names that grade credits or debits. The harness decides this once, when the turn is given, and logs it; the fold,
+    the batch and the next move read the record, never this. The turn answers the event ``state.paired`` gives it:
+
+    * the recap: its lines, as ``recap_answered`` answers them;
+    * a question that carried a reading (``state.carried``): the carried reading's one line (place 0), for a "no" (a
+      correction or a rejection of the carried words: the person correcting us unasked); nothing for anything else, a
+      "yes" included (uptake), nor for a turn that holds no reply;
+    * a move that put nothing (a question that carried nothing), or no move: nothing, and no reply word.
+
+    A no names the constructions on the receipt of the answered entry, as the fold of ``before`` with ``read`` holds
+    it; none when the entry has no receipt (an agent-read entry, or words no reading gave) and when an ``agent_fill``
+    event also produced it (``Fill.also_agent``): the person answered the agent's reading, so no construction is
+    credited or debited with it, not even the form a batch grew from that very fill."""
     pending = _pending(before)
     if pending is not None and pending.kind == "recap":
         return recap_answered(before, text, read, topic)
-    if not put(pending, topic):
+    held_words = carried(pending, topic) if pending is not None else None
+    if pending is None or held_words is None:
         return None, ()
-    reads = read(text, pending_asked(before, topic))
-    graded = reply_grades(before, text, read, topic)
-    return reply_of(reads), tuple((0, verdict, names) for names, verdict in graded)
+    topic_key = squash(topic)
+    (state, about), words, turn = held_words
+    reads = read(text, _asked_in(topic_key, pending))
+    verdict = grade(reads, asked=(state, about), words=words)
+    if verdict is None or verdict in YESES:
+        return reply_of(reads), ()  # uptake, or no reply
+    same = _identity_in(topic_key, state, about, turn, words, None)
+    return reply_of(reads), ((0, verdict, _names_in(before, read, topic)(same)),)
 
 
 def _names_in(

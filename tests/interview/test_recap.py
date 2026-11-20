@@ -18,7 +18,6 @@ from construction_games.interview.harness import (
     HarnessError,
     Move,
     SessionGrammarChanged,
-    reply_grades,
     wording_refused,
 )
 from construction_games.interview.log import Answer, Event, InputLog
@@ -1523,22 +1522,22 @@ def test_live_and_replay_agree(s: Session):
     ]
 
 
-def test_reply_grades_names_what_a_turn_answers(s: Session):
-    """``reply_grades`` gives nothing for uptake and the names behind the carried entry for a no to it (a recap reply's
-    grades come from its record: ``test_reply_grades_leaves_a_recap_reply_to_its_record``)."""
+def test_answered_names_what_a_reply_to_a_carried_reading_answers(s: Session):
+    """``answered`` is the one function that says what a turn answered: nothing for uptake, and for a no to the
+    carried reading its one line (place 0), the grade and the names behind the carried entry. The carried case has no
+    function of its own any more."""
+    from construction_games.interview import harness
+
     _ = s.opened()
     _ = s.exchange(MEANING)
     before = s.events()
-    assert reply_grades(before, HOLD, s.reader.read_fn, TOPIC) == []
-    assert reply_grades(before, "no", s.reader.read_fn, TOPIC) == [
-        (("cxn.test.mean",), "rejection")
-    ]
-
-
-def test_reply_grades_leaves_a_recap_reply_to_its_record(s: Session):
-    """A recap reply's grades come from its ``answered`` record (``Harness._grade``), never from a fresh reading."""
-    _ = to_the_recap(s)
-    assert reply_grades(s.events(), "yes", s.reader.read_fn, TOPIC) == []
+    assert harness.answered(before, HOLD, s.reader.read_fn, TOPIC) == (None, ())
+    assert harness.answered(before, "yes", s.reader.read_fn, TOPIC) == ("yes", ())
+    assert harness.answered(before, "no", s.reader.read_fn, TOPIC) == (
+        "no",
+        ((0, "rejection", ("cxn.test.mean",)),),
+    )
+    assert not hasattr(harness, "reply_grades")
 
 
 def test_the_first_of_two_records_for_one_turn_is_the_record(s: Session):
