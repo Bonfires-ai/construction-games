@@ -707,3 +707,92 @@ def test_a_line_whose_words_hold_curly_quotes_offers_only_the_box(site: Site):
             "box_only": True,
         }
     ]
+
+
+# -- my view ---------------------------------------------------------------------------------------------------------
+
+
+def test_my_view_is_the_persons_tree_across_their_sessions_with_the_words_behind_each_line(
+    site: Site,
+):
+    links = mint(site.data)
+    for topic, texts in (
+        ("decentralization", (MEANING, HOLD)),
+        ("ethereum", (OWN_MEANING,)),
+    ):
+        assert site.get(f"/api/s/{links[topic]}")[0] == 200
+        for text in texts:
+            _ = say(site, links[topic], text)
+    assert (
+        site.get(f"/api/s/{links['cosmolocalism']}")[0] == 200
+    )  # begun, nothing said yet
+    stranger = begun(site, "ethereum")
+    _ = say(site, stranger, QUOTED_MEANING)
+    status, mine = site.get(f"/api/me/{links['decentralization']}")
+    assert status == 200
+    assert mine == {
+        "topics": [
+            {
+                "topic": "ethereum",
+                "lines": [
+                    {
+                        "state": "meaning",
+                        "words": "a shared ledger",
+                        "depth": 0,
+                        "said": OWN_MEANING,
+                    }
+                ],
+            },
+            {
+                "topic": "decentralization",
+                "lines": [
+                    {
+                        "state": "meaning",
+                        "words": "nobody owns it",
+                        "depth": 0,
+                        "said": MEANING,
+                    },
+                    {
+                        "state": "position",
+                        "words": "too slow",
+                        "depth": 1,
+                        "said": HOLD,
+                    },
+                ],
+            },
+        ],
+        "checked": None,
+    }
+    assert site.get(f"/api/me/{links['cosmolocalism']}") == (
+        200,
+        mine,
+    )  # any of the person's links
+    body = json.dumps(mine)
+    assert "no owner" not in body  # nothing of another person's
+    held = tokens_of(site.data)
+    assert not any(
+        e["person"] in body or any(s in body for s in e["sessions"])
+        for e in held.values()
+    )
+
+
+def test_the_member_check_is_recorded(site: Site):
+    token = begun(site)
+    _ = say(site, token, MEANING)
+    person = tokens_of(site.data)[token]["person"]
+    assert site.post(f"/api/me/{token}/check", {"answer": "partly"}) == (
+        200,
+        {"checked": "partly"},
+    )
+    assert site.get(f"/api/me/{token}")[1]["checked"] == "partly"
+    status, _ = site.post(f"/api/me/{token}/check", {"answer": "maybe"})
+    assert status == 400
+    assert site.post(f"/api/me/{token}/check", {"answer": "right"})[0] == 200
+    logged = (site.data / "checks.jsonl").read_text(encoding="utf-8").splitlines()
+    assert [json.loads(line) for line in logged] == [
+        {"person": person, "answer": "partly"},
+        {"person": person, "answer": "right"},
+    ]
+    assert site.get(f"/api/me/{token}")[1]["checked"] == "right"
+    other = begun(site)
+    assert site.get(f"/api/me/{other}")[1]["checked"] is None

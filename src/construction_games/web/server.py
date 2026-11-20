@@ -119,6 +119,9 @@ NOT_FOUND: dict[str, object] = {"error": "not found"}
 #: what the page says when the interviewer (or anything behind a route) is unavailable: a plain notice, never a line
 #: in the interviewer's voice
 TRY_AGAIN = "Try again in a moment"
+#: the member check's answers, and the file under the data dir that holds them, one JSON line each
+CHECKS = ("right", "partly", "wrong")
+CHECKS_FILE = "checks.jsonl"
 #: the policy of a response that is not a page
 _BARE_CSP = "default-src 'none'; base-uri 'none'; form-action 'none'"
 
@@ -287,15 +290,21 @@ def _said(events: Sequence[Event]) -> list[dict[str, object]]:
     ]
 
 
-def _tree(state: SessionState) -> list[dict[str, object]]:
+def _tree(
+    state: SessionState, said: dict[int, str] | None = None
+) -> list[dict[str, object]]:
     """The person's view: the recap's lines (``recap.lines``: every reading that stands, once, in the tree's order),
-    each with its state, the person's own words and its depth (``recap.layout``). No status, no label, no link
-    target (the agent gives one unchecked)."""
+    each with its state, the person's own words and its depth (``recap.layout``); with ``said`` (each turn's text by
+    its ``seq``), also the words behind it, the turn it was read from. No status, no label, no link target (the
+    agent gives one unchecked)."""
     listed = recap_lines(state)
-    return [
-        {"state": line[0], "words": line[3], "depth": depth}
-        for line, depth in zip(listed, layout(state, listed), strict=True)
-    ]
+    rows: list[dict[str, object]] = []
+    for line, depth in zip(listed, layout(state, listed), strict=True):
+        row: dict[str, object] = {"state": line[0], "words": line[3], "depth": depth}
+        if said is not None:
+            row["said"] = said.get(line[2], "")
+        rows.append(row)
+    return rows
 
 
 #: what the recap's buttons send, the words the grammar reads as a reply to a recap (``recap``; ledger K12): "yes" for
@@ -385,7 +394,51 @@ class Site:
                 return self.session(entry)
             if pattern == "/api/s/{token}/say" and entry is not None:
                 return self.say(entry, body or {})
+            if pattern == "/api/me/{token}" and entry is not None:
+                return self.mine(entry)
+            if pattern == "/api/me/{token}/check" and entry is not None:
+                return self.check(entry, body or {})
             return 404, NOT_FOUND
+
+    # -- my view -----------------------------------------------------------------------------------------------------
+
+    def mine(self, entry: Entry) -> Reply:
+        """The person's view across their sessions (any of their tokens names them): per session that holds a reading,
+        its topic and its tree, each line with the words behind it; and their last member check, if any."""
+        topics: list[dict[str, object]] = []
+        for topic, session in self.tokens.sessions_of(entry.person):
+            events = self._events(session)
+            said = {e.seq: e.text or "" for e in events if e.kind == "said"}
+            rows = _tree(self._replayed(events), said)
+            if rows:
+                topics.append({"topic": topic, "lines": rows})
+        return 200, {"topics": topics, "checked": self._checked(entry.person)}
+
+    def check(self, entry: Entry, body: dict[str, object]) -> Reply:
+        """The member check: whether the view is the person's (``CHECKS``), appended to ``checks.jsonl`` as the person
+        id and the answer (the last one counts)."""
+        answer = body.get("answer")
+        if not isinstance(answer, str) or answer not in CHECKS:
+            return 400, {"error": "the answer is right, partly or wrong"}
+        path = self.data_dir / CHECKS_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        line = json.dumps({"person": entry.person, "answer": answer})
+        with path.open("a", encoding="utf-8") as handle:
+            _ = handle.write(line + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        return 200, {"checked": answer}
+
+    def _checked(self, person: str) -> str | None:
+        path = self.data_dir / CHECKS_FILE
+        if not path.exists():
+            return None
+        found: str | None = None
+        for line in path.read_text(encoding="utf-8").splitlines():
+            row = cast(dict[str, object], json.loads(line)) if line.strip() else {}
+            if row.get("person") == person and isinstance(row.get("answer"), str):
+                found = cast(str, row["answer"])
+        return found
 
     # -- the interview -----------------------------------------------------------------------------------------------
 
