@@ -89,16 +89,13 @@ class Effect:
 
 @dataclass(frozen=True)
 class Read:
-    """One sentence of a turn as the reader saw it: its effects, a yes/no reply, or nothing (``unread``). ``rooted``:
-    the kernel applied a root (any root) to the sentence, whatever came of it, so an unread read may still be rooted
-    (an answer form the asked state gates off, a plan that did not end answered, a refused step); a sentence never
-    planned (a question, kernel marks), one whose planning raised, and one no construction read are not."""
+    """One sentence of a turn as the reader saw it: its effects, a bare "yes" or "no" (``reply``: the reader says what
+    the sentence is; nothing judges a reading by it), or nothing (``unread``)."""
 
     sentence: str
     effects: tuple[Effect, ...]
     reply: Literal["yes", "no"] | None
     unread: bool
-    rooted: bool = False
 
 
 ReadFn = Callable[[str, tuple[str, str] | None], list[Read]]

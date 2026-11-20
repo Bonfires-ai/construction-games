@@ -347,8 +347,7 @@ def test_a_bare_reply_is_planned_and_never_walked():
     is read from it, so a plan that needs tools leaves the reply unread, a run of marks after it or not."""
     runtime = StubRuntime(walk=Walk(HOLD_STEP), replies=False)
     for text in ("No!!", "No.", "No"):
-        # a root read it (the walk's): unread, and rooted
-        assert read_with(runtime, text) == [Read(text, (), None, True, True)], text
+        assert read_with(runtime, text) == [Read(text, (), None, True)], text
     assert runtime.resumes == []
 
 
@@ -650,7 +649,7 @@ def test_the_reader_walks_the_plan_one_step_at_a_time():
 
 def test_a_plan_still_waiting_after_eight_resumes_is_unread():
     nine = StubRuntime(walk=Walk(*[HOLD_STEP] * 9))
-    assert read_with(nine, TWO_STEPS) == [Read(TWO_STEPS, (), None, True, True)]
+    assert read_with(nine, TWO_STEPS) == [Read(TWO_STEPS, (), None, True)]
     assert len(nine.resumes) == 8
     eight = StubRuntime(walk=Walk(*[HOLD_STEP] * 8))
     [read] = read_with(eight, TWO_STEPS)
@@ -662,7 +661,7 @@ def test_a_step_the_reader_refuses_ends_the_walk():
     sentence unread, and nothing after it is resumed."""
     unbound = ("ground", {"about": "onboarding", "text": None})
     runtime = StubRuntime(walk=Walk(HOLD_STEP, unbound, GROUND_STEP))
-    assert read_with(runtime, TWO_STEPS) == [Read(TWO_STEPS, (), None, True, True)]
+    assert read_with(runtime, TWO_STEPS) == [Read(TWO_STEPS, (), None, True)]
     assert [len(results) for _, results in runtime.resumes] == [1]
 
 
@@ -740,9 +739,8 @@ UNREAD_WALKS: dict[str, Walk] = {
 
 @pytest.mark.parametrize("branch", list(UNREAD_WALKS))
 def test_a_plan_the_reader_cannot_vouch_for_is_unread(branch: str):
-    """Unread, though a root read the sentence: rooted (``Read.rooted``), so it ends the search for a reply."""
     runtime = StubRuntime(walk=UNREAD_WALKS[branch])
-    assert read_with(runtime, TWO_STEPS) == [Read(TWO_STEPS, (), None, True, True)]
+    assert read_with(runtime, TWO_STEPS) == [Read(TWO_STEPS, (), None, True)]
 
 
 def test_a_value_with_a_word_among_its_marks_is_read():
@@ -787,8 +785,8 @@ def read_asked(
 
 def test_without_asked_an_answer_form_reading_is_unread():
     runtime = answering()
-    # the answer form's root read it, its effects gated off: unread, and rooted
-    assert read_asked(runtime, SHORT, None) == [Read(SHORT, (), None, True, True)]
+    # the answer form's root read it, its effects gated off: unread
+    assert read_asked(runtime, SHORT, None) == [Read(SHORT, (), None, True)]
     assert [turn.text for turn, _ in runtime.calls] == [SHORT]  # planned once
 
 
@@ -798,7 +796,7 @@ def test_an_asked_about_with_no_words_leaves_an_answer_unread():
     )  # an answer would be about nothing: every effect needs an about
     for blank in ("", "  "):
         assert read_asked(runtime, SHORT, ("reason", blank)) == [
-            Read(SHORT, (), None, True, True)
+            Read(SHORT, (), None, True)
         ]
 
 
@@ -813,7 +811,6 @@ def test_an_answer_form_reading_counts_when_asked():
         (Effect("ground", "onboarding flow", "handoffs", None, receipt),),
         None,
         False,
-        True,
     )
     # the sentence as written, planned once on the fixed turn
     assert [(turn.text, window) for turn, window in runtime.calls] == [(SHORT + ".", 0)]
@@ -835,14 +832,14 @@ def test_an_answer_read_by_a_construction_on_trial_carries_it():
 def test_an_answer_for_another_state_stays_unread():
     runtime = answering()
     for asked in (("objection", "onboarding"), ("position", "onboarding")):
-        assert read_asked(runtime, SHORT, asked) == [Read(SHORT, (), None, True, True)]
+        assert read_asked(runtime, SHORT, asked) == [Read(SHORT, (), None, True)]
     assert len(runtime.calls) == 2
 
 
 def test_an_answer_counts_only_when_every_effect_answers_the_asked_state():
     mixed = answering(GROUND_ASKED, HOLD_ASKED)
     assert read_asked(mixed, SHORT, ("reason", "onboarding")) == [
-        Read(SHORT, (), None, True, True)
+        Read(SHORT, (), None, True)
     ]
     both = answering(GROUND_ASKED, ("ground", {"about": ASKED_ABOUT, "text": "slow"}))
     [read] = read_asked(both, SHORT, ("reason", "onboarding"))
@@ -850,21 +847,6 @@ def test_an_answer_counts_only_when_every_effect_answers_the_asked_state():
         ("ground", "onboarding", "handoffs"),
         ("ground", "onboarding", "slow"),
     ]
-
-
-def test_a_sentence_is_rooted_when_a_root_read_it_whatever_came_of_it():
-    """``Read.rooted`` says the kernel applied a root to the sentence (``reading["root"]``): a reading and an answer
-    form gated off are rooted; a sentence no construction read, a question (never planned) and one whose planning
-    raised are not, and only those are skipped when the reply is looked for (``state.reply_of``)."""
-    [read] = read_with(StubRuntime(walk=Walk(HOLD_STEP)), TWO_STEPS)
-    assert (read.unread, read.rooted) == (False, True)
-    [gated] = read_asked(answering(), SHORT, ("position", "onboarding"))
-    assert (gated.unread, gated.rooted) == (True, True)
-    for text in ("Okay.", "Is it too slow?"):
-        [nothing] = read_with(StubRuntime(), text)
-        assert (nothing.unread, nothing.rooted) == (True, False), text
-    [raised] = read_with(StubRuntime(error=ValueError("planning failed")), TWO_STEPS)
-    assert (raised.unread, raised.rooted) == (True, False)
 
 
 def test_a_reading_through_no_answer_form_is_read_whatever_was_asked():
@@ -882,7 +864,7 @@ def test_a_reading_through_no_answer_form_is_read_whatever_was_asked():
     assert [(e.tool, e.about) for e in read.effects] == [("hold", ASKED_ABOUT)]
     # the root is the kernel's spec id, so an answer form read through an alternate is gated as well
     alternate = StubRuntime(walk=Walk(GROUND_ASKED, applied=("taught.t0#v1", "np-the")))
-    assert read_asked(alternate, SHORT, None) == [Read(SHORT, (), None, True, True)]
+    assert read_asked(alternate, SHORT, None) == [Read(SHORT, (), None, True)]
 
 
 def test_questions_and_kernel_marks_never_reach_the_grammar():
@@ -1126,8 +1108,7 @@ def test_a_bare_reply_is_read_by_the_kernel(reader: Reader):
         ("yes,", "yes"),
     )
     for text, reply in cases:
-        # a base reply row is a root: rooted
-        expected = Read(text[: len(reply)], (), reply, False, True)
+        expected = Read(text[: len(reply)], (), reply, False)
         assert reader.read(text) == [expected], text
     assert reader.read("No?") == [Read("No?", (), None, True)]
 
@@ -1231,8 +1212,8 @@ def test_empty_whitespace_and_oversize_turns(reader: Reader):
     run = "x" * 5000
     assert reader.read(run) == [Read(run, (), None, True)]
     oversize = "y" * 210 + " is too slow"
-    # a root read it, incomplete (the slot takes at most 200 characters): unread, and rooted
-    assert reader.read(oversize) == [Read(oversize, (), None, True, True)]
+    # a root read it, incomplete (the slot takes at most 200 characters): unread
+    assert reader.read(oversize) == [Read(oversize, (), None, True)]
 
 
 @pytest.mark.needs_fcg
@@ -1345,8 +1326,8 @@ def test_because_reads_only_when_reason_was_asked(make_runtime: Any):
     [because] = specs
     reader = Reader(runtime, GRAMMAR, specs)
     try:
-        # not asked: the answer form's root read it, gated off (unread, and rooted)
-        assert reader.read(SHORT) == [Read(SHORT, (), None, True, True)]
+        # not asked: the answer form's root read it, gated off (unread)
+        assert reader.read(SHORT) == [Read(SHORT, (), None, True)]
         [read] = reader.read(SHORT, ("reason", "onboarding"))
         [effect] = read.effects
         assert (read.sentence, read.reply, read.unread) == (SHORT, None, False)
@@ -1390,8 +1371,8 @@ def test_an_answer_form_for_another_state_stays_unread(make_runtime: Any):
     reader = Reader(runtime, GRAMMAR, specs)
     try:
         for asked in (("objection", "onboarding"), ("position", "onboarding")):
-            # gated off: unread, and rooted (so a "No" after it is no reply)
-            expected = [Read(SHORT, (), None, True, True)]
+            # gated off: unread
+            expected = [Read(SHORT, (), None, True)]
             assert reader.read(SHORT, asked) == expected, asked
     finally:
         reader.close()

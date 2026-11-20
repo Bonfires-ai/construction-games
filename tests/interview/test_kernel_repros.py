@@ -307,15 +307,13 @@ def test_a_reason_of_marks_alone_is_unread(
     """K3b, closed by kernel 2.0.2 for the sentence's final marks. A sentence that stops at "because" draws no root;
     the kernel's retry with " ?" appended is refused when the mark would only fill the trailing slot, and a written
     final mark never fills it (``test_kernel_shims.test_the_retry_mark_never_fills_a_slot``). So neither records the
-    reason "?" or ".", and no root read either: unread, and not rooted."""
+    reason "?" or ".", and no root read either: unread."""
     reader = reader_for(_taught(make_runtime))
     for sentence in (
         "onboarding is too slow because",
         "onboarding is too slow because.",
     ):
-        assert reader.read(sentence) == [Read(sentence, (), None, True, False)], (
-            sentence
-        )
+        assert reader.read(sentence) == [Read(sentence, (), None, True)], sentence
     # the control: with a reason the same form reads
     assert _effects(reader, "onboarding is too slow because nobody owns it") == [
         ("ground", "onboarding", "nobody owns it")
@@ -438,8 +436,8 @@ def test_a_short_reason_reads_through_the_answer_form(
             sentence
         )
     unasked = "because nobody owns it"
-    # the answer form's root read it, gated off: unread, and rooted
-    assert reader.read(unasked) == [Read(unasked, (), None, True, True)]
+    # the answer form's root read it, gated off: unread
+    assert reader.read(unasked) == [Read(unasked, (), None, True)]
 
 
 # -- greedy slots: which form wins a sentence two forms read ----------------------------------------------------------
