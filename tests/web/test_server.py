@@ -325,6 +325,147 @@ def test_a_new_participant_gets_one_link_per_topic(
     assert len({e["person"] for e in tokens_of(tmp_path).values()}) == 2
 
 
+#: a key that must never be printed or logged
+KEY = "sk-or-test-0123456789abcdef"
+
+
+class NoEngine:
+    """An engine that cannot start: the command reports it and stops."""
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        del args, kwargs
+
+    def __getattr__(self, name: str) -> Any:
+        from memory_kernel.runtime.engine import RuntimeEngineError
+
+        raise RuntimeEngineError("no engine in this test")
+
+    def stop(self) -> None:
+        return None
+
+
+def test_the_server_needs_the_key_for_a_model_and_never_prints_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+):
+    """``--model`` names the OpenRouter model of every role; its key comes from ``OPENROUTER_API_KEY``, checked
+    before the engine starts and never printed."""
+    started: list[object] = []
+    monkeypatch.setattr(
+        "construction_games.web.server.RuntimeEngine",
+        lambda *a, **k: started.append(a) or NoEngine(),
+    )
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    assert main(["--model", "vendor/m"], data_dir=tmp_path) == 2
+    assert "needs OPENROUTER_API_KEY" in capfd.readouterr().err
+    assert started == []
+    monkeypatch.setenv("OPENROUTER_API_KEY", KEY)
+    assert (
+        main(["--model", "vendor/m"], data_dir=tmp_path) == 1
+    )  # the engine did not start
+    out, err = capfd.readouterr()
+    assert "the runtime engine did not start" in err
+    assert KEY not in out + err and len(started) == 1
+
+
+def test_the_model_roles_are_the_model_interviewer_and_answerer_or_none(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from construction_games.interview.agent import ModelAgent
+    from construction_games.roles import ModelAnswerer
+    from construction_games.web.server import NoAccount, roles_for
+
+    interviewer, answerer, client = roles_for(None, None, NO_SEED)
+    assert (type(interviewer), type(answerer), client) == (
+        TemplateAgent,
+        NoAccount,
+        None,
+    )
+    interviewer, answerer, client = roles_for("vendor/m", KEY, NO_SEED)
+    try:
+        assert (type(interviewer), type(answerer)) == (ModelAgent, ModelAnswerer)
+        assert client is not None and client.headers["authorization"] == f"Bearer {KEY}"
+    finally:
+        assert client is not None
+        client.close()
+
+
+def test_the_model_interviewer_notes_a_reading_the_forms_missed_on_the_log(
+    tmp_path: Path,
+):
+    """Through the server, the model interviewer reads the turn the forms could not read and notes a reading of it
+    (``propose_fill``, the harness's bounds): an ``agent_fill`` on the session's log."""
+    import httpx
+
+    from construction_games.interview.agent import ModelAgent
+
+    replies: list[dict[str, Any]] = [
+        {
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": "1\nWhat does it mean to you?",
+                    }
+                }
+            ]
+        },
+        {
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "id": "c-1",
+                                "type": "function",
+                                "function": {
+                                    "name": "propose_fill",
+                                    "arguments": json.dumps(
+                                        {
+                                            "state": "meaning",
+                                            "about": TOPIC,
+                                            "quote": "mostly about trust",
+                                        }
+                                    ),
+                                },
+                            }
+                        ],
+                    }
+                }
+            ]
+        },
+        {"choices": [{"message": {"role": "assistant", "content": ""}}]},
+        {
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": "1\nWhat is your view on it?",
+                    }
+                }
+            ]
+        },
+    ]
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=replies.pop(0))
+
+    client = httpx.Client(
+        transport=httpx.MockTransport(handle), base_url="https://openrouter.test/api/v1"
+    )
+    site = Site(tmp_path / "data", interviewer=ModelAgent("vendor/m", client))
+    try:
+        token = begun(site)
+        view = say(site, token, UNREAD)
+    finally:
+        site.stop()
+        client.close()
+    notes = [e for e in events_of(site.data, token) if e.kind == "agent_fill"]
+    assert [(e.state, e.model) for e in notes] == [("meaning", "vendor/m")]
+    assert view["thread"][-1]["kind"] == "ask" and replies == []
+
+
 def test_an_unknown_token_is_404_with_no_detail(site: Site):
     known = mint(site.data)["decentralization"]
     nowhere = site.request("GET", "/nowhere")

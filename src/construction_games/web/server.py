@@ -1,7 +1,13 @@
 """The web page people use to take part: the interview, a participant's own view, and asking the group.
 
-    python -m construction_games.web.server                # http://127.0.0.1:8770, the engine on 9771
+    python -m construction_games.web.server [--model ID]   # http://127.0.0.1:8770, the engine on 9771
     python -m construction_games.web.server --new-token    # one link per topic for a new participant
+
+With ``--model`` (an OpenRouter model id; the key from ``OPENROUTER_API_KEY``, checked before the engine starts and
+never printed) the interviewer is the model's (``ModelAgent``: it notes through the harness the readings the forms
+missed, to know where the conversation is) and so is the group's answerer (``roles.ModelAnswerer``); without it, the
+template interviewer and the records alone (``roles_for``). New sessions are read with the head of the saved grammar
+versions, as the latest analysis left it (``head_grammar``; the seed's root when none was saved).
 
 Routes (a token is 32 hex characters):
 
@@ -92,13 +98,16 @@ from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlsplit
 
+import httpx
 from memory_kernel.runtime.engine import RuntimeEngine, RuntimeEngineError
 
+from construction_games import roles
 from construction_games.agent.answer import Answerer, answer
 from construction_games.agent.harness import FAULT, Brief, Draft, RecheckFault
 from construction_games.analysis.snapshot import Snapshot, line, load
 from construction_games.growth.replay import cached
-from construction_games.interview.agent import Agent, TemplateAgent
+from construction_games.growth.versions import Versions, build_version, root
+from construction_games.interview.agent import Agent, ModelAgent, TemplateAgent
 from construction_games.interview.chat import DATA_DIR as ENGINE_DATA
 from construction_games.interview.chat import INTERVIEW_DIR
 from construction_games.interview.chat import PORT as ENGINE_PORT
@@ -125,7 +134,7 @@ from construction_games.interview.state import (
     paired,
     records,
 )
-from construction_games.seed.build import Grammar, build_grammar
+from construction_games.seed.build import Grammar
 from construction_games.seed.model import SEED_FILE, Seed, load_seed
 from construction_games.seed.texts import SeedError
 
@@ -956,29 +965,62 @@ def _parser() -> argparse.ArgumentParser:
     )
     _ = parser.add_argument("--host", default="127.0.0.1")
     _ = parser.add_argument("--port", type=int, default=PORT)
+    _ = parser.add_argument(
+        "--model",
+        help="an OpenRouter model id for the interviewer and the group's answerer (needs OPENROUTER_API_KEY); "
+        + "without it, the template interviewer and the records alone",
+    )
     return parser
 
 
 class NoAccount:
-    """The answerer until a model is wired behind the group page (a later task): it writes no account, so an answer is
-    its records alone with the fixed note."""
+    """The answerer with no model: it writes no account, so an answer is its records alone with the fixed note."""
 
     def write(self, brief: Brief) -> list[Draft]:
         del brief
         return []
 
 
+def roles_for(
+    model: str | None, key: str | None, seed: Seed
+) -> tuple[Agent, Answerer, httpx.Client | None]:
+    """The interviewer and the group's answerer: with a model and its key, ``ModelAgent`` (whose map is the seed's
+    categories; it notes through the harness what the forms missed) and ``roles.ModelAnswerer``, on one OpenRouter
+    client (returned, to close); without, ``TemplateAgent`` and ``NoAccount``."""
+    if not model or not key:
+        return TemplateAgent(), NoAccount(), None
+    on = roles.client(key)
+    return ModelAgent(model, on, seed.categories), roles.ModelAnswerer(model, on), on
+
+
+def head_grammar(data_dir: Path, seed: Seed, engine: RuntimeEngine) -> Grammar:
+    """The grammar new sessions are read with: the head of the saved versions (``data_dir/versions``, as the latest
+    analysis left it), or the seed's root when none was saved, built on ``engine``."""
+    head = Versions(data_dir / "versions").head() or root(seed)
+    return build_version(seed, head, engine)
+
+
 def main(argv: Sequence[str] | None = None, data_dir: Path = INTERVIEW_DIR) -> int:
-    """``--new-token``: one link per topic for a new participant. Otherwise serve: the demo's seed built into a grammar
-    on the engine (port ``chat.PORT``, data dir ``chat.DATA_DIR``), the parser model pinned as ``chat.py`` pins it, the
-    template interviewer and ``NoAccount``; the server is closed and then the engine stopped in nested ``finally``
-    blocks."""
+    """``--new-token``: one link per topic for a new participant. Otherwise serve: with ``--model``, its key checked
+    first (``OPENROUTER_API_KEY``, never printed); the head grammar version (``head_grammar``) built on the engine
+    (port ``chat.PORT``, data dir ``chat.DATA_DIR``), the parser model pinned as ``chat.py`` pins it; the latest
+    analysis read once (``analysis.snapshot``: the analysis cannot run while this does, as the engine's port is in
+    use); the interviewer and the answerer (``roles_for``). The server is closed, then the engine stopped, then the
+    client closed, in nested ``finally`` blocks."""
     args = _parser().parse_args(argv)
     host, port = cast(str, args.host), cast(int, args.port)
     if cast(bool, args.new_token):
         for topic, token in mint(data_dir).items():
             print(f"{topic}: http://{host}:{port}/s/{token}")
         return 0
+    model = cast(str | None, args.model)
+    key = os.environ.get("OPENROUTER_API_KEY") if model else None
+    if model and not key:
+        print(
+            "--model needs OPENROUTER_API_KEY in the environment, and it is not set.",
+            file=sys.stderr,
+        )
+        return 2
     try:
         seed = load_seed(SEED_FILE)
     except SeedError as exc:
@@ -990,27 +1032,31 @@ def main(argv: Sequence[str] | None = None, data_dir: Path = INTERVIEW_DIR) -> i
     # rules do not cover
     logging.basicConfig(level=logging.WARNING, format="%(message)s")
     _log.setLevel(logging.INFO)
+    interviewer, answerer, on = roles_for(model, key, seed)
     engine = RuntimeEngine(ENGINE_PORT, ENGINE_DATA, out=data_dir / "engine")
     server: ThreadingHTTPServer | None = None
     try:
         try:
-            grammar = build_grammar(seed, engine)
+            grammar = head_grammar(data_dir, seed, engine)
         except RuntimeEngineError as exc:
             print(f"the runtime engine did not start: {exc}", file=sys.stderr)
             return 1
-        for text, reason in grammar.refused:
-            print(f"the kernel refused {text!r}: {reason}", file=sys.stderr)
+        if (
+            grammar.refused
+        ):  # a grown form's text can hold a person's words: a count only
+            print(f"the kernel refused {len(grammar.refused)} forms", file=sys.stderr)
         snapshot = load(data_dir)
         server = make_server(
             data_dir,
             grammar,
-            TemplateAgent(),
-            NoAccount(),
+            interviewer,
+            answerer,
             host,
             port,
             analysed=lambda: snapshot,
         )
         print(f"serving http://{host}:{port}/ask", file=sys.stderr)
+        print(line(snapshot), file=sys.stderr)
         server.serve_forever()
     except KeyboardInterrupt:
         pass
@@ -1019,7 +1065,11 @@ def main(argv: Sequence[str] | None = None, data_dir: Path = INTERVIEW_DIR) -> i
             if server is not None:
                 server.server_close()
         finally:
-            _ = engine.stop()  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+            try:
+                _ = engine.stop()  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+            finally:
+                if on is not None:
+                    on.close()
     return 0
 
 
