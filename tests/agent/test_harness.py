@@ -342,7 +342,9 @@ def test_a_person_whose_only_reading_was_rejected_or_is_unattached_has_no_readin
             ),
         ),
     }
-    held = dict.fromkeys(("p1 holds", "p2 holds", "p3 holds"), "p-neutral")
+    held: dict[str, str] = dict.fromkeys(
+        ("p1 holds", "p2 holds", "p3 holds"), "p-neutral"
+    )
     table = build_table(sessions, by_words(held))
     silent = record("silences:ethereum:reason", all_findings(table, SEED, CATEGORIES))
     assert render(silent) == (
@@ -406,7 +408,9 @@ def reading_states(by: str, status: Status, unattached: bool = False) -> list[Fi
             ),
         ),
     }
-    held = dict.fromkeys(("p1 holds", "p2 holds", "p3 holds"), "p-neutral")
+    held: dict[str, str] = dict.fromkeys(
+        ("p1 holds", "p2 holds", "p3 holds"), "p-neutral"
+    )
     held |= dict.fromkeys(("p1 reason", "p3 reason"), "r-open")
     return all_findings(build_table(sessions, by_words(held)), SEED, CATEGORIES)
 
@@ -463,6 +467,69 @@ def test_a_reading_rejected_corrected_or_unattached_is_in_no_sentence(
         else reading_states(by, status)  # pyright: ignore[reportArgumentType]
     )
     assert about_the_reason(found) == REASON_GONE
+
+
+def six_with_p2(by: str, status: str) -> dict[str, str]:
+    """Every sentence of the six-person fixture (all twelve kinds, both sorts of divide), by finding id, with each of
+    p2's entries (the one p2 rejected in the fixture aside) read by ``by`` with the status ``status``; with
+    ``unattached``, none of them placed; with ``absent``, none of them there at all."""
+    sessions: dict[str, Session] = {}
+    for sid, session in SIX.sessions.items():
+        if session.row != "p2":
+            sessions[sid] = session
+            continue
+        graph = session.state
+        said = [f for fs in graph.fills.values() for f in fs if f.status != "reopened"]
+        if status in ("unattached", "absent"):
+            loose = tuple(said) if status == "unattached" else ()
+            sessions[sid] = built("p2", state(graph.topic, unattached=loose))
+            continue
+        read = [
+            entry(
+                f.state,
+                f.text,
+                about=f.about,
+                status=status,  # pyright: ignore[reportArgumentType]
+                turn=f.turn,
+                agent=by == "agent",
+                trial=by == "trial form",
+                to=f.to,
+            )
+            for f in said
+        ]
+        sessions[sid] = built("p2", state(graph.topic, *read))
+    table = build_table(sessions, by_words(SIX.found))
+    return {f.id: render(f) for f in all_findings(table, SEED, CATEGORIES)}
+
+
+#: the one clause that tells a confirmed reading from a proposed one
+CONFIRMED = re.compile(r"; \d+ of them holds? it by a reading they confirmed")
+
+
+@pytest.mark.parametrize("by", ["trial form", "agent"])
+def test_every_template_says_the_same_whoever_read_a_reading_that_stands(by: str):
+    """Over every finding of the six-person fixture: p2's readings read by a form on trial or by the agent render
+    exactly as when a seed form read them, proposed or confirmed; and confirming them changes only how many holders
+    hold a consensus by a reading they confirmed."""
+    for status in ("proposed", "confirmed"):
+        rendered = six_with_p2(by, status)
+        assert len(rendered) > 20 and rendered == six_with_p2("form", status)
+    proposed, confirmed = six_with_p2(by, "proposed"), six_with_p2(by, "confirmed")
+    assert proposed != confirmed
+    assert {i: CONFIRMED.sub("", s) for i, s in proposed.items()} == {
+        i: CONFIRMED.sub("", s) for i, s in confirmed.items()
+    }
+
+
+@pytest.mark.parametrize(("by", "status"), [*GONE, ("form", "unattached")])
+def test_every_template_says_what_it_would_without_a_reading_that_does_not_stand(
+    by: str, status: str
+):
+    """Over every finding of the six-person fixture: with p2's readings rejected, corrected or unattached, each
+    sentence is the one the table gives when p2 has no such reading at all. No sentence counts, places or denies
+    them."""
+    assert six_with_p2(by, status) == six_with_p2("form", "absent")
+    assert six_with_p2(by, status) != six_with_p2(by, "proposed")
 
 
 def example_under_a_reason(reason: Status) -> dict[str, str]:

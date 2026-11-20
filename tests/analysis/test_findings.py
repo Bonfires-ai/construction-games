@@ -287,7 +287,9 @@ def test_no_finding_carries_a_pending_slot():
         "s-2": built("p2", state(E, entry("position", "p2 holds"))),
         "s-3": built("p3", state(E, entry("position", "p3 holds", agent=True))),
     }
-    held = dict.fromkeys(("p1 holds", "p2 holds", "p3 holds"), "p-neutral")
+    held: dict[str, str] = dict.fromkeys(
+        ("p1 holds", "p2 holds", "p3 holds"), "p-neutral"
+    )
     table = build_table(sessions, by_words(held))
     (found,) = consensus(table, SEED, CATEGORIES)
     assert slots(found, "n", "m", "confirmed") == (3, 3, 0)
