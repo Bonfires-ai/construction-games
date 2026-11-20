@@ -403,10 +403,20 @@ def test_the_servers_own_error_responses_carry_the_csp(site: Site):
 
 def test_a_body_over_8_kb_is_413(site: Site):
     token = mint(site.data)["ethereum"]
-    for path in (f"/api/s/{token}/say", "/api/ask", f"/api/me/{token}/check"):
+    for path in (
+        f"/api/s/{token}/say",
+        f"/api/s/{token}/recap",
+        "/api/ask",
+        f"/api/me/{token}/check",
+    ):
         body = json.dumps({"text": "x" * 9000}).encode()
-        status, _, _ = site.request("POST", path, body)
+        status, headers, _ = site.request("POST", path, body)
         assert status == 413, path
+        assert "frame-ancestors 'none'" in headers["content-security-policy"], path
+        assert headers["x-content-type-options"] == "nosniff", path
+    head = _raw(site, f"POST /api/s/{token}/say HTTP/1.1\r\nHost: x\r\n\r\n".encode())
+    assert head.split("\r\n", 1)[0].split(" ")[1] == "411"  # no length
+    assert "frame-ancestors 'none'" in head and "nosniff" in head
     assert not (site.data / "logs").exists()
 
 
@@ -417,10 +427,12 @@ def test_the_log_holds_the_route_status_and_timing_and_no_token_or_body(
     with caplog.at_level(logging.DEBUG):
         _ = site.request("GET", f"/s/{token}")
         _ = site.request("GET", f"/api/s/{token}")
-        for text in (SECRET, MEANING):
+        for text in (SECRET, MEANING, HOLD, BECAUSE):  # to the recap
             _ = site.request(
                 "POST", f"/api/s/{token}/say", json.dumps({"text": text}).encode()
             )
+        checked = {"not_quite": [{"line": 1, "instead": SECRET}]}
+        _ = site.request("POST", f"/api/s/{token}/recap", json.dumps(checked).encode())
         _ = site.request(
             "POST", f"/api/s/{'0' * 32}/say", json.dumps({"text": SECRET}).encode()
         )
@@ -431,6 +443,7 @@ def test_the_log_holds_the_route_status_and_timing_and_no_token_or_body(
     assert re.search(r"GET /s/\{token\} 200 \d+ms", said)
     assert re.search(r"POST /api/s/\{token\}/say 200 \d+ms", said)
     assert re.search(r"POST /api/s/\{token\}/say 404 \d+ms", said)
+    assert re.search(r"POST /api/s/\{token\}/recap 200 \d+ms", said)
     assert re.search(r"POST /api/ask 200 \d+ms", said)
     assert re.search(r"GET \(other\) 404 \d+ms", said)
     assert token not in said and "0" * 32 not in said
