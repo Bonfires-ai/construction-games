@@ -4,9 +4,8 @@ Two kinds of thing are kept apart. Readings (what ``read`` returns for a turn) d
 what the person said, the agent's fills, and the person's replies. A reply is recorded against the exact words it
 answered and is never moved onto other words, whatever this fold's reader reads.
 
-What a reply answers is an input. A turn answers the ``asked``, ``reflected`` or ``recap`` event before it
-(``paired``). When that move put something to the person (``put``: a recap's lines, a check's words, the reading a
-question carried), the harness decided, once, when the turn was given and under the session's one grammar, what the
+What a reply answers is an input. A turn answers the ``asked`` or ``recap`` event before it (``paired``). When that
+move put something to the person (``put``: a recap's lines, the reading a question carried), the harness decided, once, when the turn was given and under the session's one grammar, what the
 turn answered and how, and logged it as the turn's ``answered`` record (``records``), an empty one when it answered
 nothing (uptake, a turn that is no reply). The fold applies that record and nothing else, and never reads a turn to
 find whether it is a reply: per recorded answer, the line it names is confirmed (a yes), withdrawn (a correction) or
@@ -28,7 +27,7 @@ words came from. Entries are never merged by resemblance: texts that differ afte
 The fold has three phases, each a function:
 
 1. ``_collect`` walks the events once, in ``seq`` order, and gathers candidate entries (construction readings and
-   agent fills), the replies (to checks, to carried readings and to the recap, from the records), the asked-empty
+   agent fills), the replies (to carried readings and to the recap, from the records), the asked-empty
    marks and the gaps. Nothing is judged here.
 2. ``_resolve`` turns candidates into entries (one per identity), then applies each reply to the entry with
    exactly its identity, adding a ``source="reply"`` entry when this fold's reader gave none: a recorded yes
@@ -44,7 +43,7 @@ key was reachable is checked once, before it is logged, by the harness through `
 A failed turn. A ``failed`` event names (``turn``) a ``said`` event the live harness could not read when it was given.
 That turn answers nothing, live and on replay (``paired``, the one pairing rule the fold, the harness and the replay
 share): it is read with no ``asked``, any record of it is ignored (it confirms, corrects and rejects nothing), it
-leaves no asked-empty mark, and the question, check or recap that was pending before it is still pending after it,
+leaves no asked-empty mark, and the question or recap that was pending before it is still pending after it,
 for the next turn to answer. Whatever else it says is read into ordinary proposed entries.
 
 The reply word (``reply_of``) is the harness's, when it decides a record: that of a turn's first sentence read as a
@@ -138,8 +137,9 @@ class Fill:
     @property
     def provisional(self) -> bool:
         """A construction reading whose receipt is on trial, unless the agent read the same words from the same turn
-        (that reading stands on its own). An agent or reply entry never is. The fold places, reflects and replies to a
-        provisional entry like any other; it is not part of ``identity``."""
+        (that reading stands on its own). An agent or reply entry never is. It says where a form stands, not whether the
+        entry counts: the fold places a provisional entry and applies replies to it like any other, the recap lists it
+        and the table counts it. It is not part of ``identity``."""
         return (
             self.source == "construction"
             and self.receipt is not None
@@ -303,7 +303,7 @@ def failed_turns(events: Iterable[Event]) -> frozenset[int]:
 
 def paired(events: Iterable[Event]) -> tuple[dict[int, Event | None], Event | None]:
     """How the turns of one session pair with what the interviewer said: for each ``said`` event, by ``seq``, the
-    ``asked``, ``reflected`` or ``recap`` event it answers (the last one after the previous turn that answered; None
+    ``asked`` or ``recap`` event it answers (the last one after the previous turn that answered; None
     when there is none), and the one still pending after every event (None when the last was answered or there was
     none). A failed turn (``failed_turns``) answers nothing and clears nothing: what was pending before it stays
     pending."""
@@ -312,7 +312,7 @@ def paired(events: Iterable[Event]) -> tuple[dict[int, Event | None], Event | No
     answers: dict[int, Event | None] = {}
     pending: Event | None = None
     for event in ordered:
-        if event.kind in ("asked", "reflected", "recap"):
+        if event.kind in ("asked", "recap"):
             pending = event
         elif event.kind == "said":
             if event.seq in failed:
@@ -342,21 +342,13 @@ def carried(event: Event, topic: str) -> tuple[Key, str, int] | None:
 
 def put(event: Event | None, topic: str) -> tuple[Line, ...]:
     """What the move ``event`` put to the person for a reply to answer, one line ``(state, about, turn, text, to)``
-    (``log.Line``) per thing: a recap's lines; a check's one line, the words it said back (and a link's target); a
-    question's one line, the reading it carried (``carried``: the entry of the key it hangs under). () for anything
-    else: no move, a question that carried nothing, a check of no words or of a state outside the schema. A turn that
-    answers a move with a line (``paired``) has an ``answered`` record (``answerable``)."""
+    (``log.Line``) per thing: a recap's lines; a question's one line, the reading it carried (``carried``: the entry
+    of the key it hangs under). () for anything else: no move, a question that carried nothing. A turn that answers a
+    move with a line (``paired``) has an ``answered`` record (``answerable``)."""
     if event is None:
         return ()
     if event.kind == "recap":
         return event.lines or ()
-    if event.kind == "reflected":
-        if event.state not in PARENT or event.turn is None:
-            return ()
-        if not squash(event.text or ""):
-            return ()
-        to = _target(event.state, event.to)
-        return ((event.state, event.about or "", event.turn, event.text or "", to),)
     held = carried(event, topic)
     if held is None:
         return ()
@@ -366,7 +358,7 @@ def put(event: Event | None, topic: str) -> tuple[Line, ...]:
 
 def answerable(event: Event | None, topic: str) -> bool:
     """Whether a turn that answers the move ``event`` (``paired``) is one whose ``answered`` record says what it
-    answered: the move put something to the person (``put``): a recap, a check, a question that carried a reading."""
+    answered: the move put something to the person (``put``): a recap, a question that carried a reading."""
     return bool(put(event, topic))
 
 
@@ -426,9 +418,9 @@ def fold(
     topic when there are no events; with events it must equal theirs. A ``closed`` or ``graded`` event changes
     nothing (its ``seq`` still counts among the session's); a ``failed`` event makes the turn it names answer nothing
     (``paired``). Raises ``ValueError`` for more than one
-    session, two events with one ``seq``, an unknown event kind, a ``reflected`` event missing ``state``, ``about``,
-    ``text`` or ``turn``, a ``recap`` event missing ``lines``, a ``failed`` event missing ``turn``, and an effect of a
-    tool outside the catalogue."""
+    session, two events with one ``seq``, an event kind the fold does not read (a ``reflected`` event among them: an
+    older version's check, whose session the harness refuses), a ``recap`` event missing ``lines``, a ``failed`` event
+    missing ``turn``, and an effect of a tool outside the catalogue."""
     ordered = sorted(events, key=lambda event: event.seq)
     if len({event.session for event in ordered}) > 1:
         raise ValueError("fold takes the events of one session")
@@ -469,7 +461,7 @@ class _Arrived:
 
 @dataclass(frozen=True)
 class _Reply:
-    """A person's answer, at ``seq``, to ``words`` (and ``to``) from ``turn`` under ``key``, as a check, a carried
+    """A person's answer, at ``seq``, to ``words`` (and ``to``) from ``turn`` under ``key``, as a carried
     question or the recap put them, taken from the turn's ``answered`` record: ``answer`` is "yes" for a recorded yes,
     "no" for a recorded correction or rejection; ``corrected`` for a recorded correction (the harness found, when the
     reply was given, a reading of other words, or another target, under that key)."""
@@ -493,9 +485,9 @@ class _Collected:
 
 
 def _collect(ordered: list[Event], read: ReadFn, topic: str) -> _Collected:
-    """Walk the events once. Each turn is read against the ``asked``, ``reflected`` or ``recap`` event it answers
-    (``paired``: none for a failed turn); what it answered is applied from its ``answered`` record (``records``) and
-    from nothing else. A ``closed``, ``graded``, ``failed`` or ``answered`` event adds nothing of its own."""
+    """Walk the events once. Each turn is read against the ``asked`` or ``recap`` event it answers (``paired``: none
+    for a failed turn); what it answered is applied from its ``answered`` record (``records``) and from nothing else.
+    A ``closed``, ``graded``, ``failed`` or ``answered`` event adds nothing of its own."""
     out = _Collected()
     answers, _ = paired(ordered)
     recorded = records(ordered)
@@ -503,9 +495,7 @@ def _collect(ordered: list[Event], read: ReadFn, topic: str) -> _Collected:
     for event in ordered:
         if event.kind in ("closed", "graded", "failed", "asked", "answered"):
             continue
-        if event.kind == "reflected":
-            _check_reflected(event)
-        elif event.kind == "recap":
+        if event.kind == "recap":
             if event.lines is None:
                 raise ValueError(f"recap event {event.seq} carries no lines")
         elif event.kind == "said":
@@ -518,21 +508,6 @@ def _collect(ordered: list[Event], read: ReadFn, topic: str) -> _Collected:
         else:
             raise ValueError(f"unknown event kind {event.kind!r}")
     return out
-
-
-def _check_reflected(event: Event) -> None:
-    missing = [
-        name
-        for name, value in (
-            ("state", event.state),
-            ("about", event.about),
-            ("text", event.text),
-            ("turn", event.turn),
-        )
-        if value is None
-    ]
-    if missing:
-        raise ValueError(f"reflected event {event.seq} carries no {missing[0]}")
 
 
 def _display(topic: str, state: str, about: str) -> str:

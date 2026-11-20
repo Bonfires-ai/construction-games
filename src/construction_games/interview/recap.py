@@ -35,7 +35,7 @@ to (``state.reply_of``):
   no other, even when one line's words hold another's. With no quoted text, a reply names a line when its text holds
   the line's words as whole words (case and spacing aside: ``state.squash``), or when its reading fills the line's key
   with other words (or, for a link, another target) and no other line has that key. A named line is a ``correction``
-  when the reply fills its key with other words, else a ``rejection``: ``grade.grade``'s rule for a check. A no that
+  when the reply fills its key with other words, else a ``rejection``: ``grade.grade``'s rule. A no that
   names no line answers nothing (the harness then gives a recap that asks which line is wrong).
 * no reply word: nothing is answered (the harness gives the recap again, within ``MAX_RECAPS``).
 
@@ -337,7 +337,7 @@ def verdicts(
 
 def _refused(line: Line, reads: Sequence[Read], topic: str) -> Grade:
     """The grade a "no" in ``reads`` gives ``line``: a correction when a reading fills its key with other words (or,
-    for a link, another target), else a rejection (``grade.grade``, as for a check)."""
+    for a link, another target), else a rejection (``grade.grade``)."""
     found = grade(
         list(reads), asked=_key(topic, line[0], line[1]), words=line[3], to=line[4]
     )

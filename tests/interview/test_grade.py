@@ -1,4 +1,4 @@
-"""Grading a reply to a reflection, and the standing ledger of how each construction has fared. No engine."""
+"""Grading a reply to words put to the person, and the standing ledger of how each construction has fared. No engine."""
 
 from __future__ import annotations
 
@@ -16,7 +16,6 @@ from construction_games.interview.grade import (
     grade,
     ready_counts,
 )
-from construction_games.interview.harness import answered
 from construction_games.interview.log import Event
 from construction_games.interview.state import Effect, Read, Receipt, fold
 
@@ -118,7 +117,7 @@ def test_a_no_to_a_link_with_another_target_is_a_correction():
     assert grade(reads, LINKED, "like", "pricing") == "correction"
     missing = [reply("no"), heard(("link", "onboarding", "like", None))]
     assert grade(missing, LINKED, "like", "pricing") == "correction"
-    assert grade(reads, LINKED, "like") == "correction"  # no reflected target: empty
+    assert grade(reads, LINKED, "like") == "correction"  # no target put: empty
 
 
 def test_a_no_to_a_link_with_the_same_target_is_a_rejection():
@@ -140,7 +139,7 @@ def test_an_effect_with_no_words_never_corrects():
     assert grade(reads, ASKED) == "rejection"
 
 
-#: (reflected state, about, words, to; the answer's effects as (tool, about, text, to))
+#: (the line's state, about, words, to; the answer's effects as (tool, about, text, to))
 PARITY: list[
     tuple[str, str, str, str | None, list[tuple[str, str, str, str | None]]]
 ] = [
@@ -228,25 +227,14 @@ PARITY: list[
 def test_the_fold_applies_the_correction_the_harness_recorded(
     case: tuple[str, str, str, str | None, list[tuple[str, str, str, str | None]]],
 ):
-    """A no to a check is graded once, when it is given (``harness.answered``, by ``grade``), and recorded; the fold
-    applies the recorded grade and judges nothing: the checked words withdrawn for a correction, reopened for a
+    """A no to a line the recap put to the person is graded once, when it is given (by ``grade``), and recorded; the
+    fold applies the recorded grade and judges nothing: the line's words withdrawn for a correction, reopened for a
     rejection."""
     state, about, words, to, effects = case
     answer = [reply("no"), heard(*effects)]
     events = [
         Event("said", "s-1", "p-1", TOPIC, 1, text="the first turn"),
-        Event(
-            "reflected",
-            "s-1",
-            "p-1",
-            TOPIC,
-            2,
-            text=words,
-            state=state,
-            about=about,
-            turn=1,
-            to=to,
-        ),
+        Event("recap", "s-1", "p-1", TOPIC, 2, lines=((state, about, 1, words, to),)),
     ]
     reads = {"the first turn": [], "the answer": answer}
 
@@ -254,11 +242,11 @@ def test_the_fold_applies_the_correction_the_harness_recorded(
         return reads[text]
 
     expected = grade(answer, (state, about), words, to)
-    word, answers = answered(events, "the answer", read, TOPIC)
-    assert (word, [given for _, given, _ in answers]) == ("no", [expected])
+    assert expected in ("correction", "rejection")
+    recorded = ((0, expected, ()),)
     events += [
         Event("said", "s-1", "p-1", TOPIC, 3, text="the answer"),
-        Event("answered", "s-1", "p-1", TOPIC, 4, turn=3, reply=word, answers=answers),
+        Event("answered", "s-1", "p-1", TOPIC, 4, turn=3, reply="no", answers=recorded),
     ]
     folded = fold(events, read)
     entries = [

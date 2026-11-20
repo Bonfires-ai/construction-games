@@ -22,7 +22,6 @@ from construction_games.interview.policy import (
     CLOSING_LINE,
     FAILED_LINE,
     UNAVAILABLE_LINE,
-    reflection,
 )
 from construction_games.interview.recap import RECAP_OPENING, recap_text
 from tests.interview.test_harness import (
@@ -181,13 +180,14 @@ def test_model_agent_words_the_question_it_is_given(s: Session):
     assert "meaning" in asked and TOPIC in asked
 
 
-def test_model_agent_says_the_reflection_whatever_the_model_writes(s: Session):
+def test_model_agent_never_checks_a_reading_a_trial_form_made(s: Session):
     _ = s.opened()
     _ = s.exchange(MEANING)
-    model = ScriptedModel(says("Wonderful! So you feel it is fragile. Tell me more."))
-    # a trial form read it: the check is said exactly, and the model is not asked to word it
-    assert model.agent().reply(s.harness, FRAGILE) == reflection("too fragile")
-    [request] = model.requests
+    worded = "When you say “too fragile”, what makes it so?"
+    model = ScriptedModel(says("Wonderful! So you feel it is fragile."), says(worded))
+    # a trial form read it: nothing is said back, and the next question carries its words
+    assert model.agent().reply(s.harness, FRAGILE) == worded
+    request = model.requests[0]
     assert [tool["function"]["name"] for tool in request["tools"]] == ["propose_fill"]
     system = request["messages"][0]["content"]
     assert "too fragile" in system  # the new reading is in the system block
@@ -241,9 +241,12 @@ def test_model_agent_relays_a_refusal_to_the_model(s: Session):
         calls(fill("it is about trust")),
         calls(fill("mostly about trust")),
         says(None),
+        says("When you say “mostly about trust”, what is your view?"),
     )
-    assert model.agent().reply(s.harness, UNREAD) == reflection("mostly about trust")
-    first, second, third = model.requests
+    assert model.agent().reply(s.harness, UNREAD) == (
+        "When you say “mostly about trust”, what is your view?"
+    )
+    first, second, third, _ = model.requests
     assert tool_results(first) == []
     assert tool_results(second) == [("call-0", "refused: span_not_in_turn")]
     assert tool_results(third)[-1] == ("call-0", "accepted")
@@ -367,8 +370,10 @@ def test_both_agents_say_the_unavailable_close(tmp_path: Path):
 def test_model_agent_keeps_fills_made_before_a_failure(s: Session):
     _ = s.opened()
     model = ScriptedModel(calls(fill("mostly about trust")), httpx.ConnectError("gone"))
-    assert model.agent().reply(s.harness, UNREAD) == reflection("mostly about trust")
-    assert [e.kind for e in s.events()] == ["asked", "said", "agent_fill", "reflected"]
+    assert model.agent().reply(s.harness, UNREAD) == (
+        "When you say “mostly about trust”, what is your view on decentralization?"
+    )
+    assert [e.kind for e in s.events()] == ["asked", "said", "agent_fill", "asked"]
 
 
 def test_model_agent_never_logs_or_raises_with_turn_text(
@@ -601,14 +606,14 @@ def test_the_model_sees_the_categories_the_persons_words_echoed(tmp_path: Path):
     )
     agent = model.agent()
     _ = agent.reply(harness, None)
-    # read by a construction (a seed form's: no check), and the meaning is still open
+    # read by a construction, and the meaning is still open
     assert agent.reply(harness, HOLD) == "And what does decentralization mean to you?"
     system = model.requests[1]["messages"][0]["content"]
     for part in (echoed.label, echoed.claim):
         assert part in system
     for source in echoed.sources:  # every work it cites, with its passage
         assert source.work in system and source.passage in system
-    assert "reflection" in system and "attribute" in system
+    assert "attribute" in system
     assert all(source.quote not in system for source in echoed.sources)
     # a turn that brings no entry cites nothing
     _ = agent.reply(harness, UNREAD)

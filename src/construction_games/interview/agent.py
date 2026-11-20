@@ -1,5 +1,5 @@
 """The interviewing agents. Each answers a person's turn through the harness only: it hands the turn to the harness,
-may propose fills, asks the harness for the move and words it. For a check, the recap, the failure line and the
+may propose fills, asks the harness for the move and words it. For the recap, the failure line and the
 closing line it says the move's text exactly; for a question it words one about the move's state and target only,
 quoting the person's words the question carries (``Move.quote``) word for word.
 
@@ -355,7 +355,7 @@ def _cited_lines(context: TurnContext) -> list[str]:
     return [
         "",
         "What the person's words this turn echoed in the seed's works (seed data, not the person's words; never put "
-        + "these into a reflection and never attribute them to the person):",
+        + "these into the person's mouth and never attribute them to the person):",
         *(
             f"- {c.label} ({'; '.join(f'{s.work}, {s.passage}' for s in c.sources)}): {c.claim}"
             for c in cited

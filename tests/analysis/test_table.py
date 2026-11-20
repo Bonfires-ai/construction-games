@@ -242,12 +242,13 @@ def agent_fill(seq: int, text: str, words: str, about: str = "fees") -> Event:
                  span=(start, start + len(words)), model="m-test")  # fmt: skip
 
 
-def reflected(seq: int, words: str, turn: int, about: str = "fees") -> Event:
-    return Event("reflected", "s-1", "p1", E, seq, state="reason", about=about, text=words, turn=turn)  # fmt: skip
+def listed(seq: int, words: str, turn: int, about: str = "fees") -> Event:
+    """A recap that lists one line: the reason ``words`` of ``turn``, put to the person at the member check."""
+    return Event("recap", "s-1", "p1", E, seq, lines=(("reason", about, turn, words, None),))  # fmt: skip
 
 
 def yes_recorded(seq: int, turn: int) -> Event:
-    """The record the harness logs right after a yes to a check, at ``turn``: the checked words confirmed."""
+    """The record the harness logs right after a yes to a recap of one line, at ``turn``: the line confirmed."""
     return Event("answered", "s-1", "p1", E, seq, turn=turn, reply="yes", answers=((0, "bare_yes", ()),))  # fmt: skip
 
 
@@ -262,7 +263,7 @@ def test_a_confirmed_agent_reading_and_a_live_forms_reread_of_its_sentence_are_o
         said("s-1", 3, words),
         Event("agent_fill", "s-1", "p1", E, 4, state="reason", about="fees",
               span=(words.index("fees"), words.index(" for")), model="m-test"),
-        Event("reflected", "s-1", "p1", E, 5, state="reason", about="fees", text="fees are too high", turn=3),
+        listed(5, "fees are too high", 3),
         said("s-1", 6, "yes"),
         yes_recorded(7, 6),
     ]  # fmt: skip
@@ -299,17 +300,7 @@ def test_a_confirmed_reply_entry_and_a_later_reading_inside_its_words_are_one_ce
         said("s-1", 1, "a shared computer"),
         said("s-1", 2, "it is fair"),
         said("s-1", 3, words),
-        Event(
-            "reflected",
-            "s-1",
-            "p1",
-            E,
-            4,
-            state="reason",
-            about="fees",
-            text=words,
-            turn=3,
-        ),
+        listed(4, words, 3),
         said("s-1", 5, "yes"),
         yes_recorded(6, 5),
     ]
@@ -442,7 +433,7 @@ def test_two_sentences_of_one_answer_are_two_cells_when_one_is_the_agents_or_a_r
         [
             *opening,
             agent_fill(4, plain, "It is cheap"),
-            reflected(5, "It is cheap", 3),
+            listed(5, "It is cheap", 3),
             said("s-1", 6, "yes"),
             yes_recorded(7, 6),
         ],
@@ -451,7 +442,7 @@ def test_two_sentences_of_one_answer_are_two_cells_when_one_is_the_agents_or_a_r
     by_reply = folded(
         [
             *opening,
-            reflected(4, "it is cheap", 3),
+            listed(4, "it is cheap", 3),
             said("s-1", 5, "yes"),
             yes_recorded(6, 5),
         ],

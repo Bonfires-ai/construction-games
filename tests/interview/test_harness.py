@@ -1,7 +1,7 @@
 """The harness an interviewing agent talks to: it logs each turn before reading it, folds the session, grades replies
-(to checks, to carried readings, to the recap), admits or refuses the agent's fills, and decides the interviewer's next
-move. A seed form's reading is never echoed: it is carried in the next question; checks are for a fill the agent or a
-form on trial read (``FRAGILE``, ``TRIAL_FIRST``); ``test_recap`` tests the recap and uptake.
+(to carried readings, to the recap), admits or refuses the agent's fills, and decides the interviewer's next move. No
+reading is ever echoed or checked, whoever read it (a seed form, a form on trial: ``FRAGILE``; the
+agent): it is carried in the next question; ``test_recap`` tests the recap and uptake.
 
 Every test but the last runs without the engine, on a fake reader built from a dict of invented sentences; the last
 (``needs_fcg``) reads through the chat's demonstration grammar on the engine."""
@@ -20,6 +20,7 @@ from construction_games.interview.harness import (
     Harness,
     HarnessError,
     Move,
+    OlderLog,
     TurnContext,
 )
 from construction_games.interview.log import Event, InputLog
@@ -27,7 +28,6 @@ from construction_games.interview.policy import (
     CLOSING_LINE,
     FAILED_LINE,
     UNAVAILABLE_LINE,
-    reflection,
 )
 from construction_games.interview.reader import EngineUnavailable
 from construction_games.interview.state import (
@@ -59,10 +59,8 @@ MIXED = "Decentralization is too slow. I am not sure why."
 REASON_FIRST = "Because of the fees, rollups help, and decentralization is too slow."
 FOUR_THINGS = "Well, trust matters, speed matters, cost matters, and reach matters."
 REPLY_WORDS = "No, no way. Yes!"
-#: read by a form on trial (``cxn.test.trial``): its fill gets an explicit check
+#: read by a form on trial (``cxn.test.trial``)
 FRAGILE = "Decentralization is too fragile."
-#: as ``REASON_FIRST``, read by forms on trial: a reason on rollups (unattached) arrives before a placed position
-TRIAL_FIRST = "Because of the fees, rollups help, and decentralization is too fragile."
 
 
 def receipt(tool: str, sentence: str, asked: str | None = None) -> Receipt:
@@ -154,13 +152,6 @@ TABLE: dict[str, list[Read] | Callable[[tuple[str, str] | None], list[Read]]] = 
     FRAGILE: [
         read_of(FRAGILE, trial_effect("decentralization", "too fragile", FRAGILE))
     ],
-    TRIAL_FIRST: [
-        read_of(
-            TRIAL_FIRST,
-            trial_effect("rollups", "the fees", TRIAL_FIRST, tool="ground"),
-            trial_effect("decentralization", "too fragile", TRIAL_FIRST),
-        )
-    ],
     "yes": [reply("yes")],
     "no": [reply("no")],
 }
@@ -215,15 +206,14 @@ class Session:
         tmp_path: Path,
         session: str = SESSION,
         budget: int = 4,
-        reflections: int = 12,
     ) -> None:
         self.reader: FakeReader = FakeReader()
         self.log: InputLog = InputLog(tmp_path / "logs" / f"{session}.jsonl")
         self.standing_path: Path = tmp_path / "standing.json"
         self.session: str = session
-        self.harness: Harness = self.new_harness(budget, reflections)
+        self.harness: Harness = self.new_harness(budget)
 
-    def new_harness(self, budget: int = 4, reflections: int = 12) -> Harness:
+    def new_harness(self, budget: int = 4) -> Harness:
         return Harness(
             PERSON,
             TOPIC,
@@ -232,7 +222,6 @@ class Session:
             Standing(self.standing_path),
             session=self.session,
             budget=budget,
-            reflections=reflections,
         )
 
     def events(self) -> list[Event]:
@@ -266,7 +255,7 @@ def said_seq(s: Session, text: str) -> int:
     return next(e.seq for e in s.events() if e.kind == "said" and e.text == text)
 
 
-# -- the first move and reflections ----------------------------------------------------------------------------------
+# -- the first move, and no check ------------------------------------------------------------------------------------
 
 
 def test_first_move_asks_for_the_meaning(s: Session):
@@ -285,78 +274,82 @@ def test_first_move_asks_for_the_meaning(s: Session):
     assert (asked.session, asked.person, asked.topic) == (SESSION, PERSON, TOPIC)
 
 
-def test_move_reflects_own_words(s: Session):
-    """A check says the person's own words back exactly (here a form on trial read them)."""
+def test_no_reading_is_ever_put_back_to_the_person_before_the_recap(s: Session):
+    """A form on trial reads one turn and the agent reads another: neither reading is checked. Every move before the
+    recap is a question, no ``reflected`` event is logged, and the session reaches its recap, which lists both."""
+    moves = [s.opened(), *s.exchange(MEANING, FRAGILE)]
+    _ = s.harness.turn(UNREAD)
+    added = s.harness.propose_fill("reason", TOPIC, "mostly about trust", "model-a")
+    assert isinstance(added, Fill) and added.status == "proposed"
+    moves.append(s.harness.next())
+    for _ in range(4):
+        if moves[-1].kind == "recap":
+            break
+        moves += s.exchange(UNREAD)
+    assert [m.kind for m in moves[:-1]] == ["ask"] * (len(moves) - 1)
+    assert moves[-1].kind == "recap"
+    assert {line[3] for line in moves[-1].lines} == {
+        "nobody owns it",
+        "too fragile",
+        "mostly about trust",
+    }
+    assert {e.kind for e in s.events()} <= {"asked", "said", "answered", "agent_fill", "recap"}  # fmt: skip
+
+
+def test_a_log_that_holds_a_check_from_an_older_version_is_refused(s: Session):
+    """A ``reflected`` event is an older version's check. ``start()`` refuses the session with a fixed message, before
+    anything is read or logged; the harness then gives the unavailable close and takes no turn."""
     _ = s.opened()
+    _ = s.exchange(MEANING)
+    seq = max(e.seq for e in s.events()) + 1
+    s.log.append(
+        Event(
+            "reflected",
+            SESSION,
+            PERSON,
+            TOPIC,
+            seq,
+            state="meaning",
+            about=TOPIC,
+            text="nobody owns it",
+            turn=2,
+        )  # fmt: skip
+    )
+    logged, calls = s.log.path.read_bytes(), list(s.reader.calls)
+    resumed = s.new_harness()
+    with pytest.raises(OlderLog) as raised:
+        _ = resumed.start()
+    assert str(raised.value) == (
+        "the session's log holds a check from an older version: it is not continued; start a new session"
+    )
+    assert resumed.next() == Move("close", text=UNAVAILABLE_LINE)
+    with pytest.raises(HarnessError):
+        _ = resumed.turn("yes")
+    assert s.log.path.read_bytes() == logged and s.reader.calls == calls
+
+
+def test_a_trial_forms_reading_is_carried_in_the_next_question_like_any_other(
+    s: Session,
+):
+    """A form on trial read the position: the entry is proposed, nothing is said back, and the next question (about
+    the reason) carries its words, as it would a seed form's."""
+    _ = s.opened()
+    _ = s.exchange(MEANING)
     context = s.harness.turn(FRAGILE)
     [entry] = context.fills
-    assert (entry.state, entry.text, entry.status) == (
+    assert (entry.state, entry.text, entry.status, entry.provisional) == (
         "position",
         "too fragile",
         "proposed",
+        True,
     )
-    assert s.harness.next() == Move(
-        "reflect", "position", "decentralization", reflection("too fragile")
-    )
-    reflected = s.events()[-1]
-    assert (
-        reflected.kind,
-        reflected.state,
-        reflected.about,
-        reflected.text,
-        reflected.turn,
-    ) == (
-        "reflected",
-        "position",
-        "decentralization",
+    assert s.harness.next() == Move("ask", "reason", TOPIC, quote="too fragile")
+    asked = s.events()[-1]
+    assert (asked.kind, asked.text, asked.turn) == (
+        "asked",
         "too fragile",
         said_seq(s, FRAGILE),
     )
-
-
-def test_reflection_order_follows_arrival(s: Session):
-    _ = s.opened()
-
-    def propose(*quotes: str) -> None:
-        for quote in quotes:
-            assert isinstance(
-                s.harness.propose_fill("meaning", TOPIC, quote, "model-a"), Fill
-            )
-
-    _ = s.harness.turn(FOUR_THINGS)
-    propose("trust matters", "speed matters")
-    moves = [s.harness.next()]
-    _ = s.harness.turn(UNREAD)
-    propose("mostly about trust")
-    moves += [s.harness.next(), *s.exchange("yes", "yes")]
-    # one turn, two readings: the first to arrive is checked first
-    assert moves[0] == Move("reflect", "meaning", TOPIC, reflection("trust matters"))
-    # the most recent turn wins over an older entry not yet checked
-    assert moves[1] == Move(
-        "reflect", "meaning", TOPIC, reflection("mostly about trust")
-    )
-    # then the older one
-    assert moves[2] == Move("reflect", "meaning", TOPIC, reflection("speed matters"))
-    assert moves[3].kind == "ask"
-
-
-def test_reflection_order_is_arrival_not_placement(s: Session):
-    _ = s.opened()
-    _ = s.exchange(MEANING)
-    _ = s.harness.turn(TRIAL_FIRST)
-    state = s.harness.state()
-    assert [f.text for f in state.unattached] == ["the fees"]
-    assert state.current("position", "decentralization") is not None
-    # the agent's fill of the same turn arrives after both readings
-    assert isinstance(
-        s.harness.propose_fill("meaning", TOPIC, "rollups help", "model-a"), Fill
-    )
-    moves = [s.harness.next(), *s.exchange("yes", "yes")]
-    assert [m.text for m in moves] == [
-        reflection("the fees"),
-        reflection("too fragile"),
-        reflection("rollups help"),
-    ]
 
 
 def test_the_context_lists_new_entries_and_unread_sentences(s: Session):
@@ -564,40 +557,31 @@ def test_a_failed_turn_is_marked_and_answers_nothing(s: Session):
         assert (entry.status, entry.replied) == ("proposed", None)
 
 
-@pytest.mark.parametrize(
-    ("word", "grade", "names", "status"),
-    [
-        ("yes", "bare_yes", (), "confirmed"),
-        ("no", "rejection", ("cxn.test.trial",), "reopened"),
-    ],
-)
-def test_a_reply_given_again_after_a_failed_turn_is_graded_once(
-    s: Session, word: str, grade: str, names: tuple[str, ...], status: str
-):
-    """The reply turn could not be read, and the person sends it again as the failure line asks: the failed turn
-    answered nothing, so the second reply answers the check, is graded (one ``graded`` event) and moves the entry
-    once. (Before fix round 4 this test pinned the opposite for "yes": the failed turn's reply confirmed on replay
-    with no standing, which let a rejection given the same way go ungraded.)"""
+def test_a_no_given_again_after_a_failed_turn_is_graded_once(s: Session):
+    """The "no" to the question that carried a trial form's reading could not be read, and the person sends it again
+    as the failure line asks: the failed turn answered nothing, so the second reply answers the question, is graded
+    (one ``graded`` event, against the form on trial) and reopens the entry once."""
     _ = s.opened()
     _ = s.exchange(MEANING, FRAGILE)
     s.reader.fail = True
-    assert s.exchange(word) == [Move("failed", text=FAILED_LINE)]
+    assert s.exchange("no") == [Move("failed", text=FAILED_LINE)]
     s.reader.fail = False
-    moves = s.exchange(word)
-    first, second = [e.seq for e in s.events() if e.kind == "said" and e.text == word]
+    _ = s.exchange("no")
+    first, second = [e.seq for e in s.events() if e.kind == "said" and e.text == "no"]
     [marker] = failed_events(s)
     assert marker.turn == first
     [logged] = graded_events(s)
-    assert (logged.grade, logged.turn, logged.constructions) == (grade, second, names)
-    # a yes to a check credits no construction; a no counts against the form on trial
-    assert dict(s.standing().tally("cxn.test.trial"))[grade] == len(names)  # pyright: ignore[reportArgumentType]
+    assert (logged.grade, logged.turn, logged.constructions) == (
+        "rejection",
+        second,
+        ("cxn.test.trial",),
+    )
+    assert s.standing().tally("cxn.test.trial")["rejection"] == 1
     for state in (s.harness.state(), replayed(s)):
         [entry] = [
             f for f in state.entries("position", TOPIC) if f.text == "too fragile"
         ]
-        assert (entry.status, entry.replied) == (status, second)
-    if word == "yes":
-        assert moves == [Move("ask", "reason", TOPIC, quote="too fragile")]
+        assert (entry.status, entry.replied) == ("reopened", second)
 
 
 def append_turn(s: Session, text: str) -> int:
@@ -719,26 +703,24 @@ def test_a_marker_that_could_not_be_written_is_written_before_the_next_turn(s: S
 
 def test_live_and_replay_fold_agree_after_a_failed_turn(s: Session):
     """The live harness, a replay of its log and a harness resumed from it hold the same state: the failed turn's
-    "no" moved nothing (the check stayed pending for the "yes"), and its other words are an ordinary proposed entry."""
+    "no" moved nothing (the question that carried the reading stayed pending for the "yes", which is uptake), and its
+    other words are an ordinary proposed entry."""
     _ = s.opened()
     _ = s.exchange(MEANING, FRAGILE)
     s.reader.fail = True
     _ = s.exchange(CORRECTION)
     s.reader.fail = False
-    _ = s.exchange("yes", HOLD, "no")
+    _ = s.exchange("yes", HOLD)
     live = s.harness.state()
     assert live == replayed(s)
     resumed = s.new_harness()
     _ = resumed.start()
     assert resumed.state() == live
     [fragile] = [f for f in live.entries("position", TOPIC) if f.text == "too fragile"]
-    assert fragile.status == "confirmed"
+    assert (fragile.status, fragile.replied) == ("proposed", None)
     costly = [f for f in live.entries("position", TOPIC) if f.text == "too costly"]
     assert [f.turn for f in costly] == [said_seq(s, CORRECTION)]
-    assert [(e.grade, e.turn) for e in graded_events(s)] == [
-        ("bare_yes", said_seq(s, "yes")),
-        ("rejection", said_seq(s, "no")),
-    ]
+    assert graded_events(s) == []
 
 
 def _fills_the_whole_turn(refusals: list[str]) -> Proposer:
@@ -763,25 +745,21 @@ def test_repeated_bare_no_does_not_loop(s: Session, filling: bool):
         if moves[-1].kind == "close":
             break
         moves += s.exchange("no", propose=propose)
-    reflections = [m.text for m in moves if m.kind == "reflect"]
-    assert len(set(reflections)) == len(reflections)
-    assert "close" in [m.kind for m in moves]
+    assert {m.kind for m in moves} <= {"ask", "recap", "close"}
     asked = [e for e in s.events() if e.kind == "asked"]
     assert len(asked) <= 4
     assert [e.kind for e in s.events()].count("recap") <= 3
     assert moves[-1] == Move("close", text=CLOSING_LINE)
     if not filling:
-        # a seed form's reading is never checked: its "no" came to the question that carried it
-        assert reflections == []
+        # no reading is checked: each "no" came to the question that carried the meaning, which is asked again
         assert Counter((e.state, e.about) for e in asked)[("meaning", TOPIC)] == 2
     else:
-        # the agent's fill of the first turn is checked once; its fills of "no" are refused, its repeats dropped
-        assert reflections == [reflection(MEANING)]
+        # the agent's fills of the meaning turn are admitted and carried; its fills of each "no" are refused
         assert refusals == ["is_reply"] * (3 + len(moves) - 7)
 
 
 def test_a_model_that_fills_every_no_still_reaches_close(tmp_path: Path):
-    s = Session(tmp_path, reflections=12)
+    s = Session(tmp_path)
     answer = "No, not at all."
     count = 0
 
@@ -798,23 +776,11 @@ def test_a_model_that_fills_every_no_still_reaches_close(tmp_path: Path):
         if moves[-1].kind == "close":
             break
     assert moves[-1] == Move("close", text=CLOSING_LINE)
-    reflected = [e for e in s.events() if e.kind == "reflected"]
-    # without the bound every fresh position would be reflected, and the "no" answers would never end
-    assert len(reflected) == 12
-    assert len([e for e in s.events() if e.kind == "asked"]) <= 4
-    assert len([e for e in s.events() if e.kind == "agent_fill"]) > 12
-
-
-def test_reflections_are_budgeted(tmp_path: Path):
-    s = Session(tmp_path, reflections=1)
-    _ = s.opened()
-    moves = s.exchange(TRIAL_FIRST, "yes")
-    assert moves[0] == Move("reflect", "reason", "rollups", reflection("the fees"))
-    # the position is still proposed and not checked, but the one check is spent: the harness asks instead
-    assert moves[1].kind == "ask"
-    position = next(f for f in s.harness.state().unattached if f.state == "position")
-    assert position.status == "proposed"
-    assert [e.kind for e in s.events()].count("reflected") == 1
+    # the bounds are the questions and the recaps: every fresh position is admitted, none is said back
+    kinds = [e.kind for e in s.events()]
+    assert kinds.count("asked") <= 4 and kinds.count("recap") <= 3
+    assert kinds.count("agent_fill") >= kinds.count("said") - 1
+    assert len(moves) <= 1 + 4 + 3
 
 
 # -- the agent's fills -----------------------------------------------------------------------------------------------
@@ -844,8 +810,9 @@ def test_propose_fill_accepts_a_verbatim_quote_on_an_open_state(s: Session):
         "model-a",
     )
     assert s.harness.state().current("meaning", TOPIC) == fill
+    # the agent's reading is not checked: the next question carries it
     assert s.harness.next() == Move(
-        "reflect", "meaning", TOPIC, reflection("mostly about trust")
+        "ask", "position", TOPIC, quote="mostly about trust"
     )
 
 
@@ -1004,12 +971,18 @@ def test_the_harness_keeps_one_move_per_turn(s: Session):
     assert [e.kind for e in s.events()] == ["asked", "said"]
 
 
-def test_agent_fill_counts_only_after_yes(s: Session):
+def test_an_agent_fill_is_confirmed_only_at_the_recap(tmp_path: Path):
+    """The agent's reading is proposed from the moment it is admitted, and a yes to the question that carried it is
+    uptake: it stays proposed. Only the yes to the recap confirms it."""
+    s = Session(tmp_path, budget=2)
     _ = s.opened()
     _ = s.harness.turn(UNREAD)
     _ = s.harness.propose_fill("meaning", TOPIC, "mostly about trust", "model-a")
     assert s.harness.state().status("meaning", TOPIC) == "proposed"
-    _ = s.harness.next()
+    assert s.harness.next() == Move(
+        "ask", "position", TOPIC, quote="mostly about trust"
+    )
+    assert s.exchange("yes")[0].kind == "recap"
     assert s.harness.state().status("meaning", TOPIC) == "proposed"
     _ = s.harness.turn("yes")
     entry = s.harness.state().current("meaning", TOPIC)
@@ -1036,18 +1009,20 @@ def test_a_yes_records_standing_for_a_construction_read_entry(s: Session):
     assert s.standing().tally("cxn.test.mean")["bare_yes"] == 1
 
 
-def test_an_agent_read_entry_records_no_standing(s: Session):
+def test_an_agent_read_entry_records_no_standing(tmp_path: Path):
+    s = Session(tmp_path, budget=1)
     _ = s.opened()
     _ = s.harness.turn(UNREAD)
     _ = s.harness.propose_fill("meaning", TOPIC, "mostly about trust", "model-a")
-    assert s.harness.next().kind == "reflect"
+    assert s.harness.next().kind == "recap"
     _ = s.harness.turn("yes")
     assert s.harness.state().status("meaning", TOPIC) == "confirmed"
+    assert [(e.grade, e.constructions) for e in graded_events(s)] == [("bare_yes", ())]
     assert not s.standing_path.exists()
 
 
 def test_a_reading_the_agent_also_made_records_no_standing(s: Session):
-    """The agent proposes, word for word, what a seed form read: the entry is one (``also_agent``) and gets no check;
+    """The agent proposes, word for word, what a seed form read: the entry is one (``also_agent``);
     a yes to it at the recap answered the agent's reading as much as the construction's, so no construction is
     credited (``reply_grades``)."""
     _ = s.opened()
@@ -1092,7 +1067,7 @@ def test_earlier_turns_are_not_read_again(s: Session):
     assert isinstance(
         s.harness.propose_fill("meaning", TOPIC, "mostly about trust", "model-a"), Fill
     )
-    assert s.harness.next().kind == "reflect"
+    _ = s.harness.next()
     said = [e for e in s.events() if e.kind == "said"]
     # one read per turn, every later fold, grade and move included
     assert len(s.reader.calls) == len(said)
@@ -1129,25 +1104,24 @@ def test_resuming_a_session_from_its_log(s: Session):
 
 def test_resuming_after_an_unanswered_move_reissues_it(s: Session):
     _ = s.opened()
-    _ = s.exchange(MEANING, FRAGILE)  # checked; the person never answered
+    _ = s.exchange(MEANING, FRAGILE)  # asked, carrying the reading; never answered
     logged = s.events()
     resumed = s.new_harness()
     _ = resumed.start()
-    assert resumed.next() == Move(
-        "reflect", "position", "decentralization", reflection("too fragile")
-    )
+    assert resumed.next() == Move("ask", "reason", TOPIC, quote="too fragile")
     assert s.events() == logged  # nothing appended
     with pytest.raises(HarnessError):
         _ = resumed.next()
-    # the person's answer is paired with the original check (a yes to it credits no construction)
-    _ = resumed.turn("yes")
+    # the person's answer is paired with the original question: a no to the words it carried rejects them
+    _ = resumed.turn("no")
     entry = resumed.state().current("position", TOPIC)
     assert entry is not None and (entry.text, entry.status) == (
         "too fragile",
-        "confirmed",
+        "reopened",
     )
-    assert [(e.grade, e.constructions) for e in graded_events(s)] == [("bare_yes", ())]
-    assert resumed.next() == Move("ask", "reason", TOPIC, quote="too fragile")
+    assert [(e.grade, e.constructions) for e in graded_events(s)] == [
+        ("rejection", ("cxn.test.trial",))
+    ]
 
 
 def test_resuming_after_an_unanswered_question_reissues_it(tmp_path: Path):
@@ -1193,7 +1167,7 @@ def test_a_grade_is_logged_once_with_names_and_grammar_hash(s: Session):
     # the agent's reading: graded and logged, no construction named, the ledger untouched
     _ = s.harness.turn(UNREAD)
     _ = s.harness.propose_fill("position", TOPIC, "mostly about trust", "model-a")
-    assert s.harness.next().kind == "reflect"
+    assert s.harness.next() == Move("ask", "reason", TOPIC, quote="mostly about trust")
     _ = s.harness.turn("no")
     agent = graded_events(s)[-1]
     assert (agent.grade, agent.constructions, agent.turn) == (
@@ -1385,13 +1359,14 @@ def test_the_demonstration_grammar_reads_a_meaning_and_an_asked_reason(
 
 
 @pytest.mark.needs_fcg
-def test_a_no_after_a_sentence_a_root_read_is_no_reply_at_a_check_or_the_recap(
+def test_a_no_after_a_sentence_a_root_read_is_no_reply_at_the_recap(
     interview_engine: Any, tmp_path: Path
 ):
-    """On the demonstration grammar, "Because of the handoffs. No one coordinates them." at a check of a position and
-    at the recap: the answer form ``because of {Y}`` reads the first sentence (a root applied) and the asked state
-    gates it off, so it is unread but rooted, and the "No" peeled off "No one" after it is no reply. Nothing is
-    rejected or graded: the checked reading stays proposed, and the recap is given again."""
+    """On the demonstration grammar, "Because of the handoffs. No one coordinates them." read with a position asked
+    and with nothing asked (as at the recap): the answer form ``because of {Y}`` reads the first sentence (a root
+    applied) and the asked state gates it off, so it is unread but rooted, and the "No" peeled off "No one" after it
+    is no reply. At the recap nothing is rejected or graded: the agent's reading stays proposed, and the recap is
+    given again."""
     from construction_games.interview.chat import DEMO_SEED
     from construction_games.seed.build import build_grammar
 
@@ -1416,21 +1391,21 @@ def test_a_no_after_a_sentence_a_root_read_is_no_reply_at_a_check_or_the_recap(
         _ = harness.turn(f"Honestly {quote}.")
         added = harness.propose_fill("position", TOPIC, quote, "model-a")
         assert isinstance(added, Fill)
-        assert harness.next() == Move("reflect", "position", TOPIC, reflection(quote))
-        _ = harness.turn(text)  # at the check
-        entry = harness.state().current("position", TOPIC)
-        assert entry is not None and (entry.text, entry.status) == (quote, "proposed")
-        recap = harness.next()
+        recap = (
+            harness.next()
+        )  # the two questions are spent, and nothing checks the agent's reading
         assert recap.kind == "recap"
         assert [line[3] for line in recap.lines] == ["nobody can switch it off", quote]
         _ = harness.turn(text)  # at the recap
+        entry = harness.state().current("position", TOPIC)
+        assert entry is not None and (entry.text, entry.status) == (quote, "proposed")
         assert harness.next().kind == "recap"
         events = log.events()
-        assert not any(e.kind == "graded" for e in events)
-        assert [(e.reply, e.answers) for e in events if e.kind == "answered"][-2:] == [
-            (None, ()),
-            (None, ()),
-        ]
+        assert not any(e.kind in ("graded", "reflected") for e in events)
+        assert [(e.reply, e.answers) for e in events if e.kind == "answered"][-1] == (
+            None,
+            (),
+        )
         assert {f.status for fs in harness.state().fills.values() for f in fs} == {
             "proposed"
         }

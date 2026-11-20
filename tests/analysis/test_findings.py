@@ -450,7 +450,7 @@ def test_one_confirmed_statement_never_puts_a_person_on_both_sides(
         said("s-1", 3, said_words),
         Event("agent_fill", "s-1", "p1", E, 4, state="position", about=about,
               span=(start, start + len(agent_words)), model="m-test"),
-        Event("reflected", "s-1", "p1", E, 5, state="position", about=about, text=agent_words, turn=3),
+        Event("recap", "s-1", "p1", E, 5, lines=(("position", about, 3, agent_words, None),)),
         said("s-1", 6, "yes"),
         Event("answered", "s-1", "p1", E, 7, turn=6, reply="yes", answers=((0, "bare_yes", ()),)),
     ]  # fmt: skip

@@ -99,14 +99,19 @@ def session(events: list[Event], script: Script) -> Session:
     )
 
 
-def event(kind: Literal["asked", "reflected"], seq: int, state_: str, about: str,
+def event(kind: Literal["asked"], seq: int, state_: str, about: str,
           text: str | None = None, turn: int | None = None) -> Event:  # fmt: skip
     return Event(kind, "s-1", "p1", E, seq, state=state_, about=about, text=text, turn=turn)  # fmt: skip
 
 
+def listed(seq: int, state_: str, about: str, text: str, turn: int) -> Event:
+    """A recap that lists one line: the words ``text`` of ``turn``, put to the person at the member check."""
+    return Event("recap", "s-1", "p1", E, seq, lines=((state_, about, turn, text, None),))  # fmt: skip
+
+
 def answered(seq: int, turn: int, grade: str) -> Event:
-    """The record the harness logs right after the reply at ``turn`` to a check: its one answer, ``grade`` (no
-    construction names: the fold applies the grade alone)."""
+    """The record the harness logs right after the reply at ``turn`` to a recap of one line: its one answer, ``grade``
+    (no construction names: the fold applies the grade alone)."""
     reply = "yes" if grade.endswith("_yes") else "no"
     return Event("answered", "s-1", "p1", E, seq, turn=turn, reply=reply, answers=((0, grade, ()),))  # fmt: skip
 
@@ -116,12 +121,12 @@ def agent(seq: int, state_: str, about: str, span: tuple[int, int]) -> Event:
 
 
 def confirmed_by_agent(seq: int, turn: str, words: str, about: str = AB) -> list[Event]:
-    """The agent reads ``words`` of ``turn`` (said at 3) as a position, reflects it, and the person says yes (four
+    """The agent reads ``words`` of ``turn`` (said at 3) as a position, the recap lists it, and the person says yes (four
     events, the last the yes's record)."""
     start = turn.index(words)
     return [
         agent(seq, "position", about, (start, start + len(words))),
-        event("reflected", seq + 1, "position", about, words, 3),
+        listed(seq + 1, "position", about, words, 3),
         said("s-1", seq + 2, "yes"),
         answered(seq + 3, seq + 2, "bare_yes"),
     ]
@@ -199,7 +204,7 @@ def nested_words() -> tuple[Session, dict[str, str]]:
     form = "it is neutral though miners capture it"
     events = [
         *position_turn(NESTED),
-        event("reflected", 4, "position", AB, "it is neutral", 3),
+        listed(4, "position", AB, "it is neutral", 3),
         said("s-1", 5, "yes"),
         answered(6, 5, "bare_yes"),
     ]
@@ -233,7 +238,7 @@ def reopened_beside_confirmed() -> tuple[Session, dict[str, str]]:
     events = [
         *position_turn(TWICE),
         *confirmed_by_agent(4, TWICE, NEUTRAL),
-        event("reflected", 8, "meaning", E, CAPTURE, 3),
+        listed(8, "meaning", E, CAPTURE, 3),
         said("s-1", 9, "no"),
         answered(10, 9, "rejection"),
     ]
@@ -251,7 +256,7 @@ def one_reading_of_two_sentences() -> tuple[Session, dict[str, str]]:
     second = (len(f"They say {SHORT}.") + 1, len(turn))
     events = [
         *position_turn(turn),
-        event("reflected", 4, "position", AB, SHORT, 3),
+        listed(4, "position", AB, SHORT, 3),
         said("s-1", 5, "yes"),
         answered(6, 5, "bare_yes"),
     ]
@@ -273,7 +278,7 @@ def agent_read_twice() -> tuple[Session, dict[str, str]]:
         *position_turn(turn),
         agent(4, "position", AB, (0, len(SHORT))),
         agent(5, "position", AB, (at, at + len(SHORT))),
-        event("reflected", 6, "position", AB, SHORT, 3),
+        listed(6, "position", AB, SHORT, 3),
         said("s-1", 7, "yes"),
         answered(8, 7, "bare_yes"),
     ]
@@ -289,7 +294,7 @@ def reply_on_an_agent_entry_elsewhere() -> tuple[Session, dict[str, str]]:
     events = [
         *position_turn(turn),
         agent(4, "position", AB, (at, at + len(SHORT))),
-        event("reflected", 5, "position", AB, SHORT, 3),
+        listed(5, "position", AB, SHORT, 3),
         said("s-1", 6, "yes"),
         answered(7, 6, "bare_yes"),
     ]
@@ -369,7 +374,7 @@ def other_key(what: str) -> Session:
     script: dict[str, list[Sentence]] = dict(TWO_ABOUT)
     if what != "alone":
         effects.insert(0, ("ground", "fees", OWNS))
-        events.append(event("reflected", 4, "reason", "fees", OWNS, 3))
+        events.append(listed(4, "reason", "fees", OWNS, 3))
         events.append(said("s-1", 5, "no" if what == "reopened" else CORRECTION))
         events.append(
             answered(6, 5, "rejection" if what == "reopened" else "correction")
@@ -403,7 +408,7 @@ def test_a_reading_of_another_place_never_moves_a_reread_out_of_the_confirmed_wo
     if what != "absent":
         effects.insert(0, ("mean", E, CAPTURE, what == "provisional"))
     if what == "reopened":
-        events += [event("reflected", 8, "meaning", E, CAPTURE, 3), said("s-1", 9, "no"), answered(10, 9, "rejection")]  # fmt: skip
+        events += [listed(8, "meaning", E, CAPTURE, 3), said("s-1", 9, "no"), answered(10, 9, "rejection")]  # fmt: skip
     p1 = session(events, {TWICE: whole(TWICE, *effects)})
     table = with_sides(p1, {NEUTRAL: "p-neutral", CAPTURE: "p-captured"})
     assert held(table, "position") == {"p-neutral": "confirmed"}
@@ -422,7 +427,7 @@ def test_where_words_are_and_which_are_one_statement_hold_for_every_arrival_orde
     for order in permutations(effects):
         events = [
             *reason_turn(BOTH),
-            event("reflected", 4, "meaning", E, OWNS, 3),
+            listed(4, "meaning", E, OWNS, 3),
             said("s-1", 5, "no"),
             answered(6, 5, "rejection"),
         ]
@@ -515,7 +520,7 @@ def test_a_reply_entry_whose_words_occur_in_two_sentences_is_one_statement_with_
     meant: one statement with the form's reading of the first sentence, the confirmed one."""
     events = [
         *reason_turn(RUN),
-        event("reflected", 4, "reason", "fees", "it is cheap", 3),
+        listed(4, "reason", "fees", "it is cheap", 3),
         said("s-1", 5, "yes"),
         answered(6, 5, "bare_yes"),
     ]
@@ -538,7 +543,7 @@ def test_an_agent_reading_made_twice_is_one_statement_with_both_places():
         *reason_turn(FORK),
         agent(4, "reason", "fees", (3, 11)),
         agent(5, "reason", "fees", (16, 24)),
-        event("reflected", 6, "reason", "fees", "is cheap", 3),
+        listed(6, "reason", "fees", "is cheap", 3),
         said("s-1", 7, "yes"),
         answered(8, 7, "bare_yes"),
     ]

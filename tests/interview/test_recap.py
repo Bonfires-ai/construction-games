@@ -1,6 +1,5 @@
-"""No stand-alone echo: the reading is carried in the next question (uptake), checked outright only when an agent or a
-form on trial read it, and confirmed in one recap at the end of the session, which alone counts in a construction's
-favour.
+"""No stand-alone echo and no check: the reading is carried in the next question (uptake), whoever read it, and
+confirmed in one recap at the end of the session (the member check), which alone counts in a construction's favour.
 
 Every test runs without the engine, on the harness tests' fake reader and invented sentences (``test_harness``)."""
 
@@ -27,7 +26,6 @@ from construction_games.interview.policy import (
     CLOSING_LINE,
     FAILED_LINE,
     UNAVAILABLE_LINE,
-    reflection,
 )
 from construction_games.interview.recap import (
     MAX_RECAPS,
@@ -45,7 +43,6 @@ from construction_games.growth.batch import (
 from construction_games.growth.replay import replay
 from construction_games.interview.state import (
     Effect,
-    Fill,
     Read,
     Receipt,
     Refused,
@@ -120,7 +117,7 @@ def _no_token() -> Read:
 
 def _no_one_reason(asked: tuple[str, str] | None) -> list[Read]:
     """``NO_ONE_REASON`` as the real reader reads it: its first sentence through the answer form, read as a reason only
-    when a reason was asked; with anything else asked (a check of a position) or nothing (the recap), the form's root
+    when a reason was asked; with anything else asked or nothing (the recap), the form's root
     applied and its effects gated off, so the sentence is unread but rooted. Then the peeled "No", then the rest."""
     rest = [_no_token(), unread("one coordinates them.")]
     if asked is not None and asked[0] == "reason":
@@ -330,9 +327,9 @@ def test_a_wording_that_drops_or_alters_the_carried_words_is_refused():
         assert wording_refused(move, wording) == Refused("quote_dropped")
     # a question that carries nothing may be worded freely; a line the harness gives is said exactly
     assert wording_refused(Move("ask", "meaning", TOPIC), "What is it to you?") is None
-    check = Move("reflect", "meaning", TOPIC, reflection("nobody owns it"))
-    assert wording_refused(check, reflection("nobody owns it")) is None
-    assert wording_refused(check, "So nobody owns it?") == Refused("not_the_text")
+    close = Move("close", text=CLOSING_LINE)
+    assert wording_refused(close, CLOSING_LINE) is None
+    assert wording_refused(close, "Thanks, that is all!") == Refused("not_the_text")
 
 
 def test_uptake_changes_no_status_and_logs_no_credit(s: Session):
@@ -360,8 +357,8 @@ def test_a_no_after_a_sentence_that_reads_as_something_else_is_not_a_reply(
 ):
     """The reply is the first sentence the reader reads as a reply, after only sentences the kernel applied no root
     to: a leading sentence a root read ends the search, so a later "No" ("No one …") rejects nothing. That holds for a
-    reason read at a carried question, and for the same sentence gated off (unread, but rooted) at a check of a
-    position and at the recap, where it rejects no line, not even the one it is about."""
+    reason read at a carried question, and for the same sentence gated off (unread, but rooted) at the recap, where it
+    rejects no line, not even the one it is about."""
     s = Session(tmp_path / "carried")
     _ = s.opened()
     _ = s.exchange(MEANING, HOLD)  # the reason question carries "too slow"
@@ -369,13 +366,6 @@ def test_a_no_after_a_sentence_that_reads_as_something_else_is_not_a_reply(
     [slow] = s.harness.state().fills[("position", TOPIC)]
     assert (slow.text, slow.status, slow.replied) == ("too slow", "proposed", None)
     assert graded_events(s) == []
-    checked = Session(tmp_path / "checked")
-    _ = checked.opened()
-    _ = checked.exchange(MEANING, FRAGILE)  # a check of the trial form's reading
-    _ = checked.exchange(NO_ONE_REASON)
-    [fragile] = checked.harness.state().fills[("position", TOPIC)]
-    assert (fragile.status, fragile.replied) == ("proposed", None)
-    assert graded_events(checked) == [] and not checked.standing_path.exists()
     recapped = Session(tmp_path / "recapped")
     _ = to_the_recap(recapped)
     [again] = recapped.exchange(NO_ONE_REASON)
@@ -451,48 +441,42 @@ def test_a_no_to_a_carried_reading_rejects_and_debits_at_once(
         )
 
 
-# -- checks ------------------------------------------------------------------------------------------------------------
+# -- no check: a trial form's or the agent's reading is carried like any other ----------------------------------------
 
 
-def test_a_check_is_issued_for_an_agent_read_fill_and_a_trial_form_fill_only(
+def test_no_check_is_issued_for_an_agent_read_fill_or_a_trial_form_fill(
     tmp_path: Path,
 ):
     trial = Session(tmp_path / "trial")
     _ = trial.opened()
     _ = trial.exchange(MEANING)
     assert trial.exchange(FRAGILE) == [
-        Move("reflect", "position", "decentralization", reflection("too fragile"))
+        Move("ask", "reason", TOPIC, quote="too fragile")
     ]
     agent = Session(tmp_path / "agent")
     _ = agent.opened()
     _ = agent.harness.turn(UNREAD)
     _ = agent.harness.propose_fill("meaning", TOPIC, "mostly about trust", "model-a")
     assert agent.harness.next() == Move(
-        "reflect", "meaning", TOPIC, reflection("mostly about trust")
+        "ask", "position", TOPIC, quote="mostly about trust"
     )
-    # a seed form's reading, and a seed form's reading the agent also made word for word: no check
-    seed = Session(tmp_path / "seed")
-    _ = seed.opened()
-    _ = seed.harness.turn(MEANING)
-    added = seed.harness.propose_fill("meaning", TOPIC, "nobody owns it", "model-a")
-    assert isinstance(added, Fill) and added.also_agent
-    assert seed.harness.next().kind == "ask"
-    _ = seed.exchange(HOLD, BECAUSE)
-    assert not any(e.kind == "reflected" for e in seed.events())
+    for session in (trial, agent):
+        assert not any(e.kind == "reflected" for e in session.events())
 
 
-def test_a_yes_to_a_check_confirms_and_credits_nothing(tmp_path: Path):
+def test_a_yes_to_a_carried_trial_reading_is_uptake_and_a_no_counts_against_the_form(
+    tmp_path: Path,
+):
     s = Session(tmp_path / "yes")
     _ = s.opened()
     _ = s.exchange(MEANING, FRAGILE, "yes")
     fragile = s.harness.state().current("position", TOPIC)
     assert fragile is not None and (fragile.text, fragile.status) == (
         "too fragile",
-        "confirmed",
+        "proposed",
     )
-    assert credits(s) == [("bare_yes", ())]
-    assert not s.standing_path.exists()
-    # a no to a check counts against the form that read it
+    assert credits(s) == [] and not s.standing_path.exists()
+    # a no to the words the question carried counts against the form that read them
     refused = Session(tmp_path / "no")
     _ = refused.opened()
     _ = refused.exchange(MEANING, FRAGILE, "no")
@@ -549,10 +533,10 @@ def test_the_recap_lists_every_live_fill_once_in_tree_order():
         ev(2, "said", text="t-two"),
         ev(3, "said", text="t-rollups"),
         ev(4, "said", text="t-more"),
-        ev(5, "reflected", state="position", about="decentralization", text="too old", turn=4),
+        ev(5, "recap", lines=(("position", "decentralization", 4, "too old", None),)),
         ev(6, "said", text="no"),
         ev(7, "answered", turn=6, reply="no", answers=((0, "rejection", ()),)),
-        ev(8, "reflected", state="position", about="rollups", text="the way forward", turn=3),
+        ev(8, "recap", lines=(("position", "rollups", 3, "the way forward", None),)),
         ev(9, "said", text="t-dead"),
         ev(10, "answered", turn=9, reply="no", answers=((0, "correction", ()),)),
     ]  # fmt: skip
@@ -617,7 +601,7 @@ def test_the_recap_puts_an_example_under_its_own_reason_and_an_orphan_at_the_top
     texts = ("t-meaning", "t-slow", "t-why1", "t-eg1", "t-why2", "t-eg2", "t-rollups")
     events = [ev(seq, "said", text=text) for seq, text in enumerate(texts, start=1)]
     events += [
-        ev(8, "reflected", state="position", about="rollups", text="the way forward", turn=7),
+        ev(8, "recap", lines=(("position", "rollups", 7, "the way forward", None),)),
         ev(9, "said", text="no"),
         ev(10, "answered", turn=9, reply="no", answers=((0, "rejection", ()),)),
     ]  # fmt: skip
@@ -646,8 +630,8 @@ def test_the_recap_puts_an_example_under_its_own_reason_and_an_orphan_at_the_top
 
 
 def test_an_example_whose_own_reason_is_not_listed_is_at_the_top_level_at_the_end():
-    """The own reason of "gas spikes" is "the fees" (the latest reason given in or before its turn), rejected by a
-    check's no; "handoffs", an earlier reason on the same subject, is listed. The example is never put under it: it is
+    """The own reason of "gas spikes" is "the fees" (the latest reason given in or before its turn), rejected at an
+    earlier recap; "handoffs", an earlier reason on the same subject, is listed. The example is never put under it: it is
     a top-level row after every other line, so the next position's rows do not look like its children."""
 
     def ev(seq: int, kind: str, **fields: object) -> Event:
@@ -656,7 +640,7 @@ def test_an_example_whose_own_reason_is_not_listed_is_at_the_top_level_at_the_en
     texts = ("t-meaning", "t-slow", "t-why1", "t-eg1", "t-why2", "t-eg2")
     events = [ev(seq, "said", text=text) for seq, text in enumerate(texts, start=1)]
     events += [
-        ev(7, "reflected", state="reason", about="decentralization", text="the fees", turn=5),
+        ev(7, "recap", lines=(("reason", "decentralization", 5, "the fees", None),)),
         ev(8, "said", text="no"),
         ev(9, "answered", turn=8, reply="no", answers=((0, "rejection", ()),)),
         ev(10, "said", text="t-rollups"),
@@ -755,10 +739,10 @@ def test_an_agent_read_line_confirmed_at_the_recap_credits_no_construction(s: Se
     _ = s.opened()
     _ = s.harness.turn(UNREAD)
     _ = s.harness.propose_fill("meaning", TOPIC, "mostly about trust", "model-a")
-    assert s.harness.next().kind == "reflect"
-    # the check is answered with no reply: the agent's reading stays proposed until the recap
-    moves = s.exchange(UNREAD, UNREAD, UNREAD)
-    assert [m.kind for m in moves] == ["ask", "ask", "recap"]
+    assert s.harness.next().kind == "ask"
+    # nothing checks the agent's reading: it stays proposed until the recap
+    moves = s.exchange(UNREAD, UNREAD)
+    assert [m.kind for m in moves] == ["ask", "recap"]
     assert moves[-1].lines == (("meaning", TOPIC, 2, "mostly about trust", None),)
     _ = s.exchange("yes")
     assert credits(s) == [("bare_yes", ())]
@@ -1000,14 +984,15 @@ def test_three_non_replies_at_the_recap_close_with_nothing_confirmed(s: Session)
 
 
 def test_an_abandoned_session_credits_nothing(tmp_path: Path):
-    """The recap was given and never answered; or a check was confirmed and the session ended before its recap; or
-    the turns after the recap could not be read: no construction is credited, and only a real close is logged."""
+    """The recap was given and never answered; or a carried reading was taken up with a yes and the session ended
+    before its recap; or the turns after the recap could not be read: no construction is credited, and only a real
+    close is logged."""
     s = Session(tmp_path / "abandoned")
     _ = s.opened()
     _ = s.exchange(
         MEANING, FRAGILE, "yes"
-    )  # the trial form's reading confirmed at its check
-    assert credits(s) == [("bare_yes", ())]
+    )  # the trial form's reading, carried and taken up: uptake credits nothing
+    assert credits(s) == []
     _ = s.exchange(UNREAD, UNREAD)
     assert s.events()[-1].kind == "recap"
     assert not s.standing_path.exists()
@@ -1015,7 +1000,7 @@ def test_an_abandoned_session_credits_nothing(tmp_path: Path):
     moves = s.exchange("yes", "yes", "yes")
     assert moves[-1] == Move("close", text=UNAVAILABLE_LINE)
     assert not any(e.kind == "closed" for e in s.events())
-    assert credits(s) == [("bare_yes", ())]
+    assert credits(s) == []
     assert not s.standing_path.exists()
 
 
@@ -1150,19 +1135,16 @@ def test_a_resume_adds_nothing_to_a_recap_reply_with_grades_but_no_record(s: Ses
 
 
 def _cut_after_a_reply(s: Session, cut: str) -> str:
-    """A session whose process stopped right after the person's reply was logged: to a recap, a check, or a question
-    that carried a reading. Returns the reply."""
+    """A session whose process stopped right after the person's reply was logged: to a recap, or to a question that
+    carried a reading. Returns the reply."""
     if cut == "recap":
         _ = to_the_recap(s)
-    elif cut == "check":
-        _ = s.opened()
-        _ = s.exchange(MEANING, FRAGILE)
     else:
         _ = s.opened()
         _ = s.exchange(MEANING)
     pending = s.events()[-1]
     assert (pending.kind, pending.grammar) == (
-        {"recap": "recap", "check": "reflected", "carried": "asked"}[cut],
+        {"recap": "recap", "carried": "asked"}[cut],
         "g-fake",
     )
     text = "no" if cut == "carried" else "yes"
@@ -1193,28 +1175,28 @@ def _refused_under_another_grammar(s: Session, text: str) -> None:
         assert s.log.path.read_bytes() == logged
 
 
-@pytest.mark.parametrize("cut", ["recap", "check", "carried"])
+@pytest.mark.parametrize("cut", ["recap", "carried"])
 def test_a_session_cut_off_after_a_reply_is_not_continued_under_another_grammar(
     tmp_path: Path, cut: str
 ):
     """A session lives under the grammar it was started under (its first move's): a reply the process stopped before
-    deciding, to a recap, a check or a carried reading, is never decided under another grammar, nor is the reply sent
+    deciding, to a recap or a carried reading, is never decided under another grammar, nor is the reply sent
     again; a resume under the session's grammar completes it."""
     s = Session(tmp_path)
     text = _cut_after_a_reply(s, cut)
     _refused_under_another_grammar(s, text)
     same = s.new_harness()
     _ = same.start()
-    assert len(graded_events(s)) == {"recap": 3, "check": 1, "carried": 1}[cut]
+    assert len(graded_events(s)) == {"recap": 3, "carried": 1}[cut]
 
 
-@pytest.mark.parametrize("left", ["recap", "check", "closed", "closed first"])
+@pytest.mark.parametrize("left", ["recap", "carried", "closed", "closed first"])
 def test_a_move_is_never_given_again_under_another_grammar(tmp_path: Path, left: str):
-    """A session left at an unanswered recap or check, or after its close, is not given that move again under another
-    grammar (its reply would be decided there): nothing is reissued and nothing logged. Under its own grammar it is.
-    A close that is the session's first move (nothing to ask) names the grammar too."""
+    """A session left at an unanswered recap or question, or after its close, is not given that move again under
+    another grammar (its reply would be decided there): nothing is reissued and nothing logged. Under its own grammar
+    it is. A close that is the session's first move (nothing to ask) names the grammar too."""
     s = Session(tmp_path, budget=0 if left == "closed first" else 4)
-    if left == "check":
+    if left == "carried":
         _ = s.opened()
         last = s.exchange(MEANING, FRAGILE)[-1]
     elif left == "closed first":
@@ -1340,12 +1322,12 @@ def _fees_no(opener: str) -> list[Read]:
     return [first, reply("no")]
 
 
-@pytest.mark.parametrize("where", ["check", "carried"])
+@pytest.mark.parametrize("where", ["trial reading", "seed reading"])
 @pytest.mark.parametrize(("live", "later"), [("unread", "read"), ("trial", "unread")])
-def test_what_a_check_or_a_carried_reply_answered_is_never_recomputed(
+def test_what_a_reply_to_a_carried_reading_answered_is_never_recomputed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str, live: str, later: str
 ):
-    """Whether the opener ends the search for the reply depends on the grammar. Live, the opener is unread, so the turn
+    """The question carried a reading (a form on trial's, or a seed form's). Whether the opener ends the search for the reply depends on the grammar. Live, the opener is unread, so the turn
     is a no (rejected and debited), and a later head reads it; or a form on trial reads it, so the turn is no reply
     (its record says it answered nothing), and a later head (that form withdrawn) leaves it unread. The fold applies
     the record: replayed under either head, the line has the status the live harness gave it, and the batch counts
@@ -1355,12 +1337,12 @@ def test_what_a_check_or_a_carried_reply_answered_is_never_recomputed(
     monkeypatch.setitem(test_harness.TABLE, FEES_NO, _fees_no(live))
     s = Session(tmp_path)
     _ = s.opened()
-    _ = s.exchange(MEANING, FRAGILE if where == "check" else HOLD)
+    _ = s.exchange(MEANING, FRAGILE if where == "trial reading" else HOLD)
     _ = s.exchange(FEES_NO)
     turn = said_seq(s, FEES_NO)
     target, name = (
         ("too fragile", "cxn.test.trial")
-        if where == "check"
+        if where == "trial reading"
         else ("too slow", "cxn.test.hold")
     )
 
@@ -1384,27 +1366,32 @@ def test_what_a_check_or_a_carried_reply_answered_is_never_recomputed(
 
 
 def test_every_turn_that_answers_something_records_what_it_answered(s: Session):
-    """A turn after a move that put something to the person (a carried reading, a check) logs its ``answered`` record
-    right after it, before its grade: what it answered and how, or that it answered nothing (uptake, a turn that is no
-    reply). A turn after a question that carried nothing (the meaning's; one whose parent was rejected) logs none."""
+    """A turn after a move that put something to the person (a carried reading, the recap) logs its ``answered``
+    record right after it, before its grades: what it answered and how, or that it answered nothing (uptake, a turn
+    that is no reply). A turn after a question that carried nothing (the meaning's; one whose parent was rejected)
+    logs none."""
     _ = s.opened()  # the meaning's question carries nothing
     moves = s.exchange(MEANING, HOLD, "no", FRAGILE, "yes")
     # after the no, the reason is asked again carrying nothing: "too slow" was rejected
     assert moves[2] == Move("ask", "reason", TOPIC)
+    assert (
+        moves[3].kind == "recap"
+    )  # the four questions are spent: FRAGILE, answering none that carried, logs none
+    recap = ((0, "bare_yes", ("cxn.test.mean",)), (1, "bare_yes", ("cxn.test.trial",)))
     assert [(e.turn, e.reply, e.answers) for e in s.events() if e.kind == "answered"] == [
         (said_seq(s, HOLD), None, ()),  # uptake of the carried "nobody owns it"
         (said_seq(s, "no"), "no", ((0, "rejection", ("cxn.test.hold",)),)),  # the carried "too slow"
-        (said_seq(s, "yes"), "yes", ((0, "bare_yes", ()),)),  # the check of "too fragile"
+        (said_seq(s, "yes"), "yes", recap),  # the recap's two lines
     ]  # fmt: skip
-    for text in ("no", "yes"):
+    for text, grades in (("no", 1), ("yes", 2)):
         turn = said_seq(s, text)
         assert [(e.kind, e.seq) for e in s.events() if e.turn == turn] == [
             ("answered", turn + 1),
-            ("graded", turn + 2),
+            *(("graded", turn + 2 + at) for at in range(grades)),
         ]
 
 
-@pytest.mark.parametrize("cut", ["recap", "check", "carried"])
+@pytest.mark.parametrize("cut", ["recap", "carried"])
 def test_a_reply_with_no_record_answers_nothing_until_a_resume_completes_it(
     tmp_path: Path, cut: str
 ):
@@ -1416,7 +1403,6 @@ def test_a_reply_with_no_record_answers_nothing_until_a_resume_completes_it(
     _ = _cut_after_a_reply(s, cut)
     names = {
         "recap": {"cxn.test.mean", "cxn.test.hold", "cxn.test.ground"},
-        "check": {"cxn.test.trial"},
         "carried": {"cxn.test.mean"},
     }[cut]
     before = replay(s.events(), s.reader.read_fn)
@@ -1467,7 +1453,7 @@ def test_a_turn_whose_empty_record_was_written_and_then_failed_answers_nothing(
 def test_a_reply_with_grades_and_no_record_is_completed_from_its_grades_on_resume(
     tmp_path: Path,
 ):
-    """A log written before every reply was recorded: a check's reply has its grade and no record. As the log's last
+    """A log written before every reply was recorded: a carried reading's reply has its grade and no record. As the log's last
     turn, a resume completes the record from the grade (one grade for the one line put), logged after it, and the fold
     then applies it; earlier in a log, such a turn answered nothing and lacks no grade."""
     s = Session(tmp_path)
@@ -1514,10 +1500,10 @@ def test_a_reply_with_grades_and_no_record_is_completed_from_its_grades_on_resum
 
 
 def test_live_and_replay_agree(s: Session):
-    """Uptake, a no to a carried reading, a check, the recap's correction and the second recap: the live harness, a
-    replay of its log and a harness resumed from it hold the same state at every turn."""
+    """Uptake, a no to a carried reading, a trial form's reading, the recap's rejection and the second recap: the live
+    harness, a replay of its log and a harness resumed from it hold the same state at every turn."""
     _ = s.opened()
-    script = (MEANING, HOLD, CORRECTION, FRAGILE, "yes", NO_QUOTE, "yes")
+    script = (MEANING, HOLD, CORRECTION, FRAGILE, NO_QUOTE, "yes")
     moves: list[Move] = []
     for text in script:
         moves += s.exchange(text)
@@ -1525,19 +1511,12 @@ def test_live_and_replay_agree(s: Session):
         resumed = s.new_harness()
         _ = resumed.start()
         assert resumed.state() == s.harness.state()
-    assert [m.kind for m in moves] == [
-        *["ask"] * 3,
-        "reflect",
-        "recap",
-        "recap",
-        "close",
-    ]
+    assert [m.kind for m in moves] == [*["ask"] * 3, "recap", "recap", "close"]
     assert credits(s) == [
         (
             "correction",
             ("cxn.test.hold",),
         ),  # the carried "too slow", corrected in the flow
-        ("bare_yes", ()),  # the trial form's reading, confirmed at its check
         ("rejection", ("cxn.test.mean",)),  # the quoted meaning, at the first recap
         ("bare_yes", ("cxn.test.hold",)),  # "too costly", at the second
         ("bare_yes", ("cxn.test.trial",)),  # "too fragile", at the second

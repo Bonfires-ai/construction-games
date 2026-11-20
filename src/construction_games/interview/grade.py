@@ -1,11 +1,11 @@
-"""How a person's reply to words put to them (a check, a question's carried reading, a recap line) grades the
+"""How a person's reply to words put to them (a question's carried reading, a recap line) grades the
 constructions behind them, and the ledger that keeps the count. Which replies credit and which debit is the harness's
 (``harness.reply_grades``: only a recap line's yes credits).
 
 ``grade`` is pure: the reads of the answering turn, the key the words were put under and the words (and a link's
 target) give one of four grades, or None when the turn holds no reply. A "no" with other words (or, for a link, another
 target) for that key corrects, a meaning being keyed by the topic; a "no" that only repeats the refused words is a
-plain refusal. The harness grades a check's or a carried reading's reply with it once, when the reply is given, and
+plain refusal. The harness grades a "no" to a carried reading or to a recap line with it once, when the reply is given, and
 records the grade in the turn's ``answered`` record; the state fold applies that grade (a correction withdraws, a
 rejection reopens) and judges nothing itself.
 
@@ -44,10 +44,10 @@ def grade(
     words: str | None = None,
     to: str | None = None,
 ) -> Grade | None:
-    """The grade of the answering turn ``reads`` to the reflection of ``words`` (and, for a link, its target ``to``)
+    """The grade of the answering turn ``reads`` to ``words`` put to the person (and, for a link, its target ``to``)
     under the key ``asked``. The turn's reply word decides the answer (``state.reply_of``: the first read that is a
     reply, after only leading sentences the kernel applied no root to); with none, None, whatever a later sentence
-    holds. "yes" with any effect anywhere in the turn is ``elaborated_yes``, without one ``bare_yes``. "no" with at least one effect on the asked key that differs from what was reflected is a
+    holds. "yes" with any effect anywhere in the turn is ``elaborated_yes``, without one ``bare_yes``. "no" with at least one effect on the asked key that differs from the words put is a
     ``correction``; any other "no" is a ``rejection``.
 
     Compared through ``state.squash`` (the fold applies the grade this gives, as recorded): an effect
@@ -184,7 +184,7 @@ class Standing:
 
 def fold_grades(events: Iterable[Event], standing: Standing) -> None:
     """Record in ``standing`` every ``graded`` event of ``events``, in their order: its grade against the construction
-    names it credited or debited (none for a yes to a check or a reply to the agent's reading, which records nothing),
+    names it credited or debited (none for a reply to the agent's reading, which records nothing),
     for the event's person. Nothing
     is read and no reply is graded again. A log written before grades were logged has no ``graded`` event and gives no
     standing. ``ValueError`` for a ``graded`` event without a grade from ``GRADES``."""

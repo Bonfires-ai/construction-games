@@ -8,7 +8,6 @@ from construction_games.interview.policy import (
     CLOSING_LINE,
     FAILED_LINE,
     next_probe,
-    reflection,
 )
 from construction_games.interview.state import (
     Effect,
@@ -53,8 +52,7 @@ def state_after(*turns: str) -> SessionState:
     return fold(events, read, TOPIC)
 
 
-def test_reflection_and_the_fixed_lines():
-    assert reflection("nobody owns it") == "You said “nobody owns it”. Is that right?"
+def test_the_fixed_lines():
     assert FAILED_LINE == "Something went wrong on our side. Please send that again."
     assert CLOSING_LINE == "Thank you. That is everything I wanted to ask about this."
 

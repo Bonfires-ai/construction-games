@@ -11,7 +11,7 @@ the category set grown under it, in this order:
    (``versions.promote``: trial to live, trial to withdrawn). Live and seed forms whose recomputed standing is failing
    are ``flagged``, never withdrawn. Only the harness's grades move standing, and of those only a recap line's yes
    credits a construction (``harness.reply_grades``): no new rule is needed here. A reply that lacks grades on the log
-   is counted in ``ungraded_replies`` and the count logged: a turn whose ``answered`` record (a check's, a carried
+   is counted in ``ungraded_replies`` and the count logged: a turn whose ``answered`` record (a carried
    reading's or a recap's reply) has more answers than its turn has ``graded`` events, and a session's last turn
    that answers a move that put something to the person and has no record yet (``_ungraded``; what a reply answered
    is taken from its record, never from the head's reading of it, so the count is the same under every head). There
@@ -675,7 +675,7 @@ def _ungraded(replays: Mapping[str, Replayed]) -> tuple[int, set[str]]:
     * A turn with no record answered nothing (the fold applies nothing to it) and lacks nothing, unless it is the log's
       last turn (``state.undecided``: the process stopped before its record; a resume decides it). Then what it
       answers is not known, so it counts, with the names on the receipts of every entry its move put to the person (a
-      recap's lines, a check's words, a carried reading), as this replay holds them. Grades of it already logged (a
+      recap's lines, a carried reading), as this replay holds them. Grades of it already logged (a
       log from before every reply was recorded) change neither."""
     count = 0
     names: set[str] = set()

@@ -302,19 +302,17 @@ def asked(session: str, person: str, seq: int, state: str, about: str) -> Event:
     return Event("asked", session, person, TOPIC, seq, state=state, about=about)
 
 
-def reflected(
+def listed(
     session: str, person: str, seq: int, state: str, about: str, text: str, turn: int
 ) -> Event:
+    """A recap that lists one line: the words ``text`` of ``turn``, put to the person at the member check."""
     return Event(
-        "reflected",
+        "recap",
         session,
         person,
         TOPIC,
         seq,
-        text=text,
-        state=state,
-        about=about,
-        turn=turn,
+        lines=((state, about, turn, text, None),),
     )
 
 
@@ -354,7 +352,7 @@ def record(
     grade: str | None = None,
     *forms: Form,
 ) -> Event:
-    """The ``answered`` record the live harness logs right after the reply at ``turn`` to a check or a carried reading,
+    """The ``answered`` record the live harness logs right after the reply at ``turn`` to a one-line recap or a carried reading,
     before its grade: the reply word and, with ``grade``, the one thing it answered (place 0) and the constructions of
     ``forms`` that grade names; none for a turn that answered nothing."""
     names = tuple(SPEC[form.text] for form in forms)
@@ -390,13 +388,13 @@ def agent(
 def confirmed_agent(
     session: str, person: str, turn_text: str, state: str, about: str, words: str
 ) -> list[Event]:
-    """A session in which the agent read ``words`` of the only turn as ``state`` about ``about``, the interviewer
-    reflected them, the person said yes (recorded, and graded crediting no construction: the agent's reading) and the
+    """A session in which the agent read ``words`` of the only turn as ``state`` about ``about``, the recap
+    listed them, the person said yes (recorded, and graded crediting no construction: the agent's reading) and the
     session closed."""
     return [
         said(session, person, 1, turn_text),
         agent(session, person, 2, state, about, turn_text, words),
-        reflected(session, person, 3, state, about, words, 1),
+        listed(session, person, 3, state, about, words, 1),
         said(session, person, 4, "yes"),
         record(session, person, 5, 4, "yes", "bare_yes"),
         graded(session, person, 6, "bare_yes", 4),
@@ -681,7 +679,7 @@ def test_a_gap_an_example_came_from_is_not_asked_about_again(tmp_path: Path):
         tmp_path,
         *REASON_ASKED,
         agent("s-1", "p-1", 5, "reason", "onboarding", BECAUSE_TURN, "the handoffs"),
-        reflected("s-1", "p-1", 6, "reason", "onboarding", "the handoffs", 4),
+        listed("s-1", "p-1", 6, "reason", "onboarding", "the handoffs", 4),
         said("s-1", "p-1", 7, "yes"),
         record("s-1", "p-1", 8, 7, "yes", "bare_yes"),
         graded("s-1", "p-1", 9, "bare_yes", 7),
@@ -735,10 +733,10 @@ def test_standing_is_the_fold_of_logged_grades(tmp_path: Path):
     replies with no ``graded`` event (a log from before grades were logged) count for nothing."""
     replies = [
         said("s-1", "p-1", 1, QUICK_TURN),
-        reflected("s-1", "p-1", 2, "position", "the release", "too quick", 1),
+        listed("s-1", "p-1", 2, "position", "the release", "too quick", 1),
         said("s-1", "p-1", 3, "yes. onboarding is too slow."),
         said("s-2", "p-2", 1, QUICK_TURN),
-        reflected("s-2", "p-2", 2, "position", "the release", "too quick", 1),
+        listed("s-2", "p-2", 2, "position", "the release", "too quick", 1),
         said("s-2", "p-2", 3, "yes"),
     ]
     head = head_with(trial=(QUICK,))
@@ -794,23 +792,25 @@ def interviewed(
     return kinds
 
 
-#: a session up to its recap: the meaning (a seed form's), then the trial ``QUICK``'s reading, checked and confirmed
-TO_THE_RECAP = (MEANING, QUICK_TURN, "yes")
+#: a session up to its recap: the meaning (a seed form's), then the trial ``QUICK``'s reading, which nothing checks
+TO_THE_RECAP = (MEANING, QUICK_TURN)
 ELABORATED = "yes. the release matters because of the handoffs."
 
 
 def test_a_trial_form_goes_live_only_on_recap_confirmations_from_two_people(
     kernel: StubKernel, tmp_path: Path
 ):
-    """Live sessions, read through the head with ``QUICK`` on trial: its reading gets a check, and the yes to it
-    credits nothing, so two persons' checks alone leave it on trial (and so does an abandoned recap). Their recaps
-    credit it: p-1 adds a reason under its line (elaborated), p-2 says a bare yes; then it goes live."""
+    """Live sessions, read through the head with ``QUICK`` on trial: its reading is never checked, so nothing credits
+    it before the recap, and two persons' sessions abandoned at the recap leave it on trial. Their recaps credit it:
+    p-1 adds a reason under its line (elaborated), p-2 says a bare yes; then it goes live."""
     head = head_with(trial=(QUICK,), seed=SEED_REASONED)
-    checked = a_log(tmp_path / "checked")
+    abandoned = a_log(tmp_path / "abandoned")
     for person in ("p-1", "p-2"):
-        kinds = interviewed(kernel, head, SEED_REASONED, checked, person, *TO_THE_RECAP)
-        assert kinds == ["ask", "ask", "reflect", "recap"]
-    child, report = batch_of(checked, head, FakeProposer(), seed=SEED_REASONED)
+        kinds = interviewed(
+            kernel, head, SEED_REASONED, abandoned, person, *TO_THE_RECAP
+        )
+        assert kinds == ["ask", "ask", "recap"]
+    child, report = batch_of(abandoned, head, FakeProposer(), seed=SEED_REASONED)
     assert child is head and child.trial == (QUICK,)
     assert (report.ungraded_replies, report.held_back) == (0, 0)
 
@@ -819,7 +819,7 @@ def test_a_trial_form_goes_live_only_on_recap_confirmations_from_two_people(
         kinds = interviewed(
             kernel, head, SEED_REASONED, recapped, person, *TO_THE_RECAP, last
         )
-        assert kinds == ["ask", "ask", "reflect", "recap", "close"]
+        assert kinds == ["ask", "ask", "recap", "close"]
     quick = SPEC[QUICK.text]
     found = [
         (e.person, e.grade, e.constructions)
@@ -830,10 +830,9 @@ def test_a_trial_form_goes_live_only_on_recap_confirmations_from_two_people(
         ("p-1", "elaborated_yes", (quick,)),
         ("p-2", "bare_yes", (quick,)),
     ]
-    assert [row for row in found if row[2] == ()] == [
-        ("p-1", "bare_yes", ()),
-        ("p-2", "bare_yes", ()),
-    ]  # the checks
+    assert not [
+        row for row in found if row[2] == ()
+    ]  # no check, so no grade that names no construction
     child, report = batch_of(recapped, head, FakeProposer(), seed=SEED_REASONED)
     assert (child.parent, child.trial, child.live) == (head.hash, (), (QUICK,))
     assert (report.ungraded_replies, report.held_back) == (0, 0)
@@ -916,14 +915,15 @@ def test_a_recap_reply_with_no_record_answers_nothing_and_is_counted(
 @pytest.mark.usefixtures("kernel")
 def test_replay_under_a_new_grammar_moves_no_standing(tmp_path: Path, shape: str):
     """D: ``WAY`` reads a gap turn into the words of a later ``QUICK`` reading that p-3 rejected; the rejection was
-    logged when it was given, so it stays, and with p-2's bare yes added ``QUICK`` does not go live. E: ``WAY`` reads
-    the rest of p-1's "yes. <gap>", which would make that yes elaborated if replies were graded again; the logged grade
-    stays bare, so two bare yeses do not make ``QUICK`` live."""
+    logged when it was given, so it stays, and with p-2's bare yes added ``QUICK`` does not go live. E: ``WAY`` (grown
+    from p-0's gap: a reply to the recap is read with no asked state and is never a gap) reads the rest of p-1's
+    "yes. <gap>", which would make that yes elaborated if replies were graded again; the logged grade stays bare, so
+    two bare yeses do not make ``QUICK`` live."""
     head = head_with(trial=(QUICK,))
     if shape == "rejection-kept":
         events = [
             said("s-1", "p-1", 1, QUICK_TURN),
-            reflected("s-1", "p-1", 2, "position", "the release", "too quick", 1),
+            listed("s-1", "p-1", 2, "position", "the release", "too quick", 1),
             said("s-1", "p-1", 3, "yes. onboarding is too slow."),
             record("s-1", "p-1", 4, 3, "yes", "elaborated_yes", QUICK),
             graded("s-1", "p-1", 5, "elaborated_yes", 3, QUICK),
@@ -931,15 +931,17 @@ def test_replay_under_a_new_grammar_moves_no_standing(tmp_path: Path, shape: str
             asked("s-3", "p-3", 2, "position", "the release"),
             said("s-3", "p-3", 3, "the release is way too quick."),
             said("s-3", "p-3", 4, QUICK_TURN),
-            reflected("s-3", "p-3", 5, "position", "the release", "too quick", 4),
+            listed("s-3", "p-3", 5, "position", "the release", "too quick", 4),
             said("s-3", "p-3", 6, "no"),
             record("s-3", "p-3", 7, 6, "no", "rejection", QUICK),
             graded("s-3", "p-3", 8, "rejection", 6, QUICK),
         ]
     else:
         events = [
+            asked("s-0", "p-0", 1, "position", "the release"),
+            said("s-0", "p-0", 2, "the release is way too quick."),
             said("s-1", "p-1", 1, QUICK_TURN),
-            reflected("s-1", "p-1", 2, "position", "the release", "too quick", 1),
+            listed("s-1", "p-1", 2, "position", "the release", "too quick", 1),
             said("s-1", "p-1", 3, "yes. the release is way too quick."),
             record("s-1", "p-1", 4, 3, "yes", "bare_yes", QUICK),
             graded("s-1", "p-1", 5, "bare_yes", 3, QUICK),
@@ -949,7 +951,7 @@ def test_replay_under_a_new_grammar_moves_no_standing(tmp_path: Path, shape: str
     assert (first.trial, report.refused) == ((QUICK, WAY), {})
     for event in (
         said("s-2", "p-2", 1, QUICK_TURN),
-        reflected("s-2", "p-2", 2, "position", "the release", "too quick", 1),
+        listed("s-2", "p-2", 2, "position", "the release", "too quick", 1),
         said("s-2", "p-2", 3, "yes"),
         record("s-2", "p-2", 4, 3, "yes", "bare_yes", QUICK),
         graded("s-2", "p-2", 5, "bare_yes", 3, QUICK),
@@ -962,12 +964,12 @@ def test_replay_under_a_new_grammar_moves_no_standing(tmp_path: Path, shape: str
 #: two persons confirmed ``QUICK``'s reading, one elaborated: enough for it to go live, unless someone rejected it
 TWO_YESES = (
     said("s-1", "p-1", 1, QUICK_TURN),
-    reflected("s-1", "p-1", 2, "position", "the release", "too quick", 1),
+    listed("s-1", "p-1", 2, "position", "the release", "too quick", 1),
     said("s-1", "p-1", 3, "yes. onboarding is too slow."),
     record("s-1", "p-1", 4, 3, "yes", "elaborated_yes", QUICK),
     graded("s-1", "p-1", 5, "elaborated_yes", 3, QUICK),
     said("s-2", "p-2", 1, QUICK_TURN),
-    reflected("s-2", "p-2", 2, "position", "the release", "too quick", 1),
+    listed("s-2", "p-2", 2, "position", "the release", "too quick", 1),
     said("s-2", "p-2", 3, "yes"),
     record("s-2", "p-2", 4, 3, "yes", "bare_yes", QUICK),
     graded("s-2", "p-2", 5, "bare_yes", 3, QUICK),
@@ -990,7 +992,7 @@ def test_a_rejection_given_again_after_a_failed_turn_keeps_the_form_on_trial(
         tmp_path,
         *TWO_YESES,
         said("s-3", "p-3", 1, QUICK_TURN),
-        reflected("s-3", "p-3", 2, "position", "the release", "too quick", 1),
+        listed("s-3", "p-3", 2, "position", "the release", "too quick", 1),
         said("s-3", "p-3", 3, "no"),
         failed("s-3", "p-3", 4, 3),
         said("s-3", "p-3", 5, "no"),
@@ -1014,7 +1016,7 @@ def test_a_reply_given_only_in_a_failed_turn_counts_for_nothing(
     head = head_with(trial=(QUICK,))
     lost = [
         said("s-3", "p-3", 1, QUICK_TURN),
-        reflected("s-3", "p-3", 2, "position", "the release", "too quick", 1),
+        listed("s-3", "p-3", 2, "position", "the release", "too quick", 1),
     ]
     refused = a_log(
         tmp_path / "no",
@@ -1070,7 +1072,7 @@ def test_an_applied_reply_without_a_grade_is_counted(
 #: session was never resumed: the fold applies the "no" from the record
 UNDECIDED_NO = (
     said("s-3", "p-3", 1, QUICK_TURN),
-    reflected("s-3", "p-3", 2, "position", "the release", "too quick", 1),
+    listed("s-3", "p-3", 2, "position", "the release", "too quick", 1),
     said("s-3", "p-3", 3, "no"),
 )
 UNGRADED_NO = (
@@ -1120,7 +1122,7 @@ def test_an_ungraded_reply_to_another_forms_reading_holds_nothing_back(tmp_path:
         tmp_path / "other",
         *TWO_YESES,
         said("s-3", "p-3", 1, SLOW_TURN),
-        reflected("s-3", "p-3", 2, "position", "onboarding", "too slow", 1),
+        listed("s-3", "p-3", 2, "position", "onboarding", "too slow", 1),
         said("s-3", "p-3", 3, "no"),
     )
     child, report = batch_of(other, head, FakeProposer())
@@ -1131,7 +1133,7 @@ def test_an_ungraded_reply_to_another_forms_reading_holds_nothing_back(tmp_path:
         *TWO_YESES,
         said("s-3", "p-3", 1, FEE_TURN),
         agent("s-3", "p-3", 2, "position", "the fee", FEE_TURN, "too high"),
-        reflected("s-3", "p-3", 3, "position", "the fee", "too high", 1),
+        listed("s-3", "p-3", 3, "position", "the fee", "too high", 1),
         said("s-3", "p-3", 4, "no"),
     )
     child, report = batch_of(by_agent, head, FakeProposer())
@@ -1149,7 +1151,7 @@ def test_a_failing_trial_form_is_still_withdrawn_beside_an_ungraded_reply(
     log = a_log(
         tmp_path,
         said("s-1", "p-1", 1, QUICK_TURN),
-        reflected("s-1", "p-1", 2, "position", "the release", "too quick", 1),
+        listed("s-1", "p-1", 2, "position", "the release", "too quick", 1),
         said("s-1", "p-1", 3, "no"),
         record("s-1", "p-1", 4, 3, "no", "rejection", QUICK),
         graded("s-1", "p-1", 5, "rejection", 3, QUICK),
@@ -1186,7 +1188,8 @@ def test_a_correction_a_new_form_reads_is_not_a_changed_reading(
     kernel: StubKernel, tmp_path: Path, read_by: str
 ):
     """Under the head "no. onboarding is way too fast." was a bare no, recorded as a rejection when it was given: it
-    reopens the reflected entry. Under the child ``FAST`` reads the rest as a new proposed entry beside it, and the
+    reopens the listed entry. Under the child ``FAST`` (grown from p-0's gap: a reply to the recap is read with no
+    asked state and is never a gap) reads the rest as a new proposed entry beside it, and the
     recorded rejection stays (no later grammar makes it a correction): no entry of the head changed, so ``FAST`` and
     the unrelated ``COSTLY`` both stay on trial, nothing refused. The same for an entry the agent read."""
     names: tuple[Form, ...] = ()
@@ -1194,7 +1197,7 @@ def test_a_correction_a_new_form_reads_is_not_a_changed_reading(
         first = [
             said("s-1", "p-1", 1, MEANING),
             said("s-1", "p-1", 2, SLOW_TURN),
-            reflected("s-1", "p-1", 3, "position", "onboarding", "too slow", 2),
+            listed("s-1", "p-1", 3, "position", "onboarding", "too slow", 2),
         ]
         names = (SLOW,)
     else:
@@ -1203,11 +1206,13 @@ def test_a_correction_a_new_form_reads_is_not_a_changed_reading(
             said("s-1", "p-1", 1, MEANING),
             said("s-1", "p-1", 2, turn),
             agent("s-1", "p-1", 3, "position", "onboarding", turn, "feels slow"),
-            reflected("s-1", "p-1", 4, "position", "onboarding", "feels slow", 2),
+            listed("s-1", "p-1", 4, "position", "onboarding", "feels slow", 2),
         ]
     reply = len(first) + 1
     log = a_log(
         tmp_path,
+        asked("s-0", "p-0", 1, "position", "onboarding"),
+        said("s-0", "p-0", 2, "onboarding is way too fast."),
         *first,
         said("s-1", "p-1", reply, "no. onboarding is way too fast."),
         record("s-1", "p-1", reply + 1, reply, "no", "rejection", *names),
@@ -1248,7 +1253,7 @@ def test_batch_is_additive(tmp_path: Path):
         *STANDS_SESSION,
         said("s-3", "p-3", 1, MEANING),
         said("s-3", "p-3", 2, QUICK_TURN),
-        reflected("s-3", "p-3", 3, "position", "the release", "too quick", 2),
+        listed("s-3", "p-3", 3, "position", "the release", "too quick", 2),
         said("s-3", "p-3", 4, "no"),
         record("s-3", "p-3", 5, 4, "no", "rejection", QUICK),
         graded("s-3", "p-3", 6, "rejection", 4, QUICK),
@@ -1286,7 +1291,7 @@ def test_replay_fills_an_earlier_session(kernel: StubKernel, tmp_path: Path):
 CONFIRMED_SLOW = [
     said("s-1", "p-1", 1, MEANING),
     said("s-1", "p-1", 2, SLOW_TURN),
-    reflected("s-1", "p-1", 3, "position", "onboarding", "slow", 2),
+    listed("s-1", "p-1", 3, "position", "onboarding", "slow", 2),
     said("s-1", "p-1", 4, "yes"),
     record("s-1", "p-1", 5, 4, "yes", "bare_yes"),
     graded("s-1", "p-1", 6, "bare_yes", 4),
@@ -1305,7 +1310,7 @@ def test_confirmed_fill_survives_a_different_reading(
         tmp_path,
         said("s-1", "p-1", 1, MEANING),
         said("s-1", "p-1", 2, turn),
-        reflected("s-1", "p-1", 3, "position", "onboarding", "too slow", 2),
+        listed("s-1", "p-1", 3, "position", "onboarding", "too slow", 2),
         said("s-1", "p-1", 4, "yes"),
         record("s-1", "p-1", 5, 4, "yes", "bare_yes"),
         graded("s-1", "p-1", 6, "bare_yes", 4),
@@ -1548,7 +1553,7 @@ def test_flagged_names_a_failing_seed_form_without_withdrawing_it(tmp_path: Path
     log = a_log(
         tmp_path,
         said("s-1", "p-1", 1, SLOW_TURN),
-        reflected("s-1", "p-1", 2, "position", "onboarding", "too slow", 1),
+        listed("s-1", "p-1", 2, "position", "onboarding", "too slow", 1),
         said("s-1", "p-1", 3, "no"),
         record("s-1", "p-1", 4, 3, "no", "rejection", SLOW),
         graded("s-1", "p-1", 5, "rejection", 3, SLOW),
@@ -1575,7 +1580,7 @@ def test_a_trial_form_is_not_credited_with_the_fill_it_was_grown_from(
         sid, person = f"s-{n + 3}", f"p-{n + 3}"
         events += [
             said(sid, person, 1, STANDS_TURN),
-            reflected(sid, person, 2, "meaning", TOPIC, "shared control", 1),
+            listed(sid, person, 2, "meaning", TOPIC, "shared control", 1),
             said(sid, person, 3, reply),
             record(sid, person, 4, 3, "yes", grade, STANDS),
             graded(sid, person, 5, grade, 3, STANDS),
@@ -1691,7 +1696,7 @@ R2_LOG = [
     said("s-1", "p-1", 1, MEANING),
     asked("s-1", "p-1", 2, "position", "onboarding"),
     said("s-1", "p-1", 3, "onboarding is way too slow. onboarding is too slow."),
-    reflected("s-1", "p-1", 4, "position", "onboarding", "too slow", 3),
+    listed("s-1", "p-1", 4, "position", "onboarding", "too slow", 3),
     said("s-1", "p-1", 5, "yes"),
     record("s-1", "p-1", 6, 5, "yes", "bare_yes"),
     graded("s-1", "p-1", 7, "bare_yes", 5),
@@ -1706,12 +1711,12 @@ R1_LOG = [
 #: two persons confirm ``QUICK``'s reading, one elaborated: a head trial ``QUICK`` goes live
 PROMOTING = [
     said("s-1", "p-1", 1, QUICK_TURN),
-    reflected("s-1", "p-1", 2, "position", "the release", "too quick", 1),
+    listed("s-1", "p-1", 2, "position", "the release", "too quick", 1),
     said("s-1", "p-1", 3, "yes. onboarding is too slow."),
     record("s-1", "p-1", 4, 3, "yes", "elaborated_yes", QUICK),
     graded("s-1", "p-1", 5, "elaborated_yes", 3, QUICK),
     said("s-2", "p-2", 1, QUICK_TURN),
-    reflected("s-2", "p-2", 2, "position", "the release", "too quick", 1),
+    listed("s-2", "p-2", 2, "position", "the release", "too quick", 1),
     said("s-2", "p-2", 3, "yes"),
     record("s-2", "p-2", 4, 3, "yes", "bare_yes", QUICK),
     graded("s-2", "p-2", 5, "bare_yes", 3, QUICK),
@@ -1720,7 +1725,7 @@ PROMOTING = [
 WITHDRAWING = [
     said("s-3", "p-3", 1, MEANING),
     said("s-3", "p-3", 2, QUICK_TURN),
-    reflected("s-3", "p-3", 3, "position", "the release", "too quick", 2),
+    listed("s-3", "p-3", 3, "position", "the release", "too quick", 2),
     said("s-3", "p-3", 4, "no"),
     record("s-3", "p-3", 5, 4, "no", "rejection", QUICK),
     graded("s-3", "p-3", 6, "rejection", 4, QUICK),
@@ -1763,7 +1768,7 @@ def test_a_form_taken_out_for_a_merge_cannot_go_live_on_one_more_person(
     first, _ = batch_of(log, root(SEED), gap_way())
     for event in (
         said("s-2", "p-2", 1, WAY_TURN),
-        reflected("s-2", "p-2", 2, "position", "onboarding", "too slow", 1),
+        listed("s-2", "p-2", 2, "position", "onboarding", "too slow", 1),
         said("s-2", "p-2", 3, "yes. onboarding is too slow."),
         record("s-2", "p-2", 4, 3, "yes", "elaborated_yes"),
         graded("s-2", "p-2", 5, "elaborated_yes", 3),

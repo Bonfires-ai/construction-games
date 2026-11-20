@@ -1,24 +1,20 @@
 """The input log: what an interview session cannot recompute, one JSON object per line, append-only.
 
-Nine kinds of event are logged:
+Eight kinds of event are logged (a ninth, ``reflected``, is read and never written: below):
 
 * ``said``: a person's turn (``text``).
 * ``asked``: an open question the interviewer asked about ``state`` and ``about`` before the next turn. When the
   question carried a reading in the person's own words (the entry the asked key hangs under: ``state.carried``),
   ``text`` is those words exactly and ``turn`` the ``seq`` of the ``said`` event they came from; a question that
   carried nothing (the meaning's, or an ``asked`` event logged before readings were carried) has neither.
-* ``reflected``: the interviewer checked a fill of ``state`` and ``about`` outright with the person (a check: only for
-  a fill the agent read or a form on trial read); ``text`` is the exact words it said back (the fill's text at that
-  time), ``turn`` is the ``seq`` of the ``said`` event those words came from (required) and, for a link, ``to`` is the
-  fill's target.
-* ``recap``: the interviewer listed what it took from the session before the close; ``lines`` names each fill listed
-  by its identity's parts, as a ``reflected`` event names its fill: ``(state, about, turn, text, to)``, in the order
-  listed. It carries nothing else (the line the person was shown is ``recap.recap_text`` of the lines).
-* ``answered``: what a turn answered of what the move before it put to the person (``state.put``: a recap's lines, a
-  check's words, the reading a question carried), recorded once, when the turn was given, right after the turn and
+* ``recap``: the interviewer listed what it took from the session before the close (the one member check); ``lines``
+  names each fill listed by its identity's parts: ``(state, about, turn, text, to)``, in the order listed. It carries
+  nothing else (the line the person was shown is ``recap.recap_text`` of the lines).
+* ``answered``: what a turn answered of what the move before it put to the person (``state.put``: a recap's lines,
+  the reading a question carried), recorded once, when the turn was given, right after the turn and
   before its grades: ``turn`` is the turn's ``seq``, ``reply`` its reply word (``yes``, ``no``, or none) and
   ``answers``, per thing it answered, ``(index, grade, names)``: the thing's place among those put (the line's place
-  in the recap's ``lines``; 0 for a check's words or a carried reading), its grade and the construction names that
+  in the recap's ``lines``; 0 for a carried reading), its grade and the construction names that
   grade credits or debits; none when it answered nothing (uptake, a turn that is no reply). No text. Logged for every
   turn that answers a move that put something; none for any other turn. The fold, the batch, the next move and a
   resume take what a turn answered from this record and from nothing else, so another grammar never moves it.
@@ -28,15 +24,19 @@ Nine kinds of event are logged:
   fields every event has and its ``grammar`` (no text). It changes no state; the batch counts closed sessions
   (``growth.batch.due``).
 * ``graded``: the harness graded a reply when it was given: the ``grade``, the construction names it credited or
-  debited (``constructions``, possibly none: a yes to a check, and any reply to the agent's reading, names none), the
+  debited (``constructions``, possibly none: any reply to the agent's reading names none), the
   ``grammar`` hash the turn was read under and the ``turn`` (the reply's ``seq``); no text. One is logged per answer
-  of the turn's ``answered`` record, in its order, right after it: for a reply to a check, for a no to a carried
+  of the turn's ``answered`` record, in its order, right after it: for a no to a carried
   reading, and per line a reply to a recap confirms, corrects or rejects. It changes no state; standing is the fold of
   these events (``grade.fold_grades``), so a grade is never recomputed under another grammar.
 * ``failed``: the harness could not read a turn when it was given: ``turn`` is the ``seq`` of that ``said`` event; no
   text. The turn answers nothing, live and on replay (``state.paired``): what was pending before it stays pending.
 
-Each of the interviewer's moves (``asked``, ``reflected``, ``recap``, ``closed``) carries the ``grammar`` hash of the
+``reflected`` is an older version's event: a check, a reading put back to the person outright. Nothing writes one
+now. The kind is still parsed, so that a log holding one can be read and its session refused (``harness.OlderLog``;
+``state.fold`` raises on it); nothing migrates it.
+
+Each of the interviewer's moves (``asked``, ``recap``, ``closed``) carries the ``grammar`` hash of the
 reader that gave it; a session lives under the grammar of its first move (``harness.session_grammar``) and is never
 continued under another.
 
@@ -77,7 +77,7 @@ KINDS: tuple[EventKind, ...] = (
     "recap",
     "answered",
 )
-#: one line of a recap: a fill's identity parts ``(state, about, turn, text, to)``, as a ``reflected`` event holds them
+#: one line of a recap: a fill's identity parts ``(state, about, turn, text, to)``
 Line = tuple[str, str, int, str, str | None]
 #: what a reply answered of one recap line: ``(index of the line, grade, construction names)``
 Answer = tuple[int, str, tuple[str, ...]]
