@@ -70,10 +70,12 @@ NOTHING_SHOWN = "The findings chosen for this question could not be shown."
 #: rule: ``statements.counts`` (analysis/statements.py:100-103) takes an entry whose status is proposed or confirmed,
 #: whoever read it, so not one the person rejected (reopened) or corrected (withdrawn); and only placed entries are
 #: taken as statements (``statements.statements`` walks ``graph.fills``, analysis/statements.py:189-192), so not an
-#: unattached one. A person is counted at a place through such an entry (``Table.spoke_here``).
+#: unattached one ("what does not connect to the rest of their view": an entry whose parent key holds nothing). A
+#: person is counted at a place through such an entry (``Table.spoke_here``). The line is written for a team member:
+#: it uses no word of the code.
 COUNTED = (
-    "Every count is of readings that stand: a reading placed in a person's view, whoever read it, that the person "
-    "has not rejected or corrected."
+    "Every number counts what people said, read from their own words, leaving out what a person rejected or "
+    "corrected and what does not connect to the rest of their view."
 )
 
 #: what the answerer (a model, wired in a later task) is told, with the offers of the records the question triggered

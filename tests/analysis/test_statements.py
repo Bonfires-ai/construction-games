@@ -169,7 +169,7 @@ def held(table: Table, state_: str, row: str = "p1") -> dict[str, str]:
     return {
         column[2]: cell
         for (r, column), cell in table.cells.items()
-        if r == row and column[1] == state_ and cell not in ("asked_empty", "not_asked")
+        if r == row and column[1] == state_ and cell not in ("asked_empty", "no_view")
     }
 
 

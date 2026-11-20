@@ -98,7 +98,7 @@ RENDERED = {
     "divides:seed:decentralization:position:dp-no:dp-yes": "On decentralization, the group splits on the position "
     + "between label of dp-no and label of dp-yes, which are inferred from the works to be opposed: up to "
     + "3 of the 6 here hold label of dp-no, up to 3 hold label of dp-yes and up to 0 hold both.",
-    "viewpoints:p1,p2,p3": "3 of the 6 counted form a viewpoint: they hold 4 categories in common (label of "
+    "viewpoints:p1,p2,p3": "3 of the 6 people with a view form a viewpoint: they hold 4 categories in common (label of "
     + "dm-plain; label of dp-yes; label of c-scale; label of p-neutral), and 2 of these are not held outside it (label "
     + "of dp-yes; label of p-neutral).",
     "same_position_different_meaning:ethereum:p-neutral": "On ethereum, 3 of the 6 here hold the position "
@@ -122,10 +122,10 @@ RENDERED = {
     + "yet; it is held by 1 of the 3 here.",
     "lone_dissent:ethereum:condition:c-scale": "On ethereum, 1 of the 6 here holds the condition only if "
     + "run locally where the other 5 hold the condition label of c-scale.",
-    "uptake_per_work:w-one": "Of the 6 categories the work w-one has in the seed, 6 are held; 5 of the 6 counted "
-    + "where they sit hold a category of that work.",
-    "uptake_per_work:w-four": "Of the 1 category the work w-four has in the seed, 0 are held; 0 of the 6 counted "
-    + "where it sits hold a category of that work.",
+    "uptake_per_work:w-one": "Of the 6 categories the work w-one has in the seed, 6 are held; 5 of the 6 people "
+    + "with a view where they sit hold a category of that work.",
+    "uptake_per_work:w-four": "Of the 1 category the work w-four has in the seed, 0 are held; 0 of the 6 people "
+    + "with a view where it sits hold a category of that work.",
     "outside_literature:ethereum:reason:b-cost": "On ethereum, 2 of the 4 here hold the reason it costs "
     + "too much, a category grown from the interviews and outside the literature.",
 }
@@ -133,7 +133,7 @@ RENDERED = {
 
 @pytest.mark.parametrize("id", sorted(RENDERED))
 def test_each_kind_renders_one_sentence_from_its_slots(id: str):
-    """Digits only, labels bare, and only readings that stand: "n of the m here" at a place, "the m counted" where the
+    """Digits only, labels bare, and only readings that stand: "n of the m here" at a place, "the m people with a view" where the
     sentence names no one place; never what people said, made, gave or spoke. A silence says who has no reading where
     how many have one, a consensus "k of them hold it by a reading they confirmed" (holders, as the slot counts), an
     objection divide "n hold P; k of them also hold the objection O to it; c of them hold the reason R for it", a lone
@@ -225,17 +225,17 @@ def test_a_verb_follows_its_number():
         0,
     )
     assert render(sparse) == (
-        "Viewpoints cannot be separated among the 3 counted: 1 of the 3 pairs of them shares too small a part "
-        "of what is counted to be compared."
+        "Viewpoints cannot be separated among the 3 people with a view: 1 of the 3 pairs of them does not have a "
+        "view on enough of the same things to be compared."
     )
     one_pair = replace(sparse, text_slots={"pairs": 1, "sparse": 1, "people": 2})
     assert render(one_pair) == (
-        "Viewpoints cannot be separated among the 2 counted: 1 of the 1 pair of them shares too small a part "
-        "of what is counted to be compared."
+        "Viewpoints cannot be separated among the 2 people with a view: 1 of the 1 pair of them does not have a "
+        "view on enough of the same things to be compared."
     )
     assert render(slots_of("uptake_per_work:w-four", held=1, n=1)) == (
-        "Of the 1 category the work w-four has in the seed, 1 is held; 1 of the 6 counted where it sits holds a "
-        "category of that work."
+        "Of the 1 category the work w-four has in the seed, 1 is held; 1 of the 6 people with a view where it sits "
+        "holds a category of that work."
     )
 
 
@@ -423,8 +423,8 @@ REASON_STANDS = {
     + "hold it by a reading they confirmed.",
     "grounded_or_bare:ethereum:p-neutral": f"{P_NEUTRAL}; 2 of them have a reason for it and 1 does not; {SHAPE_2_1}.",
     "silences:ethereum:reason": "On ethereum, 1 person asked about the reason has no reading there, where 2 have one.",
-    "uptake_per_work:w-one": "Of the 6 categories the work w-one has in the seed, 2 are held; 3 of the 3 counted "
-    + "where they sit hold a category of that work.",
+    "uptake_per_work:w-one": "Of the 6 categories the work w-one has in the seed, 2 are held; 3 of the 3 people "
+    + "with a view where they sit hold a category of that work.",
 }
 REASON_GONE = {
     "grounded_or_bare:ethereum:p-neutral": f"{P_NEUTRAL}; 1 of them has a reason for it and 2 do not; {SHAPE_2_1}.",
@@ -630,8 +630,8 @@ def test_people_too_sparse_to_separate_are_said_so():
         if f.kind == "viewpoints_not_separable"
     ]
     assert render(sparse) == (
-        "Viewpoints cannot be separated among the 3 counted: 3 of the 3 pairs of them share too small a part "
-        "of what is counted to be compared."
+        "Viewpoints cannot be separated among the 3 people with a view: 3 of the 3 pairs of them do not have a "
+        "view on enough of the same things to be compared."
     )
 
 
@@ -777,7 +777,7 @@ def test_no_rendered_sentence_says_what_was_said_or_holds_a_fill_a_person_or_a_q
     position; a reason at a place where another person asked has no reading):
 
     * no verb of saying or doing (``SAYING``), so no sentence asserts or denies a statement a person made;
-    * every count of people is "n of the m here" or "n of the m counted …";
+    * every count of people is "n of the m here" or "n of the m people with a view";
     * no fill text of four words or more, no person or row id, no quotation mark (``categories.quotation_mark_in``: an
       apostrophe between two letters, as in a contraction or possessive, is none; a chosen quotation travels beside
       the sentence), and no quantity word.
@@ -800,7 +800,7 @@ def test_no_rendered_sentence_says_what_was_said_or_holds_a_fill_a_person_or_a_q
         for count in re.finditer(r"\bof the \d+ (\w+)", sentence, re.IGNORECASE):
             assert count.group(1) in {
                 "here",
-                "counted",
+                "people",
                 "pairs",
                 "pair",
                 "categories",

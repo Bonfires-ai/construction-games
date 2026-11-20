@@ -20,11 +20,12 @@ A ``Finding`` (``analysis.finding``):
   only when it gives that finding again, field for field. This covers the numbers the cells alone do not give: an m, a
   viewpoint's distinguishing columns, the side a reason sits on. It is how a claim is checked.
 
-Counts. Every count of people is of persons only, never of work rows. A count is "n of the m who spoke here", and it
-carries both numbers (``n``, ``m``), m being the persons who filled that place (``Table.spoke_here``).
+Counts. Every count of people is of persons only, never of work rows. A count is "n of the m here", and it
+carries both numbers (``n``, ``m``), m being the persons who filled that place (``Table.spoke_here``: a counted entry
+there).
 
 * ``silences`` counts ``silent`` (asked there, with no counted entry there) beside ``spoke`` (who filled it). The
-  silent are not among those who spoke.
+  silent are not among those who filled it.
 * ``uptake_per_work``'s ``m`` is the persons who filled any place where one of the work's categories sits.
 * ``viewpoints``' ``m`` is the persons who filled any place, the people the clustering compares.
 * Findings over every topic have ``topic`` "".
@@ -48,7 +49,7 @@ The kinds:
   how many of them hold it by a reading they confirmed at their member check (information, not a condition).
 * ``divides``:
   - **seed** or **model**: two paired categories of one place, each held by someone who does not hold the other:
-    "n_a hold a, n_b hold b, of the m who spoke here", with each side's reasons.
+    "n_a hold a, n_b hold b, of the m here", with each side's reasons.
   - **objection**: "n hold P; k raised O against it". It is an objection the k know of, not a rival position, so the
     k are counted among P's holders.
 * ``viewpoints``: the clusters of two people or more (``analysis.viewpoints``), with the columns every member holds
@@ -66,7 +67,7 @@ The kinds:
 * ``unanticipated``: a place where people filled with words no category reads (ruling 4's reading of "grouped gaps").
   It leaves out the sentences nothing read at all (``SessionState.gaps``): they never reach the table, and the batch
   grows forms from them.
-* ``lone_dissent``: of the m (three or more) who spoke at a place, m − 1 hold a category and the one holds a category
+* ``lone_dissent``: of the m (three or more) who filled a place, m − 1 hold a category and the one holds a category
   none of them holds. It never fires because someone merely lacks a category the others hold. ``opposed`` says whether
   the opposition relation pairs the two (description, not a condition).
 * ``uptake_per_work``: each work the seed's categories cite: how many of its categories people hold, by how many
@@ -135,7 +136,7 @@ __all__ = [
     "viewpoints",
 ]
 
-#: the fewest people who filled a place for a consensus there, and who spoke at a place for a lone dissent
+#: the fewest people who filled a place for a consensus there, and for a lone dissent there
 MIN_CONSENSUS = 2
 MIN_LONE = 3
 

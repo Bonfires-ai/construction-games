@@ -150,11 +150,12 @@ def test_unmatched_question_says_what_can_be_asked():
 
 
 def test_every_answer_carries_what_is_counted_beside_its_sentences():
-    """One fixed line, its own field, in every answer: what every number counts (the table's ``counts``: a reading
-    stands on its words until the person rejects or corrects it). It is never inside a sentence."""
+    """One fixed line, its own field, in every answer, in words a team member reads without a glossary: what every
+    number counts (the table's ``counts``: what a person said stands until they reject or correct it; what could not
+    be placed in their view is left out). It is never inside a sentence."""
     assert COUNTED == (
-        "Every count is of readings that stand: a reading placed in a person's view, whoever read it, that the person "
-        "has not rejected or corrected."
+        "Every number counts what people said, read from their own words, leaving out what a person rejected or "
+        "corrected and what does not connect to the rest of their view."
     )
     question = "where does the group split on ethereum"
     shown = answer(question, FOUND, grammar(), Scripted(Item("r1")), GROUND)

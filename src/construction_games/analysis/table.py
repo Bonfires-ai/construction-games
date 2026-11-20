@@ -2,7 +2,8 @@
 (``analysis.findings``) query beside it.
 
 Two words are kept apart. A **column** is ``(topic, state, category id)``; a **place** is ``(topic, state)``, the part
-of a person's view a column belongs to. "The m who spoke here" is the people who filled a place.
+of a person's view a column belongs to. "The m here" is the people who filled a place: those with a counted entry
+there.
 
 Rows. A row is a person (an opaque id) or a work (``kind="work"``: a written source read like a person, unbuilt so
 far). ``build_table`` takes each session with its row (``Session``), so a row gathers every session of its person, and
@@ -53,8 +54,9 @@ Cells, for a row and a column ``(t, s, c)``:
   in this column: it filled the place with other categories or none;
 * ``asked_empty``: the row has no counted entry at ``(t, s)``, and a question named a key of state ``s`` on ``t`` and
   got nothing (the fold's ``asked_empty`` mark);
-* ``not_asked``: the row has no counted entry at ``(t, s)`` and no question there went unanswered (a row with no
-  session on ``t`` included, and a row whose only reading there was rejected or is unattached).
+* ``no_view``: the row has no counted entry at ``(t, s)`` and no question there went unanswered. It says nothing
+  about whether the row was asked: a row with no session on ``t`` has it, and so does a row that was asked, answered,
+  and then rejected the one reading made there, or whose only reading there is unattached.
 
 When two entries of one row land in one column (two turns, two keys, or two sessions on one topic), one cell stands,
 the more settled: confirmed over holds.
@@ -129,7 +131,7 @@ __all__ = [
     "sessions_of",
 ]
 
-Cell = Literal["holds", "confirmed", "objects", "asked_empty", "not_asked"]
+Cell = Literal["holds", "confirmed", "objects", "asked_empty", "no_view"]
 RowKind = Literal["person", "work"]
 #: (topic, state, category id)
 Column = tuple[str, str, str]
@@ -180,7 +182,7 @@ class Shape:
 @dataclass(frozen=True)
 class Table:
     """The table (see the module docstring). ``cells`` maps every (row, column) to its cell, except where the row
-    spoke at the column's place without holding its category."""
+    filled the column's place without holding its category."""
 
     rows: list[str]
     columns: list[Column]
@@ -199,7 +201,7 @@ class Table:
         return [row for row in self.rows if self.kind[row] == "person"]
 
     def cell(self, row: str, column: Column) -> Cell | None:
-        """The cell of ``row`` in ``column``, or None when the row spoke at its place without holding it."""
+        """The cell of ``row`` in ``column``, or None when the row filled its place without holding it."""
         return self.cells.get((row, column))
 
     def holders(self, column: Column) -> list[str]:
@@ -207,7 +209,7 @@ class Table:
         return [row for row in self.people() if self.cells.get((row, column)) in HELD]
 
     def spoke_here(self, place: Place) -> list[str]:
-        """The persons who filled ``place``, sorted: the m of "n of the m who spoke here"."""
+        """The persons who filled ``place`` (a counted entry there), sorted: the m of "n of the m here"."""
         return [row for row in self.spoke.get(place, ()) if self.kind[row] == "person"]
 
 
@@ -385,7 +387,7 @@ def build_table(sessions: Mapping[str, Session], categorise: Categorise) -> Tabl
             elif row in silent.get(place, nothing):
                 cells[(row, column)] = "asked_empty"
             else:
-                cells[(row, column)] = "not_asked"
+                cells[(row, column)] = "no_view"
     return Table(
         rows=rows,
         columns=columns,

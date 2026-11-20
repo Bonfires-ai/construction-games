@@ -25,14 +25,18 @@ said, made, gave, set, raised or spoke: the one verb it puts on a number of peop
 wording:
 
 * a count at a place is "n of the m here", m being the persons with a reading that stands at the place the sentence
-  names (``Table.spoke_here``). Where a sentence names no one place (a viewpoint, an uptake), it says "the m counted";
+  names (``Table.spoke_here``). Where a sentence names no one place (a viewpoint, an uptake), it says "the m people
+  with a view": the persons with a reading that stands anywhere (a viewpoint) or where the work's categories sit;
+* people too sparse to separate: "s of the q pairs of them do not have a view on enough of the same things to be
+  compared"
+  (the pairs who both filled fewer than ``viewpoints.MIN_SHARED`` of the same places);
 * a silence: "s people asked about the <state> have no reading there, where c have one", never "n of m";
 * a consensus: "k of them hold it by a reading they confirmed": holders whose cell is confirmed (at their member
   check), as the ``confirmed`` slot counts them. A cell is confirmed by any confirmed reading that stands, a form on
   trial's included;
 * an objection divide: "n hold P; k of them also hold the objection O to it" (the k are among P's holders), and "c of
   them hold the reason R for it": holders with an edge from P's cell to R's;
-* an uptake: "h are held; n of the m counted where they sit hold a category of that work";
+* an uptake: "h are held; n of the m people with a view where they sit hold a category of that work";
 * a verb follows its number everywhere ("1 of them holds");
 * a lone dissent: "1 holds X where the other n hold c"; "opposes" only when ``opposed`` is 1;
 * a divide between two categories: when ``bound`` is set, every count of it says "up to";
@@ -408,6 +412,12 @@ def _plural(n: int, one: str, more: str) -> str:
     return f"{n} {one if n == 1 else more}"
 
 
+def _with_a_view(m: int) -> str:
+    """The m of a sentence that names no one place: the persons with a counted reading where the sentence looks (any
+    place for a viewpoint, the work's places for an uptake), said plainly."""
+    return f"{_plural(m, 'person', 'people')} with a view"
+
+
 def _and(parts: Sequence[str]) -> str:
     return parts[0] if len(parts) == 1 else f"{', '.join(parts[:-1])} and {parts[-1]}"
 
@@ -504,7 +514,10 @@ def _viewpoints(slots: Slots) -> str:
         _str(slots, f"held_{i}"): _str(slots, f"held_{i}_label")
         for i in range(1, held + 1)
     }
-    out = f"{n} of the {m} counted form a viewpoint: they hold {_plural(held, 'category', 'categories')} in common"
+    out = (
+        f"{n} of the {_with_a_view(m)} form a viewpoint: they hold {_plural(held, 'category', 'categories')} in "
+        "common"
+    )
     if held:
         out += f" ({'; '.join(labels.values())})"
         distinct = _int(slots, "distinct")
@@ -523,11 +536,12 @@ def _not_separable(slots: Slots) -> str:
     people, pairs, sparse = (_int(slots, k) for k in ("people", "pairs", "sparse"))
     if people == 0:
         return "No reading stands, so viewpoints cannot be separated"
-    out = f"Viewpoints cannot be separated among the {people} counted"
+    out = f"Viewpoints cannot be separated among the {_with_a_view(people)}"
     if pairs:
-        share = "shares" if sparse == 1 else "share"
-        out += f": {sparse} of the {_plural(pairs, 'pair', 'pairs')} of them {share} too small a part of what is "
-        out += "counted to be compared"
+        # sparse: the pairs who both filled fewer than viewpoints.MIN_SHARED of the same places
+        do = "does" if sparse == 1 else "do"
+        out += f": {sparse} of the {_plural(pairs, 'pair', 'pairs')} of them {do} not have a view on enough of the "
+        out += "same things to be compared"
     return out
 
 
@@ -612,14 +626,15 @@ def _lone_dissent(slots: Slots) -> str:
 
 
 def _uptake(slots: Slots) -> str:
-    """``held`` of the work's categories are held by someone; apart, ``n`` of the ``m`` counted where they sit hold
-    one or more of them (findings.uptake_per_work). Two clauses, so the n are not read as each holding all ``held``."""
+    """``held`` of the work's categories are held by someone; apart, ``n`` of the ``m`` people with a view where they
+    sit hold one or more of them (findings.uptake_per_work). Two clauses, so the n are not read as each holding all
+    ``held``."""
     categories, held = _int(slots, "categories"), _int(slots, "held")
     n, m = _int(slots, "n"), _int(slots, "m")
     sit = "it sits" if categories == 1 else "they sit"
     return (
         f"Of the {_plural(categories, 'category', 'categories')} the work {slots['work']} has in the seed, {held} "
-        f"{_be(held)} held; {n} of the {m} counted where {sit} {_verb(n)} a category of that work"
+        f"{_be(held)} held; {n} of the {_with_a_view(m)} where {sit} {_verb(n)} a category of that work"
     )
 
 

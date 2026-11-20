@@ -572,7 +572,7 @@ def test_two_sessions_of_one_row_on_one_topic_give_one_cell():
 def test_rejected_withdrawn_and_unattached_fills_are_not_cells():
     """None of these is categorised, makes a column, or counts the row among those who filled the place. Where the
     row's only reading was rejected (reopened: a bare no), corrected (withdrawn) or never placed (unattached), the row
-    filled nothing: asked and empty where a question there got nothing (the condition), else not asked."""
+    filled nothing: asked and empty where a question there got nothing (the condition), else ``no_view``."""
     rejected = entry("position", "it is too slow", status="reopened")
     withdrawn = entry("reason", "nobody owns it", status="withdrawn")
     reopened = entry("condition", "if fees fall", status="reopened")
@@ -626,10 +626,10 @@ def test_rejected_withdrawn_and_unattached_fills_are_not_cells():
         ]
     )
     assert table.cells[("p1", (E, "meaning", "m1"))] == "holds"
-    assert table.cells[("p1", (E, "position", "p-slow"))] == "not_asked"
-    assert table.cells[("p1", (E, "reason", "r-owner"))] == "not_asked"
+    assert table.cells[("p1", (E, "position", "p-slow"))] == "no_view"
+    assert table.cells[("p1", (E, "reason", "r-owner"))] == "no_view"
     assert table.cells[("p1", (E, "condition", "c-fees"))] == "asked_empty"
-    assert table.cells[("p1", (E, "objection", "o-captured"))] == "not_asked"
+    assert table.cells[("p1", (E, "objection", "o-captured"))] == "no_view"
     assert table.cells[("p2", (E, "position", "p-slow"))] == "holds"
     for place in ("position", "reason", "condition", "objection"):
         assert table.spoke[(E, place)] == ("p2",)
@@ -638,7 +638,7 @@ def test_rejected_withdrawn_and_unattached_fills_are_not_cells():
 
 def test_a_rejected_reading_fills_nothing_and_is_a_silence_only_where_a_question_got_nothing():
     """A bare "no" leaves the reading reopened: it does not count, so the person filled nothing there. p1 was never
-    asked there with nothing coming back: not asked. p3 and p4 were (the fold's mark): asked and empty, a silence."""
+    asked there with nothing coming back: ``no_view``. p3 and p4 were (the fold's mark): asked and empty, a silence."""
     one = state(
         E,
         entry("position", "it is fair"),
@@ -674,7 +674,7 @@ def test_a_rejected_reading_fills_nothing_and_is_a_silence_only_where_a_question
         },
     )
     column = (E, "reason", "r-owner")
-    assert table.cells[("p1", column)] == "not_asked"
+    assert table.cells[("p1", column)] == "no_view"
     assert table.cells[("p3", column)] == "asked_empty"
     assert table.cells[("p4", column)] == "asked_empty"
     assert table.spoke[(E, "reason")] == ("p2",)
@@ -780,9 +780,9 @@ def test_an_uncategorised_fill_makes_no_column_and_is_tallied():
     assert table.cell("p1", (E, "reason", "r-open")) is None
 
 
-def test_a_cell_is_asked_empty_or_not_asked_where_the_row_filled_nothing():
-    """Where a row filled nothing at a place: asked and empty when a key of that state was asked there, else not asked;
-    a row with no session on the topic is not asked there."""
+def test_a_cell_is_asked_empty_or_no_view_where_the_row_filled_nothing():
+    """Where a row filled nothing at a place: asked and empty when a question about that state got nothing there, else
+    ``no_view``; a row with no session on the topic has no view there."""
     asked = state(E, entry("position", "it is fair"), asked=(("reason", E),))
     other = state(
         E, entry("position", "it is fair, too"), entry("reason", "it is open")
@@ -802,9 +802,9 @@ def test_a_cell_is_asked_empty_or_not_asked_where_the_row_filled_nothing():
         },
     )
     assert table.cells[("p1", (E, "reason", "r-open"))] == "asked_empty"
-    assert table.cells[("p3", (E, "reason", "r-open"))] == "not_asked"
-    assert table.cells[("p3", (E, "position", "p-fair"))] == "not_asked"
-    assert table.cells[("p1", (D, "meaning", "dm-none"))] == "not_asked"
+    assert table.cells[("p3", (E, "reason", "r-open"))] == "no_view"
+    assert table.cells[("p3", (E, "position", "p-fair"))] == "no_view"
+    assert table.cells[("p1", (D, "meaning", "dm-none"))] == "no_view"
     assert table.cells[("p3", (D, "meaning", "dm-none"))] == "holds"
 
 
