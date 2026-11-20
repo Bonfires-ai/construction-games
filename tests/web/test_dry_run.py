@@ -114,8 +114,9 @@ def serving(data: Path, engine: Any) -> Iterator[Page]:
         page.stop()
 
 
-def offline(data: Path, engine: Any) -> Any:
-    return analyse(data, SEED, engine, NoForms(), NoCategories(), NoNotes())
+def offline(data: Path, engine: Any, said_as_it_went: list[str] | None = None) -> Any:
+    say = said_as_it_went.append if said_as_it_went is not None else (lambda _: None)
+    return analyse(data, SEED, engine, NoForms(), NoCategories(), NoNotes(), say=say)
 
 
 def columns(snapshot: Snapshot) -> set[str]:
@@ -183,8 +184,12 @@ def test_a_small_study_runs_end_to_end_offline(
             assert page.call("POST", f"/api/me/{token}/check", body)[0] == 200
         assert not page.call("GET", f"/api/me/{tokens[2]}")[1]["sessions"][0]["open"]
     # the second analysis reads the member checks
-    second = offline(data, interview_engine)
+    progress: list[str] = []
+    second = offline(data, interview_engine, progress)
     assert second.snapshot is not None and len(second.passes) >= 1
+    assert progress[0].startswith("Pass 1 begins over 3 finished sessions;")
+    assert progress[1].startswith("Pass 1 done, version ")
+    assert progress[-1].startswith("Categorising every reading")
     assert second.corrections == (
         1,
         0,
