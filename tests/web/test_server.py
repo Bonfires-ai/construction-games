@@ -22,18 +22,20 @@ import pytest
 
 from construction_games.agent.harness import Brief, Draft
 from construction_games.interview.agent import Agent, TemplateAgent
-from construction_games.interview.harness import Harness
+from construction_games.interview.harness import Harness, recap_answered
 from construction_games.interview.log import Event, InputLog
 from construction_games.interview.policy import CLOSING_LINE, FAILED_LINE
 from construction_games.interview.reader import Reader
+from construction_games.interview.recap import RECAP_OPENING, lines
 from construction_games.interview.schema import TOPICS
-from construction_games.interview.state import Read
+from construction_games.interview.state import Read, fold
 from construction_games.seed.build import Grammar
 from construction_games.web.server import TRY_AGAIN, main, make_server, mint
 from tests.interview.test_harness import (
     BECAUSE,
     HOLD,
     MEANING,
+    TOPIC,
     UNREAD,
     FakeReader,
     effect,
@@ -44,11 +46,22 @@ from tests.interview.test_harness import (
 SECRET = "Zqx the orchard keeps its own counsel."
 #: another person's meaning of decentralization
 OWN_MEANING = "Decentralization means a shared ledger."
+#: a meaning whose words hold curly double quotes
+QUOTED_MEANING = "Decentralization means “no owner” at all."
+#: what the recap's "not quite" on the position "too slow" sends
+NOT_SLOW = "No, not “too slow”."
 #: the reads the page tests add to the interview tests' table
 EXTRA: dict[str, list[Read]] = {
     OWN_MEANING: [
         read_of(OWN_MEANING, effect("mean", "it", "a shared ledger", OWN_MEANING))
     ],
+    QUOTED_MEANING: [
+        read_of(
+            QUOTED_MEANING, effect("mean", "it", "“no owner” at all", QUOTED_MEANING)
+        )
+    ],
+    # as the real reader reads it (``tests/interview/test_recap.py``): the peeled "No", then the quoted words unread
+    NOT_SLOW: [Read("No", (), "no", False), Read("not “too slow”.", (), None, True)],
 }
 
 
@@ -60,6 +73,10 @@ class PageReader(FakeReader):
     def read(self, text: str, asked: tuple[str, str] | None = None) -> list[Read]:
         found = EXTRA.get(text)
         return list(found) if found is not None else super().read(text, asked)
+
+    def read_fn(self, text: str, asked: tuple[str, str] | None) -> list[Read]:
+        found = EXTRA.get(text)
+        return list(found) if found is not None else super().read_fn(text, asked)
 
     def close(self) -> None:
         self.closed = True
@@ -558,10 +575,9 @@ def test_a_session_begun_under_another_grammar_is_not_continued_and_can_start_ag
         status, view = later.get(f"/api/s/{token}")
         assert (status, view["changed"], view["finished"]) == (200, True, False)
         assert (view["thread"], view["view"]) == ([], [])
+        # a new session for the next request; the old log is left as it was
         sessions = tokens_of(later.data)[token]["sessions"]
-        assert (
-            len(sessions) == 2
-        )  # a new session for the next request; the old log is left as it was
+        assert len(sessions) == 2
         old = InputLog(later.data / "logs" / f"{sessions[0]}.jsonl").events(sessions[0])
         assert old == before
         status, view = later.get(f"/api/s/{token}")  # starting again
@@ -573,3 +589,121 @@ def test_a_session_begun_under_another_grammar_is_not_continued_and_can_start_ag
         assert len(tokens_of(later.data)[done]["sessions"]) == 1
     finally:
         later.stop()
+
+
+# -- the recap -------------------------------------------------------------------------------------------------------
+
+
+def _to_the_recap(site: Site, token: str) -> dict[str, Any]:
+    for text in (MEANING, HOLD, BECAUSE):
+        _ = say(site, token, text)
+    return say(site, token, UNREAD)
+
+
+def test_the_recap_lists_every_live_line_once_with_the_words_its_buttons_send(
+    site: Site,
+):
+    token = begun(site)
+    view = _to_the_recap(site, token)
+    assert view["thread"][-1]["kind"] == "recap"
+    assert str(view["thread"][-1]["text"]).startswith(RECAP_OPENING)
+    assert view["recap"] == {
+        "yes": "yes",
+        "lines": [
+            {
+                "state": "meaning",
+                "words": "nobody owns it",
+                "depth": 0,
+                "not_quite": "No, not “nobody owns it”.",
+                "box_only": False,
+            },
+            {
+                "state": "position",
+                "words": "too slow",
+                "depth": 1,
+                "not_quite": "No, not “too slow”.",
+                "box_only": False,
+            },
+            {
+                "state": "reason",
+                "words": "handoffs",
+                "depth": 2,
+                "not_quite": "No, not “handoffs”.",
+                "box_only": False,
+            },
+        ],
+    }
+    events = events_of(site.data, token)
+    live = lines(fold(events, site.grammar.fake.read_fn, TOPIC))  # pyright: ignore[reportOptionalMemberAccess]
+    assert [row["words"] for row in view["recap"]["lines"]] == [
+        line[3] for line in live
+    ]
+    assert events[-1].kind == "recap" and events[-1].lines == live
+
+
+def test_a_yes_through_the_page_credits_what_the_harness_says_a_recap_yes_credits(
+    site: Site,
+):
+    token = begun(site)
+    recap = _to_the_recap(site, token)["recap"]
+    before = events_of(site.data, token)
+    read = site.grammar.fake.read_fn  # pyright: ignore[reportOptionalMemberAccess]
+    reply, answers = recap_answered(before, recap["yes"], read, TOPIC)
+    assert (reply, len(answers)) == ("yes", 3)
+    closed = say(site, token, recap["yes"])
+    assert closed["finished"] is True
+    after = events_of(site.data, token)[len(before) :]
+    (record,) = [e for e in after if e.kind == "answered"]
+    assert (record.reply, record.answers) == (reply, answers)
+    graded = [(e.grade, e.constructions) for e in after if e.kind == "graded"]
+    assert graded == [(grade, names) for _, grade, names in answers]
+    assert graded[0] == ("bare_yes", ("cxn.test.mean",))
+    state = fold(events_of(site.data, token), read, TOPIC)
+    assert {f.status for fills in state.fills.values() for f in fills} == {"confirmed"}
+
+
+def test_a_not_quite_on_one_line_rejects_that_line_only(site: Site):
+    token = begun(site)
+    recap = _to_the_recap(site, token)["recap"]
+    before = events_of(site.data, token)
+    read = site.grammar.fake.read_fn  # pyright: ignore[reportOptionalMemberAccess]
+    sent = recap["lines"][1]["not_quite"]
+    reply, answers = recap_answered(before, sent, read, TOPIC)
+    assert (reply, answers) == ("no", ((1, "rejection", ("cxn.test.hold",)),))
+    again = say(site, token, sent)
+    after = events_of(site.data, token)[len(before) :]
+    (record,) = [e for e in after if e.kind == "answered"]
+    assert (record.reply, record.answers) == (reply, answers)
+    state = fold(events_of(site.data, token), read, TOPIC)
+    statuses = {f.text: f.status for fills in state.fills.values() for f in fills}
+    assert statuses == {
+        "nobody owns it": "proposed",
+        "too slow": "reopened",
+        "handoffs": "proposed",
+    }
+    assert (
+        again["thread"][-1]["kind"] == "recap"
+    )  # the recap is given again, without the rejected line
+    assert [row["words"] for row in again["recap"]["lines"]] == [
+        "nobody owns it",
+        "handoffs",
+    ]
+    assert "too slow" not in [row["words"] for row in again["view"]]
+
+
+def test_a_line_whose_words_hold_curly_quotes_offers_only_the_box(site: Site):
+    token = begun(site)
+    view = say(site, token, QUOTED_MEANING)
+    for _ in range(4):
+        if view["recap"] is not None:
+            break
+        view = say(site, token, UNREAD)
+    assert view["recap"]["lines"] == [
+        {
+            "state": "meaning",
+            "words": "“no owner” at all",
+            "depth": 0,
+            "not_quite": "No.",
+            "box_only": True,
+        }
+    ]

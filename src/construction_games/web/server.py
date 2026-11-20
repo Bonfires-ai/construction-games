@@ -298,6 +298,37 @@ def _tree(state: SessionState) -> list[dict[str, object]]:
     ]
 
 
+#: what the recap's buttons send, the words the grammar reads as a reply to a recap (``recap``; ledger K12): "yes" for
+#: every line; for one line, a no and that line's words exactly, quoted, which names that line and no other (the
+#: person's correction follows as a sentence of its own); for a line whose words hold curly double quotes, which a
+#: quotation cannot hold, a bare no, followed by what the person would say instead
+YES = "yes"
+NOT_QUITE = "No, not “{words}”."
+BOX_ONLY = "No."
+
+
+def _recap(live: _Live) -> dict[str, object] | None:
+    """The recap the move puts to the person, for the page's buttons: its lines (the same tree as the person's view:
+    ``recap.layout``), each with what its "not quite" sends before the person's own words; None for any other move."""
+    move = live.move
+    if move is None or move.kind != "recap":
+        return None
+    depths = layout(live.harness.state(), move.lines)
+    rows: list[dict[str, object]] = []
+    for line, depth in zip(move.lines, depths, strict=True):
+        boxed = "“" in line[3] or "”" in line[3]
+        rows.append(
+            {
+                "state": line[0],
+                "words": line[3],
+                "depth": depth,
+                "not_quite": BOX_ONLY if boxed else NOT_QUITE.format(words=line[3]),
+                "box_only": boxed,
+            }
+        )
+    return {"yes": YES, "lines": rows}
+
+
 def _shown(topic: str, **given: object) -> dict[str, object]:
     """What the interview page is given for a session on ``topic``: these fields, ``given`` set over their defaults."""
     view: dict[str, object] = {
@@ -470,6 +501,7 @@ class Site:
         return _shown(
             entry.topic,
             thread=live.thread,
+            recap=_recap(live),
             view=_tree(live.harness.state()),
             notice=live.notice,
             finished=move is not None and move.kind == "close",
