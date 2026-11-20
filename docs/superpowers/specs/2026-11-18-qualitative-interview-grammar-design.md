@@ -2,6 +2,58 @@
 
 Date: 2026-11-18. Status: draft for approval. Audience of the demo: the Bonfires team.
 
+## Amendment, 2026-11-20: the purpose is qualitative research
+
+Decided by the operator: "we dont need the interviewee to parrot back the statements but understand whats the
+understanding of the topics starting from the context we've built"; "this needs to be functionally elegant not
+encoumber ourselves with arbitrary goals"; "the purpose of this is to do qualitative research".
+
+It amends "Interview loop", both "The agent and the harness" sections, "Findings" and "Evaluation of the final
+agent" below. Where a section below and this amendment differ, this amendment wins.
+
+### What the demo is for
+
+A team learns how a group of people understand a set of topics. The bibliography gives the starting context: what
+can be held about each topic (categories under seven states). The interviews find out what each person means, where
+they stand, why, under what conditions, and how it links — and the result is an interpretive account of the group's
+viewpoints, with their depth and their tensions, that a reader can trace back to what people said.
+
+Trust comes the way it does in qualitative research: an audit trail (every reading keeps the person's own words it
+came from), one member check (the person sees their view at the end and corrects it), and description thick enough
+to judge. Not from asking people to confirm sentences, and not from counting.
+
+### Interview
+
+1. The agent explores; it does not verify. It uses the seed's map — topics × states, and the categories under them —
+   to decide what to ask next: what is not yet said, what is thin, where the person's view sits against what the
+   literature holds. It follows the person's thread and brings their own words into the next question (uptake).
+2. No check moves. The kernel's forms and the agent read each turn silently. A reading is a state, a place in the
+   person's tree, and the exact span of their words.
+3. One member check, at the end: the person sees their view as a tree in their own words and says what is wrong.
+   What they reject is removed or corrected; nothing else is asked of them.
+4. A reading stands on its source span. It is part of the person's view from the moment it is read, unless they
+   reject it at the member check.
+5. Growth is unchanged in purpose: what the person accepts or rejects at the member check grades the constructions
+   that read it; the batches propose forms from what the agent had to read itself.
+
+### The account of the group
+
+1. The group agent writes prose about understanding: for a topic, the viewpoints present, how each reasons, where
+   they follow the literature's categories and where they depart, what conditions and links people draw, what
+   nobody addresses. Numbers are support, not the point; a small group is described, not tallied.
+2. Every paragraph points at the records it rests on. A record is one exact, harness-rendered statement of a
+   finding (what Task 13 built), and behind each record are the readings and their spans. The page shows the prose,
+   and under it, on request, the records and the trail.
+3. A paraphrase can drift from its records. That is an accepted limit; the trail is how a reader checks.
+4. Privacy is unchanged: no names, opaque ids, no contributor's words in the group account; a person's own words
+   appear only in their own view.
+
+### Evaluation
+
+The questions are a qualitative researcher's: does each person recognise their view (member check: right / partly
+/ wrong); does the account of the group cover the viewpoints present and their reasoning; can a reader follow any
+claim to its records; did the grammar grow to read more of what people say.
+
 ## Intent
 
 Show, inside the team, that sensemaking over qualitative material can be fluid and simple when a grammar does the
