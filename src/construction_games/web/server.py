@@ -8,10 +8,11 @@ Routes (a token is 32 hex characters):
     GET  /s/{token}              the interview page
     GET  /api/s/{token}          the session so far
     POST /api/s/{token}/say      one turn: {"text": ...}
-    POST /api/s/{token}/recap    the member check: {"not_quite": [{"line": <place>, "instead": ...}, ...]}
+    POST /api/s/{token}/end      "that's all from me": the session closes
     GET  /me/{token}             my view
-    GET  /api/me/{token}         the person's view across their sessions
-    POST /api/me/{token}/check   the member check: {"answer": "right" | "partly" | "wrong"}
+    GET  /api/me/{token}         the person's view, session by session
+    POST /api/me/{token}/check   the member check of one session's view:
+                                 {"topic": ..., "nth": ..., "not_quite": [{"line": <place>, "instead": ...}, ...]}
     GET  /ask                    the group page
     POST /api/ask                a question: {"question": ...}
 
@@ -25,31 +26,32 @@ Tokens. ``data_dir/tokens.json`` maps each token to an opaque person id, a topic
 through it, the last being the current one (``Tokens``). ``mint`` makes one token per topic for a new participant. An
 unknown token, like an unknown route, is a 404 whose body says nothing more. No name, no email, no cookie, no
 analytics. Under ``data_dir`` the server also keeps each session's input log (``logs/<session>.jsonl``, as ``chat.py``
-writes one), the standing ledger (``standing.json``) and the member checks (``checks.jsonl``).
+writes one) and the standing ledger (``standing.json``).
 
-The interview is a second surface over ``chat.py``'s pieces: a ``Harness`` per session over its own log, with the
-grammar's reader and citations, and the interviewer (an ``agent.Agent``) answering each turn through it. The page needs
-the move behind the interviewer's line (its kind, the person's words it carries, the recap's lines), so each harness is
-``_Watched``, which keeps the move ``next()`` gave. A session is begun (the first question logged) by the first request
-for it, given again as it stands while it is served, and resumed from its log after a restart (the thread then holds
-the person's turns and the move the log waits on: the interviewer's earlier lines are not logged, and none is made
-up). Its log holding the close makes it finished: shown as such, never begun again. One begun under another grammar
-(``SessionGrammarChanged``) or by an older version (``OlderLog``) is not continued: its token gets a new session and
-the page offers to start again. Every response carries the person's view, the recap's tree as it stands (``_tree``),
-the line read last (``_latest``) and, at the recap, its lines by place (``_recap``). A turn that could not be read, or
-an interviewer that is unavailable, ends in a plain notice, never a line in the interviewer's voice, and the page keeps
-the person's text. When the interviewer raises after the person's turn was logged, the session goes on from its log at
-once (``_after_failure``), so the turn is never sent twice; the thread is kept whenever a harness is dropped.
+The interview is the conversation and nothing else: a second surface over ``chat.py``'s pieces, a ``Harness`` per
+session over its own log, with the grammar's reader and citations, and the interviewer (an ``agent.Agent``) answering
+each turn through it. No response of it carries a reading: the person does not see an analysis of themselves while
+they talk. The page needs the move behind the interviewer's line (its kind, the person's words it carries), so each
+harness is ``_Watched``, which keeps the move ``next()`` gave. A session is begun (the first question logged) by the
+first request for it, given again as it stands while it is served, and resumed from its log after a restart (the
+thread then holds the person's turns and the move the log waits on: the interviewer's earlier lines are not logged,
+and none is made up). It closes when the interviewer has nothing left to ask or the person says they are done
+(``/end``); its log holding the close makes it finished: shown as such, never begun again. One begun by an older
+version (``OlderLog``) is not continued: its token gets a new session and the page offers to start again. A turn that
+could not be read, or an interviewer that is unavailable, ends in a plain notice, never a line in the interviewer's
+voice, and the page keeps the person's text. When the interviewer raises after the person's turn was logged, the
+session goes on from its log at once (``_after_failure``), so the turn is never sent twice; the thread is kept
+whenever a harness is dropped.
 
-The member check at the end is given by place (``Harness.member_check``): the page knows which line a person means,
-so it sends the lines that are not quite their view by their places, each with what they wrote instead (none: "that
-is my view"), and never a sentence for the grammar to parse back. It is asked once; the session then closes. A
-correction stays the person's own words in the thread; one that holds no reading in its line's place is named in the
-response, and the line stays rejected.
-
-My view is the person's tree across their sessions, each line with the words it was read from, and the member check
-(right, partly, wrong), appended to ``checks.jsonl``. Asking the group is ``agent.answer.answer`` over the findings of
-every session logged under ``data_dir``, as they stand at the question (``Site._ground``).
+My view is how we have understood the person: for each of their sessions, its tree as this grammar reads it
+(``_tree``), each line with the words it was read from. A finished session's tree is the member check
+(``Harness.member_check``): the page knows which line a person means, so it sends the lines that are not quite their
+view by their places, each with what they wrote instead (none: "that is my view"). It is taken once per session and
+grammar (``harness.member_checked``; ``open`` says whether it can be given now) and recorded on the session's own log;
+``checked`` is what the last one said, read from that record: ``kept`` (every line) or ``corrected`` (``_summary``). A
+session is named by its topic and its place among the person's sessions on it, never by an id. Asking the group is
+``agent.answer.answer`` over the findings of every session logged under ``data_dir``, as they stand at the question
+(``Site._ground``).
 
 Rules. One process, one engine, one lock around every route that reads the kernel or writes: two people answering at
 once are served in order. A request body is capped at ``MAX_BODY`` bytes (413 beyond it, read no further). The request
@@ -108,18 +110,21 @@ from construction_games.interview.harness import (
     HarnessError,
     Move,
     OlderLog,
-    SessionGrammarChanged,
+    closed,
+    member_checked,
 )
 from construction_games.interview.log import Event, InputLog
 from construction_games.interview.policy import FAILED_LINE, UNAVAILABLE_LINE
 from construction_games.interview.reader import EngineUnavailable, Reader
-from construction_games.interview.recap import layout, lines as recap_lines
+from construction_games.interview.recap import layout, lines
 from construction_games.interview.schema import TOPICS
 from construction_games.interview.state import (
     ReadFn,
     SessionState,
     failed_turns,
     fold,
+    paired,
+    records,
 )
 from construction_games.seed.build import Grammar, build_grammar
 from construction_games.seed.model import SEED_FILE, Seed, load_seed
@@ -155,7 +160,7 @@ ROUTES: tuple[tuple[str, str, re.Pattern[str]], ...] = tuple(
         ("GET", "/s/{token}"),
         ("GET", "/api/s/{token}"),
         ("POST", "/api/s/{token}/say"),
-        ("POST", "/api/s/{token}/recap"),
+        ("POST", "/api/s/{token}/end"),
         ("GET", "/me/{token}"),
         ("GET", "/api/me/{token}"),
         ("POST", "/api/me/{token}/check"),
@@ -168,14 +173,6 @@ NOT_FOUND: dict[str, object] = {"error": "not found"}
 #: what the page says when the interviewer (or anything behind a route) is unavailable: a plain notice, never a line
 #: in the interviewer's voice
 TRY_AGAIN = "Try again in a moment"
-#: what the page says when a correction at the member check holds no reading in its line's place: the line stays
-#: rejected, and the person's words are kept as they wrote them
-UNREAD_CORRECTION = (
-    "Some of what you wrote could not be read yet. It is kept as you wrote it."
-)
-#: the member check's answers, and the file under the data dir that holds them, one JSON line each
-CHECKS = ("right", "partly", "wrong")
-CHECKS_FILE = "checks.jsonl"
 #: the policy of a response that is not a page
 _BARE_CSP = (
     "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
@@ -257,13 +254,15 @@ class Tokens:
         self.save()
         return entry.sessions[-1]
 
-    def sessions_of(self, person: str) -> list[tuple[str, str]]:
-        """Every session begun by ``person``, as ``(topic, session id)``, token by token in the file's order."""
+    def sessions_of(self, person: str) -> list[tuple[str, int, str]]:
+        """Every session begun by ``person``, as ``(topic, nth, session id)``, token by token in the file's order;
+        ``nth`` is the session's place among those begun through its token, which never changes (sessions are only
+        added), so a topic and it name a session to the person's page without its id."""
         return [
-            (entry.topic, session)
+            (entry.topic, nth, session)
             for entry in self._load().values()
             if entry.person == person
-            for session in entry.sessions
+            for nth, session in enumerate(entry.sessions)
         ]
 
 
@@ -315,8 +314,8 @@ def _page(name: str) -> tuple[bytes, str]:
 
 
 class _Watched(Harness):
-    """A session's harness that keeps the move ``next()`` gave last. The page shows a move's kind, the words it carries
-    and the recap's lines, which the interviewer's reply (its line, a string) does not hold; nothing else changes."""
+    """A session's harness that keeps the move ``next()`` gave last. The page shows a move's kind and the words it
+    carries, which the interviewer's reply (its line, a string) does not hold; nothing else changes."""
 
     move: Move | None = None
 
@@ -336,10 +335,6 @@ class _Live:
     notice: str | None = None
 
 
-def _closed(events: Sequence[Event]) -> bool:
-    return any(event.kind == "closed" for event in events)
-
-
 def _said(events: Sequence[Event]) -> list[dict[str, object]]:
     """The person's turns on the log, as the thread shows them (a turn that could not be read was sent again)."""
     failed = failed_turns(events)
@@ -350,43 +345,33 @@ def _said(events: Sequence[Event]) -> list[dict[str, object]]:
     ]
 
 
-def _tree(
-    state: SessionState, said: dict[int, str] | None = None
-) -> list[dict[str, object]]:
-    """The person's view: the recap's lines (``recap.lines``: every reading that stands, once, in the tree's order),
-    each with its state, the person's own words and its depth (``recap.layout``); with ``said`` (each turn's text by
-    its ``seq``), also the words behind it, the turn it was read from. No status, no label, no link target (the
-    agent gives one unchecked)."""
-    listed = recap_lines(state)
-    rows: list[dict[str, object]] = []
-    for line, depth in zip(listed, layout(state, listed), strict=True):
-        row: dict[str, object] = {"state": line[0], "words": line[3], "depth": depth}
-        if said is not None:
-            row["said"] = said.get(line[2], "")
-        rows.append(row)
-    return rows
+def _tree(state: SessionState, said: dict[int, str]) -> list[dict[str, object]]:
+    """A person's view of a session: its lines (``recap.lines``: every reading that stands, once, in the tree's order,
+    which is the order the member check names them by), each with its state, the person's own words, its depth
+    (``recap.layout``) and the words behind it: the turn it was read from (``said``, each turn's text by its ``seq``).
+    No status, no label, no link target (the agent gives one unchecked)."""
+    listed = lines(state)
+    return [
+        {
+            "state": line[0],
+            "words": line[3],
+            "depth": depth,
+            "said": said.get(line[2], ""),
+        }
+        for line, depth in zip(listed, layout(state, listed), strict=True)
+    ]
 
 
-def _latest(state: SessionState) -> str | None:
-    """The words of the person's view read last (the line of the latest turn; the last of them in the tree's order),
-    for the view's bar on a phone; None when the view is empty."""
-    listed = recap_lines(state)
-    return max(reversed(listed), key=lambda line: line[2])[3] if listed else None
-
-
-def _recap(live: _Live) -> dict[str, object] | None:
-    """The recap the move puts to the person, for the page's member check: its lines (the same tree as the person's
-    view: ``recap.layout``), each named by its place in the list; None for any other move."""
-    move = live.move
-    if move is None or move.kind != "recap":
-        return None
-    depths = layout(live.harness.state(), move.lines)
-    return {
-        "lines": [
-            {"state": line[0], "words": line[3], "depth": depth}
-            for line, depth in zip(move.lines, depths, strict=True)
-        ]
-    }
+def _summary(events: Sequence[Event]) -> str | None:
+    """What the session's last member check said, from its record: ``kept`` (that is my view: every line) or
+    ``corrected`` (some line was not quite right); None when none was given."""
+    recorded = records(events)
+    found: str | None = None
+    for turn, move in paired(events)[0].items():
+        record = recorded.get(turn)
+        if move is not None and move.kind == "recap" and record is not None:
+            found = "kept" if record.reply == "yes" else "corrected"
+    return found
 
 
 def _not_quite(body: dict[str, object]) -> tuple[list[int], dict[int, str]] | None:
@@ -415,9 +400,6 @@ def _shown(topic: str, **given: object) -> dict[str, object]:
     view: dict[str, object] = {
         "topic": topic,
         "thread": [],
-        "recap": None,
-        "view": [],
-        "latest": None,
         "notice": None,
         "finished": False,
         "changed": False,
@@ -471,8 +453,8 @@ class Site:
                 return self.session(entry)
             if pattern == "/api/s/{token}/say" and entry is not None:
                 return self.say(entry, body or {})
-            if pattern == "/api/s/{token}/recap" and entry is not None:
-                return self.recap(entry, body or {})
+            if pattern == "/api/s/{token}/end" and entry is not None:
+                return self.end(entry)
             if pattern == "/api/me/{token}" and entry is not None:
                 return self.mine(entry)
             if pattern == "/api/me/{token}/check" and entry is not None:
@@ -523,42 +505,64 @@ class Site:
     # -- my view -----------------------------------------------------------------------------------------------------
 
     def mine(self, entry: Entry) -> Reply:
-        """The person's view across their sessions (any of their tokens names them): per session that holds a reading,
-        its topic and its tree, each line with the words behind it; and their last member check, if any."""
-        topics: list[dict[str, object]] = []
-        for topic, session in self.tokens.sessions_of(entry.person):
+        """The person's view (any of their tokens names them): per session that holds a reading, its topic and its
+        place among their sessions on it, its tree as this grammar reads it, each line with the words behind it,
+        whether its member check can be given now (``open``: the session is finished and its view was not yet checked
+        under this grammar) and what the last one said (``checked``: ``_summary``)."""
+        sessions: list[dict[str, object]] = []
+        for topic, nth, session in self.tokens.sessions_of(entry.person):
             events = self._events(session)
             said = {e.seq: e.text or "" for e in events if e.kind == "said"}
             rows = _tree(self._replayed(events), said)
             if rows:
-                topics.append({"topic": topic, "lines": rows})
-        return 200, {"topics": topics, "checked": self._checked(entry.person)}
+                done = member_checked(events, self.reader.grammar)
+                sessions.append(
+                    {
+                        "topic": topic,
+                        "nth": nth,
+                        "lines": rows,
+                        "open": closed(events) and not done,
+                        "checked": _summary(events),
+                    }
+                )
+        return 200, {"sessions": sessions}
 
     def check(self, entry: Entry, body: dict[str, object]) -> Reply:
-        """The member check: whether the view is the person's (``CHECKS``), appended to ``checks.jsonl`` as the person
-        id and the answer (the last one counts)."""
-        answer = body.get("answer")
-        if not isinstance(answer, str) or answer not in CHECKS:
-            return 400, {"error": "the answer is right, partly or wrong"}
-        path = self.data_dir / CHECKS_FILE
-        path.parent.mkdir(parents=True, exist_ok=True)
-        line = json.dumps({"person": entry.person, "answer": answer})
-        with path.open("a", encoding="utf-8") as handle:
-            _ = handle.write(line + "\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        return 200, {"checked": answer}
-
-    def _checked(self, person: str) -> str | None:
-        path = self.data_dir / CHECKS_FILE
-        if not path.exists():
-            return None
-        found: str | None = None
-        for line in path.read_text(encoding="utf-8").splitlines():
-            row = cast(dict[str, object], json.loads(line)) if line.strip() else {}
-            if row.get("person") == person and isinstance(row.get("answer"), str):
-                found = cast(str, row["answer"])
-        return found
+        """The member check of one of the person's sessions (``Harness.member_check``), named by its topic and place
+        (``mine``): the lines the person says are not quite their view, by their places in the tree, each with what
+        they wrote instead; none is "that is my view". Recorded on the session's log, with nothing else kept. 404 for
+        a session that is not theirs; 409, with nothing logged, when the session is still open, was already checked
+        under this grammar, or a place is not a line of it; 503, with nothing logged, when the engine cannot read it
+        now."""
+        given = _not_quite(body)
+        topic, nth = body.get("topic"), body.get("nth")
+        if given is None or not isinstance(topic, str) or type(nth) is not int:
+            return 400, {"error": "the member check was not understood"}
+        session = next(
+            (
+                held
+                for name, at, held in self.tokens.sessions_of(entry.person)
+                if (name, at) == (topic, nth)
+            ),
+            None,
+        )
+        if session is None:
+            return 404, NOT_FOUND
+        harness = Harness(
+            entry.person,
+            topic,
+            self.reader,
+            self._log(session),
+            Standing(self.data_dir / "standing.json"),
+            session=session,
+        )
+        try:
+            harness.member_check(*given)
+        except HarnessError:
+            return 409, {"error": "this view cannot be checked now"}
+        except EngineUnavailable:
+            return 503, {"notice": TRY_AGAIN}
+        return 200, {"checked": _summary(self._events(session))}
 
     # -- the interview -----------------------------------------------------------------------------------------------
 
@@ -582,36 +586,33 @@ class Site:
         stands when it is being served, resumed from its log otherwise; shown as finished once its log holds the
         close."""
         session = self.tokens.current(entry)
+        live = self._serving(entry, session)
+        if not isinstance(live, _Live):
+            return live
+        return 200, self._served(entry, live)
+
+    def _serving(self, entry: Entry, session: str) -> _Live | Reply:
+        """The session being served, begun when it is not yet (``_begin``); for a finished one, the reply that shows it
+        as finished."""
         events = self._events(session)
-        if _closed(events):
+        if closed(events):
             return 200, self._finished(entry, session, events)
         live = self.live.get(session)
         if live is None:
-            begun = self._begin(entry, session, events)
-            if not isinstance(begun, _Live):
-                return begun
-            live = begun
-        else:
-            live.notice = (
-                None  # a notice answers the request that met it, not a later look
-            )
-        return 200, self._served(entry, live)
+            return self._begin(entry, session, events)
+        live.notice = None  # a notice answers the request that met it, not a later one
+        return live
 
     def say(self, entry: Entry, body: dict[str, object]) -> Reply:
-        """One turn of the person's: the interviewer's reply to it, with the thread, the view and the recap."""
+        """One turn of the person's: the interviewer's reply to it, with the thread. 409 once the session is
+        finished."""
         text = body.get("text")
         if not isinstance(text, str) or not text.strip():
             return 400, {"error": "nothing was said"}
         session = self.tokens.current(entry)
-        events = self._events(session)
-        if _closed(events):
-            return 409, self._finished(entry, session, events)
-        live = self.live.get(session)
-        if live is None:
-            begun = self._begin(entry, session, events)
-            if not isinstance(begun, _Live):
-                return begun
-            live = begun
+        live = self._serving(entry, session)
+        if not isinstance(live, _Live):
+            return (409 if live[1].get("finished") else live[0]), live[1]
         live.harness.move = None
         before = self._events(session)
         try:
@@ -646,51 +647,19 @@ class Site:
             return begun
         return 200, self._served(entry, begun)
 
-    def recap(self, entry: Entry, body: dict[str, object]) -> Reply:
-        """The member check (``Harness.member_check``): the lines the person says are not quite their view, by their
-        places in the recap, each with what they wrote instead; none is "that is my view". Asked once: the session then
-        closes. A correction is put in the thread as the person wrote it; one that holds no reading in its line's
-        place is named in ``unread`` and the notice says so. 409 when no recap waits; 503, with nothing logged, when
-        the engine cannot read a correction now."""
-        given = _not_quite(body)
-        if given is None:
-            return 400, {"error": "the member check was not understood"}
-        rejected, corrections = given
+    def end(self, entry: Entry) -> Reply:
+        """The person says that is all from them: the session closes with the closing line (``Harness.end``). A session
+        already finished is shown as it is."""
         session = self.tokens.current(entry)
-        events = self._events(session)
-        if _closed(events):
-            return 409, self._finished(entry, session, events)
-        live = self.live.get(session)
-        if live is None:
-            begun = self._begin(entry, session, events)
-            if not isinstance(begun, _Live):
-                return begun
-            live = begun
-        if live.move is None or live.move.kind != "recap":
-            return 409, {"error": "no recap waits for an answer"}
-        listed = live.move.lines
-        try:
-            checked = live.harness.member_check(rejected, corrections)
-        except HarnessError:
-            return 409, {"error": "no recap waits for these lines"}
-        except EngineUnavailable:
-            return 503, {"notice": TRY_AGAIN}
-        except Exception as error:  # the type alone
-            _log.warning("the member check failed (%s)", type(error).__name__)
-            self.kept[session] = live.thread
-            _ = self.live.pop(session, None)
-            return 503, {"notice": TRY_AGAIN}
-        live.thread.extend(
-            {"who": "you", "text": corrections[at]} for at in sorted(corrections)
-        )
-        move = checked.move
+        live = self._serving(entry, session)
+        if not isinstance(live, _Live):
+            return live
+        move = live.harness.end()
         live.thread.append(
             {"who": "interviewer", "kind": move.kind, "text": move.text, "quote": None}
         )
         live.move = move
-        live.notice = UNREAD_CORRECTION if checked.unread else None
-        unread = [listed[at][3] for at in checked.unread]
-        return 200, {**self._served(entry, live), "unread": unread}
+        return 200, self._served(entry, live)
 
     def _begin(
         self,
@@ -701,8 +670,8 @@ class Site:
     ) -> _Live | Reply:
         """The session served from now on: a harness over its log, started by the interviewer (which asks the first
         question, or gives the move the log still waits on again), its thread the one given or kept (else the
-        person's turns on the log). A session begun under another grammar (or by an older version) is not continued:
-        the token gets a new session, and the page offers to start again."""
+        person's turns on the log). A session begun by an older version is not continued: the token gets a new
+        session, and the page offers to start again."""
         if thread is None:
             thread = self.kept.pop(session, None)
         harness = _Watched(
@@ -716,10 +685,8 @@ class Site:
         )
         try:
             line = self.interviewer.reply(harness, None)
-        except (SessionGrammarChanged, OlderLog):
-            _ = self.tokens.renew(
-                entry
-            )  # nothing of the new one is logged until it is begun
+        except OlderLog:
+            _ = self.tokens.renew(entry)  # nothing of it is logged until it is begun
             return 200, _shown(entry.topic, changed=True)
         except Exception as error:
             _log.warning("the interviewer is unavailable (%s)", type(error).__name__)
@@ -754,13 +721,9 @@ class Site:
 
     def _served(self, entry: Entry, live: _Live) -> dict[str, object]:
         move = live.move
-        state = live.harness.state()
         return _shown(
             entry.topic,
             thread=live.thread,
-            recap=_recap(live),
-            view=_tree(state),
-            latest=_latest(state),
             notice=live.notice,
             finished=move is not None and move.kind == "close",
         )
@@ -769,14 +732,11 @@ class Site:
         self, entry: Entry, session: str, events: list[Event]
     ) -> dict[str, object]:
         """A finished session: its thread (the person's turns alone after a restart: the interviewer's words are not
-        logged) and the person's view."""
+        logged)."""
         live = self.live.get(session)
-        state = self._replayed(events)
         return _shown(
             entry.topic,
             thread=live.thread if live is not None else _said(events),
-            view=_tree(state),
-            latest=_latest(state),
             finished=True,
         )
 
@@ -936,7 +896,7 @@ def make_server(
     host: str = "127.0.0.1",
     port: int = PORT,
 ) -> ThreadingHTTPServer:
-    """The server over ``data_dir`` (tokens, the sessions' logs, the standing ledger, the member checks), reading with
+    """The server over ``data_dir`` (tokens, the sessions' logs, the standing ledger), reading with
     ``grammar`` (already built: this never starts an engine), interviewing with ``interviewer`` and answering the
     group's questions with ``answerer``. Not yet serving: the caller runs ``serve_forever``."""
     return _Server((host, port), Site(data_dir, grammar, interviewer, answerer))

@@ -1,4 +1,5 @@
-"""Grading a reply to words put to the person, and the standing ledger of how each construction has fared. No engine."""
+"""The grades a member check gives the lines of a view, and the standing ledger of how each construction has fared. No
+engine."""
 
 from __future__ import annotations
 
@@ -12,80 +13,18 @@ from construction_games.interview.grade import (
     GRADES,
     Grade,
     Standing,
+    CONFIRMED,
     failing_counts,
-    grade,
     ready_counts,
 )
 from construction_games.interview.log import Event
+from construction_games.interview.recap import checked
 from construction_games.interview.state import Effect, Read, Receipt, fold
 
 RECEIPT = Receipt(("taught.t0",), "grammar-hash-for-tests", (0, 1), "reason")
-ASKED = ("reason", "onboarding")
-WORDS = "the docs"
 
 
-def said(*effects: tuple[str, str, str]) -> Read:
-    return Read(
-        "a sentence",
-        tuple(
-            Effect(tool, about, text, None, RECEIPT) for tool, about, text in effects
-        ),
-        None,
-        False,
-    )
-
-
-def reply(answer: str) -> Read:
-    return Read(answer, (), answer, False)  # pyright: ignore[reportArgumentType]
-
-
-UNREAD = Read("honestly", (), None, True)
-
-
-# -- grade ----------------------------------------------------------------------------------------------------------
-
-
-def test_yes_with_an_effect_is_elaborated():
-    assert grade([reply("yes"), said(("ground", "onboarding", "handoffs"))]) == (
-        "elaborated_yes"
-    )
-    # any effect anywhere in the turn, for any state (the reply is the first sentence: ``test_the_first_reply_decides``)
-    assert grade(
-        [reply("yes"), UNREAD, said(("hold", "pricing", "too slow"))], ASKED
-    ) == ("elaborated_yes")
-
-
-def test_yes_alone_is_bare():
-    assert grade([reply("yes")]) == "bare_yes"
-    assert grade([reply("yes"), UNREAD], ASKED, WORDS) == "bare_yes"
-
-
-def test_no_with_other_words_for_the_asked_state_is_a_correction():
-    reads = [reply("no"), said(("ground", "Onboarding ", "the  HANDOFFS"))]
-    assert grade(reads, ASKED, WORDS) == "correction"
-    assert grade(reads, ASKED) == "correction"  # no words given: any text corrects
-    assert grade(reads, ("reason", "  ONBOARDING")) == "correction"
-
-
-def test_no_alone_is_a_rejection():
-    assert grade([reply("no")], ASKED, WORDS) == "rejection"
-    assert grade([reply("no"), UNREAD]) == "rejection"
-
-
-def test_a_no_that_repeats_the_refused_words_is_a_rejection():
-    reads = [reply("no"), said(("ground", "onboarding", "The Docs"))]
-    assert grade(reads, ASKED, WORDS) == "rejection"
-
-
-def test_a_no_with_an_effect_for_another_key_is_a_rejection():
-    other_state = [reply("no"), said(("hold", "onboarding", "too slow"))]
-    other_about = [reply("no"), said(("ground", "pricing", "handoffs"))]
-    for reads in (other_state, other_about):
-        assert grade(reads, ASKED, WORDS) == "rejection"
-    # without an asked key no effect can correct
-    assert grade([reply("no"), said(("ground", "onboarding", "handoffs"))]) == (
-        "rejection"
-    )
+# -- the grades of a member check -------------------------------------------------------------------------------------
 
 
 def heard(*effects: tuple[str, str, str, str | None]) -> Read:
@@ -101,45 +40,8 @@ def heard(*effects: tuple[str, str, str, str | None]) -> Read:
 
 
 TOPIC = "decentralization"
-LINKED = ("link", "onboarding")
 
-
-def test_a_no_with_a_new_meaning_is_a_correction():
-    # a meaning is keyed by the topic, whatever the effect's about says
-    reads = [reply("no"), said(("mean", "something else", "shared control"))]
-    assert grade(reads, ("meaning", TOPIC), "no single owner") == "correction"
-    repeated = [reply("no"), said(("mean", "something else", "No single  owner"))]
-    assert grade(repeated, ("meaning", TOPIC), "no single owner") == "rejection"
-
-
-def test_a_no_to_a_link_with_another_target_is_a_correction():
-    reads = [reply("no"), heard(("link", "onboarding", "like", "support"))]
-    assert grade(reads, LINKED, "like", "pricing") == "correction"
-    missing = [reply("no"), heard(("link", "onboarding", "like", None))]
-    assert grade(missing, LINKED, "like", "pricing") == "correction"
-    assert grade(reads, LINKED, "like") == "correction"  # no target put: empty
-
-
-def test_a_no_to_a_link_with_the_same_target_is_a_rejection():
-    reads = [reply("no"), heard(("link", "Onboarding", "Like ", " PRICING"))]
-    assert grade(reads, LINKED, "like", "pricing") == "rejection"
-    assert grade(
-        [reply("no"), heard(("link", "onboarding", "like", None))], LINKED, "like"
-    ) == ("rejection")
-
-
-def test_a_target_counts_only_for_a_link():
-    reads = [reply("no"), heard(("ground", "onboarding", "the docs", "pricing"))]
-    assert grade(reads, ASKED, WORDS, "support") == "rejection"
-
-
-def test_an_effect_with_no_words_never_corrects():
-    reads = [reply("no"), heard(("ground", "onboarding", "  ", None))]
-    assert grade(reads, ASKED, WORDS) == "rejection"
-    assert grade(reads, ASKED) == "rejection"
-
-
-#: (the line's state, about, words, to; the answer's effects as (tool, about, text, to))
+#: (the line's state, about, words, to; the effects of the person's correction as (tool, about, text, to))
 PARITY: list[
     tuple[str, str, str, str | None, list[tuple[str, str, str, str | None]]]
 ] = [
@@ -223,32 +125,52 @@ PARITY: list[
 ]
 
 
-@pytest.mark.parametrize("case", PARITY)
-def test_the_fold_applies_the_correction_the_harness_recorded(
+#: what each case of ``PARITY`` is, in order: other words (or another target) for the line's key correct it
+EXPECTED: list[Grade] = [
+    "correction",  # other words for the key, case and spacing aside
+    "rejection",  # the line's own words again
+    "rejection",  # another subject
+    "rejection",  # another state
+    "rejection",  # an effect with no words
+    "rejection",  # nothing read
+    "correction",  # a meaning is keyed by the topic, whatever the effect's about
+    "rejection",
+    "correction",  # a link with another target
+    "rejection",
+    "correction",  # a link with no target, where the line had one
+    "rejection",
+    "correction",  # a link with other words
+    "correction",  # one effect of several is on the key
+]
+
+
+@pytest.mark.parametrize(("case", "expected"), list(zip(PARITY, EXPECTED, strict=True)))
+def test_a_rejected_line_is_a_correction_when_other_words_fill_its_key(
     case: tuple[str, str, str, str | None, list[tuple[str, str, str, str | None]]],
+    expected: Grade,
 ):
-    """A no to a line the recap put to the person is graded once, when it is given (by ``grade``), and recorded; the
-    fold applies the recorded grade and judges nothing: the line's words withdrawn for a correction, reopened for a
+    """A rejected line is graded once, when the member check is given (``recap.checked``), and recorded; the fold
+    applies the recorded grade and judges nothing: the line's words withdrawn for a correction, reopened for a
     rejection."""
     state, about, words, to, effects = case
-    answer = [reply("no"), heard(*effects)]
+    line = (state, about, 1, words, to)
+    assert checked([line], {0}, {0: [heard(*effects)]}, TOPIC) == (expected,)
     events = [
         Event("said", "s-1", "p-1", TOPIC, 1, text="the first turn"),
-        Event("recap", "s-1", "p-1", TOPIC, 2, lines=((state, about, 1, words, to),)),
+        Event("recap", "s-1", "p-1", TOPIC, 2, lines=(line,)),
+        Event("said", "s-1", "p-1", TOPIC, 3),
+        Event(
+            "answered",
+            "s-1",
+            "p-1",
+            TOPIC,
+            4,
+            turn=3,
+            reply="no",
+            answers=((0, expected, ()),),
+        ),
     ]
-    reads = {"the first turn": [], "the answer": answer}
-
-    def read(text: str, _asked: tuple[str, str] | None) -> list[Read]:
-        return reads[text]
-
-    expected = grade(answer, (state, about), words, to)
-    assert expected in ("correction", "rejection")
-    recorded = ((0, expected, ()),)
-    events += [
-        Event("said", "s-1", "p-1", TOPIC, 3, text="the answer"),
-        Event("answered", "s-1", "p-1", TOPIC, 4, turn=3, reply="no", answers=recorded),
-    ]
-    folded = fold(events, read)
+    folded = fold(events, lambda _text, _asked: [])
     entries = [
         *(f for fills in folded.fills.values() for f in fills),
         *folded.unattached,
@@ -258,25 +180,18 @@ def test_the_fold_applies_the_correction_the_harness_recorded(
     assert by_fold == expected
 
 
-def test_no_reply_is_no_grade():
-    assert grade([]) is None
-    assert grade([UNREAD]) is None
-    assert grade([said(("ground", "onboarding", "handoffs"))], ASKED, WORDS) is None
-
-
-def test_the_first_reply_decides():
-    """The reply is the first read that is one, after only leading sentences the kernel applied no root to
-    (``state.reply_of``): a read that is anything else ends the search, so a later "No" ("No one …", which the reader
-    peels as a "no") replies nothing. A sentence a root read, though it gave no effect (an answer form the asked state
-    gates off, a plan that did not end answered), ends it too: only the kernel reading nothing at all is skipped."""
-    assert grade([reply("no"), reply("yes")], ASKED) == "rejection"
-    assert grade([UNREAD, reply("yes"), reply("no")]) == "bare_yes"
-    assert (
-        grade([said(("ground", "onboarding", "handoffs")), reply("no")], ASKED) is None
-    )
-    rooted = Read("because of the handoffs", (), None, True, rooted=True)
-    assert grade([rooted, reply("no")], ASKED) is None
-    assert grade([UNREAD, rooted, reply("yes")]) is None
+def test_a_line_left_as_it_is_is_confirmed_with_the_strongest_credit():
+    """Every line not rejected is confirmed, whatever was said about the others; the grade is the one a form needs
+    before it goes live (``ready_counts``)."""
+    one = ("reason", "onboarding", 1, "the docs", None)
+    two = ("reason", "onboarding", 2, "the handoffs", None)
+    assert CONFIRMED == "elaborated_yes"
+    assert checked([one, two], set(), {}, TOPIC) == (CONFIRMED, CONFIRMED)
+    assert checked([one, two], {1}, {}, TOPIC) == (CONFIRMED, "rejection")
+    # a correction given for one line never touches another
+    other = {1: [heard(("ground", "onboarding", "the queue", None))]}
+    assert checked([one, two], {1}, other, TOPIC) == (CONFIRMED, "correction")
+    assert ready_counts(counts(elaborated_yes=2), {"p1", "p2"})
 
 
 # -- standing -------------------------------------------------------------------------------------------------------

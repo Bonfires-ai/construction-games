@@ -9,27 +9,25 @@ the category set grown under it, in this order:
    again, and no replay credits or debits a construction; a log from before grades were logged gives no standing) and
    each trial form is judged
    (``versions.promote``: trial to live, trial to withdrawn). Live and seed forms whose recomputed standing is failing
-   are ``flagged``, never withdrawn. Only the harness's grades move standing, and of those only a recap line's yes
-   credits a construction (``harness.answered``): no new rule is needed here. A reply that lacks grades on the log
-   is counted in ``ungraded_replies`` and the count logged: a turn whose ``answered`` record (a carried
-   reading's or a recap's reply) has more answers than its turn has ``graded`` events, and a session's last turn
-   that answers a move that put something to the person and has no record yet (``_ungraded``; what a reply answered
-   is taken from its record, never from the head's reading of it, so the count is the same under every head). There
-   is none unless the process stopped, or the log could not be written, between a turn and its record or grades (or
-   its ``failed`` marker) and the session was not resumed. A trial form
-   is not promoted to live over one: when the names such a reply's missing grades could carry include one of the
+   are ``flagged``, never withdrawn. Only the harness's grades move standing, and they are given at a person's member
+   check alone (``Harness.member_check``: a line left as it is credits the constructions that read it): no new rule is
+   needed here. A member check that lacks grades on the log is counted in ``ungraded_replies`` and the count logged:
+   one whose ``answered`` record has more answers than its turn has ``graded`` events (``_ungraded``; what it answered
+   is taken from its record, never from the head's reading, so the count is the same under every head). There is none
+   unless the process stopped, or the log could not be written, between a record and its last grade. A trial form
+   is not promoted to live over one: when the names such a record's missing grades carry include one of the
    form's constructions, the form stays on trial in this batch (``held_back``); it is still withdrawn when its standing
    is failing, and the agent's reading (no names) holds nothing back.
 2. Requests, from the head's replay. Growth follows the member check: first, for each agent-read fill no
    construction also read (an entry whose source is the agent, placed or unattached) that stood through its session's
-   member check (``_stood``: a recap listed it, the person's reply answered a line of that recap, and the fill is
-   still proposed or confirmed, so not rejected or corrected there), the proposer gets the sentence that holds the
+   member check (``_stood``: a showing of the person's view listed it, their answer to it is recorded, and the fill
+   is still proposed or confirmed, so not rejected or corrected there), the proposer gets the sentence that holds the
    fill's span (the turn split by ``reader.split_sentences``), the state asked before its turn, the states open once
    that turn was read (``replay.open_states``) and the example ``(state, target, span)``: the fill's state, its ``about`` (the topic for a
    meaning; a link's ``to`` is not passed) and its words. A fill whose span is not within one sentence is not asked
    about (``skipped``). Then, for each unread sentence of a turn read with an asked state (a gap) that no example came
    from, the proposer gets the sentence, the asked state and the open states, with no example. An agent fill no
-   member check put to the person (no recap, or a recap no reply answered) is never an example. Requests go out in
+   member check put to the person (none given yet, or one with no record) is never an example. Requests go out in
    log order, examples first, each distinct request once. A proposer that raises, or gives something that is not a
    ``Form``, is logged (its type only) and counted in ``proposer_errors``, and the batch goes on.
 3. Each proposed form is checked on its own (``model.form_problems``; a form the check raises on is refused as
@@ -158,10 +156,8 @@ from construction_games.interview.state import (
     ReadFn,
     identity,
     paired,
-    put,
     records,
     squash,
-    undecided,
 )
 from construction_games.seed.build import Grammar, grammar_hash
 from construction_games.seed.model import Form, Seed, form_problems
@@ -231,11 +227,11 @@ class BatchReport:
     ``CHANGES_READING``), by fixed reason. ``sessions``: the
     ids of the sessions this batch replayed (every session of the log, closed or not), in log order;
     ``closed_sessions``: of them, those that had a ``closed`` event when it ran, which is what the caller keeps as
-    ``due``'s ``batched``. ``ungraded_replies``: the replies that lack grades on the log (a reply with fewer ``graded``
-    events than its ``answered`` record has answers; a session's last turn whose reply has no record yet), counted
-    and logged, never silently accepted; 0 unless the process stopped, or the log could not be written, between a turn
-    and its record or grades (or its ``failed`` marker) and the session was not resumed. ``held_back``: the trial forms the logged grades would have made live that stay on trial
-    in this batch because one of their constructions is among the names such a reply's missing grades could carry."""
+    ``due``'s ``batched``. ``ungraded_replies``: the member checks that lack grades on the log (fewer ``graded``
+    events than the ``answered`` record has answers), counted and logged, never silently accepted; 0 unless the
+    process stopped, or the log could not be written, between a record and its last grade. ``held_back``: the trial
+    forms the logged grades would have made live that stay on trial in this batch because one of their constructions
+    is among the names such a record's missing grades carry."""
 
     version: str
     construction_read_share: float
@@ -601,11 +597,10 @@ def _requests(
 
 
 def _stood(events: Sequence[Event]) -> set[Identity]:
-    """The identities of the lines the session's member check put to the person: every line of a recap whose reply
-    answered at least one of its lines (``state.paired``, ``state.records``: a yes, which answers them all, or a no
-    that named a line). A recap no turn answered, one answered by a turn that is no reply, and one answered by a no
-    that named no line put nothing the person stood by. An entry among them that is still proposed or confirmed stood
-    through the member check: the person saw it and did not reject or correct it."""
+    """The identities of the lines the session's member checks put to the person: every line of a showing (a ``recap``
+    event) whose answer is recorded with at least one answer (``state.paired``, ``state.records``). A showing with no
+    record put nothing the person stood by. An entry among them that is still proposed or confirmed stood through the
+    member check: the person saw it and did not reject or correct it."""
     if not events:
         return set()
     topic = events[0].topic
@@ -707,50 +702,27 @@ def _flagged(
 
 
 def _ungraded(replays: Mapping[str, Replayed]) -> tuple[int, set[str]]:
-    """How many replies lack grades on their session's log, over ``replays``, and the construction names those
-    missing grades could have named. A reply is judged by its turn's ``answered`` record alone (``state.records``),
-    never by this replay's reading of it, so the count is the same under every head. The harness records what every
-    turn that answers a move with something put to the person (``state.put``) answered, then logs one grade per
-    recorded answer, and marks a turn it could not read ``failed`` (such a turn answers nothing, its record ignored),
-    so the count is 0 unless the process stopped, or the log could not be written, between a turn and its record or
-    grades and the session was not resumed.
-
-    * A turn with a record lacks grades when the log holds fewer ``graded`` events for it than the record has
-      answers; the names are the record's.
-    * A turn with no record answered nothing (the fold applies nothing to it) and lacks nothing, unless it is the log's
-      last turn (``state.undecided``: the process stopped before its record; a resume decides it). Then what it
-      answers is not known, so it counts, with the names on the receipts of every entry its move put to the person (a
-      recap's lines, a carried reading), as this replay holds them. Grades of it already logged (a
-      log from before every reply was recorded) change neither."""
+    """How many member checks lack grades on their session's log, over ``replays``, and the construction names those
+    missing grades could have named. A member check is judged by its ``answered`` record alone (``state.records``),
+    never by this replay's reading, so the count is the same under every head. The harness logs the record, then one
+    grade per recorded answer (``Harness.member_check``), so the count is 0 unless the process stopped, or the log
+    could not be written, between the record and its last grade: the log then holds fewer ``graded`` events for the
+    answering turn than the record has answers, and the names are the record's. A showing with no record answered
+    nothing (the fold applies nothing to it) and lacks nothing."""
     count = 0
     names: set[str] = set()
     for replayed in replays.values():
         events = replayed.events
-        if not events:
-            continue
-        topic = events[0].topic
         graded = Counter(event.turn for event in events if event.kind == "graded")
         recorded = records(events)
-        last = undecided(events, topic)
-        held = {identity(fill): fill for fill in replayed.entries()}
         for turn, move in paired(events)[0].items():
-            listed = put(move, topic)
-            if not listed:
-                continue
             record = recorded.get(turn)
-            if record is not None:
-                answers = record.answers or ()
-                if graded[turn] < len(answers):
-                    count += 1
-                    names.update(name for _, _, found in answers for name in found)
+            if move is None or move.kind != "recap" or record is None:
                 continue
-            if last is None or last.seq != turn:
-                continue  # no record, and not the log's last turn: it answered nothing
-            count += 1
-            for line in listed:
-                fill = held.get(identity_of(line, topic))
-                if fill is not None and fill.receipt is not None:
-                    names.update(fill.receipt.constructions)
+            answers = record.answers or ()
+            if graded[turn] < len(answers):
+                count += 1
+                names.update(name for _, _, found in answers for name in found)
     return count, names
 
 

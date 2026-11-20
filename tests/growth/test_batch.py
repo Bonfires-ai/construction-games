@@ -352,9 +352,9 @@ def record(
     grade: str | None = None,
     *forms: Form,
 ) -> Event:
-    """The ``answered`` record the live harness logs right after the reply at ``turn`` to a one-line recap or a carried reading,
-    before its grade: the reply word and, with ``grade``, the one thing it answered (place 0) and the constructions of
-    ``forms`` that grade names; none for a turn that answered nothing."""
+    """The ``answered`` record of the turn ``turn`` that answered a showing of one line, logged before its grade: the
+    reply word and, with ``grade``, the line it answered (place 0) and the constructions of ``forms`` that grade
+    names; none for a turn that answered nothing."""
     names = tuple(SPEC[form.text] for form in forms)
     answers = ((0, grade, names),) if grade is not None else ()
     return Event(
@@ -883,9 +883,11 @@ def interviewed(
     log: InputLog,
     person: str,
     *turns: str,
+    check: bool = False,
 ) -> list[str]:
     """One live session of ``person`` (its id is ``s-<person>``) on ``log``, read by ``v`` built on the stub's kernel,
-    two questions long: the kinds of the moves the harness gave, the start's first."""
+    two questions long: the kinds of the moves the harness gave, the start's first. With ``check``, the person then
+    gives their member check: that is my view."""
     grammar = kernel.build(seed, v, None)
     reader = grammar.reader()
     try:
@@ -903,53 +905,50 @@ def interviewed(
         for text in turns:
             _ = harness.turn(text)
             kinds.append(harness.next().kind)
+        if check:
+            harness.member_check([], {})
     finally:
         reader.close()
     return kinds
 
 
-#: a session up to its recap: the meaning (a seed form's), then the trial ``QUICK``'s reading, which nothing checks
-TO_THE_RECAP = (MEANING, QUICK_TURN)
-ELABORATED = "yes. the release matters because of the handoffs."
+#: a whole interview of two questions: the meaning (a seed form's), then the trial ``QUICK``'s reading
+TWO_TURNS = (MEANING, QUICK_TURN)
 
 
-def test_a_trial_form_goes_live_only_on_recap_confirmations_from_two_people(
+def test_a_trial_form_goes_live_on_member_check_confirmations_from_two_people(
     kernel: StubKernel, tmp_path: Path
 ):
-    """Live sessions, read through the head with ``QUICK`` on trial: its reading is never checked, so nothing credits
-    it before the recap, and two persons' sessions abandoned at the recap leave it on trial. Their recaps credit it:
-    p-1 adds a reason under its line (elaborated), p-2 says a bare yes; then it goes live."""
+    """Live sessions, read through the head with ``QUICK`` on trial. An interview grades nothing, so two persons'
+    finished interviews leave it on trial. Each then looks over their view and leaves its line as it is: a
+    confirmation by place is the strongest credit the ledger has, and two of them make the form live."""
     head = head_with(trial=(QUICK,), seed=SEED_REASONED)
-    abandoned = a_log(tmp_path / "abandoned")
+    unchecked = a_log(tmp_path / "unchecked")
     for person in ("p-1", "p-2"):
-        kinds = interviewed(
-            kernel, head, SEED_REASONED, abandoned, person, *TO_THE_RECAP
-        )
-        assert kinds == ["ask", "ask", "recap"]
-    child, report = batch_of(abandoned, head, FakeProposer(), seed=SEED_REASONED)
+        kinds = interviewed(kernel, head, SEED_REASONED, unchecked, person, *TWO_TURNS)
+        assert kinds == ["ask", "ask", "close"]
+    assert not [e for e in unchecked.events() if e.kind in ("graded", "answered")]
+    child, report = batch_of(unchecked, head, FakeProposer(), seed=SEED_REASONED)
     assert child is head and child.trial == (QUICK,)
     assert (report.ungraded_replies, report.held_back) == (0, 0)
 
-    recapped = a_log(tmp_path / "recapped")
-    for person, last in (("p-1", ELABORATED), ("p-2", "yes")):
-        kinds = interviewed(
-            kernel, head, SEED_REASONED, recapped, person, *TO_THE_RECAP, last
+    checked = a_log(tmp_path / "checked")
+    for person in ("p-1", "p-2"):
+        _ = interviewed(
+            kernel, head, SEED_REASONED, checked, person, *TWO_TURNS, check=True
         )
-        assert kinds == ["ask", "ask", "recap", "close"]
     quick = SPEC[QUICK.text]
     found = [
         (e.person, e.grade, e.constructions)
-        for e in recapped.events()
+        for e in checked.events()
         if e.kind == "graded"
     ]
     assert [row for row in found if row[2] == (quick,)] == [
         ("p-1", "elaborated_yes", (quick,)),
-        ("p-2", "bare_yes", (quick,)),
+        ("p-2", "elaborated_yes", (quick,)),
     ]
-    assert not [
-        row for row in found if row[2] == ()
-    ]  # no check, so no grade that names no construction
-    child, report = batch_of(recapped, head, FakeProposer(), seed=SEED_REASONED)
+    assert not [row for row in found if row[2] == ()]  # every line was a form's
+    child, report = batch_of(checked, head, FakeProposer(), seed=SEED_REASONED)
     assert (child.parent, child.trial, child.live) == (head.hash, (), (QUICK,))
     assert (report.ungraded_replies, report.held_back) == (0, 0)
 
@@ -1009,12 +1008,12 @@ def answered_yes(seq: int) -> Event:
     )
 
 
-def test_a_recap_reply_with_no_record_answers_nothing_and_is_counted(
+def test_a_showing_with_no_record_answers_nothing_and_holds_nothing_back(
     kernel: StubKernel, tmp_path: Path
 ):
-    """The process stopped between p-3's reply to the recap and its record: the fold applies nothing (it reads the
-    record and nothing else), and the batch counts the reply as ungraded, holding back ``QUICK``, whose line was put
-    to p-3 (what the reply answered is not known)."""
+    """The process stopped between the showing of p-3's view and its record: the fold applies nothing (it reads the
+    record and nothing else), nothing was graded, and the batch has nothing to count: p-3 gives the member check
+    again (``harness.member_checked`` is false), and ``QUICK`` goes live on the two yeses there are."""
     head = head_with(trial=(QUICK,))
     log = a_log(tmp_path, *TWO_YESES, *RECAPPED_BY_P3)
     states = replayed(kernel, head, log)["s-3"].entries()
@@ -1023,8 +1022,8 @@ def test_a_recap_reply_with_no_record_answers_nothing_and_is_counted(
         ("too quick", "proposed", None),
     ]
     child, report = batch_of(log, head, FakeProposer())
-    assert child is head and child.trial == (QUICK,)
-    assert (report.ungraded_replies, report.held_back) == (1, 1)
+    assert (child.trial, child.live) == ((), (QUICK,))
+    assert (report.ungraded_replies, report.held_back) == (0, 0)
 
 
 @pytest.mark.parametrize("shape", ["rejection-kept", "bare-stays-bare"])
@@ -1184,15 +1183,12 @@ def test_an_applied_reply_without_a_grade_is_counted(
     assert line.startswith("batch: 1 ") and "too quick" not in line
 
 
-#: p-3 rejected ``QUICK``'s reading, its record was logged and the process stopped before the grade was, and the
-#: session was never resumed: the fold applies the "no" from the record
-UNDECIDED_NO = (
+#: p-3 rejected ``QUICK``'s reading at their member check, its record was logged and the process stopped before the
+#: grade was: the fold applies the "no" from the record
+UNGRADED_NO = (
     said("s-3", "p-3", 1, QUICK_TURN),
     listed("s-3", "p-3", 2, "position", "the release", "too quick", 1),
     said("s-3", "p-3", 3, "no"),
-)
-UNGRADED_NO = (
-    *UNDECIDED_NO,
     record("s-3", "p-3", 4, 3, "no", "rejection", QUICK),
 )
 
@@ -1200,22 +1196,15 @@ UNGRADED_NO = (
 def test_a_trial_form_is_not_promoted_over_an_ungraded_reply_to_its_reading(
     kernel: StubKernel, tmp_path: Path
 ):
-    """F with no resume: two persons' graded yeses would make ``QUICK`` live, but the fold applied p-3's "no" to one
-    of its readings (from its record) and no grade was logged for it. ``QUICK`` is held back: it stays on trial,
-    counted in ``held_back``. So it is when the process stopped before the record: the fold applies nothing to that
-    last turn, whose reply is not decided yet, and the batch counts it with the names of the reading put to p-3. The
-    same log with the grade present behaves as before: the rejection is in standing, nothing is held back."""
+    """Two persons' graded yeses would make ``QUICK`` live, but the fold applied p-3's "no" to one of its readings
+    (from its record) and no grade was logged for it. ``QUICK`` is held back: it stays on trial, counted in
+    ``held_back``. The same log with the grade present behaves as before: the rejection is in standing, nothing is
+    held back."""
     head = head_with(trial=(QUICK,))
     log = a_log(tmp_path / "ungraded", *TWO_YESES, *UNGRADED_NO)
     entry = quick_entry(replayed(kernel, head, log), "s-3")
     assert (entry.status, entry.replied) == ("reopened", 3)
     child, report = batch_of(log, head, FakeProposer())
-    assert child is head and child.trial == (QUICK,)
-    assert (report.ungraded_replies, report.held_back) == (1, 1)
-    undecided = a_log(tmp_path / "undecided", *TWO_YESES, *UNDECIDED_NO)
-    entry = quick_entry(replayed(kernel, head, undecided), "s-3")
-    assert (entry.status, entry.replied) == ("proposed", None)
-    child, report = batch_of(undecided, head, FakeProposer())
     assert child is head and child.trial == (QUICK,)
     assert (report.ungraded_replies, report.held_back) == (1, 1)
     with_grade = a_log(
@@ -1240,6 +1229,7 @@ def test_an_ungraded_reply_to_another_forms_reading_holds_nothing_back(tmp_path:
         said("s-3", "p-3", 1, SLOW_TURN),
         listed("s-3", "p-3", 2, "position", "onboarding", "too slow", 1),
         said("s-3", "p-3", 3, "no"),
+        record("s-3", "p-3", 4, 3, "no", "rejection", SLOW),
     )
     child, report = batch_of(other, head, FakeProposer())
     assert (child.trial, child.live) == ((), (QUICK,))
@@ -1251,6 +1241,7 @@ def test_an_ungraded_reply_to_another_forms_reading_holds_nothing_back(tmp_path:
         agent("s-3", "p-3", 2, "position", "the fee", FEE_TURN, "too high"),
         listed("s-3", "p-3", 3, "position", "the fee", "too high", 1),
         said("s-3", "p-3", 4, "no"),
+        record("s-3", "p-3", 5, 4, "no", "rejection"),
     )
     child, report = batch_of(by_agent, head, FakeProposer())
     assert (child.trial, child.live) == ((), (QUICK,))

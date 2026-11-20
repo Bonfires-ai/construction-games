@@ -1,6 +1,6 @@
 """The interviewing agents. Each answers a person's turn through the harness only: it hands the turn to the harness,
 may propose fills, chooses where the interview goes among the places the harness offers, asks the harness for the move
-and words it. For the recap, the failure line and the closing line it says the move's text exactly; for a question it
+and words it. For the failure line and the closing line it says the move's text exactly; for a question it
 words one about the move's state and target only, quoting the person's words the question carries (``Move.quote``)
 word for word. An agent explores: it never asks the person to confirm a reading.
 

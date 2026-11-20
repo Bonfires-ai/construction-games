@@ -24,21 +24,14 @@ import pytest
 from construction_games.agent.answer import COUNTED, NO_ACCOUNT
 from construction_games.agent.harness import FAULT, Brief, Draft, RecheckFault
 from construction_games.interview.agent import Agent, TemplateAgent
-from construction_games.interview.harness import Harness, recap_answered
+from construction_games.interview.harness import Harness
 from construction_games.interview.log import Event, InputLog
 from construction_games.interview.policy import CLOSING_LINE, FAILED_LINE
 from construction_games.interview.reader import Reader
-from construction_games.interview.recap import RECAP_OPENING, lines
 from construction_games.interview.schema import TOPICS
 from construction_games.interview.state import Read, fold
 from construction_games.seed.build import Grammar
-from construction_games.web.server import (
-    TRY_AGAIN,
-    UNREAD_CORRECTION,
-    main,
-    make_server,
-    mint,
-)
+from construction_games.web.server import TRY_AGAIN, main, make_server, mint
 from tests.interview.test_harness import (
     BECAUSE,
     HOLD,
@@ -291,7 +284,12 @@ def test_an_unknown_token_is_404_with_no_detail(site: Site):
             ("POST", f"/api/s/{token}/say", b'{"text": "hello"}'),
             ("GET", f"/me/{token}", None),
             ("GET", f"/api/me/{token}", None),
-            ("POST", f"/api/me/{token}/check", b'{"answer": "right"}'),
+            ("POST", f"/api/s/{token}/end", b"{}"),
+            (
+                "POST",
+                f"/api/me/{token}/check",
+                b'{"topic": "decentralization", "nth": 0, "not_quite": []}',
+            ),
         ):
             status, _, text = site.request(method, path, body)
             assert (status, text) == (404, nowhere[2]), (method, path)
@@ -405,7 +403,7 @@ def test_a_body_over_8_kb_is_413(site: Site):
     token = mint(site.data)["ethereum"]
     for path in (
         f"/api/s/{token}/say",
-        f"/api/s/{token}/recap",
+        f"/api/s/{token}/end",
         "/api/ask",
         f"/api/me/{token}/check",
     ):
@@ -427,12 +425,17 @@ def test_the_log_holds_the_route_status_and_timing_and_no_token_or_body(
     with caplog.at_level(logging.DEBUG):
         _ = site.request("GET", f"/s/{token}")
         _ = site.request("GET", f"/api/s/{token}")
-        for text in (SECRET, MEANING, HOLD, BECAUSE):  # to the recap
+        for text in (SECRET, MEANING, HOLD, BECAUSE):
             _ = site.request(
                 "POST", f"/api/s/{token}/say", json.dumps({"text": text}).encode()
             )
-        checked = {"not_quite": [{"line": 1, "instead": SECRET}]}
-        _ = site.request("POST", f"/api/s/{token}/recap", json.dumps(checked).encode())
+        _ = site.request("POST", f"/api/s/{token}/end", b"{}")
+        checked = {
+            "topic": "decentralization",
+            "nth": 0,
+            "not_quite": [{"line": 1, "instead": SECRET}],
+        }
+        _ = site.request("POST", f"/api/me/{token}/check", json.dumps(checked).encode())
         _ = site.request(
             "POST", f"/api/s/{'0' * 32}/say", json.dumps({"text": SECRET}).encode()
         )
@@ -443,7 +446,8 @@ def test_the_log_holds_the_route_status_and_timing_and_no_token_or_body(
     assert re.search(r"GET /s/\{token\} 200 \d+ms", said)
     assert re.search(r"POST /api/s/\{token\}/say 200 \d+ms", said)
     assert re.search(r"POST /api/s/\{token\}/say 404 \d+ms", said)
-    assert re.search(r"POST /api/s/\{token\}/recap 200 \d+ms", said)
+    assert re.search(r"POST /api/s/\{token\}/end 200 \d+ms", said)
+    assert re.search(r"POST /api/me/\{token\}/check 200 \d+ms", said)
     assert re.search(r"POST /api/ask 200 \d+ms", said)
     assert re.search(r"GET \(other\) 404 \d+ms", said)
     assert token not in said and "0" * 32 not in said
@@ -467,8 +471,9 @@ def test_a_session_begins_with_the_first_question(site: Site):
             "quote": None,
         }
     ]
-    assert (view["view"], view["recap"], view["notice"]) == ([], None, None)
-    assert (view["finished"], view["changed"]) == (False, False)
+    # the conversation and nothing else: no view of the person, no member check
+    assert set(view) == {"topic", "thread", "notice", "finished", "changed"}
+    assert (view["notice"], view["finished"], view["changed"]) == (None, False, False)
     assert [e.kind for e in events_of(site.data, token)] == ["asked"]
     assert site.get(f"/api/s/{token}") == (
         200,
@@ -478,9 +483,7 @@ def test_a_session_begins_with_the_first_question(site: Site):
     assert "p-" not in json.dumps(view) and "s-" not in json.dumps(view)
 
 
-def test_a_turn_gives_the_line_the_carried_words_and_a_view_of_that_person_alone(
-    site: Site,
-):
+def test_a_turn_gives_the_line_and_the_carried_words_and_no_view_tree(site: Site):
     one, other = begun(site), begun(site)
     first = say(site, one, MEANING)
     assert first["thread"][-2:] == [
@@ -492,19 +495,12 @@ def test_a_turn_gives_the_line_the_carried_words_and_a_view_of_that_person_alone
             "quote": "nobody owns it",
         },
     ]
-    assert first["view"] == [
-        {"state": "meaning", "words": "nobody owns it", "depth": 0}
-    ]
+    # the interview's API returns the conversation alone: no tree of readings, no state names
+    assert set(first) == {"topic", "thread", "notice", "finished", "changed"}
+    assert "meaning" not in json.dumps(first) and "depth" not in json.dumps(first)
     second = say(site, other, OWN_MEANING)
-    assert second["view"] == [
-        {"state": "meaning", "words": "a shared ledger", "depth": 0}
-    ]
     assert "nobody owns it" not in json.dumps(second)
     third = say(site, one, HOLD)
-    assert third["view"] == [
-        {"state": "meaning", "words": "nobody owns it", "depth": 0},
-        {"state": "position", "words": "too slow", "depth": 1},
-    ]
     assert "shared ledger" not in json.dumps(third)
     assert third["thread"][-1]["quote"] == "too slow"
 
@@ -559,7 +555,7 @@ def test_a_turn_that_could_not_be_read_says_so_and_is_not_put_in_the_thread(
         "you",
         "interviewer",
     ]
-    assert read["view"] == [{"state": "meaning", "words": "nobody owns it", "depth": 0}]
+    assert read["thread"][-1]["quote"] == "nobody owns it"
 
 
 def test_an_unavailable_interviewer_gives_the_plain_message_and_logs_no_text(
@@ -630,12 +626,37 @@ def test_after_an_interviewer_failure_the_earlier_questions_stay(tmp_path: Path)
         site.stop()
 
 
+CLOSE = {"who": "interviewer", "kind": "close", "text": CLOSING_LINE, "quote": None}
+
+
 def _to_the_close(site: Site, token: str) -> dict[str, Any]:
-    for text in (MEANING, HOLD, BECAUSE, UNREAD):
-        _ = say(site, token, text)
-    status, closed = site.post(f"/api/s/{token}/recap", {"not_quite": []})
-    assert status == 200
-    return cast(dict[str, Any], closed)
+    """Four questions, each answered: the interviewer has nothing left to ask and closes."""
+    for text in (MEANING, HOLD, BECAUSE):
+        assert say(site, token, text)["finished"] is False
+    return say(site, token, UNREAD)
+
+
+def test_a_session_is_questions_then_the_close_with_nothing_put_back(site: Site):
+    token = begun(site)
+    closed = _to_the_close(site, token)
+    assert closed["finished"] is True and closed["thread"][-1] == CLOSE
+    assert {item.get("kind") for item in closed["thread"]} == {None, "ask", "close"}
+    kinds = [e.kind for e in events_of(site.data, token)]
+    assert kinds == ["asked", "said"] * 4 + ["closed"]
+    assert not (site.data / "standing.json").exists()
+
+
+def test_thats_all_from_me_closes_the_session(site: Site):
+    token = begun(site)
+    asked = say(site, token, MEANING)["thread"]
+    status, closed = site.post(f"/api/s/{token}/end", {})
+    assert (status, closed["finished"], closed["notice"]) == (200, True, None)
+    assert closed["thread"] == [*asked, CLOSE]
+    logged = events_of(site.data, token)
+    assert [e.kind for e in logged] == ["asked", "said", "asked", "closed"]
+    assert site.post(f"/api/s/{token}/end", {}) == (200, closed)  # once
+    assert site.post(f"/api/s/{token}/say", {"text": HOLD})[0] == 409
+    assert events_of(site.data, token) == logged
 
 
 def test_a_finished_session_is_shown_as_finished_and_never_restarted(tmp_path: Path):
@@ -645,11 +666,6 @@ def test_a_finished_session_is_shown_as_finished_and_never_restarted(tmp_path: P
         closed = _to_the_close(site, token)
         assert closed["finished"] is True
         assert closed["thread"][-1]["text"] == CLOSING_LINE
-        assert [row["words"] for row in closed["view"]] == [
-            "nobody owns it",
-            "too slow",
-            "handoffs",
-        ]
         assert site.get(f"/api/s/{token}")[1]["finished"] is True
         logged = events_of(site.data, token)
         status, view = site.post(f"/api/s/{token}/say", {"text": HOLD})
@@ -663,13 +679,8 @@ def test_a_finished_session_is_shown_as_finished_and_never_restarted(tmp_path: P
     try:
         status, view = again.get(f"/api/s/{token}")
         assert (status, view["finished"], view["changed"]) == (200, True, False)
-        assert view["thread"] == [  # the member check holds no words of the person's
+        assert view["thread"] == [
             {"who": "you", "text": text} for text in (MEANING, HOLD, BECAUSE, UNREAD)
-        ]
-        assert [row["words"] for row in view["view"]] == [
-            "nobody owns it",
-            "too slow",
-            "handoffs",
         ]
         assert events_of(again.data, token) == logged
         assert len(tokens_of(again.data)[token]["sessions"]) == 1
@@ -690,9 +701,6 @@ def test_after_a_restart_the_session_goes_on_from_its_log(tmp_path: Path):
         assert status == 200
         # the person's turns and the question still pending, given again; no earlier question is made up
         assert view["thread"] == [{"who": "you", "text": MEANING}, asked]
-        assert view["view"] == [
-            {"state": "meaning", "words": "nobody owns it", "depth": 0}
-        ]
         assert [e.kind for e in events_of(again.data, token)] == [
             "asked",
             "said",
@@ -703,55 +711,92 @@ def test_after_a_restart_the_session_goes_on_from_its_log(tmp_path: Path):
         again.stop()
 
 
-def test_a_session_begun_under_another_grammar_is_not_continued_and_can_start_again(
-    tmp_path: Path,
-):
+def test_a_session_goes_on_under_the_grammar_a_later_analysis_gave(tmp_path: Path):
     site = Site(tmp_path / "data")
-    token, done = begun(site), begun(site)
+    token = begun(site)
     try:
-        _ = say(site, token, MEANING)
-        _ = _to_the_close(site, done)
+        asked = say(site, token, MEANING)["thread"][-1]
     finally:
         site.stop()
     later = Site(tmp_path / "data")
     later.grammar.fake.grammar = "g-later"  # pyright: ignore[reportOptionalMemberAccess]
     try:
-        before = events_of(later.data, token)
         status, view = later.get(f"/api/s/{token}")
-        assert (status, view["changed"], view["finished"]) == (200, True, False)
-        assert (view["thread"], view["view"]) == ([], [])
-        # a new session for the next request; the old log is left as it was
-        sessions = tokens_of(later.data)[token]["sessions"]
-        assert len(sessions) == 2
-        old = InputLog(later.data / "logs" / f"{sessions[0]}.jsonl").events(sessions[0])
-        assert old == before
-        status, view = later.get(f"/api/s/{token}")  # starting again
-        assert (status, view["changed"]) == (200, False)
-        assert view["thread"][0]["text"] == "What does decentralization mean to you?"
-        assert [e.grammar for e in events_of(later.data, token)] == ["g-later"]
-        status, view = later.get(f"/api/s/{done}")  # a finished one stays finished
-        assert (status, view["finished"], view["changed"]) == (200, True, False)
-        assert len(tokens_of(later.data)[done]["sessions"]) == 1
+        assert (status, view["changed"], view["finished"]) == (200, False, False)
+        assert view["thread"] == [{"who": "you", "text": MEANING}, asked]
+        assert say(later, token, HOLD)["thread"][-1]["quote"] == "too slow"
+        assert len(tokens_of(later.data)[token]["sessions"]) == 1
+        asked_under = [e.grammar for e in events_of(later.data, token) if e.kind == "asked"]  # fmt: skip
+        assert asked_under == ["g-fake", "g-fake", "g-later"]
     finally:
         later.stop()
 
 
-# -- the recap -------------------------------------------------------------------------------------------------------
+def test_a_session_an_older_version_logged_is_not_continued_and_can_start_again(
+    tmp_path: Path,
+):
+    data = tmp_path / "data"
+    token = mint(data)["decentralization"]
+    session = "s-000000000000"
+    held = tokens_of(data)
+    held[token]["sessions"] = [session]
+    _ = (data / "tokens.json").write_text(json.dumps(held), encoding="utf-8")
+    person = cast(str, held[token]["person"])
+    log = InputLog(data / "logs" / f"{session}.jsonl")
+    old = Event("reflected", session, person, TOPIC, 1, state="meaning", about=TOPIC)
+    log.append(old)
+    site = Site(data)
+    try:
+        done = begun(site)
+        _ = _to_the_close(site, done)
+        status, view = site.get(f"/api/s/{token}")
+        assert (status, view["changed"], view["finished"]) == (200, True, False)
+        assert view["thread"] == []
+        # a new session for the next request; the old log is left as it was
+        sessions = tokens_of(data)[token]["sessions"]
+        assert len(sessions) == 2 and log.events() == [old]
+        status, view = site.get(f"/api/s/{token}")  # starting again
+        assert (status, view["changed"]) == (200, False)
+        assert view["thread"][0]["text"] == "What does decentralization mean to you?"
+        status, view = site.get(f"/api/s/{done}")  # a finished one stays finished
+        assert (status, view["finished"], view["changed"]) == (200, True, False)
+        assert len(tokens_of(data)[done]["sessions"]) == 1
+    finally:
+        site.stop()
 
 
-def _to_the_recap(site: Site, token: str) -> dict[str, Any]:
-    for text in (MEANING, HOLD, BECAUSE):
-        _ = say(site, token, text)
-    return say(site, token, UNREAD)
+# -- my view, and the member check on it -----------------------------------------------------------------------------
+
+
+def _interviewed(site: Site, topic: str = "decentralization") -> str:
+    """A new participant's finished interview on ``topic``: the meaning, a position and its reason; its token."""
+    token = begun(site, topic)
+    _ = _to_the_close(site, token)
+    return token
+
+
+def mine(site: Site, token: str) -> list[dict[str, Any]]:
+    status, view = site.get(f"/api/me/{token}")
+    assert status == 200
+    return cast(list[dict[str, Any]], view["sessions"])
 
 
 def check(
-    site: Site, token: str, *not_quite: tuple[int, str]
+    site: Site,
+    token: str,
+    *not_quite: tuple[int, str],
+    topic: str = "decentralization",
+    nth: int = 0,
 ) -> tuple[int, dict[str, Any]]:
-    """The page's member check: the lines not quite right by their places, each with what the person wrote instead."""
+    """The page's member check of one session's view: the lines not quite right by their places, each with what the
+    person wrote instead."""
     status, view = site.post(
-        f"/api/s/{token}/recap",
-        {"not_quite": [{"line": at, "instead": text} for at, text in not_quite]},
+        f"/api/me/{token}/check",
+        {
+            "topic": topic,
+            "nth": nth,
+            "not_quite": [{"line": at, "instead": text} for at, text in not_quite],
+        },
     )
     return status, cast(dict[str, Any], view)
 
@@ -768,147 +813,178 @@ def record_after(site: Site, token: str, seq: int) -> tuple[str | None, object]:
     return record.reply, record.answers
 
 
-CLOSE = {"who": "interviewer", "kind": "close", "text": CLOSING_LINE, "quote": None}
+THREE = [
+    {"state": "meaning", "words": "nobody owns it", "depth": 0, "said": MEANING},
+    {"state": "position", "words": "too slow", "depth": 1, "said": HOLD},
+    {"state": "reason", "words": "handoffs", "depth": 2, "said": BECAUSE},
+]
 
 
-def test_the_recap_is_the_persons_tree_by_place(site: Site):
+def test_a_finished_sessions_view_is_open_for_its_member_check(site: Site):
     token = begun(site)
-    view = _to_the_recap(site, token)
-    assert view["thread"][-1]["kind"] == "recap"
-    assert str(view["thread"][-1]["text"]).startswith(RECAP_OPENING)
-    assert view["recap"] == {
-        "lines": [
-            {"state": "meaning", "words": "nobody owns it", "depth": 0},
-            {"state": "position", "words": "too slow", "depth": 1},
-            {"state": "reason", "words": "handoffs", "depth": 2},
-        ]
-    }
-    events = events_of(site.data, token)
-    live = lines(fold(events, site.grammar.fake.read_fn, TOPIC))  # pyright: ignore[reportOptionalMemberAccess]
-    assert events[-1].kind == "recap" and events[-1].lines == live
+    for text in (MEANING, HOLD, BECAUSE):
+        _ = say(site, token, text)
+    # before the interview is over the tree is shown as the live readings have it, and no check can be given
+    assert mine(site, token) == [
+        {
+            "topic": "decentralization",
+            "nth": 0,
+            "lines": THREE,
+            "open": False,
+            "checked": None,
+        }
+    ]
+    logged = events_of(site.data, token)
+    assert check(site, token)[0] == 409
+    assert events_of(site.data, token) == logged
+    assert site.post(f"/api/s/{token}/end", {})[0] == 200
+    (row,) = mine(site, token)
+    assert (row["lines"], row["open"], row["checked"]) == (THREE, True, None)
 
 
-def test_that_is_my_view_credits_what_a_typed_yes_credits(site: Site):
-    token = begun(site)
-    _ = _to_the_recap(site, token)
+def test_that_is_my_view_confirms_every_line_and_is_taken_once(site: Site):
+    token = _interviewed(site)
     before = events_of(site.data, token)
-    read = site.grammar.fake.read_fn  # pyright: ignore[reportOptionalMemberAccess]
-    typed = recap_answered(before, "yes", read, TOPIC)
-    status, closed = check(site, token)
-    assert (status, closed["finished"], closed["notice"]) == (200, True, None)
-    assert (
-        closed["thread"][-2]["kind"] == "recap"
-    )  # no words were put in the person's mouth
-    assert closed["thread"][-1] == CLOSE
-    assert record_after(site, token, before[-1].seq) == typed
-    assert typed[0] == "yes" and len(typed[1]) == 3
+    assert check(site, token) == (200, {"checked": "kept"})
+    shown, said, *_ = events_of(site.data, token)[len(before) :]
+    assert (shown.kind, shown.grammar, said.kind, said.text) == (
+        "recap",
+        "g-fake",
+        "said",
+        None,
+    )
+    assert [line[3] for line in shown.lines or ()] == [row["words"] for row in THREE]
+    assert record_after(site, token, before[-1].seq) == (
+        "yes",
+        (
+            (0, "elaborated_yes", ("cxn.test.mean",)),
+            (1, "elaborated_yes", ("cxn.test.hold",)),
+            (2, "elaborated_yes", ("cxn.test.ground",)),
+        ),
+    )
     after = events_of(site.data, token)[len(before) :]
-    graded = [(e.grade, e.constructions) for e in after if e.kind == "graded"]
-    assert graded == [(grade, names) for _, grade, names in typed[1]]
+    assert [e.kind for e in after] == ["recap", "said", "answered"] + ["graded"] * 3
     assert set(statuses_of(site, token).values()) == {"confirmed"}
+    (row,) = mine(site, token)
+    assert (row["lines"], row["open"], row["checked"]) == (THREE, False, "kept")
+    logged = events_of(site.data, token)
+    assert check(site, token, (1, ""))[0] == 409  # sent once
+    assert events_of(site.data, token) == logged
+    assert not (site.data / "checks.jsonl").exists()  # the record is on the session
 
 
-def test_not_quite_on_one_line_rejects_only_it_and_closes(site: Site):
-    token = begun(site)
-    _ = _to_the_recap(site, token)
+def test_not_quite_on_one_line_rejects_it_and_confirms_the_others(site: Site):
+    token = _interviewed(site)
     before = events_of(site.data, token)
-    status, closed = check(site, token, (1, ""))
-    assert (status, closed["finished"]) == (200, True)
+    assert check(site, token, (1, "")) == (200, {"checked": "corrected"})
     assert record_after(site, token, before[-1].seq) == (
         "no",
-        ((1, "rejection", ("cxn.test.hold",)),),
+        (
+            (0, "elaborated_yes", ("cxn.test.mean",)),
+            (1, "rejection", ("cxn.test.hold",)),
+            (2, "elaborated_yes", ("cxn.test.ground",)),
+        ),
     )
     assert statuses_of(site, token) == {
-        "nobody owns it": "proposed",
+        "nobody owns it": "confirmed",
         "too slow": "reopened",
-        "handoffs": "proposed",
+        "handoffs": "confirmed",
     }
-    assert closed["thread"][-2]["kind"] == "recap" and closed["thread"][-1] == CLOSE
-    assert "too slow" not in [row["words"] for row in closed["view"]]
+    (row,) = mine(site, token)
+    assert "too slow" not in [line["words"] for line in row["lines"]]
+    assert (row["open"], row["checked"]) == (False, "corrected")
 
 
 def test_a_correction_takes_the_lines_place_and_stays_the_persons_own_words(
     site: Site,
 ):
-    token = begun(site)
-    _ = _to_the_recap(site, token)
-    before = events_of(site.data, token)
-    status, closed = check(site, token, (1, COSTLY))
-    assert (status, closed["notice"], closed["unread"]) == (200, None, [])
-    assert record_after(site, token, before[-1].seq) == (
-        "no",
-        ((1, "correction", ("cxn.test.hold",)),),
-    )
-    assert closed["thread"][-2:] == [{"who": "you", "text": COSTLY}, CLOSE]
-    assert closed["view"] == [
-        {"state": "meaning", "words": "nobody owns it", "depth": 0},
-        {"state": "position", "words": "too costly", "depth": 1},
-        {"state": "reason", "words": "handoffs", "depth": 2},
+    token = _interviewed(site)
+    assert check(site, token, (1, COSTLY)) == (200, {"checked": "corrected"})
+    (row,) = mine(site, token)
+    assert [(line["words"], line["depth"]) for line in row["lines"]] == [
+        ("nobody owns it", 0),
+        ("too costly", 1),
+        ("handoffs", 2),
     ]
-    mine = site.get(f"/api/me/{token}")[1]
-    said = {row["words"]: row["said"] for row in mine["topics"][0]["lines"]}
+    said = {line["words"]: line["said"] for line in row["lines"]}
     assert said["too costly"] == COSTLY  # what they wrote, nothing composed
+    # the interview's thread is the interview: the correction is no turn of it
+    thread = site.get(f"/api/s/{token}")[1]["thread"]
+    assert COSTLY not in [item["text"] for item in thread]
 
 
-def test_a_correction_that_cannot_be_read_is_kept_and_its_line_rejected(site: Site):
-    token = begun(site)
-    _ = _to_the_recap(site, token)
-    before = events_of(site.data, token)
-    status, closed = check(site, token, (1, FINE), (2, ""))
-    assert status == 200
-    assert (closed["notice"], closed["unread"]) == (UNREAD_CORRECTION, ["too slow"])
-    assert closed["thread"][-2:] == [{"who": "you", "text": FINE}, CLOSE]
-    assert record_after(site, token, before[-1].seq) == (
-        "no",
-        ((1, "rejection", ("cxn.test.hold",)), (2, "rejection", ("cxn.test.ground",))),
-    )
+def test_a_correction_that_cannot_be_read_yet_is_kept_and_its_line_rejected(
+    site: Site,
+):
+    token = _interviewed(site)
+    assert check(site, token, (1, FINE), (2, ""))[0] == 200
+    assert statuses_of(site, token)["too slow"] == "reopened"
+    assert statuses_of(site, token)["handoffs"] == "reopened"
     assert [e.text for e in events_of(site.data, token) if e.kind == "said"][-1] == FINE
 
 
 def test_a_line_whose_words_hold_curly_quotes_is_rejected_by_place(site: Site):
     token = begun(site)
-    view = say(site, token, QUOTED_MEANING)
-    for _ in range(4):
-        if view["recap"] is not None:
-            break
-        view = say(site, token, UNREAD)
-    assert view["recap"]["lines"] == [
-        {"state": "meaning", "words": "“no owner” at all", "depth": 0}
-    ]
-    status, closed = check(site, token, (0, ""))
-    assert (status, closed["finished"]) == (200, True)
+    _ = say(site, token, QUOTED_MEANING)
+    assert site.post(f"/api/s/{token}/end", {})[0] == 200
+    (row,) = mine(site, token)
+    assert [line["words"] for line in row["lines"]] == ["“no owner” at all"]
+    assert check(site, token, (0, ""))[0] == 200
     assert statuses_of(site, token) == {"“no owner” at all": "reopened"}
 
 
-def test_the_member_check_waits_for_the_recap_is_asked_once_and_a_failure_logs_nothing(
-    site: Site,
-):
-    token = begun(site)
-    before = events_of(site.data, token)
-    assert check(site, token)[0] == 409  # the recap is not there yet
-    assert events_of(site.data, token) == before
-    _ = _to_the_recap(site, token)
-    at_recap = events_of(site.data, token)
+def test_a_member_check_that_cannot_be_taken_logs_nothing(site: Site):
+    token = _interviewed(site)
+    logged = events_of(site.data, token)
     for body in (
-        {"not_quite": "1"},
-        {"not_quite": [{"line": "1"}]},
-        {"not_quite": [{"line": True}]},
-        {"not_quite": [{"line": 1, "instead": 3}]},
+        {"topic": "decentralization", "nth": 0, "not_quite": "1"},
+        {"topic": "decentralization", "nth": 0, "not_quite": [{"line": "1"}]},
+        {"topic": "decentralization", "nth": 0, "not_quite": [{"line": True}]},
+        {
+            "topic": "decentralization",
+            "nth": 0,
+            "not_quite": [{"line": 1, "instead": 3}],
+        },  # fmt: skip
+        {"topic": "decentralization", "nth": 0},
+        {"topic": "decentralization", "nth": "0", "not_quite": []},
+        {"nth": 0, "not_quite": []},
         {},
     ):
-        assert site.post(f"/api/s/{token}/recap", body)[0] == 400, body
+        assert site.post(f"/api/me/{token}/check", body)[0] == 400, body
     assert check(site, token, (7, ""))[0] == 409  # no such line
-    assert events_of(site.data, token) == at_recap
+    assert check(site, token, nth=1)[0] == 404  # no such session of theirs
+    assert check(site, token, topic="ethereum")[0] == 404  # begun by nobody
+    stranger = _interviewed(site)
+    held = tokens_of(site.data)
+    assert held[stranger]["person"] != held[token]["person"]
     site.grammar.fake.fail = True  # pyright: ignore[reportOptionalMemberAccess]
     assert check(site, token, (1, COSTLY)) == (503, {"notice": TRY_AGAIN})
-    assert events_of(site.data, token) == at_recap
     site.grammar.fake.fail = False  # pyright: ignore[reportOptionalMemberAccess]
+    assert events_of(site.data, token) == logged
     assert check(site, token, (1, COSTLY))[0] == 200
-    status, again = check(site, token)  # asked once
-    assert (status, again["finished"]) == (409, True)
+    # a person's check lands on their own session alone
+    assert not any(e.kind == "recap" for e in events_of(site.data, stranger))
 
 
-# -- my view ---------------------------------------------------------------------------------------------------------
+def test_a_view_is_open_again_under_the_grammar_a_later_analysis_gave(tmp_path: Path):
+    site = Site(tmp_path / "data")
+    try:
+        token = _interviewed(site)
+        assert check(site, token, (1, ""))[0] == 200
+    finally:
+        site.stop()
+    later = Site(tmp_path / "data")
+    later.grammar.fake.grammar = "g-later"  # pyright: ignore[reportOptionalMemberAccess]
+    try:
+        (row,) = mine(later, token)
+        assert [line["words"] for line in row["lines"]] == ["nobody owns it", "handoffs"]  # fmt: skip
+        assert (row["open"], row["checked"]) == (True, "corrected")
+        assert check(later, token) == (200, {"checked": "kept"})
+        shown = [e for e in events_of(later.data, token) if e.kind == "recap"]
+        assert [e.grammar for e in shown] == ["g-fake", "g-later"]
+        assert mine(later, token)[0]["open"] is False
+    finally:
+        later.stop()
 
 
 def test_my_view_is_the_persons_tree_across_their_sessions_with_the_words_behind_each_line(
@@ -927,12 +1003,15 @@ def test_my_view_is_the_persons_tree_across_their_sessions_with_the_words_behind
     )  # begun, nothing said yet
     stranger = begun(site, "ethereum")
     _ = say(site, stranger, QUOTED_MEANING)
-    status, mine = site.get(f"/api/me/{links['decentralization']}")
+    status, view = site.get(f"/api/me/{links['decentralization']}")
     assert status == 200
-    assert mine == {
-        "topics": [
+    assert view == {
+        "sessions": [
             {
                 "topic": "ethereum",
+                "nth": 0,
+                "open": False,
+                "checked": None,
                 "lines": [
                     {
                         "state": "meaning",
@@ -944,6 +1023,9 @@ def test_my_view_is_the_persons_tree_across_their_sessions_with_the_words_behind
             },
             {
                 "topic": "decentralization",
+                "nth": 0,
+                "open": False,
+                "checked": None,
                 "lines": [
                     {
                         "state": "meaning",
@@ -960,13 +1042,12 @@ def test_my_view_is_the_persons_tree_across_their_sessions_with_the_words_behind
                 ],
             },
         ],
-        "checked": None,
     }
     assert site.get(f"/api/me/{links['cosmolocalism']}") == (
         200,
-        mine,
+        view,
     )  # any of the person's links
-    body = json.dumps(mine)
+    body = json.dumps(view)
     assert "no owner" not in body  # nothing of another person's
     held = tokens_of(site.data)
     assert not any(
@@ -975,26 +1056,23 @@ def test_my_view_is_the_persons_tree_across_their_sessions_with_the_words_behind
     )
 
 
-def test_the_member_check_is_recorded(site: Site):
-    token = begun(site)
-    _ = say(site, token, MEANING)
-    person = tokens_of(site.data)[token]["person"]
-    assert site.post(f"/api/me/{token}/check", {"answer": "partly"}) == (
+def test_each_of_a_persons_sessions_takes_its_own_member_check(site: Site):
+    links = mint(site.data)
+    for topic, text in (("decentralization", MEANING), ("ethereum", OWN_MEANING)):
+        assert site.get(f"/api/s/{links[topic]}")[0] == 200
+        _ = say(site, links[topic], text)
+        assert site.post(f"/api/s/{links[topic]}/end", {})[0] == 200
+    any_link = links["cosmolocalism"]
+    assert [row["open"] for row in mine(site, any_link)] == [True, True]
+    assert check(site, any_link, (0, ""), topic="ethereum") == (
         200,
-        {"checked": "partly"},
+        {"checked": "corrected"},
     )
-    assert site.get(f"/api/me/{token}")[1]["checked"] == "partly"
-    status, _ = site.post(f"/api/me/{token}/check", {"answer": "maybe"})
-    assert status == 400
-    assert site.post(f"/api/me/{token}/check", {"answer": "right"})[0] == 200
-    logged = (site.data / "checks.jsonl").read_text(encoding="utf-8").splitlines()
-    assert [json.loads(line) for line in logged] == [
-        {"person": person, "answer": "partly"},
-        {"person": person, "answer": "right"},
-    ]
-    assert site.get(f"/api/me/{token}")[1]["checked"] == "right"
-    other = begun(site)
-    assert site.get(f"/api/me/{other}")[1]["checked"] is None
+    found = {row["topic"]: row for row in mine(site, any_link)}
+    assert set(found) == {"decentralization"}  # the other's one line was rejected
+    assert (found["decentralization"]["open"], found["decentralization"]["checked"]) == (True, None)  # fmt: skip
+    assert check(site, any_link, topic="decentralization") == (200, {"checked": "kept"})
+    assert [e.kind for e in events_of(site.data, links["ethereum"])].count("recap") == 1
 
 
 # -- asking the group ------------------------------------------------------------------------------------------------

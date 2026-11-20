@@ -1,18 +1,17 @@
-"""How a person's reply to words put to them (a question's carried reading, a recap line) grades the
-constructions behind them, and the ledger that keeps the count. Which replies credit and which debit is the harness's
-(``harness.answered``: only a recap line's yes credits).
+"""The grades a person's member check gives the lines of their view, and the ledger that keeps the count for the
+constructions that read those lines.
 
-``grade`` is pure: the reads of the answering turn, the key the words were put under and the words (and a link's
-target) give one of four grades, or None when the turn holds no reply. A "no" with other words (or, for a link, another
-target) for that key corrects, a meaning being keyed by the topic; a "no" that only repeats the refused words is a
-plain refusal. The harness grades a "no" to a carried reading or to a recap line with it once, when the reply is
-given, and records the grade in the turn's ``answered`` record; the state fold applies that grade (a correction withdraws, a
-rejection reopens) and judges nothing itself.
+The grades are given once, when the member check is given (``Harness.member_check``, by ``recap.checked``), and
+recorded in its ``answered`` record: a line the person left as it is is confirmed (``CONFIRMED``); a rejected line is a
+``correction`` when they said other words for it, else a ``rejection``. The state fold applies the recorded grade (a
+yes confirms, a correction withdraws, a rejection reopens) and judges nothing itself. Nothing in an interview grades:
+a turn there is a turn.
 
 ``Standing`` is a small persistent ledger, per construction name: how often each grade was recorded and which persons
 said yes. ``fold_grades`` builds one from a log's ``graded`` events, the grades the harness logged when they were given
-(the batch's standing: a grade is never recomputed under another grammar). A later step reads it to decide when a trial form goes live (``ready``) or is withdrawn (``failing``). The
-file is JSON, rewritten atomically on every ``record``; it lives under the git-ignored ``data/interview/``.
+(the batch's standing: a grade is never recomputed under another grammar). A later step reads it to decide when a
+trial form goes live (``ready``) or is withdrawn (``failing``). The file is JSON, rewritten atomically on every
+``record``; it lives under the git-ignored ``data/interview/``.
 
 The two thresholds are written once, as ``ready_counts`` and ``failing_counts`` over grade counts and persons:
 ``Standing.ready`` and ``failing`` apply them to one name, ``growth.versions.promote`` to all of a form's names together.
@@ -29,51 +28,16 @@ from pathlib import Path
 from typing import Literal, cast, get_args
 
 from construction_games.interview.log import Event
-from construction_games.interview.schema import TOOL_STATE
-from construction_games.interview.state import Read, reply_of, squash
 
+#: ``bare_yes`` is given by nothing now (a typed "yes" with no more, in logs from before the member check was given by
+#: place); it is still read from those logs and from the ledger
 Grade = Literal["elaborated_yes", "bare_yes", "correction", "rejection"]
 GRADES: tuple[Grade, ...] = get_args(Grade)
 #: the grades that confirm: a person who gave one is one of a construction's ``people``
 YESES: frozenset[Grade] = frozenset({"elaborated_yes", "bare_yes"})
-
-
-def grade(
-    reads: list[Read],
-    asked: tuple[str, str] | None = None,
-    words: str | None = None,
-    to: str | None = None,
-) -> Grade | None:
-    """The grade of the answering turn ``reads`` to ``words`` put to the person (and, for a link, its target ``to``)
-    under the key ``asked``. The turn's reply word decides the answer (``state.reply_of``: the first read that is a
-    reply, after only leading sentences the kernel applied no root to); with none, None, whatever a later sentence
-    holds. "yes" with any effect anywhere in the turn is ``elaborated_yes``, without one ``bare_yes``. "no" with at least one effect on the asked key that differs from the words put is a
-    ``correction``; any other "no" is a ``rejection``.
-
-    Compared through ``state.squash`` (the fold applies the grade this gives, as recorded): an effect
-    with no words is no reading; an effect is on the asked key when its state (through ``TOOL_STATE``) is ``asked[0]``
-    and the state is ``meaning`` (keyed by the topic, whatever the effect's ``about``) or its ``about`` is
-    ``asked[1]``; it differs when its text differs from ``words``, or, for a link, its ``to`` from ``to`` (a missing
-    one as empty). Without ``words`` every effect on the asked key differs."""
-    answer = reply_of(reads)
-    if answer is None:
-        return None
-    effects = [effect for read in reads for effect in read.effects]
-    if answer == "yes":
-        return "elaborated_yes" if effects else "bare_yes"
-    if asked is None:
-        return "rejection"
-    state, about = asked[0], squash(asked[1])
-    for effect in effects:
-        if not squash(effect.text) or TOOL_STATE.get(effect.tool) != state:
-            continue
-        if state != "meaning" and squash(effect.about) != about:
-            continue
-        if words is None or squash(effect.text) != squash(words):
-            return "correction"
-        if state == "link" and squash(effect.to or "") != squash(to or ""):
-            return "correction"
-    return "rejection"
+#: what a member check gives a line the person left as it is: they saw it in their whole view and chose what to
+#: correct, which is the strongest credit the ledger has (the one ``ready_counts`` asks for before a form goes live)
+CONFIRMED: Grade = "elaborated_yes"
 
 
 class Standing:

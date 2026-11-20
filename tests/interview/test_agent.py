@@ -23,7 +23,6 @@ from construction_games.interview.policy import (
     FAILED_LINE,
     UNAVAILABLE_LINE,
 )
-from construction_games.interview.recap import RECAP_OPENING, recap_text
 from tests.interview.test_harness import (
     FakeReader,
     BECAUSE,
@@ -115,30 +114,23 @@ def s(tmp_path: Path) -> Session:
 
 
 def test_template_agent_runs_a_whole_session(s: Session):
-    """No echo: each question carries the words it follows from, and the recap confirms them all at the end."""
+    """No echo: each question carries the words it follows from, then the closing line, and nothing is put back."""
     agent = TemplateAgent()
-    script = [None, MEANING, HOLD, BECAUSE, UNREAD, "yes", "yes"]
+    script = [None, MEANING, HOLD, BECAUSE, UNREAD, "yes"]
     said = [agent.reply(s.harness, text) for text in script]
     assert said == [
         "What does decentralization mean to you?",
         "When you say “nobody owns it”, what is your view on decentralization?",
         "When you say “too slow”, why do you see decentralization that way?",
         "When you say “handoffs”, what is an example of why you see decentralization that way?",
-        recap_text(
-            (
-                ("meaning", TOPIC, 2, "nobody owns it", None),
-                ("position", TOPIC, 4, "too slow", None),
-                ("reason", TOPIC, 6, "handoffs", None),
-            )
-        ),
         CLOSING_LINE,
         CLOSING_LINE,
     ]
-    assert not any(e.kind in ("agent_fill", "reflected") for e in s.events())
+    assert {e.kind for e in s.events()} == {"asked", "said", "closed"}
     state = s.harness.state()
     assert [
         state.status(name, TOPIC) for name in ("meaning", "position", "reason")
-    ] == ["confirmed"] * 3
+    ] == ["proposed"] * 3
 
 
 def test_every_state_has_one_question_naming_its_about():
@@ -357,19 +349,18 @@ def test_model_agent_falls_back_when_its_wording_drops_the_carried_words(
     assert caplog.records and all("slow" not in r.getMessage() for r in caplog.records)
 
 
-def test_both_agents_say_the_recap_exactly(tmp_path: Path):
+def test_both_agents_say_the_closing_line_exactly(tmp_path: Path):
     template = Session(tmp_path / "template")
     agent = TemplateAgent()
     for text in (None, MEANING, HOLD, BECAUSE):
         _ = agent.reply(template.harness, text)
-    recap = agent.reply(template.harness, UNREAD)
-    assert recap.startswith(RECAP_OPENING) and "“too slow”" in recap
+    assert agent.reply(template.harness, UNREAD) == CLOSING_LINE
     model_session = Session(tmp_path / "model")
     for text in (None, MEANING, HOLD, BECAUSE):
         _ = agent.reply(model_session.harness, text)
     model = ScriptedModel(says("Let me sum up in my own words..."))
-    assert model.agent().reply(model_session.harness, UNREAD) == recap
-    assert len(model.requests) == 1  # the tool loop; the recap is not worded
+    assert model.agent().reply(model_session.harness, UNREAD) == CLOSING_LINE
+    assert len(model.requests) == 1  # the tool loop; the close is not worded
 
 
 def test_model_agent_relays_a_refusal_to_the_model(s: Session):

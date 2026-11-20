@@ -2,36 +2,33 @@
 
 Eight kinds of event are logged (a ninth, ``reflected``, is read and never written: below):
 
-* ``said``: a person's turn (``text``).
+* ``said``: a person's turn (``text``). With no ``text``: the person's answer at their member check, given by place
+  (``Harness.member_check``), for which no words are invented.
 * ``asked``: an open question the interviewer asked about ``state`` and ``about`` before the next turn. When the
-  question carried a reading in the person's own words (the entry the asked key hangs under: ``state.carried``),
-  ``text`` is those words exactly and ``turn`` the ``seq`` of the ``said`` event they came from; a question that
-  carried nothing (the meaning's, or an ``asked`` event logged before readings were carried) has neither.
-  ``chosen`` says whether the place asked about was the agent's choice among those the harness offered (true), or
-  the first place because the agent named none or one that was not offered (false); a log from before the agent
-  chose has none.
-* ``recap``: the interviewer listed what it took from the session before the close (the one member check); ``lines``
-  names each fill listed by its identity's parts: ``(state, about, turn, text, to)``, in the order listed. It carries
-  nothing else (the line the person was shown is ``recap.recap_text`` of the lines).
-* ``answered``: what a turn answered of what the move before it put to the person (``state.put``: a recap's lines,
-  the reading a question carried), recorded once, when the turn was given, right after the turn and
-  before its grades: ``turn`` is the turn's ``seq``, ``reply`` its reply word (``yes``, ``no``, or none) and
-  ``answers``, per thing it answered, ``(index, grade, names)``: the thing's place among those put (the line's place
-  in the recap's ``lines``; 0 for a carried reading), its grade and the construction names that
-  grade credits or debits; none when it answered nothing (uptake, a turn that is no reply). No text. Logged for every
-  turn that answers a move that put something; none for any other turn. The fold, the batch, the next move and a
-  resume take what a turn answered from this record and from nothing else, so another grammar never moves it.
+  question carried a reading in the person's own words (the entry the asked key hangs under), ``text`` is those
+  words exactly and ``turn`` the ``seq`` of the ``said`` event they came from; a question that carried nothing (the
+  meaning's, or the place a member check's correction is read at) has neither. ``chosen`` says whether the place
+  asked about was the agent's choice among those the harness offered (true), or the first place because the agent
+  named none or one that was not offered (false); a log from before the agent chose has none.
+* ``recap``: a showing of the person's view at their member check, after the interview; ``lines`` names each line
+  shown by its identity's parts: ``(state, about, turn, text, to)``, in the order shown (``recap.lines``). (A log
+  from before the two phases holds one before its close: the interviewer's recap, answered by a typed reply.)
+* ``answered``: what the person answered of a showing's lines, recorded once, when the member check was given,
+  right after its ``said`` event and before its grades: ``turn`` is that event's ``seq``, ``reply`` is ``yes`` (that
+  is my view) or ``no`` (some line is not quite right) and ``answers``, per line, ``(index, grade, names)``: the
+  line's place in the showing's ``lines``, its grade and the construction names that grade credits or debits. No
+  text. The fold and the batch take what was answered from this record and from nothing else, so another grammar
+  never moves it. (An older log's record may answer a question's carried reading, at place 0: the fold ignores it.)
 * ``agent_fill``: a fill the interviewing agent read itself: ``state``, ``about``, the ``span`` (start, end) of the text
   of the session's most recent preceding ``said`` event, the agent's ``model`` and, for a link, its target ``to``.
 * ``closed``: the interviewer gave the session's closing line; logged once per session and carrying nothing beyond the
   fields every event has and its ``grammar`` (no text). It changes no state; the batch counts closed sessions
   (``growth.batch.due``).
-* ``graded``: the harness graded a reply when it was given: the ``grade``, the construction names it credited or
-  debited (``constructions``, possibly none: any reply to the agent's reading names none), the
-  ``grammar`` hash the turn was read under and the ``turn`` (the reply's ``seq``); no text. One is logged per answer
-  of the turn's ``answered`` record, in its order, right after it: for a no to a carried
-  reading, and per line a reply to a recap confirms, corrects or rejects. It changes no state; standing is the fold of
-  these events (``grade.fold_grades``), so a grade is never recomputed under another grammar.
+* ``graded``: the harness graded a line at a member check: the ``grade``, the construction names it credited or
+  debited (``constructions``, possibly none: the agent's reading names none), the ``grammar`` hash it was read under
+  and the ``turn`` (the answer's ``seq``); no text. One is logged per answer of the ``answered`` record, in its
+  order, right after it. It changes no state; standing is the fold of these events (``grade.fold_grades``), so a
+  grade is never recomputed under another grammar.
 * ``failed``: the harness could not read a turn when it was given: ``turn`` is the ``seq`` of that ``said`` event; no
   text. The turn answers nothing, live and on replay (``state.paired``): what was pending before it stays pending.
 
@@ -39,9 +36,8 @@ Eight kinds of event are logged (a ninth, ``reflected``, is read and never writt
 now. The kind is still parsed, so that a log holding one can be read and its session refused (``harness.OlderLog``;
 ``state.fold`` raises on it); nothing migrates it.
 
-Each of the interviewer's moves (``asked``, ``recap``, ``closed``) carries the ``grammar`` hash of the
-reader that gave it; a session lives under the grammar of its first move (``harness.session_grammar``) and is never
-continued under another.
+Each ``asked``, ``recap`` and ``closed`` event carries the ``grammar`` hash of the reader that gave it. A session is
+not tied to one grammar; a showing's hash says which grammar's view the person checked (``harness.member_checked``).
 
 Everything derived (fills, statuses) is recomputed from these by ``state.fold``. Torn means one thing to the reader
 and the writer: the bytes after the file's last newline, which only a crash in the middle of ``append`` leaves (it

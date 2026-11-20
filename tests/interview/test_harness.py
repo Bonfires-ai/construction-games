@@ -1,7 +1,7 @@
-"""The harness an interviewing agent talks to: it logs each turn before reading it, folds the session, grades replies
-(to carried readings, to the recap), admits or refuses the agent's fills, and decides the interviewer's next move. No
-reading is ever echoed or checked, whoever read it (a seed form, a form on trial: ``FRAGILE``; the
-agent): it is carried in the next question; ``test_recap`` tests the recap and uptake.
+"""The harness an interviewing agent talks to: it logs each turn before reading it, folds the session, admits or
+refuses the agent's fills, and decides the interviewer's next move: a question, then the close. No reading is ever
+echoed, checked or judged by a reply, whoever read it (a seed form, a form on trial: ``FRAGILE``; the agent): it is
+carried in the next question (``test_recap``). The member check comes after the interview (``test_member_check``).
 
 Every test but the last runs without the engine, on a fake reader built from a dict of invented sentences; the last
 (``needs_fcg``) reads through the chat's demonstration grammar on the engine."""
@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from construction_games.interview.agent import TemplateAgent
 from construction_games.interview.grade import Standing
 from construction_games.interview.harness import (
     Harness,
@@ -31,6 +32,7 @@ from construction_games.interview.policy import (
     UNAVAILABLE_LINE,
 )
 from construction_games.interview.reader import EngineUnavailable
+from construction_games.interview.recap import lines
 from construction_games.interview.schema import STATES
 from construction_games.interview.state import (
     Effect,
@@ -41,7 +43,6 @@ from construction_games.interview.state import (
     SessionState,
     fold,
     paired,
-    reply_of,
 )
 
 TOPIC = "decentralization"
@@ -280,26 +281,26 @@ def test_first_move_asks_for_the_meaning(s: Session):
     assert (asked.session, asked.person, asked.topic) == (SESSION, PERSON, TOPIC)
 
 
-def test_no_reading_is_ever_put_back_to_the_person_before_the_recap(s: Session):
+def test_no_reading_is_ever_put_back_to_the_person(s: Session):
     """A form on trial reads one turn and the agent reads another: neither reading is checked. Every move before the
-    recap is a question, no ``reflected`` event is logged, and the session reaches its recap, which lists both."""
+    close is a question, nothing but turns, questions and the agent's fill is logged, and both readings stand."""
     moves = [s.opened(), *s.exchange(MEANING, FRAGILE)]
     _ = s.harness.turn(UNREAD)
     added = s.harness.propose_fill("reason", TOPIC, "mostly about trust", "model-a")
     assert isinstance(added, Fill) and added.status == "proposed"
     moves.append(s.harness.next())
     for _ in range(4):
-        if moves[-1].kind == "recap":
+        if moves[-1].kind == "close":
             break
         moves += s.exchange(UNREAD)
     assert [m.kind for m in moves[:-1]] == ["ask"] * (len(moves) - 1)
-    assert moves[-1].kind == "recap"
-    assert {line[3] for line in moves[-1].lines} == {
+    assert moves[-1] == Move("close", text=CLOSING_LINE)
+    assert {line[3] for line in lines(s.harness.state())} == {
         "nobody owns it",
         "too fragile",
         "mostly about trust",
     }
-    assert {e.kind for e in s.events()} <= {"asked", "said", "answered", "agent_fill", "recap"}  # fmt: skip
+    assert {e.kind for e in s.events()} == {"asked", "said", "agent_fill", "closed"}
 
 
 def test_a_log_that_holds_a_check_from_an_older_version_is_refused(s: Session):
@@ -534,9 +535,8 @@ def replayed(s: Session) -> SessionState:
 
 
 def test_a_failed_turn_is_marked_and_answers_nothing(s: Session):
-    """A "no" in a turn that could not be read: a ``failed`` event names the turn (no text), no grade is logged, the
-    question that carried the reading stays pending, and the entry is not reopened when the turn is read later, live
-    and on replay."""
+    """A turn that could not be read: a ``failed`` event names the turn (no text), the question stays pending, and
+    the turn moves nothing when it is read later, live and on replay."""
     _ = s.opened()
     _ = s.exchange(MEANING)
     s.reader.fail = True
@@ -553,41 +553,12 @@ def test_a_failed_turn_is_marked_and_answers_nothing(s: Session):
         "asked",
         "nobody owns it",
     )
-    _ = s.exchange(
-        HOLD
-    )  # the failed turn is read now, with the next one (HOLD is uptake)
-    assert graded_events(s) == [] and not s.standing_path.exists()
+    _ = s.exchange(HOLD)  # the failed turn is read now, with the next one
+    assert not s.standing_path.exists()
     for state in (s.harness.state(), replayed(s)):
         entry = state.current("meaning", TOPIC)
         assert entry is not None
         assert (entry.status, entry.replied) == ("proposed", None)
-
-
-def test_a_no_given_again_after_a_failed_turn_is_graded_once(s: Session):
-    """The "no" to the question that carried a trial form's reading could not be read, and the person sends it again
-    as the failure line asks: the failed turn answered nothing, so the second reply answers the question, is graded
-    (one ``graded`` event, against the form on trial) and reopens the entry once."""
-    _ = s.opened()
-    _ = s.exchange(MEANING, FRAGILE)
-    s.reader.fail = True
-    assert s.exchange("no") == [Move("failed", text=FAILED_LINE)]
-    s.reader.fail = False
-    _ = s.exchange("no")
-    first, second = [e.seq for e in s.events() if e.kind == "said" and e.text == "no"]
-    [marker] = failed_events(s)
-    assert marker.turn == first
-    [logged] = graded_events(s)
-    assert (logged.grade, logged.turn, logged.constructions) == (
-        "rejection",
-        second,
-        ("cxn.test.trial",),
-    )
-    assert s.standing().tally("cxn.test.trial")["rejection"] == 1
-    for state in (s.harness.state(), replayed(s)):
-        [entry] = [
-            f for f in state.entries("position", TOPIC) if f.text == "too fragile"
-        ]
-        assert (entry.status, entry.replied) == ("reopened", second)
 
 
 def append_turn(s: Session, text: str) -> int:
@@ -597,57 +568,46 @@ def append_turn(s: Session, text: str) -> int:
     return seq
 
 
-def test_a_turn_logged_before_a_crash_is_processed_on_resume(
-    s: Session, tmp_path: Path
-):
-    """A crash between the ``said`` append and the grade: the resumed harness reads that turn and grades its reply
-    before it issues anything, once however often the session is resumed."""
+def test_a_turn_logged_before_a_crash_is_read_on_resume(s: Session, tmp_path: Path):
+    """A crash between the ``said`` append and the move: the resumed harness reads that turn, and its move is the one
+    a harness that never stopped gives after the same turns."""
     _ = s.opened()
     _ = s.exchange(MEANING)
-    no = append_turn(s, "no")
+    _ = append_turn(s, HOLD)
     resumed = s.new_harness()
-    assert resumed.start().failed is False
-    [logged] = graded_events(s)
-    # its record first (what it answered), then its grade
-    assert (logged.grade, logged.turn, logged.seq) == ("rejection", no, no + 2)
-    assert [e.kind for e in s.events() if e.turn == no] == ["answered", "graded"]
+    context = resumed.start()
+    assert context.failed is False
+    assert ("position", "too slow") in [(f.state, f.text) for f in context.fills]
     assert failed_events(s) == []
-    [entry] = resumed.state().entries("meaning", TOPIC)
-    assert (entry.status, entry.replied) == ("reopened", no)
-    again = s.new_harness()  # a crash right after the grade, and another resume
-    _ = again.start()
-    assert graded_events(s) == [logged]
-    # the move is the one a harness that never stopped gives after the same turns
     control = Session(tmp_path / "control")
     _ = control.opened()
-    assert again.next() == control.exchange(MEANING, "no")[-1]
-    assert [e.kind for e in s.events()] == [e.kind for e in control.events()]
-    assert s.standing().tally("cxn.test.mean")["rejection"] == 1
+    assert resumed.next() == control.exchange(MEANING, HOLD)[-1]
+    assert s.events() == control.events()
 
 
 def test_a_trailing_turn_that_cannot_be_read_on_resume_is_marked_failed(s: Session):
     _ = s.opened()
     _ = s.exchange(MEANING)
-    first = append_turn(s, "no")
+    first = append_turn(s, HOLD)
     s.reader.fail = True
     resumed = s.new_harness()
     assert resumed.start().failed is True
     assert resumed.next() == Move("failed", text=FAILED_LINE)
     [marker] = failed_events(s)
-    assert marker.turn == first and graded_events(s) == []
+    assert marker.turn == first
     s.reader.fail = False
-    _ = resumed.turn("no")
-    [logged] = graded_events(s)
-    assert (logged.grade, logged.turn) == ("rejection", marker.seq + 1)
+    _ = resumed.turn(HOLD)  # sent again: it answers the question that stayed pending
+    assert s.reader.calls[-1] == (HOLD, ("position", TOPIC))
+    assert resumed.next() == Move("ask", "reason", TOPIC, quote="too slow")
 
 
 def test_resuming_after_a_failed_turn_reissues_the_pending_move(s: Session):
     """The log ends in a failed turn: the question it did not answer is still pending, so the resumed harness gives
-    it again, carrying the same words, appends nothing, and the person's "no" to them is graded."""
+    it again, carrying the same words, and appends nothing."""
     _ = s.opened()
     _ = s.exchange(MEANING)
     s.reader.fail = True
-    _ = s.exchange("no")
+    _ = s.exchange(HOLD)
     s.reader.fail = False
     logged = s.events()
     assert logged[-1].kind == "failed"
@@ -655,9 +615,6 @@ def test_resuming_after_a_failed_turn_reissues_the_pending_move(s: Session):
     _ = resumed.start()
     assert resumed.next() == Move("ask", "position", TOPIC, quote="nobody owns it")
     assert s.events() == logged
-    _ = resumed.turn("no")
-    [grade] = graded_events(s)
-    assert (grade.grade, grade.turn) == ("rejection", logged[-1].seq + 1)
 
 
 class NoMarkerLog(InputLog):
@@ -694,23 +651,15 @@ def test_a_marker_that_could_not_be_written_is_written_before_the_next_turn(s: S
     assert failed_events(s) == [] and s.events()[-1].kind == "said"
     s.reader.fail = False
     _ = harness.turn("no")
-    assert [e.kind for e in s.events()][-5:] == [
-        "said",
-        "failed",
-        "said",
-        "answered",
-        "graded",
-    ]
-    first, second = [e.seq for e in s.events() if e.kind == "said" and e.text == "no"]
+    assert [e.kind for e in s.events()][-3:] == ["said", "failed", "said"]
+    first, _ = [e.seq for e in s.events() if e.kind == "said" and e.text == "no"]
     [marker] = failed_events(s)
-    [logged] = graded_events(s)
-    assert (marker.turn, logged.turn, logged.grade) == (first, second, "rejection")
+    assert marker.turn == first
 
 
 def test_live_and_replay_fold_agree_after_a_failed_turn(s: Session):
     """The live harness, a replay of its log and a harness resumed from it hold the same state: the failed turn's
-    "no" moved nothing (the question that carried the reading stayed pending for the "yes", which is uptake), and its
-    other words are an ordinary proposed entry."""
+    "no" moved nothing, and its other words are an ordinary proposed entry."""
     _ = s.opened()
     _ = s.exchange(MEANING, FRAGILE)
     s.reader.fail = True
@@ -726,7 +675,6 @@ def test_live_and_replay_fold_agree_after_a_failed_turn(s: Session):
     assert (fragile.status, fragile.replied) == ("proposed", None)
     costly = [f for f in live.entries("position", TOPIC) if f.text == "too costly"]
     assert [f.turn for f in costly] == [said_seq(s, CORRECTION)]
-    assert graded_events(s) == []
 
 
 def _fills_the_whole_turn(refusals: list[str]) -> Proposer:
@@ -746,22 +694,19 @@ def test_repeated_bare_no_does_not_loop(s: Session, filling: bool):
     propose = _fills_the_whole_turn(refusals) if filling else None
     turns = (MEANING, "no", MEANING, "no", MEANING, "no")
     moves = [s.opened(), *s.exchange(*turns, propose=propose)]
-    # a "no" to a recap asks which line is wrong (at most ``MAX_RECAPS`` recaps): the person keeps saying no
-    for _ in range(10):
-        if moves[-1].kind == "close":
-            break
-        moves += s.exchange("no", propose=propose)
-    assert {m.kind for m in moves} <= {"ask", "recap", "close"}
+    assert {m.kind for m in moves} == {"ask", "close"}
     asked = [e for e in s.events() if e.kind == "asked"]
     assert len(asked) <= 4
-    assert [e.kind for e in s.events()].count("recap") <= 3
     assert moves[-1] == Move("close", text=CLOSING_LINE)
     if not filling:
-        # no reading is checked: each "no" came to the question that carried the meaning, which is asked again
-        assert Counter((e.state, e.about) for e in asked)[("meaning", TOPIC)] == 2
+        # a "no" judges nothing: the meaning stands and is asked once; the position it left empty is asked again
+        assert Counter((e.state, e.about) for e in asked) == {
+            ("meaning", TOPIC): 1,
+            ("position", TOPIC): 2,
+        }
     else:
         # the agent's fills of the meaning turn are admitted and carried; its fills of each "no" are refused
-        assert refusals == ["is_reply"] * (3 + len(moves) - 7)
+        assert refusals == ["is_reply"] * 3
 
 
 def test_a_model_that_fills_every_no_still_reaches_close(tmp_path: Path):
@@ -782,11 +727,11 @@ def test_a_model_that_fills_every_no_still_reaches_close(tmp_path: Path):
         if moves[-1].kind == "close":
             break
     assert moves[-1] == Move("close", text=CLOSING_LINE)
-    # the bounds are the questions and the recaps: every fresh position is admitted, none is said back
+    # the bound is the questions: every fresh position is admitted, none is said back
     kinds = [e.kind for e in s.events()]
-    assert kinds.count("asked") <= 4 and kinds.count("recap") <= 3
+    assert kinds.count("asked") <= 4
     assert kinds.count("agent_fill") >= kinds.count("said") - 1
-    assert len(moves) <= 1 + 4 + 3
+    assert len(moves) <= 1 + 4
 
 
 # -- the agent's fills -----------------------------------------------------------------------------------------------
@@ -977,92 +922,6 @@ def test_the_harness_keeps_one_move_per_turn(s: Session):
     assert [e.kind for e in s.events()] == ["asked", "said"]
 
 
-def test_an_agent_fill_is_confirmed_only_at_the_recap(tmp_path: Path):
-    """The agent's reading is proposed from the moment it is admitted, and a yes to the question that carried it is
-    uptake: it stays proposed. Only the yes to the recap confirms it."""
-    s = Session(tmp_path, budget=2)
-    _ = s.opened()
-    _ = s.harness.turn(UNREAD)
-    _ = s.harness.propose_fill("meaning", TOPIC, "mostly about trust", "model-a")
-    assert s.harness.state().status("meaning", TOPIC) == "proposed"
-    assert s.harness.next() == Move(
-        "ask", "position", TOPIC, quote="mostly about trust"
-    )
-    assert s.exchange("yes")[0].kind == "recap"
-    assert s.harness.state().status("meaning", TOPIC) == "proposed"
-    _ = s.harness.turn("yes")
-    entry = s.harness.state().current("meaning", TOPIC)
-    assert entry is not None
-    assert (entry.status, entry.source) == ("confirmed", "agent")
-
-
-# -- standing --------------------------------------------------------------------------------------------------------
-
-
-def test_a_yes_records_standing_for_a_construction_read_entry(s: Session):
-    """Only a yes at the recap records standing: a yes to the question that carried the reading (uptake) does not."""
-    _ = s.opened()
-    _ = s.exchange(MEANING, "yes")
-    assert not s.standing_path.exists()
-    assert s.exchange(HOLD, BECAUSE)[-1].kind == "recap"
-    assert not s.standing_path.exists()
-    _ = s.exchange("yes")
-    standing = s.standing()
-    assert standing.tally("cxn.test.mean")["bare_yes"] == 1
-    assert standing.people("cxn.test.mean") == {PERSON}
-    # a later turn that answers nothing records nothing more
-    _ = s.exchange(UNREAD)
-    assert s.standing().tally("cxn.test.mean")["bare_yes"] == 1
-
-
-def test_an_agent_read_entry_records_no_standing(tmp_path: Path):
-    s = Session(tmp_path, budget=1)
-    _ = s.opened()
-    _ = s.harness.turn(UNREAD)
-    _ = s.harness.propose_fill("meaning", TOPIC, "mostly about trust", "model-a")
-    assert s.harness.next().kind == "recap"
-    _ = s.harness.turn("yes")
-    assert s.harness.state().status("meaning", TOPIC) == "confirmed"
-    assert [(e.grade, e.constructions) for e in graded_events(s)] == [("bare_yes", ())]
-    assert not s.standing_path.exists()
-
-
-def test_a_reading_the_agent_also_made_records_no_standing(s: Session):
-    """The agent proposes, word for word, what a seed form read: the entry is one (``also_agent``);
-    a yes to it at the recap answered the agent's reading as much as the construction's, so no construction is
-    credited (``harness.answered``)."""
-    _ = s.opened()
-    _ = s.harness.turn(MEANING)
-    added = s.harness.propose_fill("meaning", TOPIC, "nobody owns it", "model-a")
-    assert isinstance(added, Fill) and added.also_agent and added.receipt is not None
-    assert s.harness.next() == Move("ask", "position", TOPIC, quote="nobody owns it")
-    assert s.exchange(UNREAD, UNREAD)[-1].kind == "recap"
-    _ = s.harness.turn("yes")
-    assert s.harness.state().status("meaning", TOPIC) == "confirmed"
-    assert [(e.grade, e.constructions) for e in graded_events(s)] == [("bare_yes", ())]
-    assert not s.standing_path.exists()
-
-
-def _carry_too_slow(s: Session) -> None:
-    _ = s.opened()
-    _ = s.exchange(MEANING, HOLD)
-    assert s.events()[-1].kind == "asked" and s.events()[-1].text == "too slow"
-
-
-def test_a_correction_records_a_correction(tmp_path: Path):
-    corrected = Session(tmp_path / "corrected")
-    _carry_too_slow(corrected)
-    _ = corrected.exchange(CORRECTION)
-    tally = corrected.standing().tally("cxn.test.hold")
-    assert (tally["correction"], tally["rejection"]) == (1, 0)
-    # grade is given the carried words: a "no" that repeats them is a rejection, not a correction
-    refused = Session(tmp_path / "refused")
-    _carry_too_slow(refused)
-    _ = refused.exchange(NO_SLOW)
-    tally = refused.standing().tally("cxn.test.hold")
-    assert (tally["correction"], tally["rejection"]) == (0, 1)
-
-
 # -- reading once, resuming ------------------------------------------------------------------------------------------
 
 
@@ -1083,11 +942,9 @@ def test_earlier_turns_are_not_read_again(s: Session):
 def test_resuming_a_session_from_its_log(s: Session):
     _ = s.opened()
     _ = s.exchange(MEANING)  # the next question carries its words
-    _ = s.harness.turn(
-        UNREAD
-    )  # answered with no reply (its record says so), and the harness stopped before its move
+    _ = s.harness.turn(UNREAD)  # and the harness stopped before its move
     first_events = s.events()
-    assert [e.kind for e in first_events][-2:] == ["said", "answered"]
+    assert first_events[-1].kind == "said"
     resumed = s.new_harness()
     context = resumed.start()
     assert [(f.state, f.text) for f in context.fills] == [("meaning", "nobody owns it")]
@@ -1098,12 +955,7 @@ def test_resuming_a_session_from_its_log(s: Session):
     assert resumed.next() == Move("ask", "reason", TOPIC, quote="too slow")
     events = s.events()
     assert events[: len(first_events)] == first_events
-    assert [e.kind for e in events[len(first_events) :]] == [
-        "asked",
-        "said",
-        "answered",
-        "asked",
-    ]
+    assert [e.kind for e in events[len(first_events) :]] == ["asked", "said", "asked"]
     seqs = [e.seq for e in events]
     assert seqs == sorted(set(seqs))
 
@@ -1118,16 +970,10 @@ def test_resuming_after_an_unanswered_move_reissues_it(s: Session):
     assert s.events() == logged  # nothing appended
     with pytest.raises(HarnessError):
         _ = resumed.next()
-    # the person's answer is paired with the original question: a no to the words it carried rejects them
-    _ = resumed.turn("no")
-    entry = resumed.state().current("position", TOPIC)
-    assert entry is not None and (entry.text, entry.status) == (
-        "too fragile",
-        "reopened",
-    )
-    assert [(e.grade, e.constructions) for e in graded_events(s)] == [
-        ("rejection", ("cxn.test.trial",))
-    ]
+    # the person's answer is paired with the original question: it is read at its place
+    _ = resumed.turn(BECAUSE)
+    entry = resumed.state().current("reason", TOPIC)
+    assert entry is not None and entry.text == "handoffs"
 
 
 def test_resuming_after_an_unanswered_question_reissues_it(tmp_path: Path):
@@ -1148,61 +994,10 @@ def test_resuming_after_an_unanswered_question_reissues_it(tmp_path: Path):
     ]
 
 
-def graded_events(s: Session) -> list[Event]:
-    return [e for e in s.events() if e.kind == "graded"]
-
-
-def test_a_grade_is_logged_once_with_names_and_grammar_hash(s: Session):
-    """A graded reply appends one ``graded`` event: the grade, the construction names it debits (here a "no" to the
-    reading the question carried), the reader's grammar hash and the reply's turn, no text. A reply to the agent's
-    reading is logged too, naming no construction."""
-    _ = s.opened()
-    _ = s.exchange(MEANING, "no")
-    [logged] = graded_events(s)
-    no = said_seq(s, "no")
-    assert (logged.grade, logged.constructions, logged.grammar, logged.turn) == (
-        "rejection",
-        ("cxn.test.mean",),
-        "g-fake",
-        no,
-    )
-    # right after the reply's record (what it answered: ``test_recap``)
-    assert (logged.seq, logged.session, logged.person) == (no + 2, SESSION, PERSON)
-    assert (logged.text, logged.state, logged.about, logged.span) == (None,) * 4
-    assert s.standing().tally("cxn.test.mean")["rejection"] == 1
-    # the agent's reading: graded and logged, no construction named, the ledger untouched
-    _ = s.harness.turn(UNREAD)
-    _ = s.harness.propose_fill("position", TOPIC, "mostly about trust", "model-a")
-    assert s.harness.next() == Move("ask", "reason", TOPIC, quote="mostly about trust")
-    _ = s.harness.turn("no")
-    agent = graded_events(s)[-1]
-    assert (agent.grade, agent.constructions, agent.turn) == (
-        "rejection",
-        (),
-        [e.seq for e in s.events() if e.kind == "said" and e.text == "no"][-1],
-    )
-    assert s.standing().tally("cxn.test.mean")["rejection"] == 1
-    assert len(graded_events(s)) == 2
-
-
-def test_a_resume_does_not_log_a_grade_twice(s: Session):
-    _ = s.opened()
-    _ = s.exchange(MEANING, "no")
-    logged = graded_events(s)
-    assert len(logged) == 1
-    resumed = s.new_harness()
-    _ = resumed.start()
-    _ = resumed.next()
-    _ = resumed.turn(HOLD)
-    _ = resumed.next()
-    assert graded_events(s) == logged  # the earlier reply is not graded again
-    assert s.standing().tally("cxn.test.mean")["rejection"] == 1
-
-
 def test_close_is_logged_once_across_a_resume(tmp_path: Path):
     """The closing move logs a ``closed`` event (no words); a resumed closed session gives the close again without
-    logging it, and a later close in the same session is not logged again. (The unavailable close, after failed turns,
-    logs nothing: ``test_failed_turns_are_bounded``.)"""
+    logging it, and whatever is said after it gets the close, not logged again. (The unavailable close, after failed
+    turns, logs nothing: ``test_failed_turns_are_bounded``.)"""
     s = Session(tmp_path, budget=0)
     assert s.opened() == Move("close", text=CLOSING_LINE)
     [closed] = [e for e in s.events() if e.kind == "closed"]
@@ -1218,15 +1013,88 @@ def test_close_is_logged_once_across_a_resume(tmp_path: Path):
     _ = resumed.start()
     assert resumed.next() == Move("close", text=CLOSING_LINE)
     assert s.events() == logged  # given again, not logged again
-    # the person speaks after a close that had no recap (nothing was filled): the session goes on to its recap, and
-    # its next close is not logged again
+    # the person speaks after the close: the turn is kept and read, and the move is the close, not logged again
     _ = resumed.turn(MEANING)
-    assert resumed.next().kind == "recap"
-    _ = resumed.turn("yes")
     assert resumed.next() == Move("close", text=CLOSING_LINE)
     assert [e.kind for e in s.events()].count("closed") == 1
     entry = resumed.state().current("meaning", TOPIC)
-    assert entry is not None and entry.status == "confirmed"
+    assert entry is not None and entry.status == "proposed"
+
+
+# -- the interview only elicits ----------------------------------------------------------------------------------------
+
+
+def test_a_session_is_questions_then_the_close(s: Session):
+    """Through the template interviewer: every line is a question until the budget is used, then the closing line.
+    Nothing is put back to the person: no recap, no record of an answer, no grade."""
+    agent = TemplateAgent()
+    said = [agent.reply(s.harness, None)]
+    for text in (MEANING, HOLD, BECAUSE, UNREAD):
+        said.append(agent.reply(s.harness, text))
+    assert said[-1] == CLOSING_LINE and CLOSING_LINE not in said[:-1]
+    assert [e.kind for e in s.events()] == ["asked", "said"] * 4 + ["closed"]
+    assert not s.standing_path.exists()
+
+
+@pytest.mark.parametrize("text", ["no", CORRECTION, NO_SLOW])
+def test_a_no_to_a_question_that_carried_the_persons_words_rejects_nothing(
+    s: Session, text: str
+):
+    """A turn after a question that carried a reading is just a turn: its "no" judges nothing."""
+    _ = s.opened()
+    _ = s.exchange(MEANING, HOLD)  # the reason's question carries "too slow"
+    assert s.events()[-1].text == "too slow"
+    _ = s.exchange(text)
+    held = s.harness.state().fills[("position", TOPIC)]
+    assert ("too slow", "proposed") in [(f.text, f.status) for f in held]
+    assert {e.kind for e in s.events()} == {"asked", "said"}
+    assert not s.standing_path.exists()
+    assert fold(s.events(), s.reader.read_fn, TOPIC) == s.harness.state()
+
+
+def test_the_person_ends_the_session(s: Session):
+    _ = s.opened()
+    _ = s.exchange(MEANING)
+    assert s.harness.end() == Move("close", text=CLOSING_LINE)
+    assert [e.kind for e in s.events()] == ["asked", "said", "asked", "closed"]
+    logged = s.events()
+    assert s.harness.end() == Move("close", text=CLOSING_LINE)  # logged once
+    # a closed session asks nothing more, whatever is said
+    _ = s.harness.turn(HOLD)
+    assert s.harness.places() == []
+    assert s.harness.next() == Move("close", text=CLOSING_LINE)
+    assert [e.kind for e in s.events()] == [*(e.kind for e in logged), "said"]
+
+
+def test_ending_while_a_turn_waits_for_its_move_is_refused(s: Session):
+    _ = s.harness.start()
+    with pytest.raises(HarnessError):
+        _ = s.harness.end()
+    assert s.events() == []
+
+
+def test_a_session_goes_on_under_the_grammar_a_later_analysis_gave(s: Session):
+    """The interview decides nothing under a grammar, so a session is not tied to the one it began under: the pending
+    question is given again and the turns are read with the reader there is."""
+    _ = s.opened()
+    _ = s.exchange(MEANING)
+    logged = s.events()
+
+    class Later(FakeReader):
+        grammar: str = "g-later"
+
+    s.reader = Later()
+    resumed = s.new_harness()
+    _ = resumed.start()
+    assert resumed.next() == Move("ask", "position", TOPIC, quote="nobody owns it")
+    assert s.events() == logged
+    _ = resumed.turn(HOLD)
+    assert resumed.next() == Move("ask", "reason", TOPIC, quote="too slow")
+    assert [e.grammar for e in s.events() if e.kind == "asked"] == [
+        "g-fake",
+        "g-fake",
+        "g-later",
+    ]
 
 
 # -- the agent chooses where to go, from a map -----------------------------------------------------------------------
@@ -1258,7 +1126,7 @@ def test_the_agent_is_offered_at_most_three_places_ranked_as_the_policy_ranks_th
     assert (
         s.harness.places() == s.harness.places()
     )  # asking what is offered logs nothing
-    assert [e.kind for e in s.events()] == ["asked", "said", "asked", "said", "answered"]  # fmt: skip
+    assert [e.kind for e in s.events()] == ["asked", "said", "asked", "said"]
 
 
 def test_the_agents_choice_is_asked_and_logged(s: Session):
@@ -1303,7 +1171,7 @@ def test_choosing_the_first_place_is_a_choice(s: Session):
 
 
 def test_a_choice_spends_the_budget_like_any_question(tmp_path: Path):
-    """Whatever the agent chooses, the session asks ``budget`` questions and then gives its recap."""
+    """Whatever the agent chooses, the session asks ``budget`` questions and then closes."""
     s = Session(tmp_path, budget=3)
     moves = [s.opened(), *s.exchange(MEANING)]
     _ = s.harness.turn(HOLD)
@@ -1311,7 +1179,7 @@ def test_a_choice_spends_the_budget_like_any_question(tmp_path: Path):
     _ = s.harness.turn(UNREAD)
     assert s.harness.places() == []  # the three questions are asked: nothing is offered
     moves.append(s.harness.next(choice=1))
-    assert [m.kind for m in moves] == ["ask", "ask", "ask", "recap"]
+    assert [m.kind for m in moves] == ["ask", "ask", "ask", "close"]
     assert [e.state for e in s.events() if e.kind == "asked"] == [
         "meaning",
         "position",
@@ -1320,8 +1188,8 @@ def test_a_choice_spends_the_budget_like_any_question(tmp_path: Path):
 
 
 def test_no_place_is_offered_when_the_move_is_not_a_question(s: Session):
-    """Out of turn it raises; after a turn that could not be read, on a resumed pending move and once the recap was
-    given, nothing is offered."""
+    """Out of turn it raises; after a turn that could not be read, on a resumed pending move and once the session is
+    closed, nothing is offered."""
     with pytest.raises(HarnessError):
         _ = s.harness.places()
     _ = s.opened()
@@ -1338,10 +1206,10 @@ def test_no_place_is_offered_when_the_move_is_not_a_question(s: Session):
     _ = resumed.start()
     assert resumed.places() == []
     assert resumed.next(choice=2) == Move("ask", "meaning", TOPIC)
-    recapped = Session(s.log.path.parent / "recapped", budget=1)
-    assert recapped.opened().kind == "ask" and recapped.exchange(MEANING)[0].kind == "recap"  # fmt: skip
-    _ = recapped.harness.turn(UNREAD)
-    assert recapped.harness.places() == []
+    ended = Session(s.log.path.parent / "ended", budget=1)
+    assert ended.opened().kind == "ask" and ended.exchange(MEANING)[0].kind == "close"
+    _ = ended.harness.turn(UNREAD)
+    assert ended.harness.places() == []
 
 
 def test_the_harness_says_how_far_the_person_has_gone_after_the_turns_fills(
@@ -1489,75 +1357,37 @@ def test_the_demonstration_grammar_reads_a_meaning_and_an_asked_reason(
             "construction",
             "reason",
         )
-        recap = harness.next()
-        assert recap.kind == "recap"
-        assert [line[3] for line in recap.lines] == [
+        # the three questions are asked: the close, with nothing put back to the person
+        assert harness.next() == Move("close", text=CLOSING_LINE)
+        assert [line[3] for line in lines(harness.state())] == [
             "nobody can switch it off",
             "too slow",
             "handoffs",
         ]
+        assert {e.kind for e in log.events()} == {"asked", "said", "closed"}
+        # the member check, afterwards, grades the form that read the meaning
         [form] = [
             name for name in meaning.receipt.constructions if name.startswith("means")
         ]
-        assert Standing(tmp_path / "standing.json").tally(form)["bare_yes"] == 0
-        # the "yes" to the recap graded the form that read the meaning
-        _ = harness.turn("yes")
-        assert harness.next() == Move("close", text=CLOSING_LINE)
-        assert Standing(tmp_path / "standing.json").tally(form)["bare_yes"] == 1
-    finally:
-        reader.close()
-
-
-@pytest.mark.needs_fcg
-def test_a_no_after_a_sentence_a_root_read_is_no_reply_at_the_recap(
-    interview_engine: Any, tmp_path: Path
-):
-    """On the demonstration grammar, "Because of the handoffs. No one coordinates them." read with a position asked
-    and with nothing asked (as at the recap): the answer form ``because of {Y}`` reads the first sentence (a root
-    applied) and the asked state gates it off, so it is unread but rooted, and the "No" peeled off "No one" after it
-    is no reply. At the recap nothing is rejected or graded: the agent's reading stays proposed, and the recap is
-    given again."""
-    from construction_games.interview.chat import DEMO_SEED
-    from construction_games.seed.build import build_grammar
-
-    text = "Because of the handoffs. No one coordinates them."
-    reader = build_grammar(DEMO_SEED, interview_engine).reader()
-    try:
-        for asked in (("position", TOPIC), None):
-            reads = reader.read(text, asked)
-            assert [(r.unread, r.rooted, r.reply) for r in reads[:2]] == [
-                (True, True, None),
-                (False, False, "no"),
-            ], asked
-            assert reply_of(reads) is None
-        log = InputLog(tmp_path / "log.jsonl")
-        standing = Standing(tmp_path / "standing.json")
-        harness = Harness(PERSON, TOPIC, reader, log, standing, budget=2)
-        _ = harness.start()
-        assert harness.next() == Move("ask", "meaning", TOPIC)
-        _ = harness.turn("decentralization means nobody can switch it off")
-        assert harness.next().kind == "ask"
-        quote = "the docs are a mess"
-        _ = harness.turn(f"Honestly {quote}.")
-        added = harness.propose_fill("position", TOPIC, quote, "model-a")
-        assert isinstance(added, Fill)
-        recap = (
-            harness.next()
-        )  # the two questions are spent, and nothing checks the agent's reading
-        assert recap.kind == "recap"
-        assert [line[3] for line in recap.lines] == ["nobody can switch it off", quote]
-        _ = harness.turn(text)  # at the recap
-        entry = harness.state().current("position", TOPIC)
-        assert entry is not None and (entry.text, entry.status) == (quote, "proposed")
-        assert harness.next().kind == "recap"
-        events = log.events()
-        assert not any(e.kind in ("graded", "reflected") for e in events)
-        assert [(e.reply, e.answers) for e in events if e.kind == "answered"][-1] == (
-            None,
-            (),
+        assert not (tmp_path / "standing.json").exists()
+        harness.member_check([], {})
+        assert Standing(tmp_path / "standing.json").tally(form)["elaborated_yes"] == 1
+        # a "no" the reader peels off "No one" judges nothing in an interview: ledger K11 cannot hurt one
+        again = Harness(
+            PERSON,
+            TOPIC,
+            reader,
+            InputLog(tmp_path / "again.jsonl"),
+            Standing(tmp_path / "standing.json"),
         )
-        assert {f.status for fs in harness.state().fills.values() for f in fs} == {
-            "proposed"
-        }
+        _ = again.start()
+        _ = again.next()
+        _ = again.turn("decentralization means nobody can switch it off")
+        assert again.next().quote == "nobody can switch it off"
+        _ = again.turn("No one asked me before.")
+        _ = again.next()
+        entry = again.state().current("meaning", TOPIC)
+        assert entry is not None and entry.status == "proposed"
+        assert {e.kind for e in again._log.events()} == {"asked", "said"}  # pyright: ignore[reportPrivateUsage]
     finally:
         reader.close()

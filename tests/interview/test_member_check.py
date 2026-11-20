@@ -1,7 +1,7 @@
-"""The member check given by place (``Harness.member_check``): what a page sends when it knows which lines of the
-recap a person means. Nothing rejected is a yes to every line; a rejected line is answered by its place, whatever its
-words hold; a correction is the person's own words, read at the line's place. It writes the record a typed reply to the
-recap would have produced, and the session closes. The typed recap stays as it is (``test_recap``).
+"""The member check (``Harness.member_check``), given after the interview, on a closed session, by place: the person
+looked over their whole view and said which lines are not quite theirs, with what they would say instead. Every line
+they left as it is is confirmed; a rejected line stops counting; a correction is their own words, read at the line's
+place. It appends the lines as shown (a ``recap`` event), the one ``answered`` record and its grades.
 
 Every test runs without the engine, on the harness tests' fake reader and invented sentences."""
 
@@ -14,36 +14,37 @@ from pathlib import Path
 import pytest
 
 from construction_games.analysis.table import Session as Row
+from construction_games.analysis.table import build_table
 from construction_games.growth.batch import (
+    _stood,  # pyright: ignore[reportPrivateUsage]
     _ungraded,  # pyright: ignore[reportPrivateUsage]
 )
 from construction_games.growth.replay import replay
-from construction_games.analysis.table import build_table
-from construction_games.interview.harness import Checked, Harness, HarnessError, Move
+from construction_games.interview.harness import (
+    Harness,
+    HarnessError,
+    Move,
+    member_checked,
+)
+from construction_games.interview.log import Answer
 from construction_games.interview.policy import CLOSING_LINE
 from construction_games.interview.reader import EngineUnavailable
 from construction_games.interview.recap import layout, lines
-from construction_games.interview.state import Effect, Read, fold
+from construction_games.interview.state import Effect, Read, fold, identity
 from tests.interview.test_harness import (
+    BECAUSE,
+    HOLD,
+    MEANING,
     PERSON,
     TOPIC,
     UNREAD,
+    FakeReader,
     Session,
     effect,
     read_of,
     receipt,
     unread,
 )
-from tests.interview.test_recap import (
-    NOT_QUITE,
-    NOT_QUITE_BECAUSE,
-    credits,
-    recap_records,
-    replies,
-    to_the_recap,
-)
-
-__all__ = ["replies"]
 
 COSTLY = "Decentralization is too costly."
 #: a correction no form reads
@@ -52,6 +53,13 @@ FINE = "It is fine for us."
 QUOTED = "Decentralization means “no owner” at all."
 #: a reason through an answer form: read only when a reason is asked, about what was asked
 FEES = "Because of the fees."
+
+#: the three lines of the session ``interviewed`` runs: the meaning, a position on it and the position's reason
+THREE = (
+    ("meaning", TOPIC, 2, "nobody owns it", None),
+    ("position", "decentralization", 4, "too slow", None),
+    ("reason", "decentralization", 6, "handoffs", None),
+)
 
 
 def _fees(asked: tuple[str, str] | None) -> list[Read]:
@@ -71,9 +79,14 @@ MEMBER: dict[str, list[Read] | Callable[[tuple[str, str] | None], list[Read]]] =
 }
 
 
+class LaterGrammar(FakeReader):
+    """The same reads under another grammar hash: the reader after a later analysis."""
+
+    grammar: str = "g-later"
+
+
 @pytest.fixture(autouse=True)
-def member(replies: None, monkeypatch: pytest.MonkeyPatch) -> None:
-    del replies
+def member(monkeypatch: pytest.MonkeyPatch) -> None:
     from tests.interview import test_harness
 
     monkeypatch.setattr(test_harness, "TABLE", {**test_harness.TABLE, **MEMBER})
@@ -84,184 +97,234 @@ def s(tmp_path: Path) -> Session:
     return Session(tmp_path)
 
 
-def statuses(s: Session) -> dict[str, str]:
-    state = s.harness.state()
+def interviewed(s: Session, *turns: str) -> int:
+    """A finished interview: the meaning, a position and its reason (or ``turns``), every reading a seed form's, then
+    the person ends it. Returns the ``seq`` of the close."""
+    _ = s.opened()
+    _ = s.exchange(*(turns or (MEANING, HOLD, BECAUSE)))
+    assert s.harness.end() == Move("close", text=CLOSING_LINE)
+    assert s.events()[-1].kind == "closed"
+    return s.events()[-1].seq
+
+
+def checker(s: Session, reader: FakeReader | None = None) -> Harness:
+    """A harness over the session's log as the my-view page opens one: new, never started."""
+    if reader is not None:
+        s.reader = reader
+    return s.new_harness()
+
+
+def statuses(harness: Harness) -> dict[str, str]:
+    state = harness.state()
     return {f.text: f.status for fills in state.fills.values() for f in fills}
 
 
-def kinds_after(s: Session, seq: int) -> list[tuple[str, str | None, str | None]]:
+def after(s: Session, seq: int) -> list[tuple[str, str | None, str | None]]:
     return [(e.kind, e.state, e.text) for e in s.events() if e.seq > seq]
 
 
-def standing(s: Session) -> object:
-    return json.loads(s.standing_path.read_text(encoding="utf-8"))
+def records(s: Session) -> list[tuple[str | None, tuple[Answer, ...]]]:
+    return [(e.reply, e.answers or ()) for e in s.events() if e.kind == "answered"]
 
 
-def test_yes_to_every_line_records_and_credits_what_a_typed_yes_does(tmp_path: Path):
-    typed, given = Session(tmp_path / "typed"), Session(tmp_path / "given")
-    for each in (typed, given):
-        _ = to_the_recap(each)
-    _ = typed.exchange("yes")
-    recap = given.events()[-1].seq
-    checked = given.harness.member_check([], {})
-    assert checked == Checked(Move("close", text=CLOSING_LINE), ())
-    assert recap_records(given) == recap_records(typed)
-    assert recap_records(given) == [
+def credits(s: Session) -> list[tuple[str | None, tuple[str, ...] | None]]:
+    return [(e.grade, e.constructions) for e in s.events() if e.kind == "graded"]
+
+
+def tally(s: Session) -> dict[str, dict[str, int]]:
+    ledger = json.loads(s.standing_path.read_text(encoding="utf-8"))
+    return {name: row["tally"] for name, row in ledger["constructions"].items()}
+
+
+def test_that_is_my_view_appends_the_lines_shown_one_record_and_its_grades(s: Session):
+    close = interviewed(s)
+    harness = checker(s)
+    assert harness.member_check([], {}) is None
+    shown, said, record, *grades = [e for e in s.events() if e.seq > close]
+    assert (shown.kind, shown.lines, shown.grammar) == ("recap", THREE, "g-fake")
+    # the person said no words: the turn holds none, and its record says what it answered
+    assert (said.kind, said.text) == ("said", None)
+    assert (record.kind, record.turn, record.reply) == ("answered", said.seq, "yes")
+    assert record.answers == (
+        (0, "elaborated_yes", ("cxn.test.mean",)),
+        (1, "elaborated_yes", ("cxn.test.hold",)),
+        (2, "elaborated_yes", ("cxn.test.ground",)),
+    )
+    assert [e.kind for e in grades] == ["graded"] * 3
+    assert credits(s) == [(grade, names) for _, grade, names in record.answers or ()]
+    assert {e.grammar for e in grades} == {"g-fake"}
+    assert {e.turn for e in grades} == {said.seq}
+    assert set(statuses(harness).values()) == {"confirmed"}
+    # a confirmation by place is the strongest credit the ledger has
+    assert {name: row["elaborated_yes"] for name, row in tally(s).items()} == {
+        "cxn.test.mean": 1,
+        "cxn.test.hold": 1,
+        "cxn.test.ground": 1,
+    }
+    assert fold(s.events(), s.reader.read_fn, TOPIC) == harness.state()
+
+
+def test_rejecting_one_line_confirms_every_line_left_as_it_is(s: Session):
+    _ = interviewed(s)
+    harness = checker(s)
+    harness.member_check([1], {})
+    assert records(s) == [
         (
-            "yes",
+            "no",
             (
-                (0, "bare_yes", ("cxn.test.mean",)),
-                (1, "bare_yes", ("cxn.test.hold",)),
-                (2, "bare_yes", ("cxn.test.ground",)),
+                (0, "elaborated_yes", ("cxn.test.mean",)),
+                (1, "rejection", ("cxn.test.hold",)),
+                (2, "elaborated_yes", ("cxn.test.ground",)),
             ),
         )
     ]
-    assert credits(given) == credits(typed)
-    assert standing(given) == standing(typed)
-    assert set(statuses(given).values()) == {"confirmed"}
-    # the person said no words: the turn holds none, and its record says what it answered
-    assert kinds_after(given, recap) == [
-        ("said", None, None),
-        ("answered", None, None),
-        ("graded", None, None),
-        ("graded", None, None),
-        ("graded", None, None),
-        ("closed", None, None),
-    ]
-
-
-def test_rejecting_one_line_of_three_rejects_only_it_and_closes(tmp_path: Path):
-    typed, given = Session(tmp_path / "typed"), Session(tmp_path / "given")
-    for each in (typed, given):
-        _ = to_the_recap(each)
-    _ = typed.exchange(NOT_QUITE)
-    checked = given.harness.member_check([1], {})
-    assert recap_records(given) == recap_records(typed)[:1]
-    assert recap_records(given) == [("no", ((1, "rejection", ("cxn.test.hold",)),))]
-    assert credits(given) == credits(typed) == [("rejection", ("cxn.test.hold",))]
-    assert statuses(given) == {
-        "nobody owns it": "proposed",
+    assert statuses(harness) == {
+        "nobody owns it": "confirmed",
         "too slow": "reopened",
-        "handoffs": "proposed",
+        "handoffs": "confirmed",
     }
-    assert checked.move == Move("close", text=CLOSING_LINE)
-    assert given.events()[-1].kind == "closed"
+    state = harness.state()
+    table = build_table(
+        {"s": Row(PERSON, state, events=tuple(s.events()))}, lambda fill, topic: None
+    )
+    # the rejected line stops counting
+    assert table.spoke_here(("decentralization", "position")) == []
+    assert table.spoke_here(("decentralization", "meaning")) == [PERSON]
 
 
-def test_a_correction_by_place_takes_the_lines_place_and_counts(tmp_path: Path):
-    typed, given = Session(tmp_path / "typed"), Session(tmp_path / "given")
-    for each in (typed, given):
-        _ = to_the_recap(each)
-    _ = typed.exchange(NOT_QUITE_BECAUSE)
-    recap = given.events()[-1].seq
-    checked = given.harness.member_check([1], {1: COSTLY})
-    assert checked.unread == ()
-    assert recap_records(given) == recap_records(typed)[:1]
-    assert recap_records(given) == [("no", ((1, "correction", ("cxn.test.hold",)),))]
-    # the correction is the person's turn, answering the line's place
-    assert kinds_after(given, recap) == [
+def test_a_correction_takes_the_lines_place_and_counts(s: Session):
+    close = interviewed(s)
+    harness = checker(s)
+    harness.member_check([1], {1: COSTLY})
+    assert records(s)[0][1][1] == (1, "correction", ("cxn.test.hold",))
+    # the correction is the person's turn, answering a question at the line's place
+    assert after(s, close) == [
+        ("recap", None, None),
         ("said", None, None),
         ("answered", None, None),
+        ("graded", None, None),
+        ("graded", None, None),
         ("graded", None, None),
         ("asked", "position", None),
         ("said", None, COSTLY),
-        ("closed", None, None),
     ]
-    state = given.harness.state()
-    assert statuses(given)["too slow"] == "withdrawn"
+    state = harness.state()
+    assert statuses(harness)["too slow"] == "withdrawn"
     listed = lines(state)
     assert [line[3] for line in listed] == ["nobody owns it", "too costly", "handoffs"]
     assert layout(state, listed) == (0, 1, 2)
-    assert fold(given.events(), given.reader.read_fn, TOPIC) == state
+    assert fold(s.events(), s.reader.read_fn, TOPIC) == state
     table = build_table(
-        {"s": Row(PERSON, state, events=tuple(given.events()))},
-        lambda fill, topic: None,
+        {"s": Row(PERSON, state, events=tuple(s.events()))}, lambda fill, topic: None
     )
     assert table.spoke_here(("decentralization", "position")) == [PERSON]  # it counts
-    # the batch reads the record as it reads a typed reply's: nothing it lacks
-    replayed = replay(given.events(), given.reader.read_fn)
-    assert _ungraded({"s": replayed}) == (0, set())
+    # the batch reads the record: nothing it lacks
+    assert _ungraded({"s": replay(s.events(), s.reader.read_fn)}) == (0, set())
 
 
 def test_a_correction_is_read_as_the_answer_at_the_lines_place(s: Session):
     """An answer form reads only when its state is asked: a correction of the reason is read at the reason's place."""
-    _ = to_the_recap(s)
-    checked = s.harness.member_check([2], {2: FEES})
-    assert checked.unread == ()
-    assert recap_records(s) == [("no", ((2, "correction", ("cxn.test.ground",)),))]
-    assert statuses(s)["the fees"] == "proposed"
-    assert statuses(s)["handoffs"] == "withdrawn"
+    _ = interviewed(s)
+    harness = checker(s)
+    harness.member_check([2], {2: FEES})
+    assert records(s)[0][1][2] == (2, "correction", ("cxn.test.ground",))
+    assert statuses(harness)["the fees"] == "proposed"
+    assert statuses(harness)["handoffs"] == "withdrawn"
 
 
 def test_a_line_whose_words_hold_curly_quotes_is_rejected_by_place(s: Session):
-    moves = [s.opened(), *s.exchange(QUOTED, UNREAD, UNREAD)]
-    assert [m.kind for m in moves][-1] == "recap"
-    assert [line[3] for line in moves[-1].lines] == ["“no owner” at all"]
-    _ = s.harness.member_check([0], {})
-    assert recap_records(s) == [("no", ((0, "rejection", ("cxn.test.mean",)),))]
-    assert statuses(s) == {"“no owner” at all": "reopened"}
+    _ = interviewed(s, QUOTED)
+    harness = checker(s)
+    harness.member_check([0], {})
+    assert records(s) == [("no", ((0, "rejection", ("cxn.test.mean",)),))]
+    assert statuses(harness) == {"“no owner” at all": "reopened"}
 
 
-def test_a_member_check_is_refused_unless_the_last_move_is_a_recap(s: Session):
-    _ = s.opened()  # the first question is pending
+def test_a_member_check_on_an_open_session_is_refused(s: Session):
+    _ = s.opened()
+    _ = s.exchange(MEANING, HOLD)
+    before = s.events()
+    for harness in (s.harness, checker(s)):
+        with pytest.raises(HarnessError):
+            harness.member_check([], {})
+    assert s.events() == before
+
+
+def test_a_member_check_of_a_session_with_no_line_is_refused(s: Session):
+    _ = interviewed(s, UNREAD)
     before = s.events()
     with pytest.raises(HarnessError):
-        _ = s.harness.member_check([], {})
+        checker(s).member_check([], {})
     assert s.events() == before
-    _ = to_the_recap_from_the_first_question(s)
+
+
+@pytest.mark.parametrize(
+    ("rejected", "corrections"), [([3], {}), ([-1], {}), ([0], {1: COSTLY})]
+)
+def test_a_place_that_is_not_a_rejected_line_is_refused(
+    s: Session, rejected: list[int], corrections: dict[int, str]
+):
+    _ = interviewed(s)
     before = s.events()
-    for rejected, corrections in (([3], {}), ([-1], {}), ([0], {1: COSTLY})):
-        with pytest.raises(HarnessError):
-            _ = s.harness.member_check(rejected, corrections)
-        assert s.events() == before
-    _ = s.harness.member_check([], {})
-    closed = s.events()
-    with pytest.raises(HarnessError):  # asked once: the recap is answered
-        _ = s.harness.member_check([], {})
-    assert s.events() == closed
-
-
-def to_the_recap_from_the_first_question(s: Session) -> Move:
-    moves = s.exchange(
-        *("Decentralization means nobody owns it.", "Decentralization is too slow.")
-    )
-    moves += s.exchange("Because of the handoffs.", UNREAD)
-    assert moves[-1].kind == "recap"
-    return moves[-1]
+    with pytest.raises(HarnessError):
+        checker(s).member_check(rejected, corrections)
+    assert s.events() == before
 
 
 def test_a_member_check_while_a_turn_waits_for_its_move_is_refused(s: Session):
-    _ = to_the_recap(s)
-    _ = s.harness.turn("yes")
+    _ = interviewed(s)
+    _ = s.harness.turn(UNREAD)
     with pytest.raises(HarnessError):
-        _ = s.harness.member_check([], {})
+        s.harness.member_check([], {})
 
 
-def test_a_correction_no_form_reads_leaves_the_rejection_and_keeps_its_words(
+def test_a_view_is_checked_once_and_again_after_a_later_analysis(s: Session):
+    """Once per showing: the same view under the same grammar is not checked twice; under the grammar a later analysis
+    gave, it is a new showing, of the lines as they then stand."""
+    _ = interviewed(s)
+    assert not member_checked(s.events(), "g-fake")
+    checker(s).member_check([1], {})
+    assert member_checked(s.events(), "g-fake")
+    once = s.events()
+    with pytest.raises(HarnessError):
+        checker(s).member_check([], {})
+    assert s.events() == once
+    assert not member_checked(once, "g-later")
+    later = checker(s, LaterGrammar())
+    later.member_check([], {})
+    shown = [e for e in s.events() if e.kind == "recap"]
+    assert [e.grammar for e in shown] == ["g-fake", "g-later"]
+    assert [line[3] for line in shown[1].lines or ()] == ["nobody owns it", "handoffs"]
+    assert records(s)[1][0] == "yes"
+    assert statuses(later)["too slow"] == "reopened"  # what was rejected stays so
+
+
+def test_a_correction_no_form_reads_leaves_the_line_rejected_and_keeps_its_words(
     s: Session,
 ):
-    _ = to_the_recap(s)
-    checked = s.harness.member_check([1], {1: FINE})
-    assert checked.unread == (1,)
-    assert recap_records(s) == [("no", ((1, "rejection", ("cxn.test.hold",)),))]
+    _ = interviewed(s)
+    harness = checker(s)
+    harness.member_check([1], {1: FINE})
+    assert records(s)[0][1][1] == (1, "rejection", ("cxn.test.hold",))
     assert [e.text for e in s.events() if e.kind == "said"][-1] == FINE
-    assert statuses(s)["too slow"] == "reopened"
-    assert s.events()[-1].kind == "closed"
+    assert statuses(harness)["too slow"] == "reopened"
 
 
 def test_an_engine_failure_during_a_member_check_logs_nothing(s: Session):
-    _ = to_the_recap(s)
+    _ = interviewed(s)
     before = s.events()
+    harness = checker(s)
     s.reader.fail = True
     with pytest.raises(EngineUnavailable):
-        _ = s.harness.member_check([1], {1: COSTLY})
+        harness.member_check([1], {1: COSTLY})
     assert s.events() == before
     s.reader.fail = False
-    assert s.harness.member_check([1], {1: COSTLY}).unread == ()
+    harness.member_check([1], {1: COSTLY})
+    assert statuses(harness)["too costly"] == "proposed"
 
 
 def test_the_interviewer_fills_a_correction_the_forms_did_not_read(s: Session):
-    _ = to_the_recap(s)
+    _ = interviewed(s)
     filled: list[str] = []
 
     def fill(harness: Harness, text: str) -> None:
@@ -270,35 +333,60 @@ def test_the_interviewer_fills_a_correction_the_forms_did_not_read(s: Session):
             "position", "decentralization", "fine for us", "m-test"
         )
 
-    checked = s.harness.member_check([1], {1: FINE}, fill=fill)
+    harness = checker(s)
+    harness.member_check([1], {1: FINE}, fill=fill)
     assert filled == [FINE]
-    assert checked.unread == ()  # the interviewer's reading stands in the line's place
-    assert recap_records(s) == [("no", ((1, "rejection", ("cxn.test.hold",)),))]
-    assert statuses(s)["fine for us"] == "proposed"
-    assert [e.kind for e in s.events()][-3:] == ["said", "agent_fill", "closed"]
+    assert statuses(harness)["fine for us"] == "proposed"
+    assert [e.kind for e in s.events()][-2:] == ["said", "agent_fill"]
 
 
-@pytest.mark.parametrize(
-    ("rejected", "corrections"), [([1], {}), ([1], {1: COSTLY}), ([], {})]
-)
-def test_a_session_closed_by_its_member_check_stays_closed(
-    s: Session, rejected: list[int], corrections: dict[int, str]
+def test_growth_learns_from_an_agent_reading_that_stood_through_the_member_check(
+    s: Session,
 ):
-    """Asked once: a turn after the check gets the close, never another recap, whatever the check answered."""
-    _ = to_the_recap(s)
-    _ = s.harness.member_check(rejected, corrections)
-    _ = s.harness.turn(UNREAD)
-    assert s.harness.next() == Move("close", text=CLOSING_LINE)
-    kinds = [e.kind for e in s.events()]
-    assert (kinds.count("recap"), kinds.count("closed")) == (1, 1)
+    """The batch's rule (``growth.batch._stood``): an agent reading the person saw in their view and left as it is."""
+
+    def propose(harness: Harness, text: str) -> None:
+        if text == UNREAD:
+            _ = harness.propose_fill("meaning", TOPIC, "mostly about trust", "m-test")
+
+    _ = s.opened()
+    _ = s.exchange(UNREAD, propose=propose)
+    _ = s.harness.end()
+    assert _stood(s.events()) == set()  # no member check yet: nothing to learn from
+    harness = checker(s)
+    harness.member_check([], {})
+    (entry,) = [f for fills in harness.state().fills.values() for f in fills]
+    assert (entry.source, entry.status) == ("agent", "confirmed")
+    assert _stood(s.events()) == {identity(entry)}
+    assert credits(s) == [("elaborated_yes", ())]  # no construction read it
 
 
-def test_a_session_after_its_member_check_is_closed_on_resume(s: Session):
-    _ = to_the_recap(s)
-    _ = s.harness.member_check([1], {1: COSTLY})
+def test_a_line_the_agent_also_read_credits_no_construction(s: Session):
+    """The agent proposed, word for word, what a seed form read: the entry is one (``also_agent``). The person
+    confirmed the agent's reading as much as the form's, so no construction is credited."""
+
+    def propose(harness: Harness, text: str) -> None:
+        if text == MEANING:
+            _ = harness.propose_fill("meaning", TOPIC, "nobody owns it", "m-test")
+
+    _ = s.opened()
+    _ = s.exchange(MEANING, propose=propose)
+    _ = s.harness.end()
+    harness = checker(s)
+    harness.member_check([], {})
+    assert set(statuses(harness).values()) == {"confirmed"}
+    assert credits(s) == [("elaborated_yes", ())]
+    assert not s.standing_path.exists()
+
+
+def test_a_checked_session_is_closed_on_resume(s: Session):
+    _ = interviewed(s)
+    checked = checker(s)
+    checked.member_check([1], {1: COSTLY})
     before = s.events()
     again = s.new_harness()
     _ = again.start()
+    assert again.places() == []
     assert again.next() == Move("close", text=CLOSING_LINE)
     assert s.events() == before
-    assert again.state() == s.harness.state()
+    assert again.state() == checked.state()

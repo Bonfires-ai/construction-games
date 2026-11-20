@@ -1,18 +1,16 @@
 """A session's state graph, recomputed by folding its input log against a reader.
 
 Two kinds of thing are kept apart. Readings (what ``read`` returns for a turn) depend on the reader. Inputs do not:
-what the person said, the agent's fills, and the person's replies. A reply is recorded against the exact words it
-answered and is never moved onto other words, whatever this fold's reader reads.
+what the person said, the agent's fills, and the person's member check. A member check's answer is recorded against
+the exact words it answered and is never moved onto other words, whatever this fold's reader reads.
 
-What a reply answers is an input. A turn answers the ``asked`` or ``recap`` event before it (``paired``). When that
-move put something to the person (``put``: a recap's lines, the reading a question carried), the harness decided, once, when the turn was given and under the session's one grammar, what the
-turn answered and how, and logged it as the turn's ``answered`` record (``records``), an empty one when it answered
-nothing (uptake, a turn that is no reply). The fold applies that record and nothing else, and never reads a turn to
-find whether it is a reply: per recorded answer, the line it names is confirmed (a yes), withdrawn (a correction) or
-reopened (a rejection); every other line is left as it is. So another grammar never moves a reply, nor makes a turn a
-reply or no reply. A turn with no record answered nothing; only a log's last turn can still be undecided
-(``undecided``: the process stopped before its record), and a resume decides it. A question that carried nothing puts
-nothing, so a turn answering it has no record.
+A turn answers the ``asked`` or ``recap`` event before it (``paired``). A turn that answers a question is a turn and
+nothing more: it is read at the question's place, and no "yes" or "no" in it judges a reading. A ``recap`` event is a
+showing of the person's view at their member check, after the interview (``Harness.member_check``); the turn that
+answers it holds no words, and what it answered is its ``answered`` record (``records``), decided once, when it was
+given. The fold applies that record and nothing else: per recorded answer, the line it names is confirmed (a yes),
+withdrawn (a correction) or reopened (a rejection). So another grammar never moves an answer. A turn with no record
+answered nothing.
 
 Keys. A key is ``(state, about_key)``; ``about_key`` is the ``about`` squashed (lowercased, whitespace collapsed).
 ``meaning`` is keyed by the session's topic whatever an effect's ``about`` says. The parent of a position is the
@@ -27,8 +25,8 @@ words came from. Entries are never merged by resemblance: texts that differ afte
 The fold has three phases, each a function:
 
 1. ``_collect`` walks the events once, in ``seq`` order, and gathers candidate entries (construction readings and
-   agent fills), the replies (to carried readings and to the recap, from the records), the asked-empty
-   marks and the gaps. Nothing is judged here.
+   agent fills), the replies (a member check's answers, from its record), the asked-empty marks and the gaps. Nothing
+   is judged here.
 2. ``_resolve`` turns candidates into entries (one per identity), then applies each reply to the entry with
    exactly its identity, adding a ``source="reply"`` entry when this fold's reader gave none: a recorded yes
    confirms, a correction withdraws, a rejection reopens. Last, repeats are dropped: an entry no reply names whose
@@ -42,13 +40,8 @@ key was reachable is checked once, before it is logged, by the harness through `
 
 A failed turn. A ``failed`` event names (``turn``) a ``said`` event the live harness could not read when it was given.
 That turn answers nothing, live and on replay (``paired``, the one pairing rule the fold, the harness and the replay
-share): it is read with no ``asked``, any record of it is ignored (it confirms, corrects and rejects nothing), it
-leaves no asked-empty mark, and the question or recap that was pending before it is still pending after it,
-for the next turn to answer. Whatever else it says is read into ordinary proposed entries.
-
-The reply word (``reply_of``) is the harness's, when it decides a record: that of a turn's first sentence read as a
-reply, after only leading sentences the kernel applied no root to ("Okay. Yes." is a yes; in "Because of the handoffs.
-No one …" a root read the first sentence, whatever was asked, so the "No" replies nothing).
+share): it is read with no ``asked``, it leaves no asked-empty mark, and the question that was pending before it is
+still pending after it, for the next turn to answer. Whatever it says is read into ordinary proposed entries.
 """
 
 from __future__ import annotations
@@ -322,46 +315,6 @@ def paired(events: Iterable[Event]) -> tuple[dict[int, Event | None], Event | No
     return answers, pending
 
 
-def carried(event: Event, topic: str) -> tuple[Key, str, int] | None:
-    """The reading an ``asked`` event carried into its question (``log``): the key of the entry the asked key hangs
-    under (the topic's meaning for a position, the position for a reason, objection, condition or link, the reason for
-    an example; the meaning keyed by ``topic``), its words as logged and the ``seq`` of the turn they came from. None
-    for any other event, a question about the meaning (it hangs under nothing) or about a state outside the schema,
-    and a question that carried nothing (no words, or no turn)."""
-    if event.kind != "asked" or event.state not in PARENT or event.turn is None:
-        return None
-    words = event.text or ""
-    if not squash(words):
-        return None
-    name = squash(topic)
-    parent = _parent(name, _key(name, event.state, event.about or ""))
-    if parent is None:
-        return None
-    return parent, words, event.turn
-
-
-def put(event: Event | None, topic: str) -> tuple[Line, ...]:
-    """What the move ``event`` put to the person for a reply to answer, one line ``(state, about, turn, text, to)``
-    (``log.Line``) per thing: a recap's lines; a question's one line, the reading it carried (``carried``: the entry
-    of the key it hangs under). () for anything else: no move, a question that carried nothing. A turn that answers a
-    move with a line (``paired``) has an ``answered`` record (``answerable``)."""
-    if event is None:
-        return ()
-    if event.kind == "recap":
-        return event.lines or ()
-    held = carried(event, topic)
-    if held is None:
-        return ()
-    (state, _), words, turn = held
-    return ((state, event.about or "", turn, words, None),)
-
-
-def answerable(event: Event | None, topic: str) -> bool:
-    """Whether a turn that answers the move ``event`` (``paired``) is one whose ``answered`` record says what it
-    answered: the move put something to the person (``put``): a recap, a question that carried a reading."""
-    return bool(put(event, topic))
-
-
 def records(events: Iterable[Event]) -> dict[int, Event]:
     """The ``answered`` record of each turn of the session ``events``, by the turn's ``seq``: the first one in ``seq``
     order (a later one for the same turn is ignored). ``ValueError`` for a record that names no turn."""
@@ -373,41 +326,6 @@ def records(events: Iterable[Event]) -> dict[int, Event]:
             raise ValueError(f"answered event {event.seq} carries no turn")
         _ = found.setdefault(event.turn, event)
     return found
-
-
-def trailing(
-    events: Sequence[Event],
-) -> tuple[list[Event], Event, list[Event]] | None:
-    """When the log ``events`` (a session's, in ``seq`` order) ends in a ``said`` event followed by nothing but that
-    turn's ``answered`` record and ``graded`` events: the events before it, the turn and the events after it; else
-    None. Only such a turn can still lack its record or grades: anything logged after a turn follows its record."""
-    at = next(
-        (i for i in range(len(events) - 1, -1, -1) if events[i].kind == "said"), None
-    )
-    if at is None:
-        return None
-    said, after = events[at], list(events[at + 1 :])
-    if not all(
-        event.kind in ("answered", "graded") and event.turn == said.seq
-        for event in after
-    ):
-        return None
-    return list(events[:at]), said, after
-
-
-def undecided(events: Iterable[Event], topic: str) -> Event | None:
-    """The turn of the session ``events`` whose reply is not decided yet: its last turn (``trailing``), when it answers
-    a move that put something to the person (``answerable``) and has no ``answered`` record, the process having
-    stopped before it was logged. A resume (under the session's grammar) decides it. None when there is none: any
-    other turn with no record answered nothing."""
-    ordered = sorted(events, key=lambda event: event.seq)
-    found = trailing(ordered)
-    if found is None:
-        return None
-    before, said, after = found
-    if any(event.kind == "answered" for event in after):
-        return None
-    return said if answerable(paired(before)[1], topic) else None
 
 
 def fold(
@@ -461,10 +379,10 @@ class _Arrived:
 
 @dataclass(frozen=True)
 class _Reply:
-    """A person's answer, at ``seq``, to ``words`` (and ``to``) from ``turn`` under ``key``, as a carried
-    question or the recap put them, taken from the turn's ``answered`` record: ``answer`` is "yes" for a recorded yes,
-    "no" for a recorded correction or rejection; ``corrected`` for a recorded correction (the harness found, when the
-    reply was given, a reading of other words, or another target, under that key)."""
+    """A person's answer, at ``seq``, to ``words`` (and ``to``) from ``turn`` under ``key``, as a showing of their
+    view put them, taken from the turn's ``answered`` record: ``answer`` is "yes" for a recorded yes, "no" for a
+    recorded correction or rejection; ``corrected`` for a recorded correction (the harness found, when the answer was
+    given, a reading of other words, or another target, under that key)."""
 
     key: Key
     about: str
@@ -527,8 +445,9 @@ def _collect_said(
     read: ReadFn,
     record: Event | None,
 ) -> None:
-    """The turn ``event``: its readings (candidates), its gap, the asked-empty mark of the question it answers, and
-    what it answered of what ``pending`` put to the person, as its ``answered`` ``record`` says (``_answered``)."""
+    """The turn ``event``: its readings (candidates), its gap, the asked-empty mark of the question it answers, and,
+    when ``pending`` is a showing of the person's view (a ``recap`` event), what the turn answered of its lines, as its
+    ``answered`` ``record`` says (``_answered``)."""
     asked: Key | None = None
     if pending is not None and pending.state in PARENT:
         asked = _key(topic, pending.state, pending.about or "")
@@ -561,10 +480,10 @@ def _collect_said(
 
     if pending is None:
         return
-    if pending.kind == "asked" and asked is not None:
-        if all(_fill_key(fill) != asked for fill in readings):
-            out.asked_empty.add(asked)
-    _answered(out, topic, event, put(pending, topic), record)
+    if pending.kind == "recap":
+        _answered(out, topic, event, pending.lines or (), record)
+    elif asked is not None and all(_fill_key(fill) != asked for fill in readings):
+        out.asked_empty.add(asked)
 
 
 def _answered(
@@ -574,11 +493,11 @@ def _answered(
     listed: Sequence[Line],
     record: Event | None,
 ) -> None:
-    """The replies of the turn ``event`` to what its move put to the person (``listed``: ``put``), as its ``answered``
-    ``record`` says, and nothing else: per answer, the line at its index gets the recorded grade (a yes confirms, a
-    correction withdraws, a rejection reopens). With no record, nothing: the turn answered nothing. Nothing here reads
-    the turn, so another grammar never moves a reply, nor makes a turn a reply or no reply. A line of a state outside
-    the schema, or of no words, is skipped. ``ValueError`` for an answer that names no line or carries no grade."""
+    """The answers of the turn ``event`` to the lines its showing put to the person (``listed``: a ``recap`` event's
+    lines), as its ``answered`` ``record`` says, and nothing else: per answer, the line at its index gets the recorded
+    grade (a yes confirms, a correction withdraws, a rejection reopens). With no record, nothing: the turn answered
+    nothing. Nothing here reads the turn, so another grammar never moves an answer. A line of a state outside the
+    schema, or of no words, is skipped. ``ValueError`` for an answer that names no line or carries no grade."""
     if record is None:
         return
     for index, grade, _ in record.answers or ():
@@ -601,21 +520,6 @@ def _answered(
                 corrected=grade == "correction",
             )
         )
-
-
-def reply_of(reads: Sequence[Read]) -> Literal["yes", "no"] | None:
-    """The reply word a turn read as ``reads`` gives: that of the first read that is a reply, skipping only leading
-    reads the kernel applied no root to (unread and not ``rooted``: "Okay.", "Hmm.", a question, a sentence whose
-    planning raised). Any other read ends the search: a reading, and a sentence a root read that gave no effect (an
-    answer form gated off by the asked state, a plan that did not end answered). So a reply token the reader peels off
-    a sentence after it ("Because of the handoffs. No one …", whatever was asked) replies nothing. None when no read
-    qualifies."""
-    for read in reads:
-        if read.reply is not None:
-            return read.reply
-        if not read.unread or read.rooted:
-            return None
-    return None
 
 
 def _collect_agent_fill(

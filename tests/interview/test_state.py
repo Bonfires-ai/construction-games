@@ -11,9 +11,8 @@ from typing import cast
 
 import pytest
 
-from construction_games.interview.grade import grade
-from construction_games.interview.harness import answered
 from construction_games.interview.log import Answer, Event, EventKind, InputLog
+from construction_games.interview.recap import checked
 from construction_games.interview.schema import Status
 from construction_games.interview.state import (
     Effect,
@@ -27,7 +26,6 @@ from construction_games.interview.state import (
     fold,
     identity,
     paired,
-    reply_of,
     squash,
 )
 
@@ -233,25 +231,25 @@ class Script:
         return self.last.seq
 
     def reply(self, text: str, read: ReadFn | None = None) -> int:
-        """A turn and, right after it, its ``answered`` record, as the harness logs them: what the turn answered of
-        what the pending move put to the person, decided once under the session's reader (``read``, this module's
-        ``TABLE`` by default). After a recap of one line (``listed``) the record is the grade of the reply against
-        that line alone (``grade.grade``: a yes confirms it, a no with other words for its key corrects it, any other
-        no rejects it), the record a reply that names the line is given; after anything else it is the harness's own
-        rule (``harness.answered``). The fold applies that record under any reader."""
-        before = list(self.events)
-        pending = paired(before)[1]
+        """A turn and, when it answers a showing of one line (``listed``), its ``answered`` record right after it: what
+        the turn answered of that line, decided once under the session's reader (``read``, this module's ``TABLE`` by
+        default). The fold applies a record whatever decided it, so these tests write one from the turn's words (the
+        live member check has none: ``Harness.member_check``): the first "yes" or "no" read in the turn answers, a yes
+        confirms the line (elaborated when the turn reads anything more), a no with other words for its key corrects
+        it and any other no rejects it (``recap.checked``); a turn with neither answers nothing. A turn that answers a
+        question has no record. The fold applies the record under any reader."""
+        pending = paired(self.events)[1]
         turn = self.said(text)
-        read = read or FakeRead(TABLE)
-        if pending is not None and pending.kind == "recap" and pending.lines:
-            ((state, about, _, words, to),) = pending.lines
-            key = (state, squash(TOPIC if state == "meaning" else about))
-            reads = read(text, None)
-            verdict = grade(reads, asked=key, words=words, to=to)
-            reply = reply_of(reads)
-            answers: tuple[Answer, ...] = () if verdict is None else ((0, verdict, ()),)
-        else:
-            reply, answers = answered(before, text, read, TOPIC)
+        if pending is None or pending.kind != "recap" or not pending.lines:
+            return turn
+        reads = (read or FakeRead(TABLE))(text, None)
+        reply = next((r.reply for r in reads if r.reply is not None), None)
+        answers: tuple[Answer, ...] = ()
+        if reply == "yes":
+            more = any(r.effects for r in reads)
+            answers = ((0, "elaborated_yes" if more else "bare_yes", ()),)
+        elif reply == "no":
+            answers = ((0, checked(pending.lines, {0}, {0: reads}, TOPIC)[0], ()),)
         self.events.append(
             Event(
                 "answered",
