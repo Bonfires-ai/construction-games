@@ -22,18 +22,22 @@ left for the next analysis. The analysis covers the finished ones:
    the forms do not read, then the category grammars), so each says when it begins and, when it ends, what it sent,
    added, refused and failed (failures by fixed reason: ``FAILURES``). A request a later pass of the same run makes again (its sentence still unread) is
    answered from the first reply, not sent again (``_Once``). A pass whose every model request failed (a wrong model
-   id, a bad key) is no saturation: the analysis stops there (``ModelFailed``), with no snapshot written.
+   id, a bad key) is no saturation: the analysis stops there (``ModelFailed``), with no snapshot written. In each
+   pass's category step the category pick comes first (``_Coder``, by the ``--picker``): a counted reading no category
+   reads is picked, once, among its topic and state's categories (seed or grown so far) and "none of these"; one filed
+   under a category is that category's and is never offered to the category proposer, which is offered only the
+   readings picked "none of these" (a single text may make a category). Readings a pass's new forms make are picked in
+   that pass's category step, before the proposer, by the same rule.
 3. The final grammar is built and the covered sessions replayed under it. Each member check's correction no reading
    holds yet (``recap.corrections``) goes to the analyst (``roles.ModelNoter``, offline ``NoNotes``): what it notes is
    held to an interviewer's bounds (a quote found word for word in the correction, not a bare yes or no, a reachable
    key with an ``about``) and logged on the session's own log as an ``agent_fill`` that names the correction's turn
    (``turn``), so the fold reads it against that turn whatever came after. The record of the member check is not
    moved: a correction only the analyst reads keeps its grade (``rejection``).
-4. Every reading the table tallies is coded (``analysis.codes``, by the ``--picker``): one no category reads gets a
-   category picked among its topic and state's or "none of these" (left to the category proposer, which may make a
-   category of a single text), and every reading a sentiment. A code is made once per reading and kept in
-   ``codes.json``; the batches are given the codes, so a reading coded to a category is not offered to the category
-   proposer again. It says what it coded (``_coding_line``: counts only).
+4. Every reading the table tallies gets its sentiment picked (``analysis.codes``, by the ``--picker``), and a reading
+   the passes never met (an analyst's note) that no category reads gets its category pick too. Each pick is made once
+   per reading and kept in ``codes.json`` (saved whatever stops the analysis). It says what it coded, the passes'
+   category picks included (``_coding_line``: counts only).
 5. The table is built with every fill categorised by the categories the final set holds (``categories.categorise``,
    each topic and state's category grammar built on the engine once every read is done, else the reading's code), and
    the snapshot written (``analysis.snapshot``): the findings, their ground, the grammar, the covered sessions with the
@@ -73,6 +77,7 @@ from memory_kernel.runtime.engine import RuntimeEngine, RuntimeEngineError
 from construction_games import roles
 from construction_games.analysis.categories import (
     Categories,
+    Category,
     CategoryProposer,
     CategorySet,
     CodedAs,
@@ -89,12 +94,14 @@ from construction_games.analysis.codes import (
     Code,
     Coded,
     Picker,
-    code,
     key,
     load_codes,
     options,
+    pick_category,
+    pick_sentiment,
     save_codes,
 )
+from construction_games.analysis.statements import counts
 from construction_games.analysis.snapshot import (
     SNAPSHOT,
     Snapshot,
@@ -253,34 +260,30 @@ def analyse(
     if not new and not (previous is not None and previous.uncoded):
         return replace(counted, standing=previous)
     codes = load_codes(data_dir)
-
-    def coded(sid: str, fill: Fill) -> str | None:
-        found = codes.get(key(sid, fill))
-        return found.category if found is not None else None
-
-    head, reports = _grow(
-        data_dir,
-        finished,
-        seed,
-        engine,
-        versions,
-        store,
-        forms,
-        grouper,
-        say,
-        tally,
-        coded,
-    )
-    grammar = build_version(seed, head, engine)
-    replays, notes = _read(finished, grammar, noter, model)
-    categories = category_base(store, seed)
-    say("Categorising every reading with the category grammars: this takes a few minutes.")  # fmt: skip
-    spent = tally.total()
-    try:
-        categorised, felt, made_codes = _categorised(
-            replays, grammar, categories, engine, seed, picker, codes
+    coder = _Coder(codes, picker, seed)
+    try:  # the codes made so far are kept, whatever stops the analysis
+        head, reports = _grow(
+            data_dir,
+            finished,
+            seed,
+            engine,
+            versions,
+            store,
+            forms,
+            grouper,
+            say,
+            tally,
+            coder,
         )
-    finally:  # the codes made so far are kept, whatever stops the analysis
+        grammar = build_version(seed, head, engine)
+        replays, notes = _read(finished, grammar, noter, model)
+        categories = category_base(store, seed)
+        say("Categorising every reading with the category grammars: this takes a few minutes.")  # fmt: skip
+        spent = tally.total()
+        categorised, felt, made_codes = _categorised(
+            replays, grammar, categories, engine, seed, picker, codes, coder.made
+        )
+    finally:
         save_codes(data_dir, codes)
     say(_coding_line(made_codes, tally.total().minus(spent)))
     made = _now()
@@ -581,12 +584,14 @@ def _categorised(
     seed: Seed,
     picker: Picker,
     codes: dict[str, Code],
+    made: Coded | None = None,
 ) -> tuple[Categorise, Categorise, Coded]:
     """The table's categorise callable and the readings' sentiments, as lookups: each entry the table will categorise
     (``cell_entries``) categorised now, one topic and state's category grammar at a time (built only where the set
-    holds phrasings), and coded by ``picker`` when ``codes`` holds no code of it (``analysis.codes.code``: its
-    category when none reads it, its sentiment), each code made added to ``codes``; then its category is the one read,
-    else its code's (``categorise``'s last step). What was coded, as counts."""
+    holds phrasings), and coded by ``picker`` where ``codes`` lacks a pick of it: its category when none reads it and
+    the passes did not pick one (a reading they never met: an analyst's note), then its sentiment. Each pick is kept in
+    ``codes``, and a reading's category is the one read, else its code's (``categorise``'s last step). What was coded,
+    as counts, added to ``made`` (the passes' category picks)."""
     entries: dict[Place, list[tuple[str, Fill]]] = {}
     for sid, session in sessions_of(replays).items():
         for place, fills in cell_entries({sid: session}).items():
@@ -594,7 +599,7 @@ def _categorised(
     source = {c.id: c.source for c in categories.categories}
     found: dict[tuple[str, Fill], str | None] = {}
     felt: dict[tuple[str, Fill], str | None] = {}
-    made = Coded()
+    made = made if made is not None else Coded()
     for (topic, state), pairs in sorted(entries.items()):
         taught = [
             c
@@ -612,26 +617,24 @@ def _categorised(
         finally:
             if reader is not None:
                 reader.close()
-        choices = options(categories, seed, topic, state)
+        choices = options(categories.categories, seed, topic, state)
         for (sid, fill), category in zip(pairs, read, strict=True):
             at = key(sid, fill)
-            if at not in codes:
-                given = code(
-                    fill.text, topic, state, None if category else choices, picker
-                )
-                if given is None:
-                    made.failed += 1
-                else:
-                    codes[at] = given
-                    made.sentiments[given.sentiment] += 1
-                    picked = source.get(given.category or "")
-                    if category is None and picked is None:
-                        made.none += 1
-                    elif category is None and picked == "seed":
-                        made.seed += 1
-                    elif category is None:
-                        made.grown += 1
             held = codes.get(at)
+            if held is None and category is None:
+                held = pick_category(fill.text, topic, state, choices, picker)
+                if held is not None:
+                    codes[at] = held
+                    _count_pick(made, held.category, source)
+            elif held is None:  # a category reads it: no category pick
+                held = codes[at] = Code(None, None)
+            if held is not None and held.sentiment is None:
+                sentiment = pick_sentiment(fill.text, topic, picker)
+                if sentiment is not None:
+                    held = codes[at] = replace(held, sentiment=sentiment)
+                    made.sentiments[sentiment] += 1
+            if held is None or held.sentiment is None:
+                made.failed += 1
             found[(topic, fill)] = category or (held.category if held else None)
             felt[(topic, fill)] = held.sentiment if held else None
     return (
@@ -639,6 +642,45 @@ def _categorised(
         lambda fill, topic: felt.get((topic, fill)),
         made,
     )
+
+
+def _count_pick(made: Coded, category: str | None, source: Mapping[str, str]) -> None:
+    """Count one category pick in ``made``: into a seed category, a grown one (by ``source``), or "none of these"."""
+    picked = source.get(category or "")
+    if picked is None:
+        made.none += 1
+    elif picked == "seed":
+        made.seed += 1
+    else:
+        made.grown += 1
+
+
+class _Coder:
+    """The category pick in a growth pass's category step (``categories.CodedAs``): asked, for a reading no category
+    reads, before the category proposer is offered it, it gives the category the reading is coded to. The first time,
+    for a reading that counts (the table's selection), it picks it among the reading's group's categories and "none
+    of these" (``analysis.codes.pick_category``) and keeps the pick in ``codes``, counted in ``made``: it is never made
+    again, and a reading filed under a category is never offered to the proposer. A failed pick keeps nothing: the
+    reading is offered, and picked again later in the run. Its sentiment is picked after the passes."""
+
+    def __init__(self, codes: dict[str, Code], picker: Picker, seed: Seed) -> None:
+        self.codes: dict[str, Code] = codes
+        self.picker: Picker = picker
+        self.seed: Seed = seed
+        self.made: Coded = Coded()
+
+    def __call__(
+        self, sid: str, fill: Fill, topic: str, held: Sequence[Category]
+    ) -> str | None:
+        at = key(sid, fill)
+        if at not in self.codes and counts(fill):
+            choices = options(held, self.seed, topic, fill.state)
+            picked = pick_category(fill.text, topic, fill.state, choices, self.picker)
+            if picked is not None:
+                self.codes[at] = picked
+                _count_pick(self.made, picked.category, {c.id: c.source for c in held})
+        found = self.codes.get(at)
+        return found.category if found is not None else None
 
 
 def _coding_line(made: Coded, used: Used) -> str:

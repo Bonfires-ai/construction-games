@@ -700,15 +700,17 @@ def test_a_single_uncategorised_reading_is_offered_to_the_proposer_alone():
 
 def test_a_reading_coded_to_a_category_is_not_offered_again():
     """``categorise``'s last step is the reading's code: a reading the picker coded to a category is that category's
-    from then on, so the proposer is not offered it; one coded "none of these" (no category) is."""
+    from then on, so the proposer is not offered it; one coded "none of these" (no category) is. The code is asked for
+    a reading no category reads, before the proposer, with its session, its topic and its group's categories (what a
+    pick chooses among)."""
     replays = {
         sid: agent_meaning(sid, words)
         for sid, words in (("s-1", "nobody runs it"), ("s-2", "it has no boss"))
     }
-    seen: list[tuple[str, str]] = []
+    seen: list[tuple[str, str, str, list[str]]] = []
 
-    def coded(sid: str, fill: Fill) -> str | None:
-        seen.append((sid, fill.text))
+    def coded(sid: str, fill: Fill, topic: str, held: Sequence[Category]) -> str | None:
+        seen.append((sid, fill.text, topic, [c.id for c in held]))
         return "c-slow" if sid == "s-1" else None
 
     proposer = proposing()
@@ -722,7 +724,10 @@ def test_a_reading_coded_to_a_category_is_not_offered_again():
         coded,
     )
     assert proposer.calls == [CategoryCall(("it has no boss",), "meaning", TOPIC)]
-    assert seen == [("s-1", "nobody runs it"), ("s-2", "it has no boss")]
+    assert seen == [
+        ("s-1", "nobody runs it", TOPIC, []),  # SEED's categories are positions
+        ("s-2", "it has no boss", TOPIC, []),
+    ]
     fill = replays["s-1"].state.fills[("meaning", TOPIC)][0]
     assert categorise(fill, TOPIC, grammar_with({}), None, "c-slow") == "c-slow"
     assert categorise(fill, TOPIC, grammar_with({}), None) is None

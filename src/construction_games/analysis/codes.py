@@ -2,19 +2,21 @@
 for each counted statement), each made by a picker among given options (``Picker``: the chat model's,
 ``roles.ModelPicker``, or Jev's, ``roles.JevPicker``, by ``study analyse --picker``).
 
-``code`` makes one reading's code. When no category reads it (``categories.categorise``), its category is picked among
-the categories of its topic and state (``options``: a seed category offered as its label and claim, a grown one as its
-label) and "none of these" (``NONE_OF_THESE``), the last. A pick of a category is the reading's category from then on
-(``categorise``'s last step); "none of these" leaves it to the category proposer. Then, for every reading, its
-sentiment: the person's stance toward the topic in that statement, picked among exactly ``SENTIMENTS``. Every option
-list goes in one pick, however long. A failed pick keeps no code, so the next analysis picks for that reading again
-(``study analyse`` counts it as work).
+A reading's code has two picks. When no category reads it (``categories.categorise``), its category is picked
+(``pick_category``) among the categories of its topic and state (``options``: a seed category offered as its label and
+claim, a grown one as its label) and "none of these" (``NONE_OF_THESE``), the last. ``study analyse`` makes this pick
+in a growth pass's category step, before the category proposer is offered the reading: a pick of a category is the
+reading's category from then on (``categorise``'s last step), and is never offered to the proposer; "none of these"
+leaves it to the proposer. Then, after the passes, every reading's sentiment (``pick_sentiment``): the person's stance
+toward the topic in that statement, picked among exactly ``SENTIMENTS`` (a reading the passes never met, an analyst's
+note, gets its category pick then too). Every option list goes in one pick, however long. A failed pick keeps nothing of it, so the next
+analysis makes it again (``study analyse`` counts a reading with no sentiment as work).
 
 Where a code lives: ``codes.json`` (``CODES``) under the private data directory, written whole and atomically
 (``save_codes``), keyed by what identifies a reading across runs (``key``: its session, the turn it reads, its state
 and a digest of its words) -> its category id (null when none was picked: "none of these", or a category already read
-it) and its sentiment. A reading already coded is never sent again; a reading that no longer stands is simply not
-looked up. Nothing is logged to a session.
+it) and its sentiment (null until it is picked). Each pick is made once per reading; a reading that no longer stands
+is simply not looked up. Nothing is logged to a session.
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, cast
 
-from construction_games.analysis.categories import CategorySet
+from construction_games.analysis.categories import Category
 from construction_games.growth.versions import write_atomically
 from construction_games.interview.state import Fill
 from construction_games.seed.model import Seed
@@ -39,10 +41,11 @@ __all__ = [
     "Code",
     "Coded",
     "Picker",
-    "code",
     "key",
     "load_codes",
     "options",
+    "pick_category",
+    "pick_sentiment",
     "save_codes",
 ]
 
@@ -66,10 +69,11 @@ class Picker(Protocol):
 
 @dataclass(frozen=True)
 class Code:
-    """One reading's code: the category picked for it (None: "none of these", or none was asked) and its sentiment."""
+    """One reading's code: the category picked for it (None: "none of these", or none was asked) and its sentiment
+    (None: not picked yet)."""
 
     category: str | None
-    sentiment: str
+    sentiment: str | None
 
 
 @dataclass
@@ -92,41 +96,40 @@ def key(session: str, fill: Fill) -> str:
 
 
 def options(
-    categories: CategorySet, seed: Seed, topic: str, state: str
+    categories: Sequence[Category], seed: Seed, topic: str, state: str
 ) -> list[tuple[str | None, str]]:
-    """The category pick's options for a reading of ``state`` on ``topic``, each with the id it stands for: the set's
+    """The category pick's options for a reading of ``state`` on ``topic``, each with the id it stands for: the given
     categories of that topic and state in order (a seed one as "label: claim", a grown one as its label), then
     "none of these" (no id)."""
     claims = {c.id: c.claim for c in seed.categories}
     held = [
         (c.id, f"{c.label}: {claims[c.id]}" if c.id in claims else c.label)
-        for c in categories.categories
+        for c in categories
         if (c.topic, c.state) == (topic, state)
     ]
     return [*held, (None, NONE_OF_THESE)]
 
 
-def code(
+def pick_category(
     text: str,
     topic: str,
     state: str,
-    choices: Sequence[tuple[str | None, str]] | None,
+    choices: Sequence[tuple[str | None, str]],
     picker: Picker,
 ) -> Code | None:
-    """The code of a reading whose words are ``text``: its category picked among ``choices`` (``options``; None when a
-    category already reads it: no category pick), then its sentiment among ``SENTIMENTS``; None at the first pick that
-    fails or names no option."""
-    category: str | None = None
-    if choices is not None:
-        question = CATEGORY_QUESTION.format(state=state, topic=topic)
-        at = picker.pick(text, question, [option for _, option in choices])
-        if at is None or not 0 <= at < len(choices):
-            return None
-        category = choices[at][0]
-    at = picker.pick(text, SENTIMENT_QUESTION.format(topic=topic), list(SENTIMENTS))
-    if at is None or not 0 <= at < len(SENTIMENTS):
+    """The category pick of a reading whose words are ``text``, among ``choices`` (``options``), as a code whose
+    sentiment is not picked yet; None when the pick fails or names no option."""
+    question = CATEGORY_QUESTION.format(state=state, topic=topic)
+    at = picker.pick(text, question, [option for _, option in choices])
+    if at is None or not 0 <= at < len(choices):
         return None
-    return Code(category, SENTIMENTS[at])
+    return Code(choices[at][0], None)
+
+
+def pick_sentiment(text: str, topic: str, picker: Picker) -> str | None:
+    """The sentiment pick of a reading whose words are ``text``, among ``SENTIMENTS``; None when it fails."""
+    at = picker.pick(text, SENTIMENT_QUESTION.format(topic=topic), list(SENTIMENTS))
+    return SENTIMENTS[at] if at is not None and 0 <= at < len(SENTIMENTS) else None
 
 
 def load_codes(data_dir: Path) -> dict[str, Code]:

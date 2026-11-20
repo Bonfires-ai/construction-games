@@ -22,6 +22,7 @@ from construction_games.analysis.categories import (
     Categories,
     Category,
     CategorySet,
+    add_categories,
     grown,
     seed_categories,
 )
@@ -45,7 +46,12 @@ from construction_games.roles import NoCategories, NoForms, NoJson, NoNotes, NoP
 from construction_games.seed.model import Seed
 from construction_games.study import analyse, main, said
 from construction_games.usage import CutOff, ModelError, Tally, Used
-from tests.analysis.test_categories import agent_meaning
+from tests.analysis.test_categories import (
+    CategoryCall,
+    FakeCategoryProposer,
+    agent_meaning,
+    proposing,
+)
 from tests.growth.test_batch import SEED, TOPIC, asked, closed
 from tests.growth.test_batch import said as turn
 from tests.growth.test_versions import UntouchableEngine, category, grammar_with
@@ -893,6 +899,84 @@ def test_a_reading_no_category_reads_is_picked_into_a_seed_category_and_coded_on
     again = Picking()
     _, _, nothing = coding(seed_categories(MEANINGS), again, codes)
     assert (again.given, nothing) == ([], Coded())
+
+
+class Filing:
+    """A picker that files each text under the option starting with what ``files`` gives it (a category's option, or
+    "none of these"), and gives every reading the sentiment ``critical``; it keeps what each pick was given."""
+
+    def __init__(self, files: dict[str, str]) -> None:
+        self.files: dict[str, str] = files
+        self.given: list[tuple[str, tuple[str, ...]]] = []
+
+    def pick(self, text: str, question: str, options: Sequence[str]) -> int | None:
+        del question
+        self.given.append((text, tuple(options)))
+        wanted = "critical" if tuple(options) == SENTIMENTS else self.files[text]
+        return next((at for at, o in enumerate(options) if o.startswith(wanted)), None)
+
+
+def offered(coder: Any) -> FakeCategoryProposer:
+    """The proposer a growth pass's category step offers the uncategorised readings of ``two_meanings`` to, the
+    ``coder`` asked first."""
+    proposer = proposing()
+    _ = add_categories(
+        two_meanings(),
+        grammar_with({}),
+        seed_categories(MEANINGS),
+        proposer,
+        UntouchableEngine(),  # pyright: ignore[reportArgumentType]
+        "v-1",
+        coder,
+    )
+    return proposer
+
+
+def test_a_reading_filed_under_a_seed_category_by_the_pick_is_never_offered_to_the_proposer():
+    """Fix round 1: in a growth pass's category step, a reading no category reads is picked before the proposer sees
+    it. Filed under a category (a seed one here), it is that category's: the proposer is never offered its text, and
+    it is in the category in the table and in a finding naming it. Its sentiment is picked after the passes, once, and
+    its category is not picked again."""
+    codes: dict[str, Code] = {}
+    picker = Filing({"nobody runs it": OWNED, "it has no boss": OWNED})
+    coder = study._Coder(codes, picker, MEANINGS)  # pyright: ignore[reportPrivateUsage]
+    assert offered(coder).calls == []
+    assert list(codes.values()) == [Code("c-owned", None)] * 2
+    categorised, felt, made = study._categorised(  # pyright: ignore[reportPrivateUsage]
+        two_meanings(),
+        grammar_with({}),
+        seed_categories(MEANINGS),
+        UntouchableEngine(),  # pyright: ignore[reportArgumentType]
+        MEANINGS,
+        picker,
+        codes,
+        coder.made,
+    )
+    assert made == Coded(seed=2, sentiments=Counter({"critical": 2}))
+    assert [options for _, options in picker.given].count(SENTIMENTS) == 2
+    assert (
+        len(picker.given) == 4
+    )  # one category pick and one sentiment pick per reading
+    assert list(codes.values()) == [Code("c-owned", "critical")] * 2
+    snapshot = make(sessions_of(two_meanings()), categorised, MEANINGS, seed_categories(MEANINGS), made=MADE, grammar="v-1", sentiment=felt)  # fmt: skip
+    assert snapshot.table.holders((TOPIC, "meaning", "c-owned")) == ["row-1", "row-2"]
+    assert any(
+        f.kind == "consensus" and f.text_slots["category"] == "c-owned"
+        for f in snapshot.findings
+    )
+
+
+def test_a_reading_picked_none_of_these_is_offered_to_the_proposer():
+    codes: dict[str, Code] = {}
+    filing = Filing({"nobody runs it": OWNED, "it has no boss": NONE_OF_THESE})
+    coder = study._Coder(codes, filing, MEANINGS)  # pyright: ignore[reportPrivateUsage]
+    assert offered(coder).calls == [CategoryCall(("it has no boss",), "meaning", TOPIC)]
+    assert sorted(codes.values(), key=str) == [Code("c-owned", None), Code(None, None)]
+    assert coder.made == Coded(seed=1, none=1)
+    again = Filing({})  # a second pass meets the same readings: nothing is picked again
+    coder = study._Coder(codes, again, MEANINGS)  # pyright: ignore[reportPrivateUsage]
+    assert offered(coder).calls == [CategoryCall(("it has no boss",), "meaning", TOPIC)]
+    assert again.given == []
 
 
 def test_a_grown_category_is_offered_as_its_label_and_a_failed_pick_leaves_the_reading_uncoded():
