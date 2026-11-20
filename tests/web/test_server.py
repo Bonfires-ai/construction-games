@@ -276,6 +276,16 @@ def test_a_link_minted_while_the_server_runs_works(site: Site):
     status, headers, _ = site.request("GET", f"/s/{token}")
     assert status == 200
     assert headers["content-type"].startswith("text/html")
+    later = mint(site.data)[
+        "ethereum"
+    ]  # minted by another process while the server holds the file
+    assert (
+        site.get(f"/api/s/{token}")[0] == 200
+    )  # the server writes the file: it begins a session
+    assert (
+        site.request("GET", f"/s/{later}")[0] == 200
+    )  # and the later link is still there
+    assert set(tokens_of(site.data)) >= {token, later}
 
 
 # -- the rules -------------------------------------------------------------------------------------------------------

@@ -3,16 +3,121 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
 <title>Ask the group</title>
 <link rel="icon" href="data:,">
 <style>
 /*@page.css*/
 </style>
+<style>
+.asking { display: flex; gap: 8px; align-items: flex-end; }
+.answer { display: grid; gap: 22px; }
+.para { display: grid; gap: 8px; }
+.para > p { font-size: 1.05rem; }
+.records { margin-top: 2px; }
+.records ol { margin: 10px 0 0; padding-left: 20px; display: grid; gap: 10px; }
+.records li { padding-left: 2px; }
+.activation dl { margin: 6px 0 0; display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: .85rem; color: var(--soft); }
+.activation dd { margin: 0; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.counted { margin-top: 10px; }
+.forms { display: flex; flex-wrap: wrap; gap: 8px; }
+.forms button { border-radius: 12px; text-align: left; }
+</style>
 </head>
 <body>
-<main id="app"></main>
+<main class="page">
+  <header>
+    <h1>Ask the group</h1>
+    <p class="soft">How do the people interviewed understand a topic? The answer is written over records you can open.</p>
+  </header>
+  <form id="asking" class="asking">
+    <label class="sr" for="question">Your question</label>
+    <textarea id="question" rows="2" placeholder="Where does the group split on decentralization?" autocomplete="off"></textarea>
+    <button id="ask" class="primary" type="submit">Ask</button>
+  </form>
+  <p id="notice" class="notice" role="status" hidden></p>
+  <div id="answer" class="answer" aria-live="polite"></div>
+</main>
 <script>
 /*@page.js*/
+</script>
+<script>
+"use strict";
+const byId = (id) => document.getElementById(id);
+const question = byId("question");
+let busy = false;
+
+function showNotice(text) {
+  byId("notice").textContent = text || "";
+  byId("notice").hidden = !text;
+}
+
+/* one record: its exact sentence, and on request how it was read (its activation) */
+function record(sentence, entry, grammar) {
+  const read = el("details", { className: "activation" },
+    el("summary", { className: "small", text: "How it was read" }),
+    el("dl", {},
+      el("dt", { text: "Constructions" }), el("dd", { text: (entry.constructions || []).join(" ") }),
+      el("dt", { text: "Contributions" }), el("dd", { text: String(entry.contributions) }),
+      el("dt", { text: "Grammar" }), el("dd", { text: grammar })));
+  return el("li", {}, el("p", { text: sentence }), read);
+}
+
+/* the records of some references, the fixed line of what the numbers count under them */
+function records(answer, references, opened) {
+  const entries = answer.activation.records || [];
+  const items = references.map((reference) => {
+    const at = answer.references.indexOf(reference);
+    const entry = entries.find((found) => found.reference === reference) || {};
+    return at < 0 ? null : record(answer.sentences[at], entry, answer.activation.grammar);
+  });
+  const shown = el("details", { className: "records" },
+    el("summary", { className: "small", text: references.length === 1 ? "The record it rests on" : "The " + references.length + " records it rests on" }),
+    el("ol", {}, ...items),
+    el("p", { className: "counted soft small", text: answer.counted }));
+  shown.open = Boolean(opened);
+  return shown;
+}
+
+function forms(given) {
+  if (!given.length) return [el("p", { className: "soft", text: "There is nothing to answer from yet." })];
+  const buttons = given.map((form) => {
+    const button = el("button", { text: capitalised(form), attrs: { type: "button" } });
+    button.addEventListener("click", () => { question.value = capitalised(form); ask(); });
+    return button;
+  });
+  return [el("p", { className: "soft", text: "That question matches nothing yet. These can be asked:" }), el("div", { className: "forms" }, ...buttons)];
+}
+
+function render(answer) {
+  if (answer.withheld) return [el("p", { className: "notice", text: answer.withheld })];
+  if (!answer.sentences.length) return forms(answer.forms || []);
+  if (!answer.account.length) {
+    return [el("p", { className: "soft", text: answer.note }), records(answer, answer.references, true)];
+  }
+  return answer.account.map((paragraph) => el("article", { className: "para" },
+    el("p", { text: paragraph.text }),
+    ...paragraph.quotations.map((quoted) => quotation(quoted.text, quoted.work, quoted.passage)),
+    records(answer, paragraph.references, false)));
+}
+
+async function ask() {
+  const text = question.value.trim();
+  if (busy || !text) return;
+  busy = true;
+  byId("ask").disabled = true;
+  showNotice("");
+  const { data } = await call("POST", "/api/ask", { question: text });
+  busy = false;
+  byId("ask").disabled = false;
+  if (data && (data.withheld || data.sentences)) byId("answer").replaceChildren(...render(data));
+  else showNotice((data && data.notice) || TRY_AGAIN);
+}
+
+byId("asking").addEventListener("submit", (event) => { event.preventDefault(); ask(); });
+question.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); ask(); }
+});
 </script>
 </body>
 </html>

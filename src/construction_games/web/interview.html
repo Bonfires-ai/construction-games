@@ -3,16 +3,231 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
 <title>Interview</title>
 <link rel="icon" href="data:,">
 <style>
 /*@page.css*/
 </style>
+<style>
+.split { display: flex; flex-direction: column; min-height: 100dvh; }
+.top {
+  padding: max(14px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 10px max(16px, env(safe-area-inset-left));
+  border-bottom: 1px solid var(--line);
+}
+.talk { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.thread {
+  list-style: none; margin: 0; flex: 1;
+  padding: 16px max(16px, env(safe-area-inset-right)) 8px max(16px, env(safe-area-inset-left));
+  display: flex; flex-direction: column; gap: 12px;
+}
+.turn { max-width: 34rem; overflow-wrap: anywhere; }
+.turn.said { white-space: pre-wrap; }
+.turn.interviewer { align-self: flex-start; }
+.turn.you {
+  align-self: flex-end; background: var(--accent-soft);
+  border-radius: var(--radius) var(--radius) 4px var(--radius); padding: 8px 12px; white-space: pre-wrap;
+}
+.turn.waiting { color: var(--soft); }
+mark.carried { background: var(--carried); color: inherit; border-radius: 4px; padding: 0 2px; }
+.turn blockquote { margin: 0 0 4px; padding-left: 10px; border-left: 3px solid var(--carried); }
+.below { padding: 0 max(16px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); display: grid; gap: 10px; }
+.composer {
+  position: sticky; bottom: 0; background: var(--bg);
+  display: flex; gap: 8px; align-items: flex-end; padding-top: 8px;
+}
+.composer textarea { min-height: 48px; max-height: 40dvh; }
+.recap { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; display: grid; gap: 14px; }
+.recap .tree > li { display: grid; grid-template-columns: 1fr auto; column-gap: 8px; align-items: start; }
+.recap .tree > li > .state, .recap .tree > li > .words { grid-column: 1; }
+.recap .tree > li > button.quiet { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+.recap .instead { grid-column: 1 / -1; display: grid; gap: 6px; margin-top: 6px; }
+.recap .instead > div { display: flex; gap: 8px; align-items: flex-end; }
+.end { display: grid; gap: 10px; justify-items: start; }
+.view { border-bottom: 1px solid var(--line); padding: 10px max(16px, env(safe-area-inset-right)) 10px max(16px, env(safe-area-inset-left)); }
+.view .tree { margin-top: 10px; }
+.view .empty { margin-top: 8px; }
+@media (min-width: 900px) {
+  .split {
+    height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr) minmax(18rem, 24rem);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .top { grid-column: 1 / -1; }
+  .talk { grid-column: 1; grid-row: 2; overflow-y: auto; }
+  .thread, .below { width: 100%; max-width: 48rem; align-self: center; }
+  .view { grid-column: 2; grid-row: 2; overflow-y: auto; border-bottom: 0; border-left: 1px solid var(--line); padding: 18px 20px; }
+  .view > details > summary { list-style: none; color: var(--ink); font-weight: 650; cursor: default; }
+  .view > details > summary::-webkit-details-marker { display: none; }
+}
+</style>
 </head>
 <body>
-<main id="app"></main>
+<div class="split">
+  <header class="top"><h1 id="topic">&nbsp;</h1></header>
+  <aside class="view" aria-label="Your view so far">
+    <details id="viewbox">
+      <summary id="viewsummary">Your view so far</summary>
+      <ol id="tree" class="tree"></ol>
+      <p id="empty" class="soft small empty">What you say will gather here, in your own words.</p>
+    </details>
+  </aside>
+  <main class="talk">
+    <ol id="thread" class="thread" aria-live="polite"></ol>
+    <div class="below">
+      <div id="recap" class="recap" hidden></div>
+      <p id="notice" class="notice" role="status" hidden></p>
+      <form id="composer" class="composer">
+        <label class="sr" for="answer">Your answer</label>
+        <textarea id="answer" rows="2" placeholder="Write your answer" autocomplete="off"></textarea>
+        <button id="send" class="primary" type="submit">Send</button>
+      </form>
+      <div id="end" class="end" hidden>
+        <a id="mine" href="#">See your view</a>
+      </div>
+      <div id="changed" class="end" hidden>
+        <p>This conversation was begun with an earlier version of the interview, so it cannot go on. You can start a new one.</p>
+        <button id="again" class="primary" type="button">Start again</button>
+      </div>
+    </div>
+  </main>
+</div>
 <script>
 /*@page.js*/
+</script>
+<script>
+"use strict";
+const token = tokenOfPage();
+const api = "/api/s/" + token;
+const byId = (id) => document.getElementById(id);
+const answer = byId("answer");
+const wide = window.matchMedia("(min-width: 900px)");
+let busy = false;
+
+function showNotice(text) {
+  byId("notice").textContent = text || "";
+  byId("notice").hidden = !text;
+}
+
+/* the interviewer's line, the person's own words it carries shown as written and marked */
+function line(text, quote) {
+  const shown = el("p");
+  const at = quote ? text.indexOf(quote) : -1;
+  if (at < 0) {
+    shown.textContent = text;
+    return quote ? [el("blockquote", { text: "“" + quote + "”" }), shown] : [shown];
+  }
+  shown.append(text.slice(0, at), el("mark", { className: "carried", text: quote }), text.slice(at + quote.length));
+  return [shown];
+}
+
+/* a turn of the thread; the recap being answered shows its opening alone (its panel follows), an earlier one all of it */
+function turn(item, open) {
+  if (item.who === "you") return el("li", { className: "turn you", text: item.text });
+  if (item.kind === "recap") {
+    const text = String(item.text);
+    return el("li", { className: "turn interviewer said", text: open ? text.split("\n")[0] : text });
+  }
+  return el("li", { className: "turn interviewer" }, ...line(String(item.text), item.quote));
+}
+
+/* "here is how we have understood you": one yes for every line, and beside each line "not quite" with a box */
+function recapPanel(recap) {
+  const rows = recap.lines.map((row) => {
+    const box = el("textarea", { attrs: { rows: "2", "aria-label": "What you would say instead" } });
+    const send = el("button", { className: "primary", text: "Send", attrs: { type: "button" } });
+    const instead = el("div", { className: "instead" },
+      el("span", { className: "soft small", text: "What would you say instead?" }),
+      el("div", {}, box, send));
+    instead.hidden = true;
+    const toggle = el("button", { className: "quiet", text: "Not quite", attrs: { type: "button", "aria-expanded": "false" } });
+    toggle.addEventListener("click", () => {
+      instead.hidden = !instead.hidden;
+      toggle.setAttribute("aria-expanded", String(!instead.hidden));
+      if (!instead.hidden) box.focus();
+    });
+    send.addEventListener("click", () => {
+      const own = box.value.trim();
+      if (row.box_only && !own) { box.focus(); return; }
+      say(own ? row.not_quite + " " + own : row.not_quite);
+    });
+    return treeLine(row, toggle, instead);
+  });
+  const yes = el("button", { className: "primary", text: "Yes, that is my view", attrs: { type: "button" } });
+  yes.addEventListener("click", () => say(recap.yes));
+  return [el("ol", { className: "tree" }, ...rows), el("div", {}, yes)];
+}
+
+function render(view) {
+  const topic = capitalised(view.topic);
+  byId("topic").textContent = topic;
+  document.title = topic ? topic + " · interview" : "Interview";
+  const last = view.thread.length - 1;
+  byId("thread").replaceChildren(...view.thread.map((item, at) => turn(item, Boolean(view.recap) && at === last)));
+  const recap = byId("recap");
+  recap.hidden = !view.recap;
+  recap.replaceChildren(...(view.recap ? recapPanel(view.recap) : []));
+  byId("tree").replaceChildren(...view.view.map((row) => treeLine(row)));
+  byId("empty").hidden = view.view.length > 0;
+  byId("viewsummary").textContent = view.view.length ? "Your view so far · " + view.view.length : "Your view so far";
+  showNotice(view.notice);
+  byId("composer").hidden = Boolean(view.finished || view.changed || view.recap);
+  byId("end").hidden = !view.finished;
+  byId("changed").hidden = !view.changed;
+  scrollDown();
+}
+
+/* the newest turn in sight: the conversation column scrolls on its own from 900 px, the page below that */
+function scrollDown() {
+  const talk = document.querySelector(".talk");
+  talk.scrollTop = talk.scrollHeight;
+  window.scrollTo(0, document.documentElement.scrollHeight);
+}
+
+function waiting(on) {
+  busy = on;
+  byId("send").disabled = on;
+  for (const button of byId("recap").querySelectorAll("button")) button.disabled = on;
+  const held = byId("thread").querySelector(".waiting");
+  if (on && !held) byId("thread").append(el("li", { className: "turn interviewer waiting", text: "…" }));
+  if (!on && held) held.remove();
+}
+
+async function load() {
+  const { data } = await call("GET", api);
+  if (data && data.thread) render(data);
+  else showNotice((data && data.notice) || TRY_AGAIN);
+}
+
+async function say(text) {
+  if (busy || !text) return;
+  waiting(true);
+  const { data } = await call("POST", api + "/say", { text });
+  waiting(false);
+  if (data && data.thread) {
+    render(data);
+    if (!data.notice) answer.value = "";
+  } else {
+    showNotice((data && data.notice) || TRY_AGAIN);
+  }
+}
+
+byId("composer").addEventListener("submit", (event) => {
+  event.preventDefault();
+  say(answer.value.trim());
+});
+answer.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    say(answer.value.trim());
+  }
+});
+byId("again").addEventListener("click", load);
+byId("mine").setAttribute("href", "/me/" + token);
+const keepOpen = () => { byId("viewbox").open = wide.matches; };
+wide.addEventListener("change", keepOpen);
+byId("viewsummary").addEventListener("click", (event) => { if (wide.matches) event.preventDefault(); });
+keepOpen();
+load();
 </script>
 </body>
 </html>

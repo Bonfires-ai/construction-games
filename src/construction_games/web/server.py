@@ -23,12 +23,30 @@ of text in with ``textContent``.
 Tokens. ``data_dir/tokens.json`` maps each token to an opaque person id, a topic and the ids of the sessions begun
 through it, the last being the current one (``Tokens``). ``mint`` makes one token per topic for a new participant. An
 unknown token, like an unknown route, is a 404 whose body says nothing more. No name, no email, no cookie, no
-analytics.
+analytics. Under ``data_dir`` the server also keeps each session's input log (``logs/<session>.jsonl``, as ``chat.py``
+writes one), the standing ledger (``standing.json``) and the member checks (``checks.jsonl``).
 
-Rules. A request body is capped at ``MAX_BODY`` bytes (413 beyond it, read no further). The request log carries the
-route pattern (``/api/s/{token}/say``, never the path, which holds the token), the status and the time taken; an error
-is logged by its type alone: never a token, a body or what a person said. ``http.server``'s own request lines are
-silenced, since they print the path.
+The interview is a second surface over ``chat.py``'s pieces: a ``Harness`` per session over its own log, with the
+grammar's reader and citations, and the interviewer (an ``agent.Agent``) answering each turn through it. The page needs
+the move behind the interviewer's line (its kind, the person's words it carries, the recap's lines), so each harness is
+``_Watched``, which keeps the move ``next()`` gave. A session is begun (the first question logged) by the first request
+for it, given again as it stands while it is served, and resumed from its log after a restart (the thread then holds
+the person's turns and the move the log waits on: the interviewer's earlier lines are not logged, and none is made
+up). Its log holding the close makes it finished: shown as such, never begun again. One begun under another grammar
+(``SessionGrammarChanged``) or by an older version (``OlderLog``) is not continued: its token gets a new session and
+the page offers to start again. Every response carries the person's view, the recap's tree as it stands (``_tree``),
+and, at the recap, what each of its buttons sends (``_recap``). A turn that could not be read, or an interviewer that
+is unavailable, ends in a plain notice, never a line in the interviewer's voice, and the page keeps the person's text.
+
+My view is the person's tree across their sessions, each line with the words it was read from, and the member check
+(right, partly, wrong), appended to ``checks.jsonl``. Asking the group is ``agent.answer.answer`` over the findings of
+every session logged under ``data_dir``, as they stand at the question (``Site._ground``).
+
+Rules. One process, one engine, one lock around every route that reads the kernel or writes: two people answering at
+once are served in order. A request body is capped at ``MAX_BODY`` bytes (413 beyond it, read no further). The request
+log carries the route pattern (``/api/s/{token}/say``, never the path, which holds the token), the status and the time
+taken; an error is logged by its type alone: never a token, a body or what a person said. ``http.server``'s own request
+lines are silenced, since they print the path.
 """
 
 from __future__ import annotations
@@ -53,16 +71,27 @@ from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlsplit
 
+from memory_kernel.runtime.engine import RuntimeEngine, RuntimeEngineError
+
 from construction_games.agent.answer import Answerer, answer
-from construction_games.agent.harness import FAULT, Ground, RecheckFault, ground_of
+from construction_games.agent.harness import (
+    FAULT,
+    Brief,
+    Draft,
+    Ground,
+    RecheckFault,
+    ground_of,
+)
 from construction_games.analysis.categories import categorise, seed_categories
 from construction_games.analysis.finding import Finding
 from construction_games.analysis.findings import all_findings
 from construction_games.analysis.table import build_table, sessions_of
 from construction_games.growth.replay import Replayed, cached, replay
 from construction_games.growth.replay import sessions as logged_sessions
-from construction_games.interview.agent import Agent
+from construction_games.interview.agent import Agent, TemplateAgent
+from construction_games.interview.chat import DATA_DIR as ENGINE_DATA
 from construction_games.interview.chat import INTERVIEW_DIR
+from construction_games.interview.chat import PORT as ENGINE_PORT
 from construction_games.interview.grade import Standing
 from construction_games.interview.harness import (
     Harness,
@@ -81,8 +110,9 @@ from construction_games.interview.state import (
     failed_turns,
     fold,
 )
-from construction_games.seed.build import Grammar
-from construction_games.seed.model import Seed
+from construction_games.seed.build import Grammar, build_grammar
+from construction_games.seed.model import SEED_FILE, Seed, load_seed
+from construction_games.seed.texts import SeedError
 
 __all__ = [
     "MAX_BODY",
@@ -149,7 +179,8 @@ class Entry:
 
 class Tokens:
     """``tokens.json`` (see the module docstring). Read again when a token is not known, so a link minted while the
-    server runs works; written whole and atomically. The caller holds the server's lock."""
+    server runs works, and before every write, so the server never drops one; written whole and atomically. The
+    caller holds the server's lock (two processes writing in the same instant are not guarded)."""
 
     def __init__(self, path: Path) -> None:
         self.path: Path = path
@@ -177,6 +208,9 @@ class Tokens:
         return self._held.get(token)
 
     def save(self) -> None:
+        """Write the file: what it holds now (tokens minted elsewhere since it was read), with this one's entries over
+        it."""
+        self._held = {**self._load(), **self._held}
         self.path.parent.mkdir(parents=True, exist_ok=True)
         text = json.dumps(
             {t: asdict(e) for t, e in self._held.items()}, ensure_ascii=False, indent=1
@@ -190,7 +224,7 @@ class Tokens:
         os.replace(handle.name, self.path)
 
     def add(self, entries: dict[str, Entry]) -> None:
-        self._held = {**self._load(), **entries}
+        self._held = {**self._held, **entries}
         self.save()
 
     def current(self, entry: Entry) -> str:
@@ -521,6 +555,10 @@ class Site:
             if not isinstance(begun, _Live):
                 return begun
             live = begun
+        else:
+            live.notice = (
+                None  # a notice answers the request that met it, not a later look
+            )
         return 200, self._served(entry, live)
 
     def say(self, entry: Entry, body: dict[str, object]) -> Reply:
@@ -538,6 +576,7 @@ class Site:
             if not isinstance(begun, _Live):
                 return begun
             live = begun
+        live.harness.move = None
         try:
             line = self.interviewer.reply(live.harness, text)
         except (
@@ -778,13 +817,57 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+class NoAccount:
+    """The answerer until a model is wired behind the group page (a later task): it writes no account, so an answer is
+    its records alone with the fixed note."""
+
+    def write(self, brief: Brief) -> list[Draft]:
+        del brief
+        return []
+
+
 def main(argv: Sequence[str] | None = None, data_dir: Path = INTERVIEW_DIR) -> int:
+    """``--new-token``: one link per topic for a new participant. Otherwise serve: the demo's seed built into a grammar
+    on the engine (port ``chat.PORT``, data dir ``chat.DATA_DIR``), the parser model pinned as ``chat.py`` pins it, the
+    template interviewer and ``NoAccount``; the server is closed and then the engine stopped in nested ``finally``
+    blocks."""
     args = _parser().parse_args(argv)
     host, port = cast(str, args.host), cast(int, args.port)
     if cast(bool, args.new_token):
         for topic, token in mint(data_dir).items():
             print(f"{topic}: http://{host}:{port}/s/{token}")
         return 0
+    try:
+        seed = load_seed(SEED_FILE)
+    except SeedError as exc:
+        print(f"the seed was not loaded: {exc}", file=sys.stderr)
+        return 2
+    _ = os.environ.setdefault("MK_TURN_SPACY_MODEL", "en_core_web_sm")
+    _ = os.environ.setdefault("HF_HUB_OFFLINE", "1")
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    engine = RuntimeEngine(ENGINE_PORT, ENGINE_DATA, out=data_dir / "engine")
+    server: ThreadingHTTPServer | None = None
+    try:
+        try:
+            grammar = build_grammar(seed, engine)
+        except RuntimeEngineError as exc:
+            print(f"the runtime engine did not start: {exc}", file=sys.stderr)
+            return 1
+        for text, reason in grammar.refused:
+            print(f"the kernel refused {text!r}: {reason}", file=sys.stderr)
+        server = make_server(
+            data_dir, grammar, TemplateAgent(), NoAccount(), host, port
+        )
+        print(f"serving http://{host}:{port}/ask", file=sys.stderr)
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        try:
+            if server is not None:
+                server.server_close()
+        finally:
+            _ = engine.stop()  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
     return 0
 
 
