@@ -11,6 +11,7 @@ import http.client
 import json
 import logging
 import re
+import socket
 import threading
 import time
 from collections.abc import Iterator
@@ -31,7 +32,13 @@ from construction_games.interview.recap import RECAP_OPENING, lines
 from construction_games.interview.schema import TOPICS
 from construction_games.interview.state import Read, fold
 from construction_games.seed.build import Grammar
-from construction_games.web.server import TRY_AGAIN, main, make_server, mint
+from construction_games.web.server import (
+    TRY_AGAIN,
+    UNREAD_CORRECTION,
+    main,
+    make_server,
+    mint,
+)
 from tests.interview.test_harness import (
     BECAUSE,
     HOLD,
@@ -49,10 +56,13 @@ SECRET = "Zqx the orchard keeps its own counsel."
 OWN_MEANING = "Decentralization means a shared ledger."
 #: a meaning whose words hold curly double quotes
 QUOTED_MEANING = "Decentralization means “no owner” at all."
-#: what the recap's "not quite" on the position "too slow" sends
-NOT_SLOW = "No, not “too slow”."
+#: a correction the fake grammar reads as a position on decentralization
+COSTLY = "Decentralization is too costly."
+#: a correction no form reads
+FINE = "It is fine for us."
 #: the reads the page tests add to the interview tests' table
 EXTRA: dict[str, list[Read]] = {
+    "": [],  # as the real reader reads a turn with no words
     OWN_MEANING: [
         read_of(OWN_MEANING, effect("mean", "it", "a shared ledger", OWN_MEANING))
     ],
@@ -61,8 +71,7 @@ EXTRA: dict[str, list[Read]] = {
             QUOTED_MEANING, effect("mean", "it", "“no owner” at all", QUOTED_MEANING)
         )
     ],
-    # as the real reader reads it (``tests/interview/test_recap.py``): the peeled "No", then the quoted words unread
-    NOT_SLOW: [Read("No", (), "no", False), Read("not “too slow”.", (), None, True)],
+    COSTLY: [read_of(COSTLY, effect("hold", "decentralization", "too costly", COSTLY))],
 }
 
 
@@ -72,8 +81,11 @@ class PageReader(FakeReader):
     closed: bool = False
 
     def read(self, text: str, asked: tuple[str, str] | None = None) -> list[Read]:
-        found = EXTRA.get(text)
-        return list(found) if found is not None else super().read(text, asked)
+        found = super().read(
+            text, asked
+        )  # records the call; raises while ``fail`` or ``error`` is set
+        extra = EXTRA.get(text)
+        return list(extra) if extra is not None else found
 
     def read_fn(self, text: str, asked: tuple[str, str] | None) -> list[Read]:
         found = EXTRA.get(text)
@@ -227,6 +239,24 @@ class Unavailable:
         return TemplateAgent().reply(harness, person_text)
 
 
+class FailsOnce:
+    """The template agent, which fails once on ``text``: before the turn is logged, or (``after``) once the harness has
+    logged and read it."""
+
+    def __init__(self, text: str, after: bool) -> None:
+        self.text: str = text
+        self.after: bool = after
+        self.failed: bool = False
+
+    def reply(self, harness: Harness, person_text: str | None) -> str:
+        if person_text == self.text and not self.failed:
+            self.failed = True
+            if self.after:
+                _ = harness.turn(person_text)
+            raise RuntimeError(SECRET)
+        return TemplateAgent().reply(harness, person_text)
+
+
 # -- tokens ----------------------------------------------------------------------------------------------------------
 
 
@@ -307,7 +337,7 @@ def test_every_page_carries_a_csp_holding_a_hash_of_each_inline_script_and_style
         status, headers, html = site.request("GET", path)
         assert status == 200, path
         csp = headers["content-security-policy"]
-        assert "default-src 'none'" in csp
+        assert "default-src 'none'" in csp and "frame-ancestors 'none'" in csp
         assert "unsafe-inline" not in csp and "unsafe-eval" not in csp
         assert "connect-src 'self'" in csp
         scripts = re.findall(r"<script[^>]*>(.*?)</script>", html, re.S)
@@ -333,9 +363,42 @@ def test_every_response_carries_a_csp(site: Site):
         ("POST", "/api/ask", b'{"question": "what is the weather"}'),
     ):
         _, headers, _ = site.request(method, path, body)
-        assert "default-src 'none'" in headers["content-security-policy"], path
+        csp = headers["content-security-policy"]
+        assert "default-src 'none'" in csp and "frame-ancestors 'none'" in csp, path
         assert headers["x-content-type-options"] == "nosniff"
         assert headers["cache-control"] == "no-store"
+
+
+def _raw(site: Site, request: bytes) -> str:
+    """What the server answers to ``request``, sent as bytes (a request ``http.client`` would not send)."""
+    with socket.create_connection(("127.0.0.1", site.port), timeout=10) as connection:
+        connection.sendall(request)
+        found = b""
+        while b"\r\n\r\n" not in found:
+            chunk = connection.recv(4096)
+            if not chunk:
+                break
+            found += chunk
+    return found.decode("latin-1")
+
+
+def test_the_servers_own_error_responses_carry_the_csp(site: Site):
+    """``http.server`` answers some requests itself (a method with no handler, a malformed request line, a path too
+    long); those answers carry the same headers, and nothing of the request."""
+    for method in ("HEAD", "PUT", "OPTIONS", "DELETE", "PATCH"):
+        status, headers, text = site.request(method, "/ask")
+        assert status == 501, method
+        assert "frame-ancestors 'none'" in headers["content-security-policy"], method
+        assert headers["x-content-type-options"] == "nosniff", method
+        assert "/ask" not in text
+    for request, code in (
+        (b"GARBAGE\r\n\r\n", "400"),
+        (b"GET /" + b"a" * 70000 + b" HTTP/1.1\r\n\r\n", "414"),
+    ):
+        head = _raw(site, request)
+        assert head.split("\r\n", 1)[0].split(" ")[1] == code
+        assert "Content-Security-Policy: default-src 'none'" in head
+        assert "frame-ancestors 'none'" in head and "nosniff" in head
 
 
 def test_a_body_over_8_kb_is_413(site: Site):
@@ -506,10 +569,60 @@ def test_an_unavailable_interviewer_gives_the_plain_message_and_logs_no_text(
         site.stop()
 
 
+def test_an_interviewer_failure_after_the_turn_was_logged_needs_no_resend(
+    tmp_path: Path,
+):
+    """The turn is on the log and was read: the session goes on from the log at once (the next question), so the box
+    clears and the turn is never sent, or logged, twice; the earlier questions stay."""
+    site = Site(tmp_path / "data", interviewer=FailsOnce(HOLD, after=True))
+    try:
+        token = begun(site)
+        first = say(site, token, MEANING)["thread"]
+        view = say(site, token, HOLD)
+        assert view["notice"] is None
+        assert view["thread"][: len(first)] == first
+        assert view["thread"][len(first) :] == [
+            {"who": "you", "text": HOLD},
+            {
+                "who": "interviewer",
+                "kind": "ask",
+                "text": "When you say “too slow”, why do you see decentralization that way?",
+                "quote": "too slow",
+            },
+        ]
+        said = [e.text for e in events_of(site.data, token) if e.kind == "said"]
+        assert said == [MEANING, HOLD]
+    finally:
+        site.stop()
+
+
+def test_after_an_interviewer_failure_the_earlier_questions_stay(tmp_path: Path):
+    site = Site(tmp_path / "data", interviewer=FailsOnce(HOLD, after=False))
+    try:
+        token = begun(site)
+        first = say(site, token, MEANING)["thread"]
+        assert site.post(f"/api/s/{token}/say", {"text": HOLD}) == (
+            503,
+            {"notice": TRY_AGAIN},
+        )
+        view = say(site, token, HOLD)  # sent again
+        assert view["thread"][: len(first)] == first
+        assert [item["who"] for item in view["thread"][len(first) :]] == [
+            "you",
+            "interviewer",
+        ]
+        said = [e.text for e in events_of(site.data, token) if e.kind == "said"]
+        assert said == [MEANING, HOLD]
+    finally:
+        site.stop()
+
+
 def _to_the_close(site: Site, token: str) -> dict[str, Any]:
     for text in (MEANING, HOLD, BECAUSE, UNREAD):
         _ = say(site, token, text)
-    return say(site, token, "yes")
+    status, closed = site.post(f"/api/s/{token}/recap", {"not_quite": []})
+    assert status == 200
+    return cast(dict[str, Any], closed)
 
 
 def test_a_finished_session_is_shown_as_finished_and_never_restarted(tmp_path: Path):
@@ -537,9 +650,8 @@ def test_a_finished_session_is_shown_as_finished_and_never_restarted(tmp_path: P
     try:
         status, view = again.get(f"/api/s/{token}")
         assert (status, view["finished"], view["changed"]) == (200, True, False)
-        assert view["thread"] == [
-            {"who": "you", "text": text}
-            for text in (MEANING, HOLD, BECAUSE, UNREAD, "yes")
+        assert view["thread"] == [  # the member check holds no words of the person's
+            {"who": "you", "text": text} for text in (MEANING, HOLD, BECAUSE, UNREAD)
         ]
         assert [row["words"] for row in view["view"]] == [
             "nobody owns it",
@@ -620,98 +732,127 @@ def _to_the_recap(site: Site, token: str) -> dict[str, Any]:
     return say(site, token, UNREAD)
 
 
-def test_the_recap_lists_every_live_line_once_with_the_words_its_buttons_send(
-    site: Site,
-):
+def check(
+    site: Site, token: str, *not_quite: tuple[int, str]
+) -> tuple[int, dict[str, Any]]:
+    """The page's member check: the lines not quite right by their places, each with what the person wrote instead."""
+    status, view = site.post(
+        f"/api/s/{token}/recap",
+        {"not_quite": [{"line": at, "instead": text} for at, text in not_quite]},
+    )
+    return status, cast(dict[str, Any], view)
+
+
+def statuses_of(site: Site, token: str) -> dict[str, str]:
+    state = fold(events_of(site.data, token), site.grammar.fake.read_fn, TOPIC)  # pyright: ignore[reportOptionalMemberAccess]
+    return {f.text: f.status for fills in state.fills.values() for f in fills}
+
+
+def record_after(site: Site, token: str, seq: int) -> tuple[str | None, object]:
+    (record,) = [
+        e for e in events_of(site.data, token) if e.kind == "answered" and e.seq > seq
+    ]
+    return record.reply, record.answers
+
+
+CLOSE = {"who": "interviewer", "kind": "close", "text": CLOSING_LINE, "quote": None}
+
+
+def test_the_recap_is_the_persons_tree_by_place(site: Site):
     token = begun(site)
     view = _to_the_recap(site, token)
     assert view["thread"][-1]["kind"] == "recap"
     assert str(view["thread"][-1]["text"]).startswith(RECAP_OPENING)
     assert view["recap"] == {
-        "yes": "yes",
         "lines": [
-            {
-                "state": "meaning",
-                "words": "nobody owns it",
-                "depth": 0,
-                "not_quite": "No, not “nobody owns it”.",
-                "box_only": False,
-            },
-            {
-                "state": "position",
-                "words": "too slow",
-                "depth": 1,
-                "not_quite": "No, not “too slow”.",
-                "box_only": False,
-            },
-            {
-                "state": "reason",
-                "words": "handoffs",
-                "depth": 2,
-                "not_quite": "No, not “handoffs”.",
-                "box_only": False,
-            },
-        ],
+            {"state": "meaning", "words": "nobody owns it", "depth": 0},
+            {"state": "position", "words": "too slow", "depth": 1},
+            {"state": "reason", "words": "handoffs", "depth": 2},
+        ]
     }
     events = events_of(site.data, token)
     live = lines(fold(events, site.grammar.fake.read_fn, TOPIC))  # pyright: ignore[reportOptionalMemberAccess]
-    assert [row["words"] for row in view["recap"]["lines"]] == [
-        line[3] for line in live
-    ]
     assert events[-1].kind == "recap" and events[-1].lines == live
 
 
-def test_a_yes_through_the_page_credits_what_the_harness_says_a_recap_yes_credits(
-    site: Site,
-):
+def test_that_is_my_view_credits_what_a_typed_yes_credits(site: Site):
     token = begun(site)
-    recap = _to_the_recap(site, token)["recap"]
+    _ = _to_the_recap(site, token)
     before = events_of(site.data, token)
     read = site.grammar.fake.read_fn  # pyright: ignore[reportOptionalMemberAccess]
-    reply, answers = recap_answered(before, recap["yes"], read, TOPIC)
-    assert (reply, len(answers)) == ("yes", 3)
-    closed = say(site, token, recap["yes"])
-    assert closed["finished"] is True
+    typed = recap_answered(before, "yes", read, TOPIC)
+    status, closed = check(site, token)
+    assert (status, closed["finished"], closed["notice"]) == (200, True, None)
+    assert (
+        closed["thread"][-2]["kind"] == "recap"
+    )  # no words were put in the person's mouth
+    assert closed["thread"][-1] == CLOSE
+    assert record_after(site, token, before[-1].seq) == typed
+    assert typed[0] == "yes" and len(typed[1]) == 3
     after = events_of(site.data, token)[len(before) :]
-    (record,) = [e for e in after if e.kind == "answered"]
-    assert (record.reply, record.answers) == (reply, answers)
     graded = [(e.grade, e.constructions) for e in after if e.kind == "graded"]
-    assert graded == [(grade, names) for _, grade, names in answers]
-    assert graded[0] == ("bare_yes", ("cxn.test.mean",))
-    state = fold(events_of(site.data, token), read, TOPIC)
-    assert {f.status for fills in state.fills.values() for f in fills} == {"confirmed"}
+    assert graded == [(grade, names) for _, grade, names in typed[1]]
+    assert set(statuses_of(site, token).values()) == {"confirmed"}
 
 
-def test_a_not_quite_on_one_line_rejects_that_line_only(site: Site):
+def test_not_quite_on_one_line_rejects_only_it_and_closes(site: Site):
     token = begun(site)
-    recap = _to_the_recap(site, token)["recap"]
+    _ = _to_the_recap(site, token)
     before = events_of(site.data, token)
-    read = site.grammar.fake.read_fn  # pyright: ignore[reportOptionalMemberAccess]
-    sent = recap["lines"][1]["not_quite"]
-    reply, answers = recap_answered(before, sent, read, TOPIC)
-    assert (reply, answers) == ("no", ((1, "rejection", ("cxn.test.hold",)),))
-    again = say(site, token, sent)
-    after = events_of(site.data, token)[len(before) :]
-    (record,) = [e for e in after if e.kind == "answered"]
-    assert (record.reply, record.answers) == (reply, answers)
-    state = fold(events_of(site.data, token), read, TOPIC)
-    statuses = {f.text: f.status for fills in state.fills.values() for f in fills}
-    assert statuses == {
+    status, closed = check(site, token, (1, ""))
+    assert (status, closed["finished"]) == (200, True)
+    assert record_after(site, token, before[-1].seq) == (
+        "no",
+        ((1, "rejection", ("cxn.test.hold",)),),
+    )
+    assert statuses_of(site, token) == {
         "nobody owns it": "proposed",
         "too slow": "reopened",
         "handoffs": "proposed",
     }
-    assert (
-        again["thread"][-1]["kind"] == "recap"
-    )  # the recap is given again, without the rejected line
-    assert [row["words"] for row in again["recap"]["lines"]] == [
-        "nobody owns it",
-        "handoffs",
+    assert closed["thread"][-2]["kind"] == "recap" and closed["thread"][-1] == CLOSE
+    assert "too slow" not in [row["words"] for row in closed["view"]]
+
+
+def test_a_correction_takes_the_lines_place_and_stays_the_persons_own_words(
+    site: Site,
+):
+    token = begun(site)
+    _ = _to_the_recap(site, token)
+    before = events_of(site.data, token)
+    status, closed = check(site, token, (1, COSTLY))
+    assert (status, closed["notice"], closed["unread"]) == (200, None, [])
+    assert record_after(site, token, before[-1].seq) == (
+        "no",
+        ((1, "correction", ("cxn.test.hold",)),),
+    )
+    assert closed["thread"][-2:] == [{"who": "you", "text": COSTLY}, CLOSE]
+    assert closed["view"] == [
+        {"state": "meaning", "words": "nobody owns it", "depth": 0},
+        {"state": "position", "words": "too costly", "depth": 1},
+        {"state": "reason", "words": "handoffs", "depth": 2},
     ]
-    assert "too slow" not in [row["words"] for row in again["view"]]
+    mine = site.get(f"/api/me/{token}")[1]
+    said = {row["words"]: row["said"] for row in mine["topics"][0]["lines"]}
+    assert said["too costly"] == COSTLY  # what they wrote, nothing composed
 
 
-def test_a_line_whose_words_hold_curly_quotes_offers_only_the_box(site: Site):
+def test_a_correction_that_cannot_be_read_is_kept_and_its_line_rejected(site: Site):
+    token = begun(site)
+    _ = _to_the_recap(site, token)
+    before = events_of(site.data, token)
+    status, closed = check(site, token, (1, FINE), (2, ""))
+    assert status == 200
+    assert (closed["notice"], closed["unread"]) == (UNREAD_CORRECTION, ["too slow"])
+    assert closed["thread"][-2:] == [{"who": "you", "text": FINE}, CLOSE]
+    assert record_after(site, token, before[-1].seq) == (
+        "no",
+        ((1, "rejection", ("cxn.test.hold",)), (2, "rejection", ("cxn.test.ground",))),
+    )
+    assert [e.text for e in events_of(site.data, token) if e.kind == "said"][-1] == FINE
+
+
+def test_a_line_whose_words_hold_curly_quotes_is_rejected_by_place(site: Site):
     token = begun(site)
     view = say(site, token, QUOTED_MEANING)
     for _ in range(4):
@@ -719,14 +860,39 @@ def test_a_line_whose_words_hold_curly_quotes_offers_only_the_box(site: Site):
             break
         view = say(site, token, UNREAD)
     assert view["recap"]["lines"] == [
-        {
-            "state": "meaning",
-            "words": "“no owner” at all",
-            "depth": 0,
-            "not_quite": "No.",
-            "box_only": True,
-        }
+        {"state": "meaning", "words": "“no owner” at all", "depth": 0}
     ]
+    status, closed = check(site, token, (0, ""))
+    assert (status, closed["finished"]) == (200, True)
+    assert statuses_of(site, token) == {"“no owner” at all": "reopened"}
+
+
+def test_the_member_check_waits_for_the_recap_is_asked_once_and_a_failure_logs_nothing(
+    site: Site,
+):
+    token = begun(site)
+    before = events_of(site.data, token)
+    assert check(site, token)[0] == 409  # the recap is not there yet
+    assert events_of(site.data, token) == before
+    _ = _to_the_recap(site, token)
+    at_recap = events_of(site.data, token)
+    for body in (
+        {"not_quite": "1"},
+        {"not_quite": [{"line": "1"}]},
+        {"not_quite": [{"line": True}]},
+        {"not_quite": [{"line": 1, "instead": 3}]},
+        {},
+    ):
+        assert site.post(f"/api/s/{token}/recap", body)[0] == 400, body
+    assert check(site, token, (7, ""))[0] == 409  # no such line
+    assert events_of(site.data, token) == at_recap
+    site.grammar.fake.fail = True  # pyright: ignore[reportOptionalMemberAccess]
+    assert check(site, token, (1, COSTLY)) == (503, {"notice": TRY_AGAIN})
+    assert events_of(site.data, token) == at_recap
+    site.grammar.fake.fail = False  # pyright: ignore[reportOptionalMemberAccess]
+    assert check(site, token, (1, COSTLY))[0] == 200
+    status, again = check(site, token)  # asked once
+    assert (status, again["finished"]) == (409, True)
 
 
 # -- my view ---------------------------------------------------------------------------------------------------------

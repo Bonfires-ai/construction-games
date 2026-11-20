@@ -8,6 +8,7 @@ Routes (a token is 32 hex characters):
     GET  /s/{token}              the interview page
     GET  /api/s/{token}          the session so far
     POST /api/s/{token}/say      one turn: {"text": ...}
+    POST /api/s/{token}/recap    the member check: {"not_quite": [{"line": <place>, "instead": ...}, ...]}
     GET  /me/{token}             my view
     GET  /api/me/{token}         the person's view across their sessions
     POST /api/me/{token}/check   the member check: {"answer": "right" | "partly" | "wrong"}
@@ -35,8 +36,16 @@ the person's turns and the move the log waits on: the interviewer's earlier line
 up). Its log holding the close makes it finished: shown as such, never begun again. One begun under another grammar
 (``SessionGrammarChanged``) or by an older version (``OlderLog``) is not continued: its token gets a new session and
 the page offers to start again. Every response carries the person's view, the recap's tree as it stands (``_tree``),
-and, at the recap, what each of its buttons sends (``_recap``). A turn that could not be read, or an interviewer that
-is unavailable, ends in a plain notice, never a line in the interviewer's voice, and the page keeps the person's text.
+the line read last (``_latest``) and, at the recap, its lines by place (``_recap``). A turn that could not be read, or
+an interviewer that is unavailable, ends in a plain notice, never a line in the interviewer's voice, and the page keeps
+the person's text. When the interviewer raises after the person's turn was logged, the session goes on from its log at
+once (``_after_failure``), so the turn is never sent twice; the thread is kept whenever a harness is dropped.
+
+The member check at the end is given by place (``Harness.member_check``): the page knows which line a person means,
+so it sends the lines that are not quite their view by their places, each with what they wrote instead (none: "that
+is my view"), and never a sentence for the grammar to parse back. It is asked once; the session then closes. A
+correction stays the person's own words in the thread; one that holds no reading in its line's place is named in the
+response, and the line stays rejected.
 
 My view is the person's tree across their sessions, each line with the words it was read from, and the member check
 (right, partly, wrong), appended to ``checks.jsonl``. Asking the group is ``agent.answer.answer`` over the findings of
@@ -46,7 +55,8 @@ Rules. One process, one engine, one lock around every route that reads the kerne
 once are served in order. A request body is capped at ``MAX_BODY`` bytes (413 beyond it, read no further). The request
 log carries the route pattern (``/api/s/{token}/say``, never the path, which holds the token), the status and the time
 taken; an error is logged by its type alone: never a token, a body or what a person said. ``http.server``'s own request
-lines are silenced, since they print the path.
+lines are silenced, since they print the path, and its own error answers (``send_error``) carry the same headers as
+every response. No page may be framed (``frame-ancestors 'none'``).
 """
 
 from __future__ import annotations
@@ -95,13 +105,14 @@ from construction_games.interview.chat import PORT as ENGINE_PORT
 from construction_games.interview.grade import Standing
 from construction_games.interview.harness import (
     Harness,
+    HarnessError,
     Move,
     OlderLog,
     SessionGrammarChanged,
 )
 from construction_games.interview.log import Event, InputLog
 from construction_games.interview.policy import FAILED_LINE, UNAVAILABLE_LINE
-from construction_games.interview.reader import Reader
+from construction_games.interview.reader import EngineUnavailable, Reader
 from construction_games.interview.recap import layout, lines as recap_lines
 from construction_games.interview.schema import TOPICS
 from construction_games.interview.state import (
@@ -144,6 +155,7 @@ ROUTES: tuple[tuple[str, str, re.Pattern[str]], ...] = tuple(
         ("GET", "/s/{token}"),
         ("GET", "/api/s/{token}"),
         ("POST", "/api/s/{token}/say"),
+        ("POST", "/api/s/{token}/recap"),
         ("GET", "/me/{token}"),
         ("GET", "/api/me/{token}"),
         ("POST", "/api/me/{token}/check"),
@@ -156,11 +168,18 @@ NOT_FOUND: dict[str, object] = {"error": "not found"}
 #: what the page says when the interviewer (or anything behind a route) is unavailable: a plain notice, never a line
 #: in the interviewer's voice
 TRY_AGAIN = "Try again in a moment"
+#: what the page says when a correction at the member check holds no reading in its line's place: the line stays
+#: rejected, and the person's words are kept as they wrote them
+UNREAD_CORRECTION = (
+    "Some of what you wrote could not be read yet. It is kept as you wrote it."
+)
 #: the member check's answers, and the file under the data dir that holds them, one JSON line each
 CHECKS = ("right", "partly", "wrong")
 CHECKS_FILE = "checks.jsonl"
 #: the policy of a response that is not a page
-_BARE_CSP = "default-src 'none'; base-uri 'none'; form-action 'none'"
+_BARE_CSP = (
+    "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+)
 
 Reply = tuple[int, dict[str, object]]
 
@@ -277,7 +296,7 @@ def csp_for(html: str) -> str:
 
     return (
         f"default-src 'none'; script-src {hashes('script')}; style-src {hashes('style')}; "
-        + "connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'"
+        + "connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     )
 
 
@@ -325,9 +344,9 @@ def _said(events: Sequence[Event]) -> list[dict[str, object]]:
     """The person's turns on the log, as the thread shows them (a turn that could not be read was sent again)."""
     failed = failed_turns(events)
     return [
-        {"who": "you", "text": event.text or ""}
+        {"who": "you", "text": event.text}
         for event in events
-        if event.kind == "said" and event.seq not in failed
+        if event.kind == "said" and event.text and event.seq not in failed
     ]
 
 
@@ -348,35 +367,47 @@ def _tree(
     return rows
 
 
-#: what the recap's buttons send, the words the grammar reads as a reply to a recap (``recap``; ledger K12): "yes" for
-#: every line; for one line, a no and that line's words exactly, quoted, which names that line and no other (the
-#: person's correction follows as a sentence of its own); for a line whose words hold curly double quotes, which a
-#: quotation cannot hold, a bare no, followed by what the person would say instead
-YES = "yes"
-NOT_QUITE = "No, not “{words}”."
-BOX_ONLY = "No."
+def _latest(state: SessionState) -> str | None:
+    """The words of the person's view read last (the line of the latest turn; the last of them in the tree's order),
+    for the view's bar on a phone; None when the view is empty."""
+    listed = recap_lines(state)
+    return max(reversed(listed), key=lambda line: line[2])[3] if listed else None
 
 
 def _recap(live: _Live) -> dict[str, object] | None:
-    """The recap the move puts to the person, for the page's buttons: its lines (the same tree as the person's view:
-    ``recap.layout``), each with what its "not quite" sends before the person's own words; None for any other move."""
+    """The recap the move puts to the person, for the page's member check: its lines (the same tree as the person's
+    view: ``recap.layout``), each named by its place in the list; None for any other move."""
     move = live.move
     if move is None or move.kind != "recap":
         return None
     depths = layout(live.harness.state(), move.lines)
-    rows: list[dict[str, object]] = []
-    for line, depth in zip(move.lines, depths, strict=True):
-        boxed = "“" in line[3] or "”" in line[3]
-        rows.append(
-            {
-                "state": line[0],
-                "words": line[3],
-                "depth": depth,
-                "not_quite": BOX_ONLY if boxed else NOT_QUITE.format(words=line[3]),
-                "box_only": boxed,
-            }
-        )
-    return {"yes": YES, "lines": rows}
+    return {
+        "lines": [
+            {"state": line[0], "words": line[3], "depth": depth}
+            for line, depth in zip(move.lines, depths, strict=True)
+        ]
+    }
+
+
+def _not_quite(body: dict[str, object]) -> tuple[list[int], dict[int, str]] | None:
+    """The member check's body: ``{"not_quite": [{"line": <place>, "instead": <the person's words, or "">}, …]}``, an
+    empty list for "that is my view"; as the places rejected and the corrections given; None when it is not that."""
+    given = body.get("not_quite")
+    if not isinstance(given, list):
+        return None
+    rejected: list[int] = []
+    corrections: dict[int, str] = {}
+    for item in cast(list[object], given):
+        if not isinstance(item, dict):
+            return None
+        row = cast(dict[str, object], item)
+        at, instead = row.get("line"), row.get("instead", "")
+        if type(at) is not int or not isinstance(instead, str):
+            return None
+        rejected.append(at)
+        if instead.strip():
+            corrections[at] = instead.strip()
+    return rejected, corrections
 
 
 def _shown(topic: str, **given: object) -> dict[str, object]:
@@ -386,6 +417,7 @@ def _shown(topic: str, **given: object) -> dict[str, object]:
         "thread": [],
         "recap": None,
         "view": [],
+        "latest": None,
         "notice": None,
         "finished": False,
         "changed": False,
@@ -408,6 +440,8 @@ class Site:
         self.tokens: Tokens = Tokens(data_dir / "tokens.json")
         self.lock: threading.Lock = threading.Lock()
         self.live: dict[str, _Live] = {}
+        # the thread of a session whose harness was dropped, kept for the one that serves it next
+        self.kept: dict[str, list[dict[str, object]]] = {}
         self.pages: dict[str, tuple[bytes, str]] = {
             name: _page(name) for name in ("interview", "me", "ask")
         }
@@ -437,6 +471,8 @@ class Site:
                 return self.session(entry)
             if pattern == "/api/s/{token}/say" and entry is not None:
                 return self.say(entry, body or {})
+            if pattern == "/api/s/{token}/recap" and entry is not None:
+                return self.recap(entry, body or {})
             if pattern == "/api/me/{token}" and entry is not None:
                 return self.mine(entry)
             if pattern == "/api/me/{token}/check" and entry is not None:
@@ -577,23 +613,98 @@ class Site:
                 return begun
             live = begun
         live.harness.move = None
+        before = self._events(session)
         try:
             line = self.interviewer.reply(live.harness, text)
         except (
             Exception
         ) as error:  # the type alone: the message could hold what the person said
-            _ = self.live.pop(
-                session, None
-            )  # it may be left between a turn and its move: resumed from the log
             _log.warning("the interviewer is unavailable (%s)", type(error).__name__)
-            return 503, {"notice": TRY_AGAIN}
+            return self._after_failure(entry, session, live, before, text)
         _ = self._heard(live, line, text)
         return 200, self._served(entry, live)
 
-    def _begin(self, entry: Entry, session: str, events: list[Event]) -> _Live | Reply:
+    def _after_failure(
+        self, entry: Entry, session: str, live: _Live, before: list[Event], text: str
+    ) -> Reply:
+        """The interviewer raised while it answered ``text``. Nothing logged: the same harness serves the person's
+        resend. Their turn logged and not marked failed: the session goes on from its log at once (its next move,
+        given by a new harness), so the turn is never sent, or logged, twice. Anything else: the harness is dropped
+        and the next request begins the session again from its log. The thread is kept in every case."""
+        after = self._events(session)
+        if after == before:
+            return 503, {"notice": TRY_AGAIN}
+        _ = self.live.pop(session, None)
+        failed = failed_turns(after)
+        logged = [e for e in after[len(before) :] if e.kind == "said"]
+        if not any(e.seq not in failed for e in logged):
+            self.kept[session] = live.thread
+            return 503, {"notice": TRY_AGAIN}
+        thread = [*live.thread, {"who": "you", "text": text}]
+        begun = self._begin(entry, session, after, thread)
+        if not isinstance(begun, _Live):
+            return begun
+        return 200, self._served(entry, begun)
+
+    def recap(self, entry: Entry, body: dict[str, object]) -> Reply:
+        """The member check (``Harness.member_check``): the lines the person says are not quite their view, by their
+        places in the recap, each with what they wrote instead; none is "that is my view". Asked once: the session then
+        closes. A correction is put in the thread as the person wrote it; one that holds no reading in its line's
+        place is named in ``unread`` and the notice says so. 409 when no recap waits; 503, with nothing logged, when
+        the engine cannot read a correction now."""
+        given = _not_quite(body)
+        if given is None:
+            return 400, {"error": "the member check was not understood"}
+        rejected, corrections = given
+        session = self.tokens.current(entry)
+        events = self._events(session)
+        if _closed(events):
+            return 409, self._finished(entry, session, events)
+        live = self.live.get(session)
+        if live is None:
+            begun = self._begin(entry, session, events)
+            if not isinstance(begun, _Live):
+                return begun
+            live = begun
+        if live.move is None or live.move.kind != "recap":
+            return 409, {"error": "no recap waits for an answer"}
+        listed = live.move.lines
+        try:
+            checked = live.harness.member_check(rejected, corrections)
+        except HarnessError:
+            return 409, {"error": "no recap waits for these lines"}
+        except EngineUnavailable:
+            return 503, {"notice": TRY_AGAIN}
+        except Exception as error:  # the type alone
+            _log.warning("the member check failed (%s)", type(error).__name__)
+            self.kept[session] = live.thread
+            _ = self.live.pop(session, None)
+            return 503, {"notice": TRY_AGAIN}
+        live.thread += [
+            {"who": "you", "text": corrections[at]} for at in sorted(corrections)
+        ]
+        move = checked.move
+        live.thread.append(
+            {"who": "interviewer", "kind": move.kind, "text": move.text, "quote": None}
+        )
+        live.move = move
+        live.notice = UNREAD_CORRECTION if checked.unread else None
+        unread = [listed[at][3] for at in checked.unread]
+        return 200, {**self._served(entry, live), "unread": unread}
+
+    def _begin(
+        self,
+        entry: Entry,
+        session: str,
+        events: list[Event],
+        thread: list[dict[str, object]] | None = None,
+    ) -> _Live | Reply:
         """The session served from now on: a harness over its log, started by the interviewer (which asks the first
-        question, or gives the move the log still waits on again). A session begun under another grammar (or by an
-        older version) is not continued: the token gets a new session, and the page offers to start again."""
+        question, or gives the move the log still waits on again), its thread the one given or kept (else the
+        person's turns on the log). A session begun under another grammar (or by an older version) is not continued:
+        the token gets a new session, and the page offers to start again."""
+        if thread is None:
+            thread = self.kept.pop(session, None)
         harness = _Watched(
             entry.person,
             entry.topic,
@@ -608,16 +719,19 @@ class Site:
         except (SessionGrammarChanged, OlderLog):
             _ = self.tokens.renew(
                 entry
-            )  # nothing of the new session is logged until it is begun
+            )  # nothing of the new one is logged until it is begun
             return 200, _shown(entry.topic, changed=True)
         except Exception as error:
             _log.warning("the interviewer is unavailable (%s)", type(error).__name__)
+            if thread is not None:
+                self.kept[session] = thread
             return 503, {"notice": TRY_AGAIN}
-        live = _Live(harness, _said(events))
+        live = _Live(harness, thread if thread is not None else _said(events))
         if not self._heard(live, line, None):
-            return 503, {
-                "notice": TRY_AGAIN
-            }  # it could not begin now: begun again on the next request
+            self.kept[session] = (
+                live.thread
+            )  # it could not begin now: begun again on the next request
+            return 503, {"notice": TRY_AGAIN}
         self.live[session] = live
         return live
 
@@ -640,11 +754,13 @@ class Site:
 
     def _served(self, entry: Entry, live: _Live) -> dict[str, object]:
         move = live.move
+        state = live.harness.state()
         return _shown(
             entry.topic,
             thread=live.thread,
             recap=_recap(live),
-            view=_tree(live.harness.state()),
+            view=_tree(state),
+            latest=_latest(state),
             notice=live.notice,
             finished=move is not None and move.kind == "close",
         )
@@ -655,10 +771,12 @@ class Site:
         """A finished session: its thread (the person's turns alone after a restart: the interviewer's words are not
         logged) and the person's view."""
         live = self.live.get(session)
+        state = self._replayed(events)
         return _shown(
             entry.topic,
             thread=live.thread if live is not None else _said(events),
-            view=_tree(self._replayed(events)),
+            view=_tree(state),
+            latest=_latest(state),
             finished=True,
         )
 
@@ -687,6 +805,31 @@ class _Handler(BaseHTTPRequestHandler):
 
     def log_request(self, code: int | str = "-", size: int | str = "-") -> None:
         del code, size  # ``_serve`` logs the route pattern instead
+
+    def send_error(
+        self, code: int, message: str | None = None, explain: str | None = None
+    ) -> None:
+        """What ``http.server`` answers itself (a method with no handler, a malformed request line, a path too long),
+        with the same headers as every response and a body that holds nothing of the request (its message can quote
+        the request line, which holds the token)."""
+        del message, explain
+        self.close_connection = True
+        if self.request_version == "HTTP/0.9":
+            # a request line too broken to name a version is answered with headers all the same
+            self.request_version = "HTTP/1.0"
+        body = json.dumps({"error": "the request was refused"}).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", _BARE_CSP)
+        self.send_header("Connection", "close")
+        self.end_headers()
+        if self.command != "HEAD" and code >= 200 and code not in (204, 304):
+            _ = self.wfile.write(body)
+        _log.info("(refused) %d", code)
 
     def do_GET(self) -> None:  # noqa: N802
         self._serve("GET")
