@@ -1,0 +1,593 @@
+"""A study, between interview rounds: the analysis of the whole corpus, and how the study went.
+
+    python -m construction_games.study analyse [--model ID]   # grow, categorise, build the account's ground
+    python -m construction_games.study report                 # how the study went
+
+**Analyse** (``analyse``) reads every session the server logged under the data directory (``logs/<session>.jsonl``)
+while no interview runs: it refuses while the engine's port (``chat.PORT``) is in use, which it is while the server is
+up. A session an older version logged (a ``reflected`` event) is left out and counted; so is a session still open,
+left for the next analysis. The analysis covers the finished ones:
+
+1. When it has nothing new to read (no finished session it has not covered, no event of a covered one after what it
+   read: a member check, most often), it says so and leaves the snapshot as it is. When no session has finished, it
+   writes a snapshot that covers none, and says so. Otherwise it runs at least one pass: the operator's running the
+   command is what makes an analysis due (the batch's ``due`` rule, three new sessions, is not consulted), and a member
+   check the last analysis has not read is something new.
+2. Passes of the batch (``growth.batch.run_batch``) over one log of the covered sessions (a scratch file under the data
+   directory, removed after), each grown from the head of the saved versions (``versions/``: the seed's root saved
+   first when there is none) and of the category store (``categories/``), each child saved, the version first, then
+   its category set (``run_batch``'s docstring). It runs to saturation: until a pass adds no form and no category, or
+   ``should_stop`` (the last two added no category).
+3. The final grammar is built and the covered sessions replayed under it. Each member check's correction no reading
+   holds yet (``recap.corrections``) goes to the analyst (``roles.ModelNoter``, offline ``NoNotes``): what it notes is
+   held to an interviewer's bounds (a quote found word for word in the correction, not a bare yes or no, a reachable
+   key with an ``about``) and logged on the session's own log as an ``agent_fill`` that names the correction's turn
+   (``turn``), so the fold reads it against that turn whatever came after. The record of the member check is not
+   moved: a correction only the analyst reads keeps its grade (``rejection``).
+4. The table is built with every fill categorised by the categories the final set holds (``categories.categorise``,
+   each topic and state's category grammar built on the engine once every read is done), and the snapshot written
+   (``analysis.snapshot``): the findings, their ground, the grammar, the covered sessions with the last ``seq`` read of
+   each, how many passes ran and what the last added, and how much of what people said this grammar's forms and the
+   interviewer read (``VersionRead``, after the earlier analyses' rows).
+
+**Report** (``report``) prints how the study went from the logs, the saved versions and the snapshot (below). Counts
+and opaque ids only, never a word of an interview.
+
+The model roles (``roles``) are behind ``--model``, an OpenRouter model id; the key is read from
+``OPENROUTER_API_KEY``, checked before the engine starts and never printed. Without it every role is its offline
+stand-in. Every path pins the parser model as ``chat.py`` does. Output lines hold counts, version hashes (cut to 12
+characters) and fixed words; a fault is named by its type.
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+import socket
+import sys
+import uuid
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Protocol, cast
+
+import httpx
+from memory_kernel.runtime.engine import RuntimeEngine, RuntimeEngineError
+
+from construction_games import roles
+from construction_games.analysis.categories import (
+    Categories,
+    CategoryProposer,
+    CategorySet,
+    categorise,
+    category_base,
+    seed_categories,
+)
+from construction_games.analysis.category_grammar import (
+    CategoryReader,
+    build_categories,
+)
+from construction_games.analysis.snapshot import (
+    SNAPSHOT,
+    Snapshot,
+    VersionRead,
+    load,
+    make,
+    write,
+)
+from construction_games.analysis.table import (
+    Categorise,
+    Place,
+    cell_entries,
+    sessions_of,
+)
+from construction_games.growth.batch import (
+    BatchError,
+    BatchReport,
+    GapProposer,
+    run_batch,
+    should_stop,
+)
+from construction_games.growth.replay import Replayed, cached, replay
+from construction_games.growth.replay import sessions as logged
+from construction_games.growth.versions import (
+    GrammarVersion,
+    Versions,
+    build_version,
+    root,
+)
+from construction_games.interview.chat import DATA_DIR as ENGINE_DATA
+from construction_games.interview.chat import INTERVIEW_DIR
+from construction_games.interview.chat import PORT as ENGINE_PORT
+from construction_games.interview.harness import REPLY_WORDS
+from construction_games.interview.log import Event, InputLog
+from construction_games.interview.reader import EngineUnavailable
+from construction_games.interview.recap import corrections
+from construction_games.interview.state import Fill, admit_agent_fill, closed, squash
+from construction_games.seed.build import Grammar
+from construction_games.seed.model import SEED_FILE, Seed, load_seed
+from construction_games.seed.texts import SeedError
+
+__all__ = ["Analysis", "Noter", "analyse", "main", "said"]
+
+_log = logging.getLogger(__name__)
+
+#: the faults that end an analysis with what it saved so far kept
+_FAULTS = (BatchError, EngineUnavailable, RuntimeEngineError, SeedError)
+
+
+class Noter(Protocol):
+    """The analyst: of a member check's correction no form read, the words that are the corrected line's reading (and
+    a link's target), or None (``roles.ModelNoter``)."""
+
+    def note(
+        self, topic: str, state: str, about: str, replaced: str, correction: str
+    ) -> tuple[str, str | None] | None: ...
+
+
+@dataclass(frozen=True)
+class Analysis:
+    """What one ``analyse`` did: the finished sessions it covered and their people, the sessions it left out (still
+    open; logged by an older version), each pass's report, the corrections by who reads them now (the grammar's forms,
+    the analyst's note, none), and the snapshot it wrote (None when it had nothing new to read: ``standing`` is then
+    the one that stands)."""
+
+    covered: int
+    people: int
+    open: int
+    older: int
+    passes: tuple[BatchReport, ...] = ()
+    corrections: tuple[int, int, int] = (0, 0, 0)
+    snapshot: Snapshot | None = None
+    standing: Snapshot | None = None
+
+
+def _sessions(data_dir: Path) -> dict[str, tuple[Path, tuple[Event, ...]]]:
+    """Every session logged under ``data_dir/logs``, by id: the file that holds it and its events in ``seq`` order."""
+    found: dict[str, tuple[Path, tuple[Event, ...]]] = {}
+    for path in sorted((data_dir / "logs").glob("*.jsonl")):
+        for sid, events in logged(InputLog(path)).items():
+            found[sid] = (path, events)
+    return found
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def analyse(
+    data_dir: Path,
+    seed: Seed,
+    engine: RuntimeEngine,
+    forms: GapProposer,
+    grouper: CategoryProposer,
+    noter: Noter,
+    model: str = "",
+) -> Analysis:
+    """The analysis of the sessions under ``data_dir`` (see the module docstring) on ``engine``, which nothing else
+    uses meanwhile, with the batch's proposers ``forms`` and ``grouper`` and the analyst ``noter`` (``model`` names
+    it on the notes it logs). It touches no engine when it has nothing new to read."""
+    held = _sessions(data_dir)
+    older = {
+        sid
+        for sid, (_, events) in held.items()
+        if any(e.kind == "reflected" for e in events)
+    }
+    finished = {
+        sid: held[sid] for sid in held if sid not in older and closed(held[sid][1])
+    }
+    counted = Analysis(
+        covered=len(finished),
+        people=len({events[0].person for _, events in finished.values()}),
+        open=len(held) - len(older) - len(finished),
+        older=len(older),
+    )
+    previous = load(data_dir)
+    versions = Versions(data_dir / "versions")
+    store = Categories(data_dir / "categories")
+    if not finished:
+        head = versions.head() or root(seed)
+        nothing = make({}, lambda fill, topic: None, seed, category_base(store, seed), made=_now(), grammar=head.hash)  # fmt: skip
+        _ = write(nothing, data_dir)
+        return replace(counted, snapshot=nothing)
+    read_before = previous.sessions if previous is not None else {}
+    new = [
+        sid
+        for sid, (_, events) in finished.items()
+        if sid not in read_before or events[-1].seq > read_before[sid]
+    ]
+    if not new:
+        return replace(counted, standing=previous)
+    head, reports = _grow(
+        data_dir, finished, seed, engine, versions, store, forms, grouper
+    )
+    grammar = build_version(seed, head, engine)
+    replays, notes = _read(finished, grammar, noter, model)
+    categories = category_base(store, seed)
+    snapshot = make(
+        sessions_of(replays),
+        _categorised(replays, grammar, categories, engine),
+        seed,
+        categories,
+        made=_now(),
+        grammar=head.hash,
+        covered={sid: found.events[-1].seq for sid, found in replays.items()},
+        passes=len(reports),
+        added=(reports[-1].new_forms, reports[-1].new_categories),
+        read=(
+            *(previous.read if previous is not None else ()),
+            _version_read(head, replays),
+        ),
+    )
+    _ = write(snapshot, data_dir)
+    return replace(counted, passes=tuple(reports), corrections=notes, snapshot=snapshot)
+
+
+def _grow(
+    data_dir: Path,
+    finished: Mapping[str, tuple[Path, tuple[Event, ...]]],
+    seed: Seed,
+    engine: RuntimeEngine,
+    versions: Versions,
+    store: Categories,
+    forms: GapProposer,
+    grouper: CategoryProposer,
+) -> tuple[GrammarVersion, list[BatchReport]]:
+    """Passes of the batch over the ``finished`` sessions until one adds no form and no category, or ``should_stop``;
+    each child saved, the version first, then its category set (the stores' roots first when they are empty). The
+    final head and the passes' reports."""
+    head = versions.head()
+    if head is None:
+        head = root(seed)
+        versions.save(head)
+    if store.head() is None:
+        store.save(seed_categories(seed))
+    log = InputLog(data_dir / f".analysis-{uuid.uuid4().hex}.jsonl")
+    reports: list[BatchReport] = []
+    try:
+        log.extend([event for _, events in finished.values() for event in events])
+        while True:
+            child, report, grown = run_batch(
+                log, head, seed, forms, engine, store, grouper
+            )
+            versions.save(child)
+            store.save(grown)
+            head = child
+            reports.append(report)
+            if (report.new_forms, report.new_categories) == (0, 0) or should_stop(
+                reports
+            ):
+                return head, reports
+    finally:
+        log.path.unlink(missing_ok=True)
+
+
+def _read(
+    finished: Mapping[str, tuple[Path, tuple[Event, ...]]],
+    grammar: Grammar,
+    noter: Noter,
+    model: str,
+) -> tuple[dict[str, Replayed], tuple[int, int, int]]:
+    """Every finished session replayed under ``grammar``, after the analyst's notes of the corrections no reading held
+    are logged (each on its session's own log), and the corrections by who reads them now: the forms, a note, none."""
+    reader = grammar.reader()
+    try:
+        read = cached(reader.read)
+        replays: dict[str, Replayed] = {}
+        for sid, (path, events) in finished.items():
+            found = replay(events, read)
+            notes = [
+                note
+                for asked, turn, held in corrections(found.events, found.state)
+                if not held
+                for note in [_note(found, asked, turn, noter, model)]
+                if note is not None
+            ]
+            if notes:
+                log = InputLog(path)
+                after = found.events[-1].seq + 1
+                log.extend(
+                    [replace(note, seq=after + at) for at, note in enumerate(notes)]
+                )
+                found = replay(log.events(sid), read)
+            replays[sid] = found
+    finally:
+        reader.close()
+    return replays, _readers(replays)
+
+
+def _note(
+    found: Replayed, asked: Event, turn: Event, noter: Noter, model: str
+) -> Event | None:
+    """The analyst's note of the correction ``turn`` (answering ``asked``, the corrected line's place), held to the
+    bounds of an interviewer's note, or None: none given, refused, or the analyst failed (logged by its type)."""
+    state, about, text = asked.state or "", asked.about or "", turn.text or ""
+    try:
+        given = noter.note(found.state.topic, state, about, asked.text or "", text)
+    except Exception as exc:  # a model's failure leaves the correction unread
+        _log.warning(
+            "analyse: the analyst failed (%s); a correction stays unread",
+            type(exc).__name__,
+        )
+        return None
+    if given is None:
+        return None
+    quote, to = given
+    start = text.find(quote) if quote else -1
+    if start < 0 or "".join(ch for ch in quote.lower() if ch.isalnum()) in REPLY_WORDS:
+        return None
+    span = (start, start + len(quote))
+    if admit_agent_fill(found.state, turn, state, about, span) is not None:
+        return None
+    if state != "meaning" and not squash(about):
+        return None
+    return Event(
+        "agent_fill",
+        turn.session,
+        turn.person,
+        turn.topic,
+        0,  # numbered when logged
+        state=state,
+        about=about,
+        span=span,
+        model=model or None,
+        to=to if state == "link" else None,
+        turn=turn.seq,
+    )
+
+
+def _readers(replays: Mapping[str, Replayed]) -> tuple[int, int, int]:
+    """The corrections of every member check, by who reads them now: a form's reading from the correction's turn at
+    its place, else a note of it, else none."""
+    forms = notes = unread = 0
+    for found in replays.values():
+        for asked, turn, held in corrections(found.events, found.state):
+            topic = found.state.topic
+            place = (
+                asked.state or "",
+                topic if asked.state == "meaning" else squash(asked.about or ""),
+            )
+            sources = {
+                f.source
+                for f in found.state.fills.get(place, [])
+                if f.turn == turn.seq and f.status in ("proposed", "confirmed")
+            }
+            if not held:
+                unread += 1
+            elif "construction" in sources:
+                forms += 1
+            else:
+                notes += 1
+    return forms, notes, unread
+
+
+def _categorised(
+    replays: Mapping[str, Replayed],
+    grammar: Grammar,
+    categories: CategorySet,
+    engine: RuntimeEngine,
+) -> Categorise:
+    """The table's categorise callable: each entry the table will categorise (``cell_entries``) categorised now, one
+    topic and state's category grammar at a time (built only where the set holds phrasings), as a lookup."""
+    found: dict[tuple[str, Fill], str | None] = {}
+    entries: dict[Place, list[Fill]] = cell_entries(sessions_of(replays))
+    for (topic, state), fills in entries.items():
+        taught = [
+            c
+            for c in categories.categories
+            if (c.topic, c.state) == (topic, state) and c.forms
+        ]
+        reader: CategoryReader | None = None
+        if taught:
+            built = build_categories(taught, engine)
+            if built.refused:
+                raise SeedError("a stored category is no longer taught by the kernel")
+            reader = built.reader()
+        try:
+            for fill in fills:
+                found[(topic, fill)] = categorise(fill, topic, grammar, reader)
+        finally:
+            if reader is not None:
+                reader.close()
+    return lambda fill, topic: found.get((topic, fill))
+
+
+def _version_read(head: GrammarVersion, replays: Mapping[str, Replayed]) -> VersionRead:
+    """How much of what people said ``head`` read over ``replays`` (``VersionRead``)."""
+    entries = [
+        f
+        for found in replays.values()
+        for f in found.entries()
+        if f.status != "withdrawn"
+    ]
+    units = [
+        unit
+        for found in replays.values()
+        for turn in found.turns
+        for unit in turn.reads
+        if not (unit.reply is not None and not unit.effects)
+    ]
+    return VersionRead(
+        version=head.hash,
+        sessions=len(replays),
+        sentences=len(units),
+        read=sum(1 for unit in units if not unit.unread),
+        forms=sum(1 for f in entries if f.source == "construction"),
+        interviewer=sum(1 for f in entries if f.source == "agent"),
+        member_check=sum(1 for f in entries if f.source == "reply"),
+    )
+
+
+# -- what the command says ---------------------------------------------------------------------------------------------
+
+
+def _plural(n: int, one: str, more: str) -> str:
+    return f"{n} {one if n == 1 else more}"
+
+
+def _when(snapshot: Snapshot) -> str:
+    at = datetime.fromisoformat(snapshot.made)
+    return f"{at.day} {at:%B %Y at %H:%M} UTC"
+
+
+def said(analysis: Analysis, data_dir: Path) -> list[str]:
+    """What ``study analyse`` prints of ``analysis``: plain lines, counts and version hashes only."""
+    out = [
+        f"Read {_plural(analysis.covered, 'finished session', 'finished sessions')} of "
+        f"{_plural(analysis.people, 'person', 'people')}."
+    ]
+    if analysis.open:
+        out.append(
+            f"{_plural(analysis.open, 'session is', 'sessions are')} still open: left for the next analysis."
+        )
+    if analysis.older:
+        out.append(
+            f"{_plural(analysis.older, 'session', 'sessions')} logged by an older version left out."
+        )
+    if analysis.snapshot is None:
+        made = (
+            f"the analysis made on {_when(analysis.standing)}"
+            if analysis.standing
+            else "the last analysis"
+        )
+        out.append(
+            f"Nothing new since {made}: no session has finished and no member check was given since."
+        )
+        out.append("The snapshot stands as it was.")
+        return out
+    if not analysis.covered:
+        out.append("Nothing to analyse yet: the snapshot says so.")
+    for n, report in enumerate(analysis.passes, start=1):
+        refused = (
+            "; ".join(f"{why} {count}" for why, count in sorted(report.refused.items()))
+            or "none"
+        )
+        failed = report.proposer_errors + report.category_errors
+        out.append(
+            f"Pass {n}, version {report.version[:12]}: {_plural(report.new_forms, 'new form', 'new forms')} and "
+            f"{_plural(report.new_categories, 'new category', 'new categories')} from "
+            f"{_plural(report.proposed, 'proposal', 'proposals')}; refused: {refused}; failed: {failed}."
+        )
+    if analysis.passes:
+        last = analysis.passes[-1]
+        if (last.new_forms, last.new_categories) == (0, 0):
+            out.append(
+                f"The grammar stopped finding anything new after {_plural(len(analysis.passes), 'pass', 'passes')}."
+            )
+        else:
+            out.append(
+                f"Growth stopped after {_plural(len(analysis.passes), 'pass', 'passes')}: the last two added no new "
+                + "category."
+            )
+        forms, notes, unread = analysis.corrections
+        out.append(
+            f"Corrections: {forms} read by the grammar's forms, {notes} noted by the analyst, {unread} left unread."
+        )
+    snapshot = analysis.snapshot
+    out.append(
+        f"The analysis covers {_plural(snapshot.people, 'person', 'people')}: "
+        f"{_plural(len(snapshot.findings), 'finding', 'findings')}. Saved in {data_dir / SNAPSHOT}, "
+        f"made {_when(snapshot)}."
+    )
+    return out
+
+
+# -- the command -------------------------------------------------------------------------------------------------------
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="python -m construction_games.study",
+        description="Analyse the interviews between rounds, or report how the study went.",
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    analysing = commands.add_parser(
+        "analyse", help="grow the grammar, categorise, build the findings"
+    )
+    _ = analysing.add_argument(
+        "--model",
+        help="an OpenRouter model id for every model role (needs OPENROUTER_API_KEY); without it, none",
+    )
+    return parser
+
+
+def _in_use(port: int) -> bool:
+    """Whether something listens on ``port`` on this machine."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.settimeout(1.0)
+        return probe.connect_ex(("127.0.0.1", port)) == 0
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    data_dir: Path = INTERVIEW_DIR,
+    port: int = ENGINE_PORT,
+) -> int:
+    """``analyse``: refused while ``port`` (the engine's) is in use; then the key, when ``--model`` names a model; then
+    the seed, the engine on ``port`` and the analysis, the engine stopped in ``finally``."""
+    args = _parser().parse_args(argv)
+    if _in_use(port):
+        print(
+            f"The interview server is running: the engine's port {port} is in use. Stop the server, then analyse.",
+            file=sys.stderr,
+        )
+        return 1
+    model = cast(str | None, args.model)
+    key = os.environ.get("OPENROUTER_API_KEY") if model else None
+    if model and not key:
+        print(
+            "--model needs OPENROUTER_API_KEY in the environment, and it is not set.",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        seed = load_seed(SEED_FILE)
+    except SeedError as exc:
+        print(f"the seed was not loaded: {exc}", file=sys.stderr)
+        return 2
+    _ = os.environ.setdefault("MK_TURN_SPACY_MODEL", "en_core_web_sm")
+    _ = os.environ.setdefault("HF_HUB_OFFLINE", "1")
+    logging.basicConfig(level=logging.WARNING, format="%(message)s")
+    on: httpx.Client | None = roles.client(key) if model and key else None
+    engine = RuntimeEngine(port, ENGINE_DATA, out=data_dir / "engine")
+    try:
+        if on is not None and model:
+            made = analyse(
+                data_dir,
+                seed,
+                engine,
+                roles.ModelFormProposer(model, on),
+                roles.ModelCategoryProposer(model, on),
+                roles.ModelNoter(model, on),
+                model,
+            )
+        else:
+            made = analyse(
+                data_dir,
+                seed,
+                engine,
+                roles.NoForms(),
+                roles.NoCategories(),
+                roles.NoNotes(),
+            )
+    except _FAULTS as exc:
+        print(
+            f"The analysis stopped: {type(exc).__name__}. What it saved before stands.",
+            file=sys.stderr,
+        )
+        return 1
+    finally:
+        try:
+            _ = engine.stop()  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+        finally:
+            if on is not None:
+                on.close()
+    for row in said(made, data_dir):
+        print(row)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

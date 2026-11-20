@@ -1,0 +1,260 @@
+"""``study analyse`` without an engine: what it refuses, what it says with nothing (new) to read, what makes it run a
+pass, and its passes to saturation (the batch scripted). The whole path on the engine is the dry run
+(``tests/test_dry_run.py``). Persons, sessions and sentences are invented."""
+
+from __future__ import annotations
+
+import json
+import socket
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from construction_games import study
+from construction_games.analysis.categories import Categories, seed_categories
+from construction_games.analysis.snapshot import SNAPSHOT, load, make, write
+from construction_games.growth.batch import BatchReport
+from construction_games.growth.versions import Versions, root
+from construction_games.interview.log import Event, InputLog
+from construction_games.roles import NoCategories, NoForms, NoNotes
+from construction_games.study import analyse, main, said
+from tests.growth.test_batch import SEED, TOPIC, asked, closed
+from tests.growth.test_batch import said as turn
+from tests.growth.test_versions import UntouchableEngine
+
+KEY = "sk-or-test-0123456789abcdef"
+MADE = "2026-11-20T10:04:31+00:00"
+
+
+def logged(data: Path, *events: Event) -> None:
+    """Each session's events on its own log, as the server keeps them."""
+    for event in events:
+        InputLog(data / "logs" / f"{event.session}.jsonl").append(event)
+
+
+def finished(session: str, person: str) -> list[Event]:
+    return [
+        asked(session, person, 1, "meaning", TOPIC),
+        turn(session, person, 2, "decentralization means nobody owns it."),
+        closed(session, person, 3),
+    ]
+
+
+def offline(data: Path) -> study.Analysis:
+    return analyse(
+        data,
+        SEED,
+        UntouchableEngine(),  # pyright: ignore[reportArgumentType]
+        NoForms(),
+        NoCategories(),
+        NoNotes(),
+    )
+
+
+@pytest.fixture
+def listening() -> Iterator[int]:
+    """A port something listens on (an ephemeral one, standing for the engine's while the server is up)."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as held:
+        held.bind(("127.0.0.1", 0))
+        held.listen()
+        yield held.getsockname()[1]
+
+
+def free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def test_analyse_refuses_while_the_engines_port_is_in_use(
+    tmp_path: Path, listening: int, capsys: pytest.CaptureFixture[str]
+):
+    logged(tmp_path, *finished("s-1", "p-1"))
+    before = sorted(tmp_path.rglob("*"))
+    assert main(["analyse"], data_dir=tmp_path, port=listening) == 1
+    err = capsys.readouterr().err
+    assert f"port {listening} is in use" in err and "Stop the server" in err
+    assert sorted(tmp_path.rglob("*")) == before
+
+
+def test_a_model_needs_its_key_and_the_key_is_never_printed(
+    tmp_path: Path,
+    listening: int,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+):
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    assert (
+        main(["analyse", "--model", "vendor/m"], data_dir=tmp_path, port=free_port())
+        == 2
+    )
+    assert "needs OPENROUTER_API_KEY" in capfd.readouterr().err
+    monkeypatch.setenv("OPENROUTER_API_KEY", KEY)
+    assert (
+        main(["analyse", "--model", "vendor/m"], data_dir=tmp_path, port=listening) == 1
+    )
+    out, err = capfd.readouterr()
+    assert KEY not in out + err
+    assert not (tmp_path / SNAPSHOT).exists()
+
+
+def test_with_nothing_to_analyse_it_writes_a_snapshot_that_says_so(tmp_path: Path):
+    """No finished session: a snapshot that covers none, written with no engine. A session still open is left for the
+    next analysis, and one an older version logged is left out; each is counted in one line."""
+    logged(
+        tmp_path,
+        asked("s-open", "p-1", 1, "meaning", TOPIC),
+        Event("reflected", "s-old", "p-2", TOPIC, 1, state="meaning", about=TOPIC),
+        closed("s-old", "p-2", 2),
+    )
+    made = offline(tmp_path)
+    assert (made.covered, made.open, made.older, made.passes) == (0, 1, 1, ())
+    kept = load(tmp_path)
+    assert kept is not None and kept == made.snapshot
+    assert (dict(kept.sessions), kept.people, kept.passes) == ({}, 0, 0)
+    assert kept.grammar == root(SEED).hash
+    lines = said(made, tmp_path)
+    assert lines[:3] == [
+        "Read 0 finished sessions of 0 people.",
+        "1 session is still open: left for the next analysis.",
+        "1 session logged by an older version left out.",
+    ]
+    assert "Nothing to analyse yet: the snapshot says so." in lines
+
+
+def test_with_nothing_new_it_leaves_the_snapshot_as_it_was(tmp_path: Path):
+    logged(tmp_path, *finished("s-1", "p-1"))
+    standing = make(
+        {},
+        lambda fill, topic: None,
+        SEED,
+        seed_categories(SEED),
+        made=MADE,
+        grammar="v-1",
+        covered={"s-1": 3},
+    )
+    _ = write(standing, tmp_path)
+    before = (tmp_path / SNAPSHOT).read_text(encoding="utf-8")
+    made = offline(tmp_path)
+    assert (made.snapshot, made.standing) == (None, standing)
+    assert (tmp_path / SNAPSHOT).read_text(encoding="utf-8") == before
+    assert said(made, tmp_path)[-2:] == [
+        "Nothing new since the analysis made on 20 November 2026 at 10:04 UTC: no session has finished and no "
+        + "member check was given since.",
+        "The snapshot stands as it was.",
+    ]
+
+
+class Ran(Exception):
+    """The analysis began its passes."""
+
+
+@pytest.mark.parametrize("why", ["a new session", "a member check after the analysis"])
+def test_a_new_session_or_a_member_check_the_last_analysis_has_not_read_runs_a_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, why: str
+):
+    """The operator's running the command makes an analysis due: one new finished session is enough (the batch's
+    rule of three is not consulted), and so is a member check given after the last analysis read the session."""
+    logged(tmp_path, *finished("s-1", "p-1"))
+    covered = {"s-1": 3} if why != "a new session" else {}
+    _ = write(make({}, lambda f, t: None, SEED, seed_categories(SEED), made=MADE, grammar="v-1", covered=covered), tmp_path)  # fmt: skip
+    if why != "a new session":
+        logged(
+            tmp_path, Event("said", "s-1", "p-1", TOPIC, 4)
+        )  # a member check's answer, after the close
+
+    def grown(*args: object) -> object:
+        raise Ran
+
+    monkeypatch.setattr(study, "_grow", grown)
+    with pytest.raises(Ran):
+        _ = offline(tmp_path)
+
+
+def report(new_forms: int, new_categories: int) -> BatchReport:
+    return BatchReport(
+        root(SEED).hash, 0.0, 0.0, 0.0, new_forms, new_categories, [], []
+    )
+
+
+@pytest.mark.parametrize(
+    ("added", "passes"),
+    [
+        ([(0, 0)], 1),
+        ([(1, 0), (0, 1), (0, 0)], 3),
+        ([(2, 0), (1, 0), (1, 0)], 2),  # the last two added no category: should_stop
+    ],
+)
+def test_passes_run_until_one_adds_nothing_or_growth_stops(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    added: list[tuple[int, int]],
+    passes: int,
+):
+    """Each pass gets one log of every finished session (a scratch file, removed after) and grows from the saved
+    head; the stores' roots are saved before the first."""
+    logged(tmp_path, *finished("s-1", "p-1"), *finished("s-2", "p-2"))
+    logged(tmp_path, asked("s-open", "p-3", 1, "meaning", TOPIC))
+    given: list[dict[str, Any]] = []
+    left = list(added)
+
+    def batch(
+        log: InputLog, head: Any, seed: Any, *rest: Any
+    ) -> tuple[Any, BatchReport, Any]:
+        given.append(
+            {
+                "sessions": sorted({e.session for e in log.events()}),
+                "head": head.hash,
+                "path": log.path,
+            }
+        )
+        forms, categories = left.pop(0)
+        return head, report(forms, categories), seed_categories(seed)
+
+    monkeypatch.setattr(study, "run_batch", batch)
+    head, reports = study._grow(  # pyright: ignore[reportPrivateUsage]
+        tmp_path,
+        {
+            sid: value
+            for sid, value in study._sessions(tmp_path).items()
+            if sid != "s-open"
+        },  # pyright: ignore[reportPrivateUsage]
+        SEED,
+        UntouchableEngine(),  # pyright: ignore[reportArgumentType]
+        Versions(tmp_path / "versions"),
+        Categories(tmp_path / "categories"),
+        NoForms(),
+        NoCategories(),
+    )
+    assert len(reports) == passes == len(given)
+    assert all(
+        g["sessions"] == ["s-1", "s-2"] and g["head"] == root(SEED).hash for g in given
+    )
+    assert not any(g["path"].exists() for g in given)
+    assert Versions(tmp_path / "versions").head() == head == root(SEED)
+    assert Categories(tmp_path / "categories").head() == seed_categories(SEED)
+
+
+def test_what_analyse_says_holds_counts_and_hashes_and_no_word_of_an_interview(
+    tmp_path: Path,
+):
+    logged(tmp_path, *finished("s-1", "p-1"))
+    snapshot = make({}, lambda f, t: None, SEED, seed_categories(SEED), made=MADE, grammar="v-1", covered={"s-1": 3})  # fmt: skip
+    one = report(1, 0)
+    made = study.Analysis(
+        1, 1, 0, 0, passes=(one, report(0, 0)), corrections=(1, 1, 0), snapshot=snapshot
+    )
+    lines = said(made, tmp_path)
+    assert lines[1] == (
+        f"Pass 1, version {root(SEED).hash[:12]}: 1 new form and 0 new categories from 0 proposals; refused: none; "
+        + "failed: 0."
+    )
+    assert "The grammar stopped finding anything new after 2 passes." in lines
+    assert (
+        "Corrections: 1 read by the grammar's forms, 1 noted by the analyst, 0 left unread."
+        in lines
+    )
+    assert lines[-1].startswith("The analysis covers 0 people: ")
+    assert "nobody owns it" not in json.dumps(lines)
