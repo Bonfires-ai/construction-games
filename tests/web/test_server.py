@@ -1445,7 +1445,8 @@ def test_asking_the_group_gives_the_account_over_its_records_and_nothing_of_a_pe
         "references"
     ]
     assert found["activation"]["grammar"] == "g-fake"
-    assert (found["note"], found["forms"], found["counted"]) == ("", [], COUNTED)
+    assert found["counted"] == COUNTED
+    assert "forms" not in found and "note" not in found
     assert found["analysed"] == (
         "From the analysis made on 20 November 2026 at 10:04 UTC, which covers 2 people."
     )
@@ -1475,7 +1476,6 @@ def test_every_question_is_answered_from_the_findings(
     _ = _two_people(site)
     status, found = site.post("/api/ask", {"question": "what is the weather like"})
     assert status == 200 and found["account"] and found["sentences"]
-    assert found["forms"] == [] and found["note"] == ""
     assert site.answerer.asked == 1
     assert "entries offered, fallback chosen" in caplog.text
     assert "what is the weather" not in caplog.text
@@ -1495,6 +1495,16 @@ def test_a_writer_that_gives_nothing_usable_is_try_again_with_no_records():
             finally:
                 site.stop()
         assert (status, found) == (503, {"notice": TRY_AGAIN})
+
+
+def test_the_group_page_clears_the_last_answer_when_a_question_gets_a_notice(
+    site: Site,
+):
+    """On a 503 the earlier question's paragraphs must not stay under the notice."""
+    _, _, page = site.request("GET", "/ask")
+    assert re.search(
+        r'else \{\s*byId\("answer"\)\.replaceChildren\(\);\s*showNotice\(', page
+    )
 
 
 def test_the_group_page_holds_no_list_of_questions_that_can_be_asked(site: Site):

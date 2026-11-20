@@ -102,7 +102,10 @@ async function ask() {
   busy = false;
   byId("ask").disabled = false;
   if (data && data.analysed) byId("answer").replaceChildren(...render(data));
-  else showNotice((data && data.notice) || TRY_AGAIN);
+  else {
+    byId("answer").replaceChildren();
+    showNotice((data && data.notice) || TRY_AGAIN);
+  }
 }
 
 byId("asking").addEventListener("submit", (event) => { event.preventDefault(); ask(); });

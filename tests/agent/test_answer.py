@@ -180,7 +180,7 @@ def test_the_records_are_every_triggered_record_and_the_account_its_kept_paragra
             [quoted("p-neutral", "w-one")],
         ),
     ]
-    assert (found.dropped, found.note, found.forms) == (2, "", [])
+    assert found.dropped == 2
     assert [
         r["reference"]
         for r in cast(list[dict[str, object]], found.activation["records"])
@@ -210,7 +210,7 @@ def test_a_quotation_number_not_offered_is_left_out_and_the_paragraph_kept(
             [quoted("p-captured", "w-two"), quoted("p-neutral", "w-one")],
         )
     ]
-    assert (found.dropped, found.note) == (0, "")
+    assert found.dropped == 0
     assert "3 quotation number" in caplog.text
     assert "slips" not in caplog.text
 
@@ -366,7 +366,7 @@ def test_no_findings_at_all_is_the_plain_line_and_no_call():
     silent = Silent()
     found = answer("what is the weather like", [], grammar(), silent, GROUND)
     assert silent.asked == 0
-    assert (found.sentences, found.account, found.forms, found.note) == ([], [], [], "")
+    assert (found.sentences, found.account) == ([], [])
 
 
 def test_a_question_no_form_reads_and_naming_nothing_gets_every_finding_and_one_call():

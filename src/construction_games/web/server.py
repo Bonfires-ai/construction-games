@@ -505,9 +505,8 @@ class Site:
     def ask(self, body: dict[str, object]) -> Reply:
         """The group agent's answer to a question (``agent.answer``) from the latest analysis (``analysis.snapshot``:
         its findings and their ground, read under the grammar it names), as plain JSON: the account and the records
-        under it, or the records alone with the fixed note, with the questions that can be asked as suggestions (no
-        findings at all: no records); a withheld answer is
-        its fixed message alone. Every answer carries ``analysed``, the plain line of when that analysis was made and
+        under it (503 and the plain "try again" notice when the agent gave no account, never records alone; with no
+        findings at all, no records); a withheld answer is its fixed message alone. Every answer carries ``analysed``, the plain line of when that analysis was made and
         how many people it covers; with no analysis, that line alone (``NOT_ANALYSED``). No person id, row id or
         contributor's words are in it (``agent.answer``). The server never categorises: the analysis did."""
         question = body.get("question")
@@ -1069,8 +1068,7 @@ def main(argv: Sequence[str] | None = None, data_dir: Path = INTERVIEW_DIR) -> i
             try:
                 _ = engine.stop()  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
             finally:
-                if on is not None:
-                    on.close()
+                on.close()
     return 0
 
 

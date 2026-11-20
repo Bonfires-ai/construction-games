@@ -28,7 +28,6 @@ from construction_games.agent.harness import (
     brief,
     check,
     ground_of,
-    question_forms,
     quotations_for,
     rechecks,
     render,
@@ -40,7 +39,7 @@ from construction_games.analysis.findings import KINDS, Finding, all_findings
 from construction_games.analysis.table import Session, build_table
 from construction_games.analysis.words import words
 from construction_games.interview.log import Event
-from construction_games.interview.schema import TOPICS, Status
+from construction_games.interview.schema import Status
 from construction_games.interview.state import squash
 from construction_games.seed.build import Grammar
 from construction_games.seed.model import Term
@@ -997,22 +996,8 @@ def test_a_question_no_form_reads_or_naming_nothing_known_selects_every_finding(
     assert triggered("what is the weather like", [], grammar()) == []
 
 
-def test_question_forms_are_built_from_the_kinds_present():
-    """Every kind has a form; the forms offered are those of the kinds present, one per topic they hold, and each
-    offered question triggers something."""
+def test_every_kind_has_a_question_form():
     assert set(QUESTION_FORMS) == {kind.__name__ for kind in KINDS}
-    offered = question_forms(FOUND)
-    assert "where does the group split on ethereum" in offered
-    assert "which viewpoints does the group hold" in offered
-    assert all(triggered(q, FOUND, grammar()) for q in offered)
-    assert question_forms([record(PLAIN)]) == [
-        OVERVIEW.format(topic="decentralization"),
-        "what does the group agree on about decentralization",
-    ]
-    assert question_forms([]) == []
-
-
-OVERVIEW = "how does the group understand {topic}"
 
 
 @pytest.mark.parametrize(
@@ -1053,19 +1038,6 @@ def test_a_question_naming_no_topic_selects_every_finding():
         triggered("how does the group understand pizza", FOUND, grammar())
     ) == ids(FOUND)
     assert ids(triggered("how does the group work", FOUND, grammar())) == ids(FOUND)
-
-
-def test_the_overview_is_the_first_question_offered_once_per_topic_with_findings():
-    offered = question_forms(FOUND)
-    held = [t for t in TOPICS if any(f.topic == t for f in FOUND)]
-    n = len(held)
-    assert offered[:n] == [OVERVIEW.format(topic=t) for t in held]
-    assert not any(q.startswith("how does the group understand") for q in offered[n:])
-    for question in offered[:n]:
-        topic = question.rsplit(" ", 1)[1]
-        assert ids(triggered(question, FOUND, grammar())) == [
-            f.id for f in FOUND if f.topic == topic
-        ]
 
 
 # -- the quotations lookup -------------------------------------------------------------------------------------------

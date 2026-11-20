@@ -11,9 +11,8 @@ aside and any words before it. A form with a ``{topic}`` slot triggers the findi
 names, or one of whose categories it names: by a label (one of the finding's own, or a seed category's in the grammar)
 or by a seed term (``Grammar.terms``, through ``seed.build.terms_in``). A form with no slot triggers every finding of
 its kind. Where no form triggers anything, the question selects every finding of the topics, categories or terms it
-names (anywhere in it), else every finding: every question is answered, the forms are suggestions
-(``question_forms(findings)``: the overview of each topic first, then each form of a kind present, once per topic it
-holds). The shipped seed has no terms, so on the real data a question names categories by their labels alone.
+names (anywhere in it), else every finding: every question is answered, and the forms only narrow what is read when
+the agent's choice (``menu_of``) is unusable. The shipped seed has no terms, so on the real data a question names categories by their labels alone.
 
 **Rendering** (``render``): one sentence per record from its kind's template, filled only from its ``text_slots``.
 Numbers are digits, labels are bare, and no template uses a quantity word ("most", "all", "none", "majority", a share)
@@ -136,7 +135,6 @@ __all__ = [
     "FAULT",
     "NO_RECORD",
     "MenuEntry",
-    "OVERVIEW",
     "QUESTION_FORMS",
     "QUOTE_MARK",
     "Brief",
@@ -153,7 +151,6 @@ __all__ = [
     "check",
     "ground_of",
     "menu_of",
-    "question_forms",
     "quotations_for",
     "rechecks",
     "render",
@@ -177,8 +174,6 @@ QUESTION_FORMS: dict[str, str] = {
     "outside_literature": "what does the group hold on {topic} that the literature does not",
 }
 _SLOT = "{topic}"
-#: the overview, offered first: no form reads it, so ``triggered`` answers it with every finding of the topic it names
-OVERVIEW = "how does the group understand {topic}"
 
 #: why a paragraph of the account was dropped (fixed, no text)
 NO_RECORD = "it names no record, or a record that was not offered"
@@ -317,26 +312,6 @@ def menu_of(findings: Sequence[Finding]) -> dict[MenuEntry, list[Finding]]:
         out[MenuEntry(number, kind, topic, description.strip(), len(groups[key]))] = (
             groups[key]
         )
-    return out
-
-
-def question_forms(findings: Sequence[Finding]) -> list[str]:
-    """The questions that can be asked of ``findings``: each form of a kind present (in ``QUESTION_FORMS`` order),
-    once per topic its findings hold (in ``TOPICS`` order) when it has a slot; first, the overview of each topic that
-    holds any finding (``OVERVIEW``)."""
-    out = [
-        OVERVIEW.replace(_SLOT, t)
-        for t in TOPICS
-        if any(f.topic == t for f in findings)
-    ]
-    for kind, form in QUESTION_FORMS.items():
-        held = {f.topic for f in findings if _form_kind(f.kind) == kind}
-        if not held:
-            continue
-        if _SLOT not in form:
-            out.append(form)
-            continue
-        out += [form.replace(_SLOT, topic) for topic in TOPICS if topic in held]
     return out
 
 

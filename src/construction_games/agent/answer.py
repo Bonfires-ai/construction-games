@@ -159,16 +159,13 @@ class Paragraph:
 @dataclass(frozen=True)
 class Answer:
     """An answer: every record's rendered sentence, how many paragraphs were dropped, the activation record, each
-    sentence's opaque reference (same order), the account (the paragraphs kept), ``forms`` and ``note`` (kept in the
-    shape, always empty), and the fixed line of what every number counts (``COUNTED``), to show under the answer."""
+    sentence's opaque reference (same order), the account (the paragraphs kept), and the fixed line of what every number counts (``COUNTED``), to show under the answer."""
 
     sentences: list[str]
     dropped: int
     activation: dict[str, object]
     references: list[str] = field(default_factory=list)
     account: list[Paragraph] = field(default_factory=list)
-    forms: list[str] = field(default_factory=list)
-    note: str = ""
     counted: str = COUNTED
 
 

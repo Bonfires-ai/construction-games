@@ -1,16 +1,17 @@
-"""The model roles of a study, on OpenRouter behind one flag (``--model``, the same model id for every role; without it
-every role is its offline stand-in and nothing is sent anywhere):
+"""The model roles of a study, on OpenRouter behind one required flag (``--model``, the same model id for every role;
+there is no model-less mode: the entry points refuse without it. ``NoForms``, ``NoCategories`` and ``NoNotes`` below
+are test doubles, injected where the tests need them):
 
 * the interviewer: ``interview.agent.ModelAgent`` (it notes, through the harness's ``propose_fill``, the readings the
-  forms missed, and chooses where the conversation goes); offline, ``TemplateAgent``;
-* ``ModelAnswerer``: the group agent's answerer (``agent.answer.Answerer``): a ``Brief`` into ``Draft``s; offline,
-  ``web.server.NoAccount`` (the records alone);
+  forms missed, and chooses where the conversation goes);
+* ``ModelAnswerer``: the group agent (``agent.answer.Answerer`` and ``Chooser``): it chooses what to read from the
+  menu of findings, then turns a ``Brief`` into ``Draft``s;
 * ``ModelFormProposer``: the batch's gap proposer (``growth.batch.GapProposer``): a sentence the forms could not read
-  into a form; offline, ``NoForms``;
+  into a form;
 * ``ModelCategoryProposer``: the batch's category proposer (``analysis.categories.CategoryProposer``): the texts no
-  category reads into labelled groups; offline, ``NoCategories``;
+  category reads into labelled groups;
 * ``ModelNoter``: the analyst (``study analyse``): of a member check's correction no form read, the words that are the
-  corrected line's reading, word for word; offline, ``NoNotes``.
+  corrected line's reading, word for word.
 
 Each of the four here makes one request: a system message (its prompt, a constant of this module) and a user message
 (what it is given, as JSON), and reads the reply's text as JSON leniently (``reply_json``: the whole text, else a
