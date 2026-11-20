@@ -372,8 +372,8 @@ def test_the_report_says_how_the_study_went_in_counts_and_opaque_ids(
         "Lines looked over: 3 kept, 1 corrected, 1 rejected.",
         f"Grammar: version {root(FOUND_SEED).hash[:12]} (1 version saved): 0 grown forms live, 0 on trial, 0 withdrawn.",  # fmt: skip
         "Read per grammar version, of what people said:",
-        "  v-1 (2 sessions): its forms read 6 of 9 sentences (67%); of the readings, 5 by the forms, 2 noted by the "
-        + "interviewer, 1 from a member check.",
+        "  v-1, in the analysis of 20 November 2026 at 10:04 UTC (2 sessions): its forms read 6 of 9 sentences "
+        + "(67%); of the readings, 5 by the forms, 2 noted by the interviewer, 1 from a member check.",
         "Did the grammar stop finding anything new: yes; the analysis made on 20 November 2026 at 10:04 UTC ran 2 "
         + "passes and the last added nothing.",
         "Places, by how many people hold a reading there (thick: 2 or more; thin: 1; empty: none):",

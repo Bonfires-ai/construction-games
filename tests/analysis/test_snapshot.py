@@ -5,6 +5,7 @@ read back whole."""
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 from construction_games.agent.harness import bounded, ground_of, rechecks
@@ -26,7 +27,7 @@ from tests.analysis.test_table import by_words
 
 MADE = "2026-11-20T10:04:31+00:00"
 COVERED = {"s-0": 11, "s-1": 7}
-READ = (VersionRead("v-1", 2, 9, 6, 5, 2, 1),)
+READ = (VersionRead("v-1", MADE, 2, 9, 6, 5, 2, 1),)
 
 
 def made() -> Snapshot:
@@ -48,18 +49,29 @@ def test_a_snapshot_reads_back_as_it_was_written_and_every_finding_rechecks(
     tmp_path: Path,
 ):
     """Written whole and read back equal, field for field (tuples stay tuples), so every finding still rechecks
-    against the table it holds: an answer from it is the answer the analysis would have given."""
+    against the table and the seed's categories it holds, with nothing else: an answer from it is the answer the
+    analysis would have given."""
     kept = made()
     assert write(kept, tmp_path) == tmp_path / SNAPSHOT
     loaded = load(tmp_path)
     assert loaded == kept
     assert loaded is not None
     assert loaded.findings and len(loaded.findings) == len(
-        all_findings(loaded.table, SEED, loaded.categories)
+        all_findings(loaded.table, loaded.seed, loaded.categories)
     )
-    ground = loaded.ground(SEED)
+    ground = loaded.ground()
     assert all(rechecks(found, ground) for found in loaded.findings)
     assert (loaded.sessions, loaded.people, loaded.passes) == (COVERED, 6, 2)
+
+
+def test_a_snapshot_holds_the_seeds_labels_claims_and_quotations_and_no_phrasing():
+    """What a record may show of the literature is in the snapshot: each seed category's label, claim and sources
+    (work, passage, quotation), its place in the tree and its oppositions; not its everyday phrasings."""
+    kept = made()
+    assert [c.id for c in kept.seed.categories] == [c.id for c in SEED.categories]
+    for held, given in zip(kept.seed.categories, SEED.categories, strict=True):
+        assert held == replace(given, says=())
+    assert (kept.seed.forms, kept.seed.terms) == ((), ())
 
 
 def test_a_snapshot_holds_no_person_id_and_no_word_of_a_turn(tmp_path: Path):
@@ -88,7 +100,7 @@ def test_the_ground_it_gives_checks_as_the_sessions_would():
     direct = ground_of(
         renamed, build_table(renamed, by_words(SIX.found)), SEED, CATEGORIES
     )
-    ground = kept.ground(SEED)
+    ground = kept.ground()
     assert (ground.said, ground.topics, ground.literal) == (
         direct.said,
         direct.topics,

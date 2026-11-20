@@ -16,16 +16,18 @@ the grammar it ended with, and a categorise callable; ``load`` reads it back, fi
 * ``findings``: every finding (``analysis.findings.all_findings``) of ``table``, the table of the sessions;
 * ``categories``: the category set the fills were categorised against, each category with its id, label, state,
   topic, source and since, and none of its phrasings (people's words, through a model): the labels a record shows;
+* ``seed``: the seed's categories the analysis grew from, each with its label, claim, sources (work, passage,
+  quotation), place in the tree and oppositions, and none of its everyday phrasings: the claims and quotations a
+  record may show, and what a finding is rechecked against (every work, every declared opposition);
 * the ground's facts of the sessions (``agent.harness.Ground``): ``said``, the digests of the contributors' runs of
   four words; ``topics`` and ``literal``, where a row has a session and a literal reading.
 
-What it does not hold. No person id: a row is a pseudonym given in this snapshot (``row-<n>``, ``n`` the place of the
-row among the sorted person ids: ``renamed``), so the table, the findings (a viewpoint's id is its members' rows) and
-the facts all name rows by it. No word of a turn: the runs are digests. The table's construction names are kept as the
-kernel gives them (a finding is rechecked by re-running its kind on the table, which hashes them again,
-``analysis.finding.make``); a name can embed a slug of a grown form's first literal, which the form's version file
-holds too. The seed's claims and quotations are not copied: they are the seed's, which the head version grows from,
-and ``Snapshot.ground`` takes the seed.
+So ``Snapshot.ground`` needs nothing beyond the snapshot. What it does not hold. No person id: a row is a pseudonym
+given in this snapshot (``row-<n>``, ``n`` the place of the row among the sorted person ids: ``renamed``), so the
+table, the findings (a viewpoint's id is its members' rows) and the facts all name rows by it. No word of a turn: the
+runs are digests. The table's construction names are kept as the kernel gives them (a finding is rechecked by
+re-running its kind on the table, which hashes them again, ``analysis.finding.make``); a name can embed a slug of a
+grown form's first literal, which the form's version file holds too.
 """
 
 from __future__ import annotations
@@ -50,7 +52,8 @@ from construction_games.analysis.table import (
     build_table,
 )
 from construction_games.growth.versions import write_atomically
-from construction_games.seed.model import Seed
+from construction_games.seed.model import Category as SeedCategory
+from construction_games.seed.model import Seed, Source
 
 __all__ = [
     "NOT_ANALYSED",
@@ -72,13 +75,14 @@ NOT_ANALYSED = "The material has not been analysed yet."
 
 @dataclass(frozen=True)
 class VersionRead:
-    """How much of what people said one grammar version read, over the sessions of the analysis that read with it:
-    of the ``sentences`` people said (a reply token alone is none), how many its forms read (``read``); and of the
-    readings that stand or were rejected (not withdrawn), how many its forms made (``forms``), the interviewer noted
-    (``interviewer``) and a member check added (``member_check``: a line the person kept that this grammar's forms
-    no longer read)."""
+    """How much of what people said one grammar version read, over the sessions of the analysis made at ``made`` that
+    read with it: of the ``sentences`` people said (a reply token alone is none), how many its forms read (``read``);
+    and of the readings that stand or were rejected (not withdrawn), how many its forms made (``forms``), the
+    interviewer noted (``interviewer``) and a member check added (``member_check``: a line the person kept that this
+    grammar's forms no longer read)."""
 
     version: str
+    made: str
     sessions: int
     sentences: int
     read: int
@@ -97,6 +101,7 @@ class Snapshot:
     people: int
     table: Table
     categories: CategorySet
+    seed: Seed
     findings: tuple[Finding, ...] = ()
     passes: int = 0
     added: tuple[int, int] = (0, 0)
@@ -105,14 +110,14 @@ class Snapshot:
     topics: frozenset[tuple[str, str]] = frozenset()
     literal: frozenset[tuple[str, str, str]] = frozenset()
 
-    def ground(self, seed: Seed) -> Ground:
-        """What ``agent.answer.answer`` checks against: the table, the seed the analysis grew from (its claims and
-        quotations), the category set and the facts of the sessions."""
+    def ground(self) -> Ground:
+        """What ``agent.answer.answer`` checks against, from the snapshot alone: the table, the seed's categories (their
+        claims and quotations), the category set and the facts of the sessions."""
         return Ground(
             self.table,
-            seed,
+            self.seed,
             self.categories,
-            seed_quotations(seed, self.categories),
+            seed_quotations(self.seed, self.categories),
             self.said,
             self.topics,
             self.literal,
@@ -158,6 +163,7 @@ def make(
             categories.parent,
             tuple(replace(c, forms=()) for c in categories.categories),
         ),
+        seed=Seed(tuple(replace(c, says=()) for c in seed.categories), (), ()),
         findings=tuple(all_findings(table, seed, categories)),
         passes=passes,
         added=added,
@@ -247,6 +253,10 @@ def _dump(s: Snapshot) -> dict[str, object]:
                 for c in s.categories.categories
             ],
         },
+        "seed": [
+            {k: v for k, v in asdict(c).items() if k != "says"}
+            for c in s.seed.categories
+        ],
         "said": sorted(s.said),
         "topics": sorted(list(x) for x in s.topics),
         "literal": sorted(list(x) for x in s.literal),
@@ -287,6 +297,28 @@ def _parse(raw: dict[str, Any]) -> Snapshot:
             for c in held["categories"]
         ),
     )
+    seed = Seed(
+        tuple(
+            SeedCategory(
+                id=c["id"],
+                topic=c["topic"],
+                state=c["state"],
+                label=c["label"],
+                claim=c["claim"],
+                sources=tuple(
+                    Source(s["work"], s["passage"], s["quote"], s["quote_sha256"])
+                    for s in c["sources"]
+                ),
+                under=c["under"],
+                other_topic=c["other_topic"],
+                opposes=tuple(c["opposes"]),
+                opposition=c["opposition"],
+            )
+            for c in raw["seed"]
+        ),
+        (),
+        (),
+    )
     findings = tuple(
         Finding(
             f["id"],
@@ -308,6 +340,7 @@ def _parse(raw: dict[str, Any]) -> Snapshot:
         people=raw["people"],
         table=table,
         categories=categories,
+        seed=seed,
         findings=findings,
         passes=raw["passes"],
         added=(added["forms"], added["categories"]),

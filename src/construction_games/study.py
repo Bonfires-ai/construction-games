@@ -214,19 +214,20 @@ def analyse(
     grammar = build_version(seed, head, engine)
     replays, notes = _read(finished, grammar, noter, model)
     categories = category_base(store, seed)
+    made = _now()
     snapshot = make(
         sessions_of(replays),
         _categorised(replays, grammar, categories, engine),
         seed,
         categories,
-        made=_now(),
+        made=made,
         grammar=head.hash,
         covered={sid: found.events[-1].seq for sid, found in replays.items()},
         passes=len(reports),
         added=(reports[-1].new_forms, reports[-1].new_categories),
         read=(
             *(previous.read if previous is not None else ()),
-            _version_read(head, replays),
+            _version_read(head, made, replays),
         ),
     )
     _ = write(snapshot, data_dir)
@@ -402,7 +403,9 @@ def _categorised(
     return lambda fill, topic: found.get((topic, fill))
 
 
-def _version_read(head: GrammarVersion, replays: Mapping[str, Replayed]) -> VersionRead:
+def _version_read(
+    head: GrammarVersion, made: str, replays: Mapping[str, Replayed]
+) -> VersionRead:
     """How much of what people said ``head`` read over ``replays`` (``VersionRead``)."""
     entries = [
         f
@@ -419,6 +422,7 @@ def _version_read(head: GrammarVersion, replays: Mapping[str, Replayed]) -> Vers
     ]
     return VersionRead(
         version=head.hash,
+        made=made,
         sessions=len(replays),
         sentences=len(units),
         read=sum(1 for unit in units if not unit.unread),
@@ -435,8 +439,9 @@ def _plural(n: int, one: str, more: str) -> str:
     return f"{n} {one if n == 1 else more}"
 
 
-def _when(snapshot: Snapshot) -> str:
-    at = datetime.fromisoformat(snapshot.made)
+def _when(made: str) -> str:
+    """When an analysis was made (``Snapshot.made``), said plainly."""
+    at = datetime.fromisoformat(made)
     return f"{at.day} {at:%B %Y at %H:%M} UTC"
 
 
@@ -456,7 +461,7 @@ def said(analysis: Analysis, data_dir: Path) -> list[str]:
         )
     if analysis.snapshot is None:
         made = (
-            f"the analysis made on {_when(analysis.standing)}"
+            f"the analysis made on {_when(analysis.standing.made)}"
             if analysis.standing
             else "the last analysis"
         )
@@ -497,7 +502,7 @@ def said(analysis: Analysis, data_dir: Path) -> list[str]:
     out.append(
         f"The analysis covers {_plural(snapshot.people, 'person', 'people')}: "
         f"{_plural(len(snapshot.findings), 'finding', 'findings')}. Saved in {data_dir / SNAPSHOT}, "
-        f"made {_when(snapshot)}."
+        f"made {_when(snapshot.made)}."
     )
     return out
 
@@ -562,7 +567,8 @@ def report(data_dir: Path) -> list[str]:
         return [*out, "Analysis: nothing has been analysed yet."]
     out.append("Read per grammar version, of what people said:")
     out += [
-        f"  {row.version[:12]} ({_plural(row.sessions, 'session', 'sessions')}): its forms read {row.read} of "
+        f"  {row.version[:12]}, in the analysis of {_when(row.made)} "
+        f"({_plural(row.sessions, 'session', 'sessions')}): its forms read {row.read} of "
         f"{_plural(row.sentences, 'sentence', 'sentences')} ({round(100 * row.read / row.sentences) if row.sentences else 0}%); "  # fmt: skip
         f"of the readings, {row.forms} by the forms, {row.interviewer} noted by the interviewer, "
         f"{row.member_check} from a member check."
@@ -580,7 +586,7 @@ def report(data_dir: Path) -> list[str]:
         else f"{_plural(forms, 'form', 'forms')} and {_plural(categories, 'category', 'categories')}"
     )
     out.append(
-        f"Did the grammar stop finding anything new: {stopped}; the analysis made on {_when(snapshot)} ran "
+        f"Did the grammar stop finding anything new: {stopped}; the analysis made on {_when(snapshot.made)} ran "
         f"{_plural(snapshot.passes, 'pass', 'passes')} and the last added {added}."
     )
     out.append(

@@ -454,8 +454,6 @@ class Site:
         self.interviewer: Agent = interviewer
         self.answerer: Answerer = answerer
         self.analysed: Analysed = analysed
-        # the seed the grammar grew from: its claims and quotations, for an answer's ground
-        self.seed: Seed = Seed(tuple(grammar.categories.values()), (), grammar.terms)
         self.reader: Reader = grammar.reader()
         self.read: ReadFn = cached(self.reader.read)
         self.tokens: Tokens = Tokens(data_dir / "tokens.json")
@@ -517,7 +515,7 @@ class Site:
         if snapshot is None:
             return 200, {"analysed": line(None)}
         read = replace(self.grammar, hash=snapshot.grammar)
-        ground = snapshot.ground(self.seed)
+        ground = snapshot.ground()
         try:
             given = answer(
                 question, list(snapshot.findings), read, self.answerer, ground
