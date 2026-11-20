@@ -79,8 +79,9 @@ fails, and these are the only rules:
    ``categories.quotation_mark_in`` is not used;
 3. its text shares no run of four words with a contributor's text that the brief does not also hold (``CONTRIBUTOR``):
    the runs of every entry of the sessions, placed or unattached, of every status (its text, its about and its link
-   target), less the runs of the brief's own record sentences, claim labels and claim texts, words compared as
-   ``analysis.words`` gives them, case and punctuation aside. This guards that the model's input is clean (nothing it
+   target; ``ground_of`` keeps them as digests, ``Ground.said``, so the ground holds no word of a turn), less the runs
+   of the brief's own record sentences, claim labels and claim texts, words compared as ``analysis.words`` gives them,
+   case and punctuation aside. This guards that the model's input is clean (nothing it
    is given holds a contributor's words beyond what the records and the literature show anyway); it is not a filter
    on what the paragraph claims, and restating a record's label is no leak.
 
@@ -90,9 +91,10 @@ word, label or meaning of a paragraph is checked.
 
 **Bounds** (``bounded``). The table can count one person on both sides of a divide when they have a counted
 construction reading, proposed or confirmed, whose words are not, as whole words, in the sentence it was read from (a
-form's literal text). ``bounded`` reads the sessions the table was built from for such a reading of the divide's place
-by anyone counted on a side: the table alone does not keep the words. A reading whose turn's text is not known (a state
-built by hand), and a side row with no session on the topic, count as bounds too: the safe side. Only a divide between
+form's literal text). The table alone does not keep the words, so ``ground_of`` reads the sessions the table was built
+from for such readings and keeps where they are (``Ground.literal``: row, topic, state), and ``bounded`` looks there for
+one at the divide's place by anyone counted on a side. A reading whose turn's text is not known (a state built by
+hand), and a side row with no session on the topic (``Ground.topics``), count as bounds too: the safe side. Only a divide between
 two categories has ``both``; an objection divide is never bounds. Known limit, not computed: the fold keeps the first
 receipt of a merged identity (the words of one form read from two sentences), so a literal reading of the second
 sentence leaves nothing in the state to find, and that divide is not flagged (the Task 12 re-review's X1).
@@ -111,6 +113,7 @@ harness, are how a reader checks it.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -123,6 +126,7 @@ from construction_games.analysis.statements import counts
 from construction_games.analysis.table import Session, Table
 from construction_games.analysis.words import words
 from construction_games.interview.schema import TOPICS
+from construction_games.interview.state import Fill
 from construction_games.seed.build import Grammar, terms_in
 from construction_games.seed.model import Seed, lookup_key
 
@@ -317,14 +321,19 @@ def seed_quotations(seed: Seed, categories: CategorySet) -> Quotations:
 
 @dataclass(frozen=True)
 class Ground:
-    """What a choice is checked against and a sentence rendered from: the table and what it was built from (its
-    sessions, the seed and the category set), and the quotations lookup."""
+    """What a choice is checked against and a sentence rendered from: the table and what it was built from (the seed
+    and the category set), the quotations lookup, and of the sessions the table was built from only what the checks
+    read, as plain data an analysis can keep: ``said``, the digests (``digest``) of every run of
+    ``_CONTRIBUTOR_RUN`` words of every entry (``check``); ``topics``, each ``(row, topic)`` with a session; and
+    ``literal``, each ``(row, topic, state)`` where a session of the row has a literal reading (``bounded``)."""
 
     table: Table
-    sessions: Mapping[str, Session]
     seed: Seed
     categories: CategorySet
     quotations: Quotations
+    said: frozenset[str] = frozenset()
+    topics: frozenset[tuple[str, str]] = frozenset()
+    literal: frozenset[tuple[str, str, str]] = frozenset()
 
 
 def ground_of(
@@ -337,7 +346,43 @@ def ground_of(
     """The ground of ``table``, built from ``sessions``, with ``quotations`` (by default ``seed_quotations(seed,
     categories)``)."""
     lookup = seed_quotations(seed, categories) if quotations is None else quotations
-    return Ground(table, sessions, seed, categories, lookup)
+    said = {
+        digest(run)
+        for session in sessions.values()
+        for fill in _entries(session)
+        for text in (fill.text, fill.about, fill.to or "")
+        for run in _runs(text)
+    }
+    topics = {(s.row, s.state.topic) for s in sessions.values()}
+    literal = {
+        (s.row, s.state.topic, state)
+        for s in sessions.values()
+        for state in {at for at, _ in s.state.fills}
+        if _literal_reading(s, state)
+    }
+    return Ground(
+        table,
+        seed,
+        categories,
+        lookup,
+        frozenset(said),
+        frozenset(topics),
+        frozenset(literal),
+    )
+
+
+def digest(run: tuple[str, ...]) -> str:
+    """How ``Ground.said`` holds a run of words: the first 16 hex digits of the sha256 of the words joined by spaces."""
+    return hashlib.sha256(" ".join(run).encode("utf-8")).hexdigest()[:16]
+
+
+def _entries(session: Session) -> list[Fill]:
+    """Every entry of ``session``: the placed ones, then the unattached ones, of every status."""
+    graph = session.state
+    return [
+        *(fill for fills in graph.fills.values() for fill in fills),
+        *graph.unattached,
+    ]
 
 
 def _category_labels(slots: Slots) -> dict[str, str]:
@@ -402,12 +447,7 @@ def bounded(finding: Finding, ground: Ground) -> bool:
         (topic, state, str(slots["category_b"])),
     }
     for row in sorted({row for row, column in finding.cells if column in sides}):
-        held = [
-            s
-            for s in ground.sessions.values()
-            if s.row == row and s.state.topic == topic
-        ]
-        if not held or any(_literal_reading(s, state) for s in held):
+        if (row, topic) not in ground.topics or (row, topic, state) in ground.literal:
             return True
     return False
 
@@ -811,32 +851,22 @@ def _runs(text: str) -> set[tuple[str, ...]]:
     }
 
 
-def _contributed(sessions: Mapping[str, Session], given: Brief) -> set[tuple[str, ...]]:
-    """The runs of every entry of ``sessions``, placed or unattached, of every status (its text, its about and its
-    link target), less the runs of the brief's own text: its record sentences, claim labels and claim texts."""
-    found: set[tuple[str, ...]] = set()
-    for session in sessions.values():
-        graph = session.state
-        placed = [fill for entries in graph.fills.values() for fill in entries]
-        for fill in (*placed, *graph.unattached):
-            for text in (fill.text, fill.about, fill.to or ""):
-                found |= _runs(text)
+def _contributed(ground: Ground, given: Brief) -> set[str]:
+    """The runs of every entry of the sessions, placed or unattached, of every status (its text, its about and its
+    link target: ``Ground.said``), less the runs of the brief's own text: its record sentences, claim labels and claim
+    texts; each as its digest."""
     own = [o.sentence for o in given.records]
     own += [part for claim in given.claims for part in (claim.label, claim.text)]
-    for text in own:
-        found -= _runs(text)
-    return found
+    return set(ground.said) - {digest(run) for text in own for run in _runs(text)}
 
 
-def _dropped_for(
-    draft: Draft, offered: set[str], contributed: set[tuple[str, ...]]
-) -> str | None:
+def _dropped_for(draft: Draft, offered: set[str], contributed: set[str]) -> str | None:
     """Why ``draft`` is dropped, at the first rule it fails (the module docstring), or None."""
     if not draft.references or not set(draft.references) <= offered:
         return NO_RECORD
     if _quotes(draft.text):
         return QUOTE_MARK
-    if _runs(draft.text) & contributed:
+    if {digest(run) for run in _runs(draft.text)} & contributed:
         return CONTRIBUTOR
     return None
 
@@ -845,9 +875,9 @@ def check(
     drafts: Sequence[Draft], given: Brief, ground: Ground
 ) -> tuple[list[Draft], list[tuple[Draft, str]]]:
     """The paragraphs kept, and the ones dropped with their reason, each in order (the module docstring); ``given`` is
-    what the answerer was given, and ``ground`` holds the sessions whose entries' words a paragraph may not hold."""
+    what the answerer was given, and ``ground`` holds the runs of the sessions' entries a paragraph may not hold."""
     offered = {o.reference for o in given.records}
-    contributed = _contributed(ground.sessions, given)
+    contributed = _contributed(ground, given)
     kept: list[Draft] = []
     dropped: list[tuple[Draft, str]] = []
     for draft in drafts:

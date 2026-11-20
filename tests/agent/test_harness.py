@@ -921,6 +921,22 @@ def test_a_divide_with_a_literal_reading_on_a_side_is_bounds(
     )
 
 
+def test_the_ground_keeps_what_the_checks_need_of_the_sessions_and_no_words_or_person_of_them():
+    """The ground is plain data an analysis can keep: of the sessions it keeps only what the two checks read, the
+    contributors' runs of four words as digests (``check``) and where a row has a session and a literal reading
+    (``bounded``); no session, event or entry, and no word of a turn."""
+    sessions = two_sided(False, "proposed")
+    table = build_table(sessions, by_words(TWO_SIDED_FOUND))
+    ground = ground_of(sessions, table, SEED, CATEGORIES)
+    assert not hasattr(ground, "sessions")
+    assert ground.topics == {("p1", E), ("p2", E), ("p3", E)}
+    assert ground.literal == {("p3", E, "position")}
+    held = " ".join(sorted(ground.said))
+    for session in sessions.values():
+        for event in session.events:
+            assert all(word not in held for word in (event.text or "").split())
+
+
 def test_divides_of_the_hand_built_fixture_are_bounds_and_an_objection_divide_never_is():
     """No events: the words behind a counted reading cannot be found, so both seed divides are bounds (the safe side;
     the decentralization one's readings are proposed). An objection divide has no ``both``."""
