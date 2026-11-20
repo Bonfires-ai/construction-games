@@ -53,8 +53,14 @@ from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlsplit
 
-from construction_games.agent.answer import Answerer
-from construction_games.growth.replay import cached
+from construction_games.agent.answer import Answerer, answer
+from construction_games.agent.harness import FAULT, Ground, RecheckFault, ground_of
+from construction_games.analysis.categories import categorise, seed_categories
+from construction_games.analysis.finding import Finding
+from construction_games.analysis.findings import all_findings
+from construction_games.analysis.table import build_table, sessions_of
+from construction_games.growth.replay import Replayed, cached, replay
+from construction_games.growth.replay import sessions as logged_sessions
 from construction_games.interview.agent import Agent
 from construction_games.interview.chat import INTERVIEW_DIR
 from construction_games.interview.grade import Standing
@@ -76,6 +82,7 @@ from construction_games.interview.state import (
     fold,
 )
 from construction_games.seed.build import Grammar
+from construction_games.seed.model import Seed
 
 __all__ = [
     "MAX_BODY",
@@ -387,6 +394,8 @@ class Site:
         """The JSON route ``pattern``, under the one lock: every kernel read, every turn and every write is served in
         order."""
         with self.lock:
+            if pattern == "/api/ask":
+                return self.ask(body or {})
             entry = self.tokens.entry(token) if token is not None else None
             if token is not None and entry is None:
                 return 404, NOT_FOUND
@@ -399,6 +408,47 @@ class Site:
             if pattern == "/api/me/{token}/check" and entry is not None:
                 return self.check(entry, body or {})
             return 404, NOT_FOUND
+
+    # -- the group ---------------------------------------------------------------------------------------------------
+
+    def ask(self, body: dict[str, object]) -> Reply:
+        """The group agent's answer to a question (``agent.answer``), as plain JSON: the account and the records under
+        it, or the records alone with the fixed note, or the questions that can be asked; a withheld answer is its
+        fixed message alone. No person id, row id or contributor's words are in it (``agent.answer``)."""
+        question = body.get("question")
+        if not isinstance(question, str) or not question.strip():
+            return 400, {"error": "no question was asked"}
+        findings, ground = self._ground()
+        try:
+            given = answer(question, findings, self.grammar, self.answerer, ground)
+        except RecheckFault:
+            return 200, {"withheld": FAULT}
+        return 200, cast(dict[str, object], asdict(given))
+
+    def _ground(self) -> tuple[list[Finding], Ground]:
+        """The findings over every session logged under the data dir, as they stand now, and what they rest on. Each
+        session is replayed under this grammar (one whose log an older version wrote is left out, as the batch leaves
+        it out); the table categorises a reading by the categories its form carries (``categories.categorise`` with
+        no category reader: a category grammar would need the one engine, which holds the interview grammar); the
+        seed's categories are the grammar's."""
+        replays: dict[str, Replayed] = {}
+        for path in sorted((self.data_dir / "logs").glob("*.jsonl")):
+            try:
+                found = logged_sessions(InputLog(path))
+            except ValueError as error:
+                _log.warning("a session log was left out (%s)", type(error).__name__)
+                continue
+            for session, events in found.items():
+                if not any(event.kind == "reflected" for event in events):
+                    replays[session] = replay(events, self.read)
+        sessions = sessions_of(replays)
+        table = build_table(
+            sessions, lambda fill, topic: categorise(fill, topic, self.grammar)
+        )
+        seed = Seed(tuple(self.grammar.categories.values()), (), self.grammar.terms)
+        held = seed_categories(seed)
+        found_now = all_findings(table, seed, held)
+        return found_now, ground_of(sessions, table, seed, held)
 
     # -- my view -----------------------------------------------------------------------------------------------------
 

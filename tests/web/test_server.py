@@ -20,7 +20,8 @@ from typing import Any, cast
 
 import pytest
 
-from construction_games.agent.harness import Brief, Draft
+from construction_games.agent.answer import COUNTED, NO_ACCOUNT
+from construction_games.agent.harness import FAULT, Brief, Draft, RecheckFault
 from construction_games.interview.agent import Agent, TemplateAgent
 from construction_games.interview.harness import Harness, recap_answered
 from construction_games.interview.log import Event, InputLog
@@ -342,17 +343,26 @@ def test_the_log_holds_the_route_status_and_timing_and_no_token_or_body(
     token = mint(site.data)["decentralization"]
     with caplog.at_level(logging.DEBUG):
         _ = site.request("GET", f"/s/{token}")
+        _ = site.request("GET", f"/api/s/{token}")
+        for text in (SECRET, MEANING):
+            _ = site.request(
+                "POST", f"/api/s/{token}/say", json.dumps({"text": text}).encode()
+            )
         _ = site.request(
             "POST", f"/api/s/{'0' * 32}/say", json.dumps({"text": SECRET}).encode()
         )
         _ = site.request("POST", "/api/ask", json.dumps({"question": SECRET}).encode())
+        _ = site.request("GET", f"/api/me/{token}")
         _ = site.request("GET", f"/nowhere/{token}")
     said = caplog.text + capfd.readouterr().err
     assert re.search(r"GET /s/\{token\} 200 \d+ms", said)
+    assert re.search(r"POST /api/s/\{token\}/say 200 \d+ms", said)
     assert re.search(r"POST /api/s/\{token\}/say 404 \d+ms", said)
+    assert re.search(r"POST /api/ask 200 \d+ms", said)
     assert re.search(r"GET \(other\) 404 \d+ms", said)
     assert token not in said and "0" * 32 not in said
     assert "Zqx" not in said and "orchard" not in said
+    assert "nobody owns it" not in said and "Decentralization" not in said
 
 
 # -- the interview ---------------------------------------------------------------------------------------------------
@@ -796,3 +806,100 @@ def test_the_member_check_is_recorded(site: Site):
     assert site.get(f"/api/me/{token}")[1]["checked"] == "right"
     other = begun(site)
     assert site.get(f"/api/me/{other}")[1]["checked"] is None
+
+
+# -- asking the group ------------------------------------------------------------------------------------------------
+
+#: a question the unanticipated readings answer: the fake grammar's forms carry no category, so every reading is one
+UNREAD_BY_CATEGORIES = (
+    "what did the group say about decentralization that no category reads"
+)
+
+
+class Scripted:
+    """An answerer that writes the paragraphs it was given to write, and keeps what it was given."""
+
+    def __init__(self, *written: Draft) -> None:
+        self.written: list[Draft] = list(written)
+        self.given: list[Brief] = []
+
+    def write(self, brief: Brief) -> list[Draft]:
+        self.given.append(brief)
+        return list(self.written)
+
+
+def _two_people(site: Site) -> list[str]:
+    one, other = begun(site), begun(site)
+    for text in (MEANING, HOLD):
+        _ = say(site, one, text)
+    _ = say(site, other, OWN_MEANING)
+    return [one, other]
+
+
+def test_asking_the_group_gives_the_account_over_its_records_and_nothing_of_a_person(
+    tmp_path: Path,
+):
+    written = Draft("The meanings people gave are their own.", ("r1",))
+    scripted = Scripted(written)
+    site = Site(tmp_path / "data", answerer=scripted)
+    try:
+        _ = _two_people(site)
+        status, found = site.post("/api/ask", {"question": UNREAD_BY_CATEGORIES})
+    finally:
+        site.stop()
+    assert status == 200
+    assert found["account"] == [
+        {"text": written.text, "references": ["r1"], "quotations": []}
+    ]
+    assert found["sentences"] and len(found["sentences"]) == len(found["references"])
+    assert found["references"][0] == "r1"
+    assert "On decentralization" in found["sentences"][0]
+    assert [r["reference"] for r in found["activation"]["records"]] == found[
+        "references"
+    ]
+    assert found["activation"]["grammar"] == "g-fake"
+    assert (found["note"], found["forms"], found["counted"]) == ("", [], COUNTED)
+    assert len(scripted.given) == 1
+    body = json.dumps(found)
+    for words in (
+        "nobody owns it",
+        "too slow",
+        "shared ledger",
+        MEANING,
+        HOLD,
+        OWN_MEANING,
+    ):
+        assert words not in body
+    for entry in tokens_of(tmp_path / "data").values():
+        assert entry["person"] not in body
+        assert not any(session in body for session in entry["sessions"])
+    assert "p-" not in body and "s-" not in body
+
+
+def test_a_question_that_matches_nothing_gives_the_questions_that_can_be_asked(
+    site: Site,
+):
+    _ = _two_people(site)
+    status, found = site.post("/api/ask", {"question": "what is the weather like"})
+    assert status == 200
+    assert (found["sentences"], found["account"]) == ([], [])
+    assert UNREAD_BY_CATEGORIES in found["forms"]
+    assert site.answerer.asked == 0  # no answerer was asked
+    status, found = site.post("/api/ask", {"question": UNREAD_BY_CATEGORIES})
+    assert site.answerer.asked == 1
+    assert found["note"] == NO_ACCOUNT and found["sentences"] and not found["account"]
+    assert site.post("/api/ask", {"question": "  "})[0] == 400
+
+
+def test_a_withheld_answer_says_its_fixed_message_only(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+):
+    def withheld(*args: object, **kwargs: object) -> object:
+        raise RecheckFault(FAULT)
+
+    _ = _two_people(site)
+    monkeypatch.setattr("construction_games.web.server.answer", withheld)
+    assert site.post("/api/ask", {"question": UNREAD_BY_CATEGORIES}) == (
+        200,
+        {"withheld": FAULT},
+    )
