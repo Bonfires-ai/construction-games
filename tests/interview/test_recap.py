@@ -160,6 +160,29 @@ def test_the_view_lists_every_live_fill_once_in_tree_order():
     assert layout(state, listed) == (0, 1, 2, 3, 1, 2)
 
 
+def test_the_first_of_two_records_for_one_answer_is_the_record():
+    """A malformed log with two ``answered`` records for one member check: the first is the record."""
+    shown = (
+        ("meaning", TOPIC, 1, "nobody owns it", None),
+        ("position", "decentralization", 2, "too slow", None),
+    )
+    events = [
+        ev(1, "said", text="t-meaning"),
+        ev(2, "said", text="t-two"),
+        ev(3, "recap", lines=shown),
+        ev(4, "said"),
+        ev(5, "answered", turn=4, reply="no", answers=((0, "rejection", ()),)),
+        ev(6, "answered", turn=4, reply="yes", answers=((0, "bare_yes", ()), (1, "bare_yes", ()))),
+    ]  # fmt: skip
+    state = fold(events, _tree_read, TOPIC)
+    statuses = {f.text: f.status for fills in state.fills.values() for f in fills}
+    assert statuses == {
+        "nobody owns it": "reopened",
+        "too slow": "proposed",
+        "handoffs": "proposed",
+    }
+
+
 LAYOUT: dict[str, list[Read]] = {
     "t-meaning": TREE["t-meaning"],
     "t-slow": [read_of("t-slow", effect("hold", "decentralization", "too slow", "t"))],
