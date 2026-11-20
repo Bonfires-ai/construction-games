@@ -132,9 +132,8 @@ def test_the_answerer_turns_a_brief_into_drafts(reply: str):
     "reply",
     [
         "I would rather not.",
-        json.dumps({"paragraphs": [{"text": 3, "references": ["r1"]}]}),
-        json.dumps({"paragraphs": [{"text": "x", "references": "r1"}]}),
         json.dumps({"paragraphs": "none"}),
+        json.dumps({"account": []}),
     ],
 )
 def test_an_unusable_answer_falls_back_to_the_records(reply: str):
@@ -146,6 +145,30 @@ def test_an_unusable_answer_falls_back_to_the_records(reply: str):
     question = "where does the group split on ethereum"
     given = answer(question, FOUND, grammar(), again, GROUND)
     assert (given.account, given.note) == ([], NO_ACCOUNT) and given.sentences
+
+
+def test_a_malformed_paragraph_is_left_out_and_the_rest_kept(
+    caplog: pytest.LogCaptureFixture,
+):
+    """One paragraph the answerer got wrong costs that paragraph, not the account: a text that is no string, or
+    references that are no list of strings, leave the paragraph out (counted in the log, no text); missing references
+    are none (``check`` then drops the paragraph with its fixed reason); a quotation number that is no number is left
+    out and the paragraph stays."""
+    written = {
+        "paragraphs": [
+            {"text": 3, "references": ["r1"]},
+            {"text": "kept", "references": ["r1"], "quotations": ["0", 0]},
+            {"text": "x", "references": "r1"},
+            {"text": "no references"},
+            "not a paragraph",
+        ]
+    }
+    model = Scripted(says(json.dumps(written)))
+    with caplog.at_level(logging.WARNING):
+        drafts = ModelAnswerer(MODEL, model.client()).write(BRIEF)
+    assert drafts == [Draft("kept", ("r1",), (0,)), Draft("no references", ())]
+    assert "3 malformed paragraph(s) left out" in caplog.text
+    assert "kept" not in caplog.text
 
 
 # -- the batch's two proposers -----------------------------------------------------------------------------------------

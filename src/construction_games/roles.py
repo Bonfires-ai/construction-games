@@ -15,7 +15,9 @@ every role is its offline stand-in and nothing is sent anywhere):
 Each of the four here makes one request: a system message (its prompt, a constant of this module) and a user message
 (what it is given, as JSON), and reads the reply's text as JSON leniently (``reply_json``: the whole text, else a
 fenced block, else the span from the first brace or bracket to the last). A reply that is not JSON of the role's shape
-raises ``interview.agent.ModelError``, and so does a refusal; an HTTP failure raises httpx's error. The caller does
+raises ``interview.agent.ModelError``, and so does a refusal; an HTTP failure raises httpx's error. (The answerer's
+one exception: a malformed paragraph in a reply of the right shape is left out and counted, and the rest kept.) The
+caller does
 what it already does with a raise: ``agent.answer`` shows the records alone (``NO_ACCOUNT``), the batch counts a
 proposer error (``proposer_errors``, ``category_errors``) and goes on, the analysis counts the correction as unread.
 Every proposal still goes through the guards already built (``model.form_problems``, ``versions.extend``, the
@@ -30,6 +32,7 @@ logs it or puts it in a message; a failure is logged by its type alone.
 from __future__ import annotations
 
 import json
+import logging
 import re
 from collections.abc import Sequence
 from typing import Any, cast
@@ -41,6 +44,8 @@ from construction_games.agent.harness import Brief, Draft
 from construction_games.interview.agent import COMPLETIONS, ModelError, first_message
 from construction_games.interview.chat import OPENROUTER_URL
 from construction_games.seed.model import Form, Step
+
+_log = logging.getLogger(__name__)
 
 __all__ = [
     "ANSWER_FORMAT",
@@ -199,20 +204,34 @@ class ModelAnswerer:
         paragraphs = _field(found, "paragraphs")
         if not isinstance(paragraphs, list):
             raise ModelError("the reply holds no paragraphs")
-        drafts: list[Draft] = []
-        for paragraph in cast(list[object], paragraphs):
-            text = _field(paragraph, "text")
-            quoted = _field(paragraph, "quotations") or []
-            if not isinstance(text, str) or not isinstance(quoted, list):
-                raise ModelError("a paragraph is not one")
-            numbers = cast(list[object], quoted)
-            if not all(type(at) is int for at in numbers):
-                raise ModelError("a quotation number is not one")
-            references = _strings(_field(paragraph, "references"))
-            drafts.append(
-                Draft(text, tuple(references), tuple(cast(list[int], numbers)))
-            )
-        return drafts
+        drafts = [_draft(p) for p in cast(list[object], paragraphs)]
+        malformed = drafts.count(None)
+        if malformed:
+            _log.warning("answerer: %d malformed paragraph(s) left out", malformed)
+        return [draft for draft in drafts if draft is not None]
+
+
+def _draft(paragraph: object) -> Draft | None:
+    """One paragraph of the answerer's reply as a ``Draft``, or None when it is not one: not an object, a text that
+    is no string, or references that are no list of strings. Missing references are none (``agent.harness.check``
+    drops the paragraph with its reason); a quotation number that is no number is left out, and the paragraph
+    stays (``agent.answer`` leaves out a number that was not offered the same way)."""
+    if not isinstance(paragraph, dict):
+        return None
+    text = _field(paragraph, "text")
+    named = _field(paragraph, "references") or []
+    quoted = _field(paragraph, "quotations") or []
+    if not isinstance(text, str) or not isinstance(named, list):
+        return None
+    references = cast(list[object], named)
+    if not all(isinstance(r, str) for r in references):
+        return None
+    numbers = cast(list[object], quoted) if isinstance(quoted, list) else []
+    return Draft(
+        text,
+        tuple(cast(list[str], references)),
+        tuple(at for at in numbers if type(at) is int),  # pyright: ignore[reportUnknownArgumentType]
+    )
 
 
 class ModelFormProposer:
