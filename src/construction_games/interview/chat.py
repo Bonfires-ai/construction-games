@@ -3,11 +3,12 @@
     python -m construction_games.interview.chat --topic decentralization [--model M] [--script FILE] [--seed FILE]
 
 It starts the runtime engine on port 9771 (data dir ``.tools/mk-data``) and builds the grammar with
-``seed.build.build_grammar`` from a seed: the file ``--seed`` names (``seed.model.load_seed``; a seed that cannot be
-read or built is reported before the engine starts, or before any turn), else the built-in demonstration seed
-(``DEMO_SEED``): ``{X} is too slow`` (a position), ``{X} is too slow because of {Y}`` (a position and its reason, in
-two steps), ``{X} means {Y}`` (a meaning), and the answer form ``because of {Y}`` (a reason, read only when one was
-asked), with no categories and no terms. What the kernel refused is listed on stderr (seed text, never the person's).
+``seed.build.build_grammar`` from a seed: the file ``--seed`` names, else the demo's seed (``seed.model.SEED_FILE``,
+the synthesised seed: generic capture forms, no terms), each read with ``seed.model.load_seed`` (a seed that cannot be
+read or built is reported before the engine starts, or before any turn). ``DEMO_SEED`` is a small built-in seed the
+tests build: ``{X} is too slow`` (a position), ``{X} is too slow because of {Y}`` (a position and its reason, in two
+steps), ``{X} means {Y}`` (a meaning), and the answer form ``because of {Y}`` (a reason, read only when one was asked),
+with no categories and no terms. What the kernel refused is listed on stderr (seed text, never the person's).
 The harness cites through the grammar's ``cite`` (forms by receipt, terms by lookup). The grammar lives in this process only.
 
 The person gets a fresh id (``p-`` and 8 hex characters) that is never printed; the session's input log goes to
@@ -41,7 +42,7 @@ from construction_games.interview.policy import CLOSING_LINE
 from construction_games.interview.reader import ASKED_ABOUT, Reader
 from construction_games.interview.schema import TOPICS
 from construction_games.seed.build import build_grammar
-from construction_games.seed.model import Form, Seed, Step, load_seed
+from construction_games.seed.model import SEED_FILE, Form, Seed, Step, load_seed
 from construction_games.seed.texts import SeedError
 
 PORT = 9771
@@ -55,7 +56,8 @@ def _hold() -> Step:
     return Step("hold", {"about": "{X}", "text": "too slow"})
 
 
-#: the grammar the chat builds without ``--seed``: four forms, no categories, no terms
+#: a small built-in seed the tests build: four forms, no categories, no terms (the chat builds ``SEED_FILE`` without
+#: ``--seed``)
 DEMO_SEED = Seed(
     categories=(),
     forms=(
@@ -91,7 +93,7 @@ def _parser() -> argparse.ArgumentParser:
     _ = parser.add_argument(
         "--seed",
         type=Path,
-        help="a seed JSON file to build the grammar from; without it, the demonstration seed",
+        help="a seed JSON file to build the grammar from; without it, the demo's seed",
     )
     return parser
 
@@ -128,7 +130,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return 2
     try:
-        seed = load_seed(seed_path) if seed_path is not None else DEMO_SEED
+        seed = load_seed(seed_path if seed_path is not None else SEED_FILE)
     except SeedError as exc:
         print(f"the seed was not loaded: {exc}", file=sys.stderr)
         return 2

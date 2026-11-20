@@ -506,11 +506,13 @@ def _chat_with_seed(
     return built
 
 
-def test_chat_builds_the_demonstration_seed_without_a_seed_file(
+def test_chat_builds_the_shipped_seed_without_a_seed_file(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
-    assert _chat_with_seed(monkeypatch, tmp_path) == [chat.DEMO_SEED]
-    # the demonstration seed holds today's four forms, the reason one in two steps
+    from construction_games.seed.model import SEED_FILE, load_seed
+
+    assert _chat_with_seed(monkeypatch, tmp_path) == [load_seed(SEED_FILE)]
+    # the small built-in seed the tests build holds four forms, the reason one in two steps
     forms = {form.text: form for form in chat.DEMO_SEED.forms}
     assert sorted(forms) == [
         "because of {Y}",
