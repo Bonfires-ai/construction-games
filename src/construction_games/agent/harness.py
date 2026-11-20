@@ -73,7 +73,9 @@ it rests on, and the numbers of the quotations it chooses). Each is dropped with
 fails, and these are the only rules:
 
 1. it names one record or more, and every reference it names was offered (``NO_RECORD``);
-2. every quotation number it chooses is one of the brief's: an int, never a bool, within the list (``QUOTATION``);
+2. every quotation number it chooses is one of the brief's (an int, never a bool, within the list) and a quotation of a
+   record the paragraph names (``QUOTATION``): a quotation is shown under its paragraph, so a reader traces it through
+   that paragraph's records, as an index into its own record's quotations was before;
 3. its text holds no quotation mark (``QUOTE_MARK``, ``categories.quotation_mark_in``): a work is quoted by choosing,
    and the quotation is shown set apart;
 4. its text shares no run of four words with a contributor's text (``CONTRIBUTOR``): the words of every entry of the
@@ -169,7 +171,7 @@ _SLOT = "{topic}"
 
 #: why a paragraph of the account was dropped (fixed, no text)
 NO_RECORD = "it names no record, or a record that was not offered"
-QUOTATION = "it chooses a quotation number that was not offered"
+QUOTATION = "it chooses a quotation number that was not offered for its records"
 QUOTE_MARK = "its text holds a quotation mark"
 CONTRIBUTOR = "its text holds four or more words in a row of a contributor's text"
 #: the shortest run of a contributor's words that drops a paragraph
@@ -804,13 +806,20 @@ def _contributor_words(sessions: Mapping[str, Session]) -> list[tuple[str, ...]]
 
 
 def _dropped_for(
-    draft: Draft, given: Brief, offered: set[str], contributed: list[tuple[str, ...]]
+    draft: Draft,
+    given: Brief,
+    allowed: Mapping[str, set[Quotation]],
+    contributed: list[tuple[str, ...]],
 ) -> str | None:
-    """Why ``draft`` is dropped, at the first rule it fails (the module docstring), or None."""
-    if not draft.references or not set(draft.references) <= offered:
+    """Why ``draft`` is dropped, at the first rule it fails (the module docstring), or None; ``allowed`` holds each
+    offered record's quotations, by reference."""
+    if not draft.references or not set(draft.references) <= set(allowed):
         return NO_RECORD
+    own = {q for reference in draft.references for q in allowed[reference]}
     if any(
-        type(at) is not int or not 0 <= at < len(given.quotations)
+        type(at) is not int
+        or not 0 <= at < len(given.quotations)
+        or given.quotations[at] not in own
         for at in draft.quotations
     ):
         return QUOTATION
@@ -823,16 +832,20 @@ def _dropped_for(
 
 
 def check(
-    drafts: Sequence[Draft], given: Brief, ground: Ground
+    drafts: Sequence[Draft],
+    given: Brief,
+    records: Mapping[str, Finding],
+    ground: Ground,
 ) -> tuple[list[Draft], list[tuple[Draft, str]]]:
     """The paragraphs kept, and the ones dropped with their reason, each in order (the module docstring); ``given`` is
-    what the answerer was given, and ``ground`` holds the sessions whose entries' words a paragraph may not hold."""
-    offered = {o.reference for o in given.records}
+    what the answerer was given of ``records`` (the records offered, by reference), and ``ground`` holds the sessions
+    whose entries' words a paragraph may not hold."""
+    allowed = {ref: set(quotations_for(r, ground)) for ref, r in records.items()}
     contributed = _contributor_words(ground.sessions)
     kept: list[Draft] = []
     dropped: list[tuple[Draft, str]] = []
     for draft in drafts:
-        reason = _dropped_for(draft, given, offered, contributed)
+        reason = _dropped_for(draft, given, allowed, contributed)
         if reason is None:
             kept.append(draft)
         else:

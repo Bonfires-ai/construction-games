@@ -173,6 +173,26 @@ def test_the_records_are_every_triggered_record_and_the_account_its_kept_paragra
     ] == ["r1", "r2"]
 
 
+def test_a_paragraph_chooses_only_quotations_of_its_own_records():
+    """A quotation is shown under its paragraph, so it must be traceable through that paragraph's records: one for a
+    category only another record names drops the paragraph. Here r1 names o-fees, p-neutral and r-open; r2 names
+    p-captured, p-neutral and r-open (quotations 0 to 3, in that order of first naming)."""
+    said = Scripted(
+        Draft("p-captured's quotation under r1 alone.", ("r1",), (3,)),
+        Draft("o-fees's quotation under r2 alone.", ("r2",), (0,)),
+        Draft("p-neutral's quotation, which both records name.", ("r1",), (1,)),
+    )
+    found = answer(ETHEREUM_SPLIT, FOUND, grammar(), said, GROUND)
+    assert found.account == [
+        Paragraph(
+            "p-neutral's quotation, which both records name.",
+            ["r1"],
+            [quoted("p-neutral", "w-one")],
+        )
+    ]
+    assert found.dropped == 2
+
+
 def test_a_paragraphs_records_are_exactly_the_ones_it_named_in_the_answers_order():
     said = Scripted(
         Draft("Both records, named backwards and twice.", ("r2", "r1", "r2"))
@@ -437,6 +457,7 @@ def test_a_recheck_fault_fails_the_whole_answer(monkeypatch: pytest.MonkeyPatch)
         "say so when the records are too thin to answer",
         # what the harness checks, and the shape of the reply
         "Write no quotation marks at all",
+        "only a quotation whose label is in the records it rests on",
         "Return an ordered list of paragraphs",
     ],
 )

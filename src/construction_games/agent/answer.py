@@ -100,13 +100,13 @@ plainly, in a few short paragraphs.
 
 Rest every paragraph on records and name them: give each paragraph the references of the records it rests on. Use \
 numbers only as the records give them, and prefer describing to tallying: this is a small group. Quote a work only by \
-choosing one of the offered quotations by its number: it is shown set apart, not typed into the text. Write no \
-quotation marks at all, not even around a label. Say nothing the records do not support, and say so when the records \
-are too thin to answer.
+choosing one of the offered quotations by its number: it is shown set apart, not typed into the text. A paragraph may \
+choose only a quotation whose label is in the records it rests on. Write no quotation marks at all, not even around a \
+label. Say nothing the records do not support, and say so when the records are too thin to answer.
 
 Return an ordered list of paragraphs, each with its text, the references of the records it rests on, and the numbers \
 of the quotations it chooses, if any. A paragraph that names no record, names one you were not given, chooses a \
-quotation that was not offered or holds a quotation mark is not shown.
+quotation that is not for its records or holds a quotation mark is not shown.
 """
 
 
@@ -192,7 +192,7 @@ def answer(
             type(error).__name__,
         )
         drafts = []
-    kept, dropped = check(drafts, given, ground)
+    kept, dropped = check(drafts, given, records, ground)
     return Answer(
         [render(r) for r in records.values()],
         len(dropped),
