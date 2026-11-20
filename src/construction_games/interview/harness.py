@@ -16,8 +16,9 @@ understands talk the grammar cannot read yet, but it never writes the state itse
    and the session folded again. A refused one leaves no trace.
 3. The agent may call ``places()``: the open places the next question may be about, ranked as the policy ranks them
    (``policy.probes``), at most three, each with the key it hangs under and the person's words a question about it
-   would carry. The agent chooses where to go from them and from the map its context holds (``TurnContext.map``: what
-   the seed's works hold on the topic, by state, and how far this person has gone in each).
+   would carry. The agent chooses where to go from them and from its own map of the topic (what the seed's works hold,
+   which the agent keeps: the harness holds no seed category), to which the harness adds ``coverage()``: how far this
+   person has gone in each state, the turn's fills counted.
 4. The agent calls ``next(choice)`` once (``choice``: a place's index in ``places()``; the first when none is given
    or it is out of range, and the ``asked`` event's ``chosen`` says whether the place was the agent's). The harness
    decides what the interviewer may say and logs it. A fill is never echoed back as a turn of its own, whoever read it; until the session's first recap the move is, in this order:
@@ -149,7 +150,7 @@ import uuid
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal, Protocol, cast
+from typing import Any, Literal, cast
 
 from construction_games.interview.grade import GRADES, YESES, Grade, Standing, grade
 from construction_games.interview.log import Answer, Event, EventKind, InputLog, Line
@@ -171,7 +172,7 @@ from construction_games.interview.recap import (
     recap_text,
     verdicts,
 )
-from construction_games.interview.schema import PARENT, STATES
+from construction_games.interview.schema import PARENT
 from construction_games.interview.state import (
     Fill,
     Identity,
@@ -203,31 +204,6 @@ MAX_FAILED_TURNS = 3
 REPLY_WORDS = frozenset({"yes", "no"})
 
 
-class MapCategory(Protocol):
-    """What the map shows of a seed category (``seed.model.Category`` has these): where it sits and what the works
-    hold there. Never its quotation."""
-
-    @property
-    def topic(self) -> str: ...
-    @property
-    def state(self) -> str: ...
-    @property
-    def label(self) -> str: ...
-    @property
-    def claim(self) -> str: ...
-
-
-@dataclass(frozen=True)
-class MapState:
-    """One state of the topic's map: what the seed's works hold there (``categories``: each one's label and claim, in
-    the seed's order, never a quotation) and how far this person has gone (``held``: ``policy.coverage``). Nothing the
-    person said is categorised to make it."""
-
-    state: str
-    held: Coverage
-    categories: tuple[tuple[str, str], ...]
-
-
 @dataclass(frozen=True)
 class Place:
     """One open place the next question may be about: its ``state`` and ``about``, the key it hangs under (``under``:
@@ -246,15 +222,13 @@ class TurnContext:
     or unattached. ``cited``: the categories the harness's ``cited`` callable gives for each new entry (read by a
     construction or by the agent), in order, without duplicates (empty without the callable). ``open``:
     ``state.open()``. ``unread``: this turn's sentences no construction read, for the agent only. ``failed``: the turn
-    was logged but could not be read; every list is then empty. ``map``: the topic's map, one ``MapState`` per state
-    in ``STATES`` order."""
+    was logged but could not be read; every list is then empty."""
 
     fills: list[Fill]
     cited: list[Any]
     open: list[tuple[str, str]]
     unread: list[str]
     failed: bool
-    map: list[MapState]
 
 
 @dataclass(frozen=True)
@@ -301,7 +275,7 @@ class OlderLog(HarnessError):
 
 
 def _failed_context() -> TurnContext:
-    return TurnContext(fills=[], cited=[], open=[], unread=[], failed=True, map=[])
+    return TurnContext(fills=[], cited=[], open=[], unread=[], failed=True)
 
 
 def _pending(events: Iterable[Event]) -> Event | None:
@@ -577,8 +551,7 @@ def _names_in(
 class Harness:
     """One person's session on one topic (see the module docstring). ``session`` names the session in ``log`` (a new
     id when None); ``budget`` is the number of questions asked on the topic before the interviewer stops asking.
-    ``cited`` (the grammar's ``cite``) gives the categories an entry echoes; each context's ``cited`` comes from it.
-    ``categories`` (the seed's) are what the works hold: those of the session's topic make each context's ``map``."""
+    ``cited`` (the grammar's ``cite``) gives the categories an entry echoes; each context's ``cited`` comes from it."""
 
     def __init__(
         self,
@@ -590,7 +563,6 @@ class Harness:
         session: str | None = None,
         budget: int = 4,
         cited: Callable[[Fill], Sequence[Any]] | None = None,
-        categories: Sequence[MapCategory] = (),
     ) -> None:
         self._person: str = person
         self._topic: str = topic
@@ -603,15 +575,6 @@ class Harness:
         )
         self._budget: int = budget
         self._cite: Callable[[Fill], Sequence[Any]] | None = cited
-        #: what the works hold on this topic, by state: each category's label and claim
-        self._held: dict[str, tuple[tuple[str, str], ...]] = {
-            name: tuple(
-                (c.label, c.claim)
-                for c in categories
-                if squash(c.topic) == self._topic_key and c.state == name
-            )
-            for name in STATES
-        }
         self._cache: dict[tuple[str, Key | None], list[Read]] = {}
         self._state: SessionState = fold([], self._read, topic)
         self._known: set[Identity] = set()
@@ -805,6 +768,11 @@ class Harness:
         move = self._question(events, choice)
         return move if move is not None else self._recap_or_close(events)
 
+    def coverage(self) -> dict[str, Coverage]:
+        """How far the person has gone in each state (``policy.coverage``: filled, thin or untouched), from the latest
+        fold: read after the turn's fills, it counts them."""
+        return coverage(self._state)
+
     def state(self) -> SessionState:
         """The latest fold of the session."""
         return self._state
@@ -933,17 +901,15 @@ class Harness:
         return [*placed, *self._state.unattached]
 
     def _context(self, unread: list[str]) -> TurnContext:
-        """What the agent learns from the start or turn just read: the new entries and what they echo, the open keys,
-        the turn's ``unread`` sentences, and the topic's map with how far the person has gone (``policy.coverage``)."""
+        """What the agent learns from the start or turn just read: the new entries and what they echo, the open keys
+        and the turn's ``unread`` sentences."""
         fills = self._new_fills()
-        gone = coverage(self._state)
         return TurnContext(
             fills=fills,
             cited=self._cited(fills),
             open=self._state.open(),
             unread=unread,
             failed=False,
-            map=[MapState(name, gone[name], self._held[name]) for name in STATES],
         )
 
     def _new_fills(self) -> list[Fill]:

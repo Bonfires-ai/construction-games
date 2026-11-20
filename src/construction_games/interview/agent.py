@@ -22,9 +22,13 @@ word for word. An agent explores: it never asks the person to confirm a reading.
   that turn (the first place); fills already admitted stay, as the log is append-only. It logs a failure by its
   exception type or refusal reason only, never a request or response body.
 
-Both requests carry one system block (``system_block``): the states, the topic's map (what the seed's works hold under
-each state, as label and claim, never a quotation; and whether this person has filled the state, filled it thinly or
-not touched it), what is open, what is new, and what the grammar did not read.
+Each request has its own instruction. The one with the tool gets ``system_block``: how to record, the states, what is
+open, what is new and what the grammar did not read; it alone is told to reply with nothing when there is nothing to
+record. The one that chooses gets ``asking_block``: the interviewer's role (explore, never verify) and the topic's map,
+then ``choice_block``, which says what to return. The map is what the seed's works hold under each state, as label and
+claim, never a quotation; the agent keeps those categories (``ModelAgent(…, categories)``; the harness holds none),
+and adds how far this person has gone in each state (filled, filled thinly, not touched), which it reads from the
+harness after the turn's fills (``Harness.coverage``).
 """
 
 from __future__ import annotations
@@ -46,8 +50,10 @@ from construction_games.interview.harness import (
     TurnContext,
     wording_refused,
 )
+from construction_games.interview.policy import Coverage
 from construction_games.interview.schema import STATES
-from construction_games.interview.state import Fill
+from construction_games.interview.state import Fill, squash
+from construction_games.seed.model import Category
 
 log = logging.getLogger(__name__)
 
@@ -158,11 +164,15 @@ _FAILURES = (httpx.HTTPError, ValueError, ModelError)
 
 
 class ModelAgent:
-    """The agent that drives ``model`` through ``client`` (see the module docstring)."""
+    """The agent that drives ``model`` through ``client`` (see the module docstring). ``categories`` (the seed's) are
+    what the works hold: those of a session's topic make its map."""
 
-    def __init__(self, model: str, client: httpx.Client) -> None:
+    def __init__(
+        self, model: str, client: httpx.Client, categories: Sequence[Category] = ()
+    ) -> None:
         self._model: str = model
         self._client: httpx.Client = client
+        self._categories: Sequence[Category] = categories
 
     def reply(self, harness: Harness, person_text: str | None) -> str:
         context = _begin(harness, person_text)
@@ -173,7 +183,7 @@ class ModelAgent:
         choice: int | None = None
         worded: str | None = None
         if usable and places:
-            choice, worded = self._choose(harness, context, person_text, places)
+            choice, worded = self._choose(harness, person_text, places)
         move = harness.next(choice)
         if move.kind != "ask":
             return move.text or ""
@@ -228,18 +238,16 @@ class ModelAgent:
         return True
 
     def _choose(
-        self,
-        harness: Harness,
-        context: TurnContext,
-        person_text: str | None,
-        places: Sequence[Place],
+        self, harness: Harness, person_text: str | None, places: Sequence[Place]
     ) -> tuple[int | None, str | None]:
         """The place the model chose among ``places`` (its index; None when it named none) and its wording of the
         question (None when it gave none), in one request (``_chosen``); neither when the model failed (the first
-        place is then asked with the template's question)."""
-        messages: list[dict[str, Any]] = [
-            {"role": "system", "content": system_block(harness.state().topic, context)}
-        ]
+        place is then asked with the template's question). The map it chooses from says how far the person has gone
+        now, the turn's fills counted."""
+        block = asking_block(
+            harness.state().topic, harness.coverage(), self._categories
+        )
+        messages: list[dict[str, Any]] = [{"role": "system", "content": block}]
         if person_text is not None:
             messages.append({"role": "user", "content": person_text})
         messages.append({"role": "user", "content": choice_block(places)})
@@ -278,8 +286,8 @@ def choice_block(places: Sequence[Place]) -> str:
         [
             "Now choose where the interview goes next. You may ask about one of these places:",
             *rows,
-            "Reply with the number of the place you choose on the first line, and on the second line one short, open "
-            + "question about that place and nothing else.",
+            "Reply with the number of the place you choose, then on the next line one short, open question about that "
+            + "place and nothing else.",
         ]
     )
 
@@ -419,42 +427,50 @@ _GONE = {
 }
 
 
-def _map_lines(topic: str, context: TurnContext) -> list[str]:
-    """The topic's map (``context.map``): under each state, how far this person has gone and each category the seed's
-    works hold there, as label and claim. Seed data, never a quotation and never the person's words."""
+def asking_block(
+    topic: str, gone: Mapping[str, Coverage], categories: Sequence[Category]
+) -> str:
+    """The model's instructions for the request in which it chooses a place and words the question: its role (it
+    explores and never verifies) and the topic's map. The map: under each state, how far this person has gone
+    (``gone``: ``Harness.coverage``, read after the turn's fills) and each of ``categories`` the seed's works hold
+    there on this topic, as label and claim, in the seed's order. Seed data, never a quotation and never the person's
+    words; nothing the person said is categorised to make it. It says nothing of the tool: this request has none."""
     lines = [
+        f"You are the interviewer in a qualitative interview about {topic}. You explore how the person understands "
+        + "it: what it means to them, where they stand, why, on what conditions, and what they link it to. You do "
+        + "not verify: never ask the person to confirm a reading, and never put words in their mouth.",
+        "",
         f"The map of {topic}: what the works hold under each state (seed data, not the person's words), and how far "
         + "this person has gone there. Use it to decide what is worth asking: what is not yet said, what is thin, "
         + "and where the person's view sits against what the works hold. Ask in the person's terms. You may set a "
         + "question against what the works hold (“some hold that …; where are you on that?”), and never attribute a "
         + "work's view to the person.",
     ]
-    for place in context.map:
-        lines.append(f"- {place.state} (this person: {_GONE[place.held]})")
-        lines += [f"  - {label}: {claim}" for label, claim in place.categories]
-    return lines
+    for name in STATES:
+        lines.append(f"- {name} (this person: {_GONE[gone[name]]})")
+        lines += [
+            f"  - {c.label}: {c.claim}"
+            for c in categories
+            if squash(c.topic) == squash(topic) and c.state == name
+        ]
+    return "\n".join(lines)
 
 
 def system_block(topic: str, context: TurnContext) -> str:
-    """The model's instructions for one turn, the same for its two kinds of request, rendered from the harness's
-    context: its role (it explores and never verifies), the states, the topic's map, the open states, the entries new
-    this turn, the categories the person's words echoed (when there are any) and the sentences the grammar did not
-    read."""
+    """The model's instructions for the request that has the tool, rendered from the harness's context: how to
+    record, the states, the open states, the entries new this turn, the categories the person's words echoed (when
+    there are any) and the sentences the grammar did not read. It alone says to reply with nothing."""
     lines = [
-        f"You are the interviewer in a qualitative interview about {topic}. You explore how the person understands "
-        + "it: what it means to them, where they stand, why, on what conditions, and what they link it to. You do "
-        + "not verify: never ask the person to confirm a reading, and never put words in their mouth.",
-        "A grammar reads the person's turns; you read what it could not.",
+        f"You read one turn of a qualitative interview about {topic}, for the interviewer. A grammar reads the "
+        + "person's turns; you read what it could not.",
         "You may record what the person said only by calling propose_fill, with a quote copied word for word from "
         + "their last turn, under one of the open states below. A refused call changes nothing.",
         f"At most {MAX_TURN_FILLS} fills are admitted per turn, and a bare yes or no is never a fill.",
-        "While you record, do not write to the person: you are asked for the next question separately. When you "
-        + "have nothing to record, reply with nothing.",
+        "Do not write to the person: the next question is asked for separately. When you have nothing to record, "
+        + "reply with nothing.",
         "",
         "The states:",
         *(f"- {name}: {STATE_NOTES[name]}" for name in STATES),
-        "",
-        *_map_lines(topic, context),
         "",
         "Open now (state: about):",
         *(f"- {state}: {about}" for state, about in context.open),

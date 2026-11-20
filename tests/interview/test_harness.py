@@ -19,7 +19,6 @@ from construction_games.interview.grade import Standing
 from construction_games.interview.harness import (
     Harness,
     HarnessError,
-    MapState,
     Move,
     OlderLog,
     Place,
@@ -269,7 +268,6 @@ def test_first_move_asks_for_the_meaning(s: Session):
         open=[("meaning", TOPIC)],
         unread=[],
         failed=False,
-        map=[MapState(name, "untouched", ()) for name in STATES],
     )
     assert s.harness.next() == Move("ask", "meaning", TOPIC)
     [asked] = s.events()
@@ -485,9 +483,7 @@ def test_turn_is_logged_before_it_is_read(s: Session):
     s.reader.fail = True
     context = s.harness.turn(MEANING)
     assert logged == [True]
-    assert context == TurnContext(
-        fills=[], cited=[], open=[], unread=[], failed=True, map=[]
-    )
+    assert context == TurnContext(fills=[], cited=[], open=[], unread=[], failed=True)
     assert s.harness.next() == Move("failed", text=FAILED_LINE)
     assert [e.kind for e in s.events()] == ["asked", "said", "failed"]
     assert s.harness.state() == before
@@ -1348,60 +1344,33 @@ def test_no_place_is_offered_when_the_move_is_not_a_question(s: Session):
     assert recapped.harness.places() == []
 
 
-class Held:
-    """A seed category as the harness's map takes it: topic, state, label and claim (and a quotation it never shows)."""
-
-    def __init__(self, topic: str, state: str, label: str, claim: str) -> None:
-        self.topic: str = topic
-        self.state: str = state
-        self.label: str = label
-        self.claim: str = claim
-        self.quote: str = f"an invented passage about {label}"
-
-
-def test_the_context_holds_the_topics_map_and_how_far_the_person_has_gone(s: Session):
-    """The seed's categories of the session's topic, by state, as label and claim (another topic's are left out),
-    and per state whether this person has filled it, filled it thinly or not touched it."""
-    categories = [
-        Held(TOPIC, "meaning", "Nobody in charge", "No one party controls it."),
-        Held(TOPIC, "position", "Slow by design", "Shared control costs speed."),
-        Held(TOPIC, "position", "Worth the cost", "The slowness buys resilience."),
-        Held("ethereum", "position", "A world computer", "It runs anyone's code."),
-    ]
-    harness = Harness(
-        PERSON,
-        TOPIC,
-        s.reader,  # pyright: ignore[reportArgumentType]
-        s.log,
-        Standing(s.standing_path),
-        session=SESSION,
-        categories=categories,
+def test_the_harness_says_how_far_the_person_has_gone_after_the_turns_fills(
+    s: Session,
+):
+    """``coverage()`` is read from the latest fold: per state, filled, thin or untouched. A fill the agent proposes
+    this turn is in it at once. The harness holds no seed category and its context no map: the labels and claims of
+    the map live with the agent."""
+    _ = s.opened()
+    _ = s.exchange(MEANING)
+    context = s.harness.turn(UNREAD)
+    assert not hasattr(context, "map")
+    assert list(s.harness.coverage()) == list(STATES)
+    assert (s.harness.coverage()["meaning"], s.harness.coverage()["position"]) == (
+        "filled",
+        "untouched",
     )
-    start = harness.start()
-    assert start.map[:2] == [
-        MapState("meaning", "untouched", (("Nobody in charge", "No one party controls it."),)),
-        MapState(
-            "position",
-            "untouched",
-            (
-                ("Slow by design", "Shared control costs speed."),
-                ("Worth the cost", "The slowness buys resilience."),
-            ),
-        ),
-    ]  # fmt: skip
-    assert [m.state for m in start.map] == list(STATES)
-    assert all(m.categories == () for m in start.map[2:])
-    _ = harness.next()
-    _ = harness.turn(MEANING)
-    _ = harness.next()
-    held = harness.turn(HOLD)
-    assert [(m.state, m.held) for m in held.map][:3] == [
-        ("meaning", "filled"),
-        ("position", "thin"),
-        ("reason", "untouched"),
-    ]
-    assert "A world computer" not in str(held.map)
-    assert "invented passage" not in str(held.map)
+    added = s.harness.propose_fill("position", TOPIC, "mostly about trust", "model-a")
+    assert isinstance(added, Fill)
+    assert s.harness.coverage()["position"] == "thin"
+    with pytest.raises(TypeError):
+        _ = Harness(
+            PERSON,
+            TOPIC,
+            s.reader,  # pyright: ignore[reportArgumentType]
+            s.log,
+            Standing(s.standing_path),
+            categories=[],  # pyright: ignore[reportCallIssue]
+        )
 
 
 # -- cited categories ------------------------------------------------------------------------------------------------
