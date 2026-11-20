@@ -12,6 +12,7 @@ import json
 import logging
 import re
 import threading
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,20 +22,44 @@ import pytest
 
 from construction_games.agent.harness import Brief, Draft
 from construction_games.interview.agent import Agent, TemplateAgent
+from construction_games.interview.harness import Harness
+from construction_games.interview.log import Event, InputLog
+from construction_games.interview.policy import CLOSING_LINE, FAILED_LINE
 from construction_games.interview.reader import Reader
 from construction_games.interview.schema import TOPICS
+from construction_games.interview.state import Read
 from construction_games.seed.build import Grammar
-from construction_games.web.server import main, make_server, mint
-from tests.interview.test_harness import FakeReader
+from construction_games.web.server import TRY_AGAIN, main, make_server, mint
+from tests.interview.test_harness import (
+    BECAUSE,
+    HOLD,
+    MEANING,
+    UNREAD,
+    FakeReader,
+    effect,
+    read_of,
+)
 
 #: a sentence that must never reach a log line
 SECRET = "Zqx the orchard keeps its own counsel."
+#: another person's meaning of decentralization
+OWN_MEANING = "Decentralization means a shared ledger."
+#: the reads the page tests add to the interview tests' table
+EXTRA: dict[str, list[Read]] = {
+    OWN_MEANING: [
+        read_of(OWN_MEANING, effect("mean", "it", "a shared ledger", OWN_MEANING))
+    ],
+}
 
 
 class PageReader(FakeReader):
-    """The interview tests' fake reader, which the server closes when it stops."""
+    """The interview tests' fake reader with ``EXTRA``, which the server closes when it stops."""
 
     closed: bool = False
+
+    def read(self, text: str, asked: tuple[str, str] | None = None) -> list[Read]:
+        found = EXTRA.get(text)
+        return list(found) if found is not None else super().read(text, asked)
 
     def close(self) -> None:
         self.closed = True
@@ -131,6 +156,57 @@ def tokens_of(data: Path) -> dict[str, dict[str, Any]]:
         dict[str, dict[str, Any]],
         json.loads((data / "tokens.json").read_text(encoding="utf-8")),
     )
+
+
+def events_of(data: Path, token: str) -> list[Event]:
+    """The events of the token's current session, from its own log."""
+    session = cast(str, tokens_of(data)[token]["sessions"][-1])
+    return InputLog(data / "logs" / f"{session}.jsonl").events(session)
+
+
+def begun(site: Site, topic: str = "decentralization") -> str:
+    """A new participant's token for ``topic``, its session begun (the first question asked)."""
+    token = mint(site.data)[topic]
+    status, _ = site.get(f"/api/s/{token}")
+    assert status == 200
+    return token
+
+
+def say(site: Site, token: str, text: str) -> dict[str, Any]:
+    status, view = site.post(f"/api/s/{token}/say", {"text": text})
+    assert status == 200, view
+    return cast(dict[str, Any], view)
+
+
+class Watchful:
+    """The template agent, counting how many replies run at once (a short pause in each widens the window)."""
+
+    def __init__(self) -> None:
+        self.inner: TemplateAgent = TemplateAgent()
+        self.running: int = 0
+        self.most: int = 0
+        self.lock: threading.Lock = threading.Lock()
+
+    def reply(self, harness: Harness, person_text: str | None) -> str:
+        with self.lock:
+            self.running += 1
+            self.most = max(self.most, self.running)
+        try:
+            time.sleep(0.05)
+            return self.inner.reply(harness, person_text)
+        finally:
+            with self.lock:
+                self.running -= 1
+
+
+class Unavailable:
+    """An interviewer whose model cannot be reached once the person speaks: it raises, with private words in its
+    error."""
+
+    def reply(self, harness: Harness, person_text: str | None) -> str:
+        if person_text is not None:
+            raise RuntimeError(SECRET)
+        return TemplateAgent().reply(harness, person_text)
 
 
 # -- tokens ----------------------------------------------------------------------------------------------------------
@@ -260,3 +336,240 @@ def test_the_log_holds_the_route_status_and_timing_and_no_token_or_body(
     assert re.search(r"GET \(other\) 404 \d+ms", said)
     assert token not in said and "0" * 32 not in said
     assert "Zqx" not in said and "orchard" not in said
+
+
+# -- the interview ---------------------------------------------------------------------------------------------------
+
+
+def test_a_session_begins_with_the_first_question(site: Site):
+    token = mint(site.data)["decentralization"]
+    status, view = site.get(f"/api/s/{token}")
+    assert status == 200
+    assert view["topic"] == "decentralization"
+    assert view["thread"] == [
+        {
+            "who": "interviewer",
+            "kind": "ask",
+            "text": "What does decentralization mean to you?",
+            "quote": None,
+        }
+    ]
+    assert (view["view"], view["recap"], view["notice"]) == ([], None, None)
+    assert (view["finished"], view["changed"]) == (False, False)
+    assert [e.kind for e in events_of(site.data, token)] == ["asked"]
+    assert site.get(f"/api/s/{token}") == (
+        200,
+        view,
+    )  # asked once: the same move, nothing more logged
+    assert [e.kind for e in events_of(site.data, token)] == ["asked"]
+    assert "p-" not in json.dumps(view) and "s-" not in json.dumps(view)
+
+
+def test_a_turn_gives_the_line_the_carried_words_and_a_view_of_that_person_alone(
+    site: Site,
+):
+    one, other = begun(site), begun(site)
+    first = say(site, one, MEANING)
+    assert first["thread"][-2:] == [
+        {"who": "you", "text": MEANING},
+        {
+            "who": "interviewer",
+            "kind": "ask",
+            "text": "When you say “nobody owns it”, what is your view on decentralization?",
+            "quote": "nobody owns it",
+        },
+    ]
+    assert first["view"] == [
+        {"state": "meaning", "words": "nobody owns it", "depth": 0}
+    ]
+    second = say(site, other, OWN_MEANING)
+    assert second["view"] == [
+        {"state": "meaning", "words": "a shared ledger", "depth": 0}
+    ]
+    assert "nobody owns it" not in json.dumps(second)
+    third = say(site, one, HOLD)
+    assert third["view"] == [
+        {"state": "meaning", "words": "nobody owns it", "depth": 0},
+        {"state": "position", "words": "too slow", "depth": 1},
+    ]
+    assert "shared ledger" not in json.dumps(third)
+    assert third["thread"][-1]["quote"] == "too slow"
+
+
+def test_two_turns_at_once_are_both_logged_in_order(tmp_path: Path):
+    watchful = Watchful()
+    site = Site(tmp_path / "data", interviewer=watchful)
+    try:
+        one, other = begun(site), begun(site)
+        replies: dict[str, int] = {}
+
+        def send(token: str, text: str) -> None:
+            replies[token] = site.post(f"/api/s/{token}/say", {"text": text})[0]
+
+        threads = [
+            threading.Thread(target=send, args=(one, MEANING)),
+            threading.Thread(target=send, args=(other, OWN_MEANING)),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert replies == {one: 200, other: 200}
+        assert watchful.most == 1  # never two at once
+        for token, text in ((one, MEANING), (other, OWN_MEANING)):
+            events = events_of(site.data, token)
+            assert [(e.kind, e.text) for e in events] == [
+                ("asked", None),
+                ("said", text),
+                ("asked", events[2].text),
+            ]
+            assert [e.seq for e in events] == [1, 2, 3]
+    finally:
+        site.stop()
+
+
+def test_a_turn_that_could_not_be_read_says_so_and_is_not_put_in_the_thread(
+    site: Site,
+):
+    token = begun(site)
+    site.grammar.fake.fail = True  # pyright: ignore[reportOptionalMemberAccess]
+    failed = say(site, token, MEANING)
+    assert failed["notice"] == FAILED_LINE
+    assert [item["who"] for item in failed["thread"]] == ["interviewer"]
+    assert say(site, token, MEANING)["notice"] == FAILED_LINE
+    assert say(site, token, MEANING)["notice"] == TRY_AGAIN  # the third in a row
+    site.grammar.fake.fail = False  # pyright: ignore[reportOptionalMemberAccess]
+    read = say(site, token, MEANING)
+    assert read["notice"] is None
+    assert [item["who"] for item in read["thread"]] == [
+        "interviewer",
+        "you",
+        "interviewer",
+    ]
+    assert read["view"] == [{"state": "meaning", "words": "nobody owns it", "depth": 0}]
+
+
+def test_an_unavailable_interviewer_gives_the_plain_message_and_logs_no_text(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    capfd: pytest.CaptureFixture[str],
+):
+    site = Site(tmp_path / "data", interviewer=Unavailable())
+    try:
+        token = begun(site)
+        with caplog.at_level(logging.DEBUG):
+            status, view = site.post(f"/api/s/{token}/say", {"text": MEANING})
+        assert (status, view) == (503, {"notice": TRY_AGAIN})
+        said = caplog.text + capfd.readouterr().err
+        assert "RuntimeError" in said
+        assert "Zqx" not in said and "orchard" not in said and "nobody" not in said
+        assert [e.kind for e in events_of(site.data, token)] == ["asked"]
+        assert site.get(f"/api/s/{token}")[0] == 200  # the session itself goes on
+    finally:
+        site.stop()
+
+
+def _to_the_close(site: Site, token: str) -> dict[str, Any]:
+    for text in (MEANING, HOLD, BECAUSE, UNREAD):
+        _ = say(site, token, text)
+    return say(site, token, "yes")
+
+
+def test_a_finished_session_is_shown_as_finished_and_never_restarted(tmp_path: Path):
+    site = Site(tmp_path / "data")
+    token = begun(site)
+    try:
+        closed = _to_the_close(site, token)
+        assert closed["finished"] is True
+        assert closed["thread"][-1]["text"] == CLOSING_LINE
+        assert [row["words"] for row in closed["view"]] == [
+            "nobody owns it",
+            "too slow",
+            "handoffs",
+        ]
+        assert site.get(f"/api/s/{token}")[1]["finished"] is True
+        logged = events_of(site.data, token)
+        status, view = site.post(f"/api/s/{token}/say", {"text": HOLD})
+        assert (status, view["finished"]) == (409, True)
+        assert events_of(site.data, token) == logged
+    finally:
+        site.stop()
+    again = Site(
+        tmp_path / "data"
+    )  # a restart: the finished session is still finished, never begun again
+    try:
+        status, view = again.get(f"/api/s/{token}")
+        assert (status, view["finished"], view["changed"]) == (200, True, False)
+        assert view["thread"] == [
+            {"who": "you", "text": text}
+            for text in (MEANING, HOLD, BECAUSE, UNREAD, "yes")
+        ]
+        assert [row["words"] for row in view["view"]] == [
+            "nobody owns it",
+            "too slow",
+            "handoffs",
+        ]
+        assert events_of(again.data, token) == logged
+        assert len(tokens_of(again.data)[token]["sessions"]) == 1
+    finally:
+        again.stop()
+
+
+def test_after_a_restart_the_session_goes_on_from_its_log(tmp_path: Path):
+    site = Site(tmp_path / "data")
+    token = begun(site)
+    try:
+        asked = say(site, token, MEANING)["thread"][-1]
+    finally:
+        site.stop()
+    again = Site(tmp_path / "data")
+    try:
+        status, view = again.get(f"/api/s/{token}")
+        assert status == 200
+        # the person's turns and the question still pending, given again; no earlier question is made up
+        assert view["thread"] == [{"who": "you", "text": MEANING}, asked]
+        assert view["view"] == [
+            {"state": "meaning", "words": "nobody owns it", "depth": 0}
+        ]
+        assert [e.kind for e in events_of(again.data, token)] == [
+            "asked",
+            "said",
+            "asked",
+        ]
+        assert say(again, token, HOLD)["thread"][-1]["quote"] == "too slow"
+    finally:
+        again.stop()
+
+
+def test_a_session_begun_under_another_grammar_is_not_continued_and_can_start_again(
+    tmp_path: Path,
+):
+    site = Site(tmp_path / "data")
+    token, done = begun(site), begun(site)
+    try:
+        _ = say(site, token, MEANING)
+        _ = _to_the_close(site, done)
+    finally:
+        site.stop()
+    later = Site(tmp_path / "data")
+    later.grammar.fake.grammar = "g-later"  # pyright: ignore[reportOptionalMemberAccess]
+    try:
+        before = events_of(later.data, token)
+        status, view = later.get(f"/api/s/{token}")
+        assert (status, view["changed"], view["finished"]) == (200, True, False)
+        assert (view["thread"], view["view"]) == ([], [])
+        sessions = tokens_of(later.data)[token]["sessions"]
+        assert (
+            len(sessions) == 2
+        )  # a new session for the next request; the old log is left as it was
+        old = InputLog(later.data / "logs" / f"{sessions[0]}.jsonl").events(sessions[0])
+        assert old == before
+        status, view = later.get(f"/api/s/{token}")  # starting again
+        assert (status, view["changed"]) == (200, False)
+        assert view["thread"][0]["text"] == "What does decentralization mean to you?"
+        assert [e.grammar for e in events_of(later.data, token)] == ["g-later"]
+        status, view = later.get(f"/api/s/{done}")  # a finished one stays finished
+        assert (status, view["finished"], view["changed"]) == (200, True, False)
+        assert len(tokens_of(later.data)[done]["sessions"]) == 1
+    finally:
+        later.stop()

@@ -43,7 +43,9 @@ import re
 import secrets
 import sys
 import tempfile
+import threading
 import time
+import uuid
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -52,13 +54,39 @@ from typing import Any, cast
 from urllib.parse import urlsplit
 
 from construction_games.agent.answer import Answerer
+from construction_games.growth.replay import cached
 from construction_games.interview.agent import Agent
 from construction_games.interview.chat import INTERVIEW_DIR
+from construction_games.interview.grade import Standing
+from construction_games.interview.harness import (
+    Harness,
+    Move,
+    OlderLog,
+    SessionGrammarChanged,
+)
+from construction_games.interview.log import Event, InputLog
+from construction_games.interview.policy import FAILED_LINE, UNAVAILABLE_LINE
 from construction_games.interview.reader import Reader
+from construction_games.interview.recap import layout, lines as recap_lines
 from construction_games.interview.schema import TOPICS
+from construction_games.interview.state import (
+    ReadFn,
+    SessionState,
+    failed_turns,
+    fold,
+)
 from construction_games.seed.build import Grammar
 
-__all__ = ["MAX_BODY", "PORT", "Tokens", "csp_for", "main", "make_server", "mint"]
+__all__ = [
+    "MAX_BODY",
+    "PORT",
+    "TRY_AGAIN",
+    "Tokens",
+    "csp_for",
+    "main",
+    "make_server",
+    "mint",
+]
 
 _log = logging.getLogger(__name__)
 
@@ -88,6 +116,9 @@ ROUTES: tuple[tuple[str, str, re.Pattern[str]], ...] = tuple(
 )
 #: the body of every 404: an unknown token says no more than an unknown route
 NOT_FOUND: dict[str, object] = {"error": "not found"}
+#: what the page says when the interviewer (or anything behind a route) is unavailable: a plain notice, never a line
+#: in the interviewer's voice
+TRY_AGAIN = "Try again in a moment"
 #: the policy of a response that is not a page
 _BARE_CSP = "default-src 'none'; base-uri 'none'; form-action 'none'"
 
@@ -152,6 +183,26 @@ class Tokens:
         self._held = {**self._load(), **entries}
         self.save()
 
+    def current(self, entry: Entry) -> str:
+        """The id of ``entry``'s current session, a new one (``s-`` and 12 hex characters, as ``chat.py`` makes one)
+        when none was begun yet."""
+        return entry.sessions[-1] if entry.sessions else self.renew(entry)
+
+    def renew(self, entry: Entry) -> str:
+        """A new current session for ``entry``; the earlier ones stay listed (they are the person's too)."""
+        entry.sessions.append(f"s-{uuid.uuid4().hex[:12]}")
+        self.save()
+        return entry.sessions[-1]
+
+    def sessions_of(self, person: str) -> list[tuple[str, str]]:
+        """Every session begun by ``person``, as ``(topic, session id)``, token by token in the file's order."""
+        return [
+            (entry.topic, session)
+            for entry in self._load().values()
+            if entry.person == person
+            for session in entry.sessions
+        ]
+
 
 def mint(data_dir: Path, topics: Sequence[str] = TOPICS) -> dict[str, str]:
     """A new participant: an opaque person id (``p-`` and 8 hex characters, as ``chat.py`` makes one) and one new token
@@ -200,6 +251,67 @@ def _page(name: str) -> tuple[bytes, str]:
 # -- the site --------------------------------------------------------------------------------------------------------
 
 
+class _Watched(Harness):
+    """A session's harness that keeps the move ``next()`` gave last. The page shows a move's kind, the words it carries
+    and the recap's lines, which the interviewer's reply (its line, a string) does not hold; nothing else changes."""
+
+    move: Move | None = None
+
+    def next(self, choice: int | None = None) -> Move:
+        self.move = super().next(choice)
+        return self.move
+
+
+@dataclass
+class _Live:
+    """A session being served: its harness, the thread as the page shows it, the last move and the notice the last
+    request ended with (a turn that could not be read, an interviewer that is unavailable)."""
+
+    harness: _Watched
+    thread: list[dict[str, object]]
+    move: Move | None = None
+    notice: str | None = None
+
+
+def _closed(events: Sequence[Event]) -> bool:
+    return any(event.kind == "closed" for event in events)
+
+
+def _said(events: Sequence[Event]) -> list[dict[str, object]]:
+    """The person's turns on the log, as the thread shows them (a turn that could not be read was sent again)."""
+    failed = failed_turns(events)
+    return [
+        {"who": "you", "text": event.text or ""}
+        for event in events
+        if event.kind == "said" and event.seq not in failed
+    ]
+
+
+def _tree(state: SessionState) -> list[dict[str, object]]:
+    """The person's view: the recap's lines (``recap.lines``: every reading that stands, once, in the tree's order),
+    each with its state, the person's own words and its depth (``recap.layout``). No status, no label, no link
+    target (the agent gives one unchecked)."""
+    listed = recap_lines(state)
+    return [
+        {"state": line[0], "words": line[3], "depth": depth}
+        for line, depth in zip(listed, layout(state, listed), strict=True)
+    ]
+
+
+def _shown(topic: str, **given: object) -> dict[str, object]:
+    """What the interview page is given for a session on ``topic``: these fields, ``given`` set over their defaults."""
+    view: dict[str, object] = {
+        "topic": topic,
+        "thread": [],
+        "recap": None,
+        "view": [],
+        "notice": None,
+        "finished": False,
+        "changed": False,
+    }
+    return {**view, **given}
+
+
 class Site:
     """Everything the routes serve, behind one lock (see the module docstring)."""
 
@@ -211,7 +323,10 @@ class Site:
         self.interviewer: Agent = interviewer
         self.answerer: Answerer = answerer
         self.reader: Reader = grammar.reader()
+        self.read: ReadFn = cached(self.reader.read)
         self.tokens: Tokens = Tokens(data_dir / "tokens.json")
+        self.lock: threading.Lock = threading.Lock()
+        self.live: dict[str, _Live] = {}
         self.pages: dict[str, tuple[bytes, str]] = {
             name: _page(name) for name in ("interview", "me", "ask")
         }
@@ -221,15 +336,157 @@ class Site:
 
     def page(self, name: str, token: str | None) -> tuple[bytes, str] | None:
         """The page ``name``; None for a token it does not know."""
-        if token is not None and self.tokens.entry(token) is None:
-            return None
+        with self.lock:
+            if token is not None and self.tokens.entry(token) is None:
+                return None
         return self.pages[name]
 
     def api(
         self, pattern: str, token: str | None, body: dict[str, object] | None
     ) -> Reply:
-        del pattern, token, body
-        return 404, NOT_FOUND
+        """The JSON route ``pattern``, under the one lock: every kernel read, every turn and every write is served in
+        order."""
+        with self.lock:
+            entry = self.tokens.entry(token) if token is not None else None
+            if token is not None and entry is None:
+                return 404, NOT_FOUND
+            if pattern == "/api/s/{token}" and entry is not None:
+                return self.session(entry)
+            if pattern == "/api/s/{token}/say" and entry is not None:
+                return self.say(entry, body or {})
+            return 404, NOT_FOUND
+
+    # -- the interview -----------------------------------------------------------------------------------------------
+
+    def _log(self, session: str) -> InputLog:
+        return InputLog(self.data_dir / "logs" / f"{session}.jsonl")
+
+    def _events(self, session: str) -> list[Event]:
+        return sorted(self._log(session).events(session), key=lambda event: event.seq)
+
+    def _replayed(self, events: Sequence[Event]) -> SessionState:
+        """The fold of a session's logged events under this grammar; empty for a log an older version wrote."""
+        if not events:
+            return SessionState()
+        try:
+            return fold(events, self.read, events[0].topic)
+        except ValueError:
+            return SessionState()
+
+    def session(self, entry: Entry) -> Reply:
+        """The session so far: begun (the first question asked and logged) when it has not been, given again as it
+        stands when it is being served, resumed from its log otherwise; shown as finished once its log holds the
+        close."""
+        session = self.tokens.current(entry)
+        events = self._events(session)
+        if _closed(events):
+            return 200, self._finished(entry, session, events)
+        live = self.live.get(session)
+        if live is None:
+            begun = self._begin(entry, session, events)
+            if not isinstance(begun, _Live):
+                return begun
+            live = begun
+        return 200, self._served(entry, live)
+
+    def say(self, entry: Entry, body: dict[str, object]) -> Reply:
+        """One turn of the person's: the interviewer's reply to it, with the thread, the view and the recap."""
+        text = body.get("text")
+        if not isinstance(text, str) or not text.strip():
+            return 400, {"error": "nothing was said"}
+        session = self.tokens.current(entry)
+        events = self._events(session)
+        if _closed(events):
+            return 409, self._finished(entry, session, events)
+        live = self.live.get(session)
+        if live is None:
+            begun = self._begin(entry, session, events)
+            if not isinstance(begun, _Live):
+                return begun
+            live = begun
+        try:
+            line = self.interviewer.reply(live.harness, text)
+        except (
+            Exception
+        ) as error:  # the type alone: the message could hold what the person said
+            _ = self.live.pop(
+                session, None
+            )  # it may be left between a turn and its move: resumed from the log
+            _log.warning("the interviewer is unavailable (%s)", type(error).__name__)
+            return 503, {"notice": TRY_AGAIN}
+        _ = self._heard(live, line, text)
+        return 200, self._served(entry, live)
+
+    def _begin(self, entry: Entry, session: str, events: list[Event]) -> _Live | Reply:
+        """The session served from now on: a harness over its log, started by the interviewer (which asks the first
+        question, or gives the move the log still waits on again). A session begun under another grammar (or by an
+        older version) is not continued: the token gets a new session, and the page offers to start again."""
+        harness = _Watched(
+            entry.person,
+            entry.topic,
+            self.reader,
+            self._log(session),
+            Standing(self.data_dir / "standing.json"),
+            session=session,
+            cited=self.grammar.cite,
+        )
+        try:
+            line = self.interviewer.reply(harness, None)
+        except (SessionGrammarChanged, OlderLog):
+            _ = self.tokens.renew(
+                entry
+            )  # nothing of the new session is logged until it is begun
+            return 200, _shown(entry.topic, changed=True)
+        except Exception as error:
+            _log.warning("the interviewer is unavailable (%s)", type(error).__name__)
+            return 503, {"notice": TRY_AGAIN}
+        live = _Live(harness, _said(events))
+        if not self._heard(live, line, None):
+            return 503, {
+                "notice": TRY_AGAIN
+            }  # it could not begin now: begun again on the next request
+        self.live[session] = live
+        return live
+
+    def _heard(self, live: _Live, line: str, text: str | None) -> bool:
+        """Put the person's ``text`` and the interviewer's ``line`` in the thread, unless the move is the failure line
+        or the unavailable close: then only the notice says so (the page keeps the person's text in its box)."""
+        move = live.harness.move
+        if move is None or move.kind == "failed" or move.text == UNAVAILABLE_LINE:
+            live.notice = (
+                FAILED_LINE if move is not None and move.kind == "failed" else TRY_AGAIN
+            )
+            return False
+        if text is not None:
+            live.thread.append({"who": "you", "text": text})
+        live.thread.append(
+            {"who": "interviewer", "kind": move.kind, "text": line, "quote": move.quote}
+        )
+        live.move, live.notice = move, None
+        return True
+
+    def _served(self, entry: Entry, live: _Live) -> dict[str, object]:
+        move = live.move
+        return _shown(
+            entry.topic,
+            thread=live.thread,
+            view=_tree(live.harness.state()),
+            notice=live.notice,
+            finished=move is not None and move.kind == "close",
+        )
+
+    def _finished(
+        self, entry: Entry, session: str, events: list[Event]
+    ) -> dict[str, object]:
+        """A finished session: its thread (the person's turns alone after a restart: the interviewer's words are not
+        logged) and the person's view."""
+        live = self.live.get(session)
+        return _shown(
+            entry.topic,
+            thread=live.thread if live is not None else _said(events),
+            view=_tree(self._replayed(events)),
+            finished=True,
+        )
 
 
 # -- HTTP ------------------------------------------------------------------------------------------------------------
