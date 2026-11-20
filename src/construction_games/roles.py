@@ -18,7 +18,8 @@ fenced block, else the span from the first brace or bracket to the last). A repl
 raises ``interview.agent.ModelError``, and so does a refusal; an HTTP failure raises httpx's error. (The answerer's
 one exception: a malformed paragraph in a reply of the right shape is left out and counted, and the rest kept.) The
 caller does
-what it already does with a raise: ``agent.answer`` shows the records alone (``NO_ACCOUNT``), the batch counts a
+what it already does with a raise: ``agent.answer`` chooses by its fallback when a choice raises and fails the answer
+(``AccountFailed``: the server says to try again) when the writing does, the batch counts a
 proposer error (``proposer_errors``, ``category_errors``) and goes on, the analysis counts the correction as unread.
 Every proposal still goes through the guards already built (``model.form_problems``, ``versions.extend``, the
 category checks, the harness's bounds on a note): a model proposes, the code decides.
@@ -40,7 +41,7 @@ from typing import Any, cast
 import httpx
 
 from construction_games.agent.answer import ANSWERER_PROMPT
-from construction_games.agent.harness import Brief, Draft
+from construction_games.agent.harness import Brief, Draft, MenuEntry
 from construction_games.interview.agent import COMPLETIONS, ModelError, first_message
 from construction_games.interview.chat import OPENROUTER_URL
 from construction_games.seed.model import Form, Step
@@ -50,6 +51,7 @@ _log = logging.getLogger(__name__)
 __all__ = [
     "ANSWER_FORMAT",
     "CATEGORY_PROMPT",
+    "CHOOSE_PROMPT",
     "FORM_PROMPT",
     "ModelAnswerer",
     "ModelCategoryProposer",
@@ -110,6 +112,14 @@ exactly, without changing a letter, and never a bare yes or no. For a link, also
 
 Reply with JSON only, nothing else: {"quote": "...", "to": null}, or {"quote": null} when the correction says \
 nothing of that kind."""
+
+#: what the answerer is told to choose what to read: the question and the menu are all it is sent
+CHOOSE_PROMPT = """\
+You are deciding which of the study's findings to read in order to answer a colleague's question. You are given the \
+question and a menu: each entry has a number, a description of a kind of finding, its topic and how many records it \
+holds. Pick every entry that could bear on the question, and few rather than all.
+
+Reply with JSON only, nothing else: a list of the numbers of the entries you pick, such as [2, 5]."""
 
 _FENCE = re.compile(r"```[a-zA-Z]*\s*(.*?)```", re.S)
 
@@ -179,6 +189,34 @@ class ModelAnswerer:
     def __init__(self, model: str, on: httpx.Client) -> None:
         self._model: str = model
         self._client: httpx.Client = on
+
+    def choose(self, question: str, menu: Sequence[MenuEntry]) -> list[int]:
+        """The menu numbers it wants (``agent.answer.Chooser``): it is sent the question and the menu, nothing else."""
+        given = {
+            "question": question,
+            "menu": [
+                {
+                    "number": e.number,
+                    "description": e.description,
+                    "topic": e.topic,
+                    "records": e.count,
+                }
+                for e in menu
+            ],
+        }
+        found = _ask(self._client, self._model, CHOOSE_PROMPT, given)
+        if isinstance(found, dict):  # an object holding the list is read too
+            found = next(
+                (
+                    v
+                    for v in cast(dict[str, object], found).values()
+                    if isinstance(v, list)
+                ),
+                None,
+            )
+        if not isinstance(found, list):
+            raise ModelError("the reply holds no list of numbers")
+        return [n for n in cast(list[object], found) if type(n) is int]  # pyright: ignore[reportReturnType]
 
     def write(self, brief: Brief) -> list[Draft]:
         given = {

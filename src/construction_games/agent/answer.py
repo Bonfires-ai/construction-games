@@ -4,9 +4,13 @@ paragraphs on how the group understands the topics, each naming the records it r
 
 ``answer(question, findings, grammar, answerer, ground)``:
 
-1. ``triggered`` reads the question symbolically, and each finding it triggers is rechecked against the table
-   (``rechecks``); one that does not recheck is left out. When none is left, no answerer is asked: the answer has no
-   sentences, and ``forms`` lists the questions that can be asked (``question_forms``).
+1. The agent chooses what to read: an answerer that is a ``Chooser`` is given the question and the menu of what the
+   findings hold (``menu_of``: one entry per kind and topic, with a count, no record text) and names entries by number.
+   When it is not one, fails, or names no entry on the menu, the fallback selects (``triggered``: what the question
+   names, else every finding). Each selected finding is rechecked against the table (``rechecks``); one that does not
+   recheck is left out. The first ``MOST_RECORDS`` go on (the log says how many were left out, as counts). One log
+   line of counts per question: entries offered, entries chosen or "fallback", records given, records left out. With
+   no findings, or none left, no writer is asked: the answer has no sentences.
 2. Each record gets an opaque reference, its index in this answer ("r1", "r2", …, in ``findings`` order), and is marked
    ``bound`` where its divide counts are bounds (``bounded``). An index, not a digest of the finding id: a viewpoint's
    finding id is its members' row ids, and a digest of row ids can be matched by anyone who can guess them, while an
@@ -25,8 +29,8 @@ paragraphs on how the group understands the topics, each naming the records it r
    quotation number that is not one of the brief's is left out (logged as a count) and the paragraph stays.
    ``dropped`` counts the paragraphs dropped.
 6. When the answerer raises, returns nothing, returns only paragraphs that are dropped, or returns what is not drafts
-   of the declared shape (a text that is no string, quotations that are no sequence), the answer is the records alone,
-   with the fixed line ``NO_ACCOUNT`` in ``note`` and no forms; a failure is logged by the error's type alone. A recheck
+   of the declared shape (a text that is no string, quotations that are no sequence), ``AccountFailed`` is raised (the
+   server says to try again); a failure is logged by the error's type alone, the dropped counts as counts. A recheck
    fault raises ``RecheckFault``: no answer.
 
 The activation record (``activation``) holds the grammar hash, the opaque ids of the constructions behind the records
@@ -45,17 +49,18 @@ import logging
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from construction_games.agent.harness import (
     Brief,
     Draft,
     Ground,
+    MenuEntry,
     Quotation,
     bounded,
     brief,
     check,
-    question_forms,
+    menu_of,
     rechecks,
     render,
     triggered,
@@ -66,9 +71,10 @@ from construction_games.seed.build import Grammar
 __all__ = [
     "ANSWERER_PROMPT",
     "COUNTED",
-    "NO_ACCOUNT",
     "Answer",
     "Answerer",
+    "Chooser",
+    "AccountFailed",
     "Paragraph",
     "activation",
     "answer",
@@ -76,8 +82,6 @@ __all__ = [
 
 _log = logging.getLogger(__name__)
 
-#: the fixed line of an answer with no account: the answerer failed, wrote nothing, or wrote only what was dropped
-NO_ACCOUNT = "No account could be given for this question: the records are shown alone."
 #: what every number in a sentence counts, carried by every answer for the page to show under it. It is the table's
 #: rule: ``statements.counts`` (analysis/statements.py:100-103) takes an entry whose status is proposed or confirmed,
 #: whoever read it, so not one the person rejected (reopened) or corrected (withdrawn); and only placed entries are
@@ -90,6 +94,9 @@ COUNTED = (
     "corrected and what does not connect to the rest of their view."
 )
 
+#: the most records one question gives the answerer and shows: the first of them, in the findings' order
+MOST_RECORDS = 60
+
 #: what the answerer (a model, wired in a later task) is told, with the ``Brief`` of the question
 ANSWERER_PROMPT = """\
 You answer a team's question about how a group of people understand a set of topics. You are given the question; the \
@@ -97,6 +104,9 @@ records it matched, each with its reference (r1, r2, …), its kind and its sent
 those records name, each with its label and the claim the works hold; the quotations of the works you may choose, \
 each with its number, the label it is for, its work and its passage; and a line saying what every number in the \
 records counts.
+
+Answer the question that was asked from these records. If they do not answer it, say so in one sentence and say what \
+the records do cover.
 
 Write for a colleague who wants to understand the group: the viewpoints present and how each reasons, where they \
 agree and where they pull apart, how they sit against what the literature holds, and what is thin or missing, as the \
@@ -114,6 +124,19 @@ so when the records are too thin to answer, in a paragraph that still names the 
 Return an ordered list of paragraphs, each with its text, its references and the numbers of the quotations it \
 chooses, if any. A paragraph that names no record, or one you were not given, is not shown.
 """
+
+
+class AccountFailed(RuntimeError):
+    """The writing step gave no account: it failed, wrote nothing, or wrote only paragraphs that were dropped. The
+    server says "try again" (the reason is logged, as counts)."""
+
+
+@runtime_checkable
+class Chooser(Protocol):
+    """Chooses what to read for a question: the numbers of the menu entries (``harness.menu_of``) it wants. An
+    answerer that is a ``Chooser`` is asked first; one that is not leaves the choice to the fallback."""
+
+    def choose(self, question: str, menu: Sequence[MenuEntry]) -> list[int]: ...
 
 
 class Answerer(Protocol):
@@ -136,9 +159,8 @@ class Paragraph:
 @dataclass(frozen=True)
 class Answer:
     """An answer: every record's rendered sentence, how many paragraphs were dropped, the activation record, each
-    sentence's opaque reference (same order), the account (the paragraphs kept), the questions that can be asked when
-    no record is shown, a fixed line when the records are shown with no account (``NO_ACCOUNT``), and the fixed line of
-    what every number counts (``COUNTED``), to show under the answer."""
+    sentence's opaque reference (same order), the account (the paragraphs kept), ``forms`` and ``note`` (kept in the
+    shape, always empty), and the fixed line of what every number counts (``COUNTED``), to show under the answer."""
 
     sentences: list[str]
     dropped: int
@@ -178,42 +200,80 @@ def answer(
 ) -> Answer:
     """The answer to ``question`` from ``findings`` (the module docstring); ``grammar`` reads the question and its hash
     goes into the activation record. ``RecheckFault`` when a finding's recheck raises."""
-    standing = [
-        f for f in triggered(question, findings, grammar) if rechecks(f, ground)
-    ]
+    if not findings:
+        return Answer([], 0, activation(grammar.hash, {}))
+    selected, offered, chosen = _chosen(question, findings, grammar, answerer)
+    standing = [f for f in selected if rechecks(f, ground)]
     if not standing:
-        return Answer(
-            [], 0, activation(grammar.hash, {}), forms=question_forms(findings)
-        )
+        return Answer([], 0, activation(grammar.hash, {}))
+    over = max(0, len(standing) - MOST_RECORDS)
+    standing = standing[:MOST_RECORDS]
     records = {
         f"r{at}": replace(f, bound=bounded(f, ground))
         for at, f in enumerate(standing, start=1)
     }
     given = brief(question, records, ground, COUNTED)
-    try:  # the model, or the shape of what it wrote, may fail: the records are then shown alone
+    _log.info(
+        "answer: %d entries offered, %s chosen, %d records given to the writer, %d left out",
+        offered,
+        "fallback" if chosen is None else chosen,
+        len(records),
+        over,
+    )
+    try:  # the model, or the shape of what it wrote, may fail: there is then no account
         kept, dropped = check(answerer.write(given), given, ground)
         account = [_paragraph(d, records, given) for d in kept]
         left_out = sum(
             1 for d in kept for at in d.quotations if not _offered(at, given)
         )
     except Exception as error:
-        _log.warning(
-            "answer: no account (%s); the records are shown alone",
-            type(error).__name__,
-        )
-        account, dropped, left_out = [], [], 0
+        _log.warning("answer: no account (the writer failed: %s)", type(error).__name__)
+        raise AccountFailed() from error
     for reason, n in Counter(why for _, why in dropped).items():
         _log.info("answer: %d paragraph(s) dropped: %s", n, reason)
     if left_out:
         _log.info("answer: %d quotation number(s) not offered left out", left_out)
+    if not account:
+        _log.warning(
+            "answer: no account (the writer gave %d paragraph(s), %d dropped)",
+            len(kept) + len(dropped),
+            len(dropped),
+        )
+        raise AccountFailed()
     return Answer(
         [render(r) for r in records.values()],
         len(dropped),
         activation(grammar.hash, records),
         references=list(records),
         account=account,
-        note="" if account else NO_ACCOUNT,
     )
+
+
+def _chosen(
+    question: str,
+    findings: Sequence[Finding],
+    grammar: Grammar,
+    answerer: object,
+) -> tuple[list[Finding], int, int | None]:
+    """The findings to read for ``question``, how many menu entries were offered, and how many were chosen (None for
+    the fallback). The agent chooses among the menu
+    (``menu_of``) when ``answerer`` can (``Chooser``); its numbers are read leniently (a number not on the menu is
+    ignored) and the entries' findings returned in ``findings`` order. When it cannot, fails, or names no entry on the
+    menu, the fallback (``triggered``: what the question names, else every finding); the first element is then the
+    fallback's findings and the log line says fallback."""
+    menu = menu_of(findings)
+    if isinstance(answerer, Chooser):
+        try:
+            numbers = answerer.choose(question, list(menu))
+            wanted = {n for n in numbers if type(n) is int}
+        except Exception as error:
+            _log.warning("answer: the choice failed (%s)", type(error).__name__)
+            wanted = set()
+        entries = [(e, fs) for e, fs in menu.items() if e.number in wanted]
+        picked = {id(f) for _, fs in entries for f in fs}
+        if picked:
+            return [f for f in findings if id(f) in picked], len(menu), len(entries)
+    return triggered(question, findings, grammar), len(menu), None
 
 
 def _offered(at: object, given: Brief) -> bool:

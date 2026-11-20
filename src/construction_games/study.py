@@ -38,8 +38,8 @@ left for the next analysis. The analysis covers the finished ones:
 and opaque ids only, never a word of an interview.
 
 The model roles (``roles``) are behind ``--model``, an OpenRouter model id; the key is read from
-``OPENROUTER_API_KEY``, checked before the engine starts and never printed. Without it every role is its offline
-stand-in. Every path pins the parser model as ``chat.py`` does. Output lines hold counts, version hashes (cut to 12
+``OPENROUTER_API_KEY``, checked before the engine starts and never printed. ``analyse`` needs it (one plain line
+without it); the offline stand-ins are test doubles, injected into ``analyse``. Every path pins the parser model as ``chat.py`` does. Output lines hold counts, version hashes (cut to 12
 characters) and fixed words; a fault is named by its type.
 """
 
@@ -48,6 +48,7 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import signal
 import socket
 import sys
 import uuid
@@ -57,7 +58,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol, cast
 
-import httpx
 from memory_kernel.runtime.engine import RuntimeEngine, RuntimeEngineError
 
 from construction_games import roles
@@ -765,7 +765,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     _ = analysing.add_argument(
         "--model",
-        help="an OpenRouter model id for every model role (needs OPENROUTER_API_KEY); without it, none",
+        help="an OpenRouter model id for every model role (needs OPENROUTER_API_KEY); required",
     )
     _ = commands.add_parser(
         "report", help="how the study went: counts, no interview text"
@@ -785,28 +785,37 @@ def _in_use(port: int) -> bool:
         return probe.connect_ex(("127.0.0.1", port)) == 0
 
 
+def _terminate(signum: int, frame: object) -> None:
+    """SIGTERM stops the analysis as Ctrl-C does, so the ``finally`` of ``main`` stops the engine."""
+    raise KeyboardInterrupt
+
+
 def main(
     argv: Sequence[str] | None = None,
     data_dir: Path = INTERVIEW_DIR,
     port: int = ENGINE_PORT,
 ) -> int:
-    """``analyse``: refused while ``port`` (the engine's) is in use; then the key, when ``--model`` names a model; then
+    """``analyse``: refused without ``--model``; refused while ``port`` (the engine's) is in use; then the key; then
     the seed, the engine on ``port`` and the analysis, the engine stopped in ``finally``. ``report``: no engine, no
     model (``report``)."""
     args = _parser().parse_args(argv)
+    _ = signal.signal(signal.SIGTERM, _terminate)
     if cast(str, args.command) == "report":
         for row in report(data_dir):
             print(row)
         return 0
+    model = cast(str | None, args.model)
+    if not model:
+        print("--model is required: the agent is the interface.", file=sys.stderr)
+        return 2
     if _in_use(port):
         print(
             f"The interview server is running: the engine's port {port} is in use. Stop the server, then analyse.",
             file=sys.stderr,
         )
         return 1
-    model = cast(str | None, args.model)
-    key = os.environ.get("OPENROUTER_API_KEY") if model else None
-    if model and not key:
+    key = os.environ.get("OPENROUTER_API_KEY")
+    if not key:
         print(
             "--model needs OPENROUTER_API_KEY in the environment, and it is not set.",
             file=sys.stderr,
@@ -820,30 +829,19 @@ def main(
     _ = os.environ.setdefault("MK_TURN_SPACY_MODEL", "en_core_web_sm")
     _ = os.environ.setdefault("HF_HUB_OFFLINE", "1")
     logging.basicConfig(level=logging.WARNING, format="%(message)s")
-    on: httpx.Client | None = roles.client(key) if model and key else None
+    on = roles.client(key)
     engine = RuntimeEngine(port, ENGINE_DATA, out=data_dir / "engine")
     try:
-        if on is not None and model:
-            made = analyse(
-                data_dir,
-                seed,
-                engine,
-                roles.ModelFormProposer(model, on),
-                roles.ModelCategoryProposer(model, on),
-                roles.ModelNoter(model, on),
-                model,
-                say=_progress,
-            )
-        else:
-            made = analyse(
-                data_dir,
-                seed,
-                engine,
-                roles.NoForms(),
-                roles.NoCategories(),
-                roles.NoNotes(),
-                say=_progress,
-            )
+        made = analyse(
+            data_dir,
+            seed,
+            engine,
+            roles.ModelFormProposer(model, on),
+            roles.ModelCategoryProposer(model, on),
+            roles.ModelNoter(model, on),
+            model,
+            say=_progress,
+        )
     except ModelFailed as failed:
         print(
             f"Every model call of pass {failed.passno} failed ({failed.calls} calls): check the model id and the "
@@ -861,8 +859,7 @@ def main(
         try:
             _ = engine.stop()  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
         finally:
-            if on is not None:
-                on.close()
+            on.close()
     for row in said(made, data_dir):
         print(row)
     return 0

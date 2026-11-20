@@ -1,12 +1,12 @@
 """The web page people use to take part: the interview, a participant's own view, and asking the group.
 
-    python -m construction_games.web.server [--model ID]   # http://127.0.0.1:8770, the engine on 9771
+    python -m construction_games.web.server --model ID     # http://127.0.0.1:8770, the engine on 9771
     python -m construction_games.web.server --new-token    # one link per topic for a new participant
 
-With ``--model`` (an OpenRouter model id; the key from ``OPENROUTER_API_KEY``, checked before the engine starts and
-never printed) the interviewer is the model's (``ModelAgent``: it notes through the harness the readings the forms
-missed, to know where the conversation is) and so is the group's answerer (``roles.ModelAnswerer``); without it, the
-template interviewer and the records alone (``roles_for``). New sessions are read with the head of the saved grammar
+``--model`` (an OpenRouter model id; the key from ``OPENROUTER_API_KEY``, checked before the engine starts and never
+printed) is required to serve, with one plain line without it: the interviewer is the model's (``ModelAgent``: it
+notes through the harness the readings the forms missed, to know where the conversation is) and so is the group's
+agent (``roles.ModelAnswerer``: it chooses what to read, then writes the account; ``roles_for``). New sessions are read with the head of the saved grammar
 versions, as the latest analysis left it (``head_grammar``; the seed's root when none was saved).
 
 Routes (a token is 32 hex characters):
@@ -86,6 +86,7 @@ import logging
 import os
 import re
 import secrets
+import signal
 import sys
 import tempfile
 import threading
@@ -102,12 +103,12 @@ import httpx
 from memory_kernel.runtime.engine import RuntimeEngine, RuntimeEngineError
 
 from construction_games import roles
-from construction_games.agent.answer import Answerer, answer
-from construction_games.agent.harness import FAULT, Brief, Draft, RecheckFault
+from construction_games.agent.answer import AccountFailed, Answerer, answer
+from construction_games.agent.harness import FAULT, RecheckFault
 from construction_games.analysis.snapshot import Snapshot, line, load
 from construction_games.growth.replay import cached
 from construction_games.growth.versions import Versions, build_version, root
-from construction_games.interview.agent import Agent, ModelAgent, TemplateAgent
+from construction_games.interview.agent import Agent, ModelAgent
 from construction_games.interview.chat import DATA_DIR as ENGINE_DATA
 from construction_games.interview.chat import INTERVIEW_DIR
 from construction_games.interview.chat import PORT as ENGINE_PORT
@@ -504,7 +505,8 @@ class Site:
     def ask(self, body: dict[str, object]) -> Reply:
         """The group agent's answer to a question (``agent.answer``) from the latest analysis (``analysis.snapshot``:
         its findings and their ground, read under the grammar it names), as plain JSON: the account and the records
-        under it, or the records alone with the fixed note, or the questions that can be asked; a withheld answer is
+        under it, or the records alone with the fixed note, with the questions that can be asked as suggestions (no
+        findings at all: no records); a withheld answer is
         its fixed message alone. Every answer carries ``analysed``, the plain line of when that analysis was made and
         how many people it covers; with no analysis, that line alone (``NOT_ANALYSED``). No person id, row id or
         contributor's words are in it (``agent.answer``). The server never categorises: the analysis did."""
@@ -522,6 +524,8 @@ class Site:
             )
         except RecheckFault:
             return 200, {"withheld": FAULT, "analysed": line(snapshot)}
+        except AccountFailed:  # the reason is logged by ``agent.answer``, as counts
+            return 503, {"notice": TRY_AGAIN}
         return 200, {
             **cast(dict[str, object], asdict(given)),
             "analysed": line(snapshot),
@@ -965,28 +969,16 @@ def _parser() -> argparse.ArgumentParser:
     _ = parser.add_argument("--port", type=int, default=PORT)
     _ = parser.add_argument(
         "--model",
-        help="an OpenRouter model id for the interviewer and the group's answerer (needs OPENROUTER_API_KEY); "
-        + "without it, the template interviewer and the records alone",
+        help="an OpenRouter model id for the interviewer and the group's agent (needs OPENROUTER_API_KEY); "
+        + "required to serve",
     )
     return parser
 
 
-class NoAccount:
-    """The answerer with no model: it writes no account, so an answer is its records alone with the fixed note."""
-
-    def write(self, brief: Brief) -> list[Draft]:
-        del brief
-        return []
-
-
-def roles_for(
-    model: str | None, key: str | None, seed: Seed
-) -> tuple[Agent, Answerer, httpx.Client | None]:
-    """The interviewer and the group's answerer: with a model and its key, ``ModelAgent`` (whose map is the seed's
-    categories; it notes through the harness what the forms missed) and ``roles.ModelAnswerer``, on one OpenRouter
-    client (returned, to close); without, ``TemplateAgent`` and ``NoAccount``."""
-    if not model or not key:
-        return TemplateAgent(), NoAccount(), None
+def roles_for(model: str, key: str, seed: Seed) -> tuple[Agent, Answerer, httpx.Client]:
+    """The interviewer and the group's answerer: ``ModelAgent`` (whose map is the seed's categories; it notes through
+    the harness what the forms missed) and ``roles.ModelAnswerer`` (which also chooses what to read), on one
+    OpenRouter client (returned, to close). There is no model-less mode: the agent is the interface."""
     on = roles.client(key)
     return ModelAgent(model, on, seed.categories), roles.ModelAnswerer(model, on), on
 
@@ -998,6 +990,11 @@ def head_grammar(data_dir: Path, seed: Seed, engine: RuntimeEngine) -> Grammar:
     return build_version(seed, head, engine)
 
 
+def _terminate(signum: int, frame: object) -> None:
+    """SIGTERM stops the server as Ctrl-C does, so the ``finally`` blocks of ``main`` stop the engine."""
+    raise KeyboardInterrupt
+
+
 def main(argv: Sequence[str] | None = None, data_dir: Path = INTERVIEW_DIR) -> int:
     """``--new-token``: one link per topic for a new participant. Otherwise serve: with ``--model``, its key checked
     first (``OPENROUTER_API_KEY``, never printed); the head grammar version (``head_grammar``) built on the engine
@@ -1006,14 +1003,18 @@ def main(argv: Sequence[str] | None = None, data_dir: Path = INTERVIEW_DIR) -> i
     use); the interviewer and the answerer (``roles_for``). The server is closed, then the engine stopped, then the
     client closed, in nested ``finally`` blocks."""
     args = _parser().parse_args(argv)
+    _ = signal.signal(signal.SIGTERM, _terminate)
     host, port = cast(str, args.host), cast(int, args.port)
     if cast(bool, args.new_token):
         for topic, token in mint(data_dir).items():
             print(f"{topic}: http://{host}:{port}/s/{token}")
         return 0
     model = cast(str | None, args.model)
-    key = os.environ.get("OPENROUTER_API_KEY") if model else None
-    if model and not key:
+    if not model:
+        print("--model is required: the agent is the interface.", file=sys.stderr)
+        return 2
+    key = os.environ.get("OPENROUTER_API_KEY")
+    if not key:
         print(
             "--model needs OPENROUTER_API_KEY in the environment, and it is not set.",
             file=sys.stderr,

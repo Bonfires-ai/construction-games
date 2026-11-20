@@ -20,8 +20,6 @@
 .activation dl { margin: 6px 0 0; display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: .85rem; color: var(--soft); }
 .activation dd { margin: 0; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .counted { margin-top: 10px; }
-.forms { display: flex; flex-wrap: wrap; gap: 8px; }
-.forms button { border-radius: 12px; text-align: left; }
 </style>
 </head>
 <body>
@@ -32,7 +30,7 @@
   </header>
   <form id="asking" class="asking">
     <label class="sr" for="question">Your question</label>
-    <textarea id="question" rows="2" placeholder="Where does the group split on decentralization?" autocomplete="off"></textarea>
+    <textarea id="question" rows="2" placeholder="How does the group understand decentralization?" autocomplete="off"></textarea>
     <button id="ask" class="primary" type="submit">Ask</button>
   </form>
   <p id="notice" class="notice" role="status" hidden></p>
@@ -79,23 +77,10 @@ function records(answer, references, opened) {
   return shown;
 }
 
-function forms(given) {
-  if (!given.length) return [el("p", { className: "soft", text: "There is nothing to answer from yet." })];
-  const buttons = given.map((form) => {
-    const button = el("button", { text: capitalised(form), attrs: { type: "button" } });
-    button.addEventListener("click", () => { question.value = capitalised(form); ask(); });
-    return button;
-  });
-  return [el("p", { className: "soft", text: "That question matches nothing yet. These can be asked:" }), el("div", { className: "forms" }, ...buttons)];
-}
-
 function shown(answer) {
   if (answer.withheld) return [el("p", { className: "notice", text: answer.withheld })];
   if (!answer.sentences) return [];
-  if (!answer.sentences.length) return forms(answer.forms || []);
-  if (!answer.account.length) {
-    return [el("p", { className: "soft", text: answer.note }), records(answer, answer.references, true)];
-  }
+  if (!answer.sentences.length) return [el("p", { className: "soft", text: "Nothing has been found yet to answer from." })];
   return answer.account.map((paragraph) => el("article", { className: "para" },
     el("p", { text: paragraph.text }),
     ...paragraph.quotations.map((quoted) => quotation(quoted.text, quoted.work, quoted.passage)),

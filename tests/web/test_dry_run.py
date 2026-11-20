@@ -18,13 +18,14 @@ from typing import Any
 
 import pytest
 
+from construction_games.agent.harness import Brief, Draft
 from construction_games.analysis.snapshot import Snapshot, load
 from construction_games.growth.versions import Versions
 from construction_games.interview.agent import TemplateAgent
 from construction_games.roles import NoCategories, NoForms, NoNotes
 from construction_games.seed.model import Form, Seed, Step
 from construction_games.study import analyse, main, said
-from construction_games.web.server import NoAccount, head_grammar, make_server, mint
+from construction_games.web.server import head_grammar, make_server, mint
 from tests.growth.test_versions import category
 
 TOPIC = "decentralization"
@@ -70,6 +71,14 @@ WORDS = (
 )
 
 
+class FixedParagraph:
+    """The offline double of the group's agent: one fixed paragraph resting on the first record."""
+
+    def write(self, brief: Brief) -> list[Draft]:
+        del brief
+        return [Draft("A fixed paragraph.", ("r1",))]
+
+
 class Page:
     """The server over the data dir, serving in a thread, as ``python -m construction_games.web.server`` serves it:
     the head grammar version built on the engine, the latest analysis read once, the template interviewer and no
@@ -81,7 +90,7 @@ class Page:
             data,
             head_grammar(data, SEED, engine),
             TemplateAgent(),
-            NoAccount(),
+            FixedParagraph(),
             port=0,
             analysed=lambda: self.snapshot,
         )
@@ -209,8 +218,8 @@ def test_a_small_study_runs_end_to_end_offline(
         question = "which positions on decentralization have reasons behind them"
         status, found = page.call("POST", "/api/ask", {"question": question})
     assert (
-        status == 200 and found["sentences"] and found["note"]
-    )  # the records alone: no account offline
+        status == 200 and found["sentences"] and found["account"]
+    )  # the double's paragraph
     assert found["analysed"].endswith("which covers 3 people.")
     body = json.dumps(found)
     held = json.loads((data / "tokens.json").read_text(encoding="utf-8"))

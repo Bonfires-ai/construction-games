@@ -40,7 +40,7 @@ from construction_games.analysis.findings import KINDS, Finding, all_findings
 from construction_games.analysis.table import Session, build_table
 from construction_games.analysis.words import words
 from construction_games.interview.log import Event
-from construction_games.interview.schema import Status
+from construction_games.interview.schema import TOPICS, Status
 from construction_games.interview.state import squash
 from construction_games.seed.build import Grammar
 from construction_games.seed.model import Term
@@ -972,7 +972,8 @@ def test_a_question_form_triggers_on_a_category_label_or_term_it_names():
     ) == ["divides:seed:decentralization:position:dp-no:dp-yes"]
     stigmergy = Term("stigmergy", E, ("m-tool",))
     question = "where do people mean different things by stigmergy?"
-    assert ids(triggered(question, FOUND, grammar())) == []
+    # a term the grammar does not hold names nothing: the fallback, every finding
+    assert ids(triggered(question, FOUND, grammar())) == ids(FOUND)
     assert ids(triggered(question, FOUND, grammar(stigmergy))) == [
         "same_position_different_meaning:ethereum:p-neutral"
     ]
@@ -987,9 +988,13 @@ def test_a_form_without_a_topic_triggers_every_finding_of_its_kind():
     ]
 
 
-def test_a_question_no_form_reads_or_naming_nothing_known_triggers_nothing():
-    assert triggered("what is the weather like", FOUND, grammar()) == []
-    assert triggered("where does the group split on pizza", FOUND, grammar()) == []
+def test_a_question_no_form_reads_or_naming_nothing_known_selects_every_finding():
+    """Replaces "triggers nothing": the forms gate nothing now; only no findings gives nothing."""
+    assert ids(triggered("what is the weather like", FOUND, grammar())) == ids(FOUND)
+    assert ids(
+        triggered("where does the group split on pizza", FOUND, grammar())
+    ) == ids(FOUND)
+    assert triggered("what is the weather like", [], grammar()) == []
 
 
 def test_question_forms_are_built_from_the_kinds_present():
@@ -1001,9 +1006,66 @@ def test_question_forms_are_built_from_the_kinds_present():
     assert "which viewpoints does the group hold" in offered
     assert all(triggered(q, FOUND, grammar()) for q in offered)
     assert question_forms([record(PLAIN)]) == [
-        "what does the group agree on about decentralization"
+        OVERVIEW.format(topic="decentralization"),
+        "what does the group agree on about decentralization",
     ]
     assert question_forms([]) == []
+
+
+OVERVIEW = "how does the group understand {topic}"
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "how does the group understand decentralization",
+        "How does the group understand decentralization?",
+        "what does the group think about decentralization",
+    ],
+)
+def test_a_question_on_a_topic_no_form_reads_triggers_every_finding_of_that_topic(
+    question: str,
+):
+    found = triggered(question, FOUND, grammar())
+    assert ids(found) == [f.id for f in FOUND if f.topic == "decentralization"]
+    assert len({f.kind for f in found}) > 1
+
+
+def test_an_overview_of_two_topics_triggers_both_and_no_other():
+    found = triggered(
+        "how do ethereum and decentralization fit together", FOUND, grammar()
+    )
+    assert ids(found) == [
+        f.id for f in FOUND if f.topic in ("ethereum", "decentralization")
+    ]
+
+
+def test_a_narrower_form_keeps_its_meaning_when_the_question_names_a_topic():
+    found = triggered(
+        "what does the group agree on about decentralization", FOUND, grammar()
+    )
+    assert ids(found) == [PLAIN]
+
+
+def test_a_question_naming_no_topic_selects_every_finding():
+    """Replaces "naming no topic triggers nothing and offers the forms"."""
+    assert ids(
+        triggered("how does the group understand pizza", FOUND, grammar())
+    ) == ids(FOUND)
+    assert ids(triggered("how does the group work", FOUND, grammar())) == ids(FOUND)
+
+
+def test_the_overview_is_the_first_question_offered_once_per_topic_with_findings():
+    offered = question_forms(FOUND)
+    held = [t for t in TOPICS if any(f.topic == t for f in FOUND)]
+    n = len(held)
+    assert offered[:n] == [OVERVIEW.format(topic=t) for t in held]
+    assert not any(q.startswith("how does the group understand") for q in offered[n:])
+    for question in offered[:n]:
+        topic = question.rsplit(" ", 1)[1]
+        assert ids(triggered(question, FOUND, grammar())) == [
+            f.id for f in FOUND if f.topic == topic
+        ]
 
 
 # -- the quotations lookup -------------------------------------------------------------------------------------------

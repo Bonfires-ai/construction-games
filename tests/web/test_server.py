@@ -11,7 +11,9 @@ import http.client
 import json
 import logging
 import re
+import signal
 import socket
+import tempfile
 import threading
 import time
 from collections.abc import Iterator, Mapping
@@ -21,7 +23,7 @@ from typing import Any, cast
 
 import pytest
 
-from construction_games.agent.answer import COUNTED, NO_ACCOUNT
+from construction_games.agent.answer import COUNTED
 from construction_games.agent.harness import FAULT, Brief, Draft, RecheckFault
 from construction_games.analysis.categories import categorise, seed_categories
 from construction_games.analysis.snapshot import NOT_ANALYSED, Snapshot, line, make
@@ -117,7 +119,7 @@ def fake_grammar() -> FakeGrammar:
 
 
 class Silent:
-    """An answerer that counts the times it is asked and writes nothing."""
+    """An answerer that counts the times it is asked and writes one fixed paragraph on the first record."""
 
     def __init__(self) -> None:
         self.asked: int = 0
@@ -125,6 +127,22 @@ class Silent:
     def write(self, brief: Brief) -> list[Draft]:
         del brief
         self.asked += 1
+        return [Draft("A fixed paragraph.", ("r1",))]
+
+
+class Failing:
+    """An answerer whose model fails."""
+
+    def write(self, brief: Brief) -> list[Draft]:
+        del brief
+        raise RuntimeError("zqx")
+
+
+class Mute:
+    """An answerer that writes nothing."""
+
+    def write(self, brief: Brief) -> list[Draft]:
+        del brief
         return []
 
 
@@ -325,6 +343,18 @@ def test_a_new_participant_gets_one_link_per_topic(
     assert len({e["person"] for e in tokens_of(tmp_path).values()}) == 2
 
 
+def test_main_makes_sigterm_stop_the_server_as_ctrl_c_does(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    installed: dict[int, Any] = {}
+    monkeypatch.setattr(
+        signal, "signal", lambda number, handler: installed.update({number: handler})
+    )
+    assert main(["--new-token"], data_dir=tmp_path) == 0
+    with pytest.raises(KeyboardInterrupt):
+        installed[signal.SIGTERM](signal.SIGTERM, None)
+
+
 #: a key that must never be printed or logged
 KEY = "sk-or-test-0123456789abcdef"
 
@@ -377,19 +407,13 @@ def test_the_server_needs_the_key_for_a_model_and_never_prints_it(
             logger.setLevel(logging.NOTSET)
 
 
-def test_the_model_roles_are_the_model_interviewer_and_answerer_or_none(
+def test_the_roles_are_the_model_interviewer_and_answerer(
     monkeypatch: pytest.MonkeyPatch,
 ):
     from construction_games.interview.agent import ModelAgent
     from construction_games.roles import ModelAnswerer
-    from construction_games.web.server import NoAccount, roles_for
+    from construction_games.web.server import roles_for
 
-    interviewer, answerer, client = roles_for(None, None, NO_SEED)
-    assert (type(interviewer), type(answerer), client) == (
-        TemplateAgent,
-        NoAccount,
-        None,
-    )
     interviewer, answerer, client = roles_for("vendor/m", KEY, NO_SEED)
     try:
         assert (type(interviewer), type(answerer)) == (ModelAgent, ModelAnswerer)
@@ -1442,19 +1466,59 @@ def test_asking_the_group_gives_the_account_over_its_records_and_nothing_of_a_pe
     assert "p-" not in body and "s-" not in body
 
 
-def test_a_question_that_matches_nothing_gives_the_questions_that_can_be_asked(
-    site: Site,
+def test_every_question_is_answered_from_the_findings(
+    site: Site, caplog: pytest.LogCaptureFixture
 ):
+    """Replaces "a question that matches nothing lists the questions that can be asked": every question gets the
+    agent's account; the forms are not on the page's side (the field is kept, empty)."""
+    caplog.set_level(logging.INFO)
     _ = _two_people(site)
     status, found = site.post("/api/ask", {"question": "what is the weather like"})
-    assert status == 200
-    assert (found["sentences"], found["account"]) == ([], [])
-    assert UNREAD_BY_CATEGORIES in found["forms"]
-    assert site.answerer.asked == 0  # no answerer was asked
-    status, found = site.post("/api/ask", {"question": UNREAD_BY_CATEGORIES})
+    assert status == 200 and found["account"] and found["sentences"]
+    assert found["forms"] == [] and found["note"] == ""
     assert site.answerer.asked == 1
-    assert found["note"] == NO_ACCOUNT and found["sentences"] and not found["account"]
+    assert "entries offered, fallback chosen" in caplog.text
+    assert "what is the weather" not in caplog.text
     assert site.post("/api/ask", {"question": "  "})[0] == 400
+
+
+def test_a_writer_that_gives_nothing_usable_is_try_again_with_no_records():
+    """Replaces "the records alone with the fixed note": no account is a plain notice, nothing of the findings."""
+    for writer in (Mute(), Failing()):
+        with tempfile.TemporaryDirectory() as raw:
+            site = Site(Path(raw) / "data", answerer=writer)
+            try:
+                _ = _two_people(site)
+                status, found = site.post(
+                    "/api/ask", {"question": UNREAD_BY_CATEGORIES}
+                )
+            finally:
+                site.stop()
+        assert (status, found) == (503, {"notice": TRY_AGAIN})
+
+
+def test_the_group_page_holds_no_list_of_questions_that_can_be_asked(site: Site):
+    _, _, page = site.request("GET", "/ask")
+    assert "can be asked" not in page and "matches nothing" not in page
+    assert 'class="forms"' not in page and "You can also ask" not in page
+
+
+@pytest.mark.parametrize("command", [["--port", "0"], ["--host", "127.0.0.1"]])
+def test_serving_without_a_model_is_refused_with_one_line(
+    command: list[str],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    def never(*args: object, **kwargs: object) -> object:
+        raise AssertionError("an engine was built")
+
+    monkeypatch.setattr("construction_games.web.server.RuntimeEngine", never)
+    assert main(command, data_dir=tmp_path) == 2
+    assert (
+        capsys.readouterr().err.strip()
+        == "--model is required: the agent is the interface."
+    )
 
 
 def test_a_withheld_answer_says_its_fixed_message_only(

@@ -5,6 +5,7 @@ pass, and its passes to saturation (the batch scripted). The whole path on the e
 from __future__ import annotations
 
 import json
+import signal
 import socket
 from collections.abc import Iterator
 from pathlib import Path
@@ -73,10 +74,26 @@ def test_analyse_refuses_while_the_engines_port_is_in_use(
 ):
     logged(tmp_path, *finished("s-1", "p-1"))
     before = sorted(tmp_path.rglob("*"))
-    assert main(["analyse"], data_dir=tmp_path, port=listening) == 1
+    assert (
+        main(["analyse", "--model", "vendor/m"], data_dir=tmp_path, port=listening) == 1
+    )
     err = capsys.readouterr().err
     assert f"port {listening} is in use" in err and "Stop the server" in err
     assert sorted(tmp_path.rglob("*")) == before
+
+
+def test_analyse_without_a_model_is_refused_with_one_line_and_starts_no_engine(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    def never(*args: object, **kwargs: object) -> object:
+        raise AssertionError("an engine was built")
+
+    monkeypatch.setattr(study, "RuntimeEngine", never)
+    assert main(["analyse"], data_dir=tmp_path, port=free_port()) == 2
+    assert (
+        capsys.readouterr().err.strip()
+        == "--model is required: the agent is the interface."
+    )
 
 
 def test_a_model_needs_its_key_and_the_key_is_never_printed(
@@ -354,7 +371,11 @@ def test_when_every_model_call_failed_the_command_says_so_and_writes_no_snapshot
 
     monkeypatch.setattr(study, "RuntimeEngine", StoppedEngine)
     monkeypatch.setattr(study, "analyse", failing)
-    assert main(["analyse"], data_dir=tmp_path, port=free_port()) == 1
+    monkeypatch.setenv("OPENROUTER_API_KEY", KEY)
+    assert (
+        main(["analyse", "--model", "vendor/m"], data_dir=tmp_path, port=free_port())
+        == 1
+    )
     assert capsys.readouterr().err.strip() == (
         "Every model call of pass 1 failed (7 calls): check the model id and the key. The passes before it are "
         + "saved; no snapshot was written, and the last one stands."
@@ -451,6 +472,18 @@ def looked_over(
         closed(session, person, 3),
         *check,
     ]
+
+
+def test_main_makes_sigterm_stop_the_analysis_as_ctrl_c_does(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    installed: dict[int, Any] = {}
+    monkeypatch.setattr(
+        signal, "signal", lambda number, handler: installed.update({number: handler})
+    )
+    assert main(["report"], data_dir=tmp_path) == 0
+    with pytest.raises(KeyboardInterrupt):
+        installed[signal.SIGTERM](signal.SIGTERM, None)
 
 
 def studied(data: Path) -> None:

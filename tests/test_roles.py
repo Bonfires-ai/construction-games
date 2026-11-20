@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import traceback
 from collections.abc import Callable
 from typing import Any
@@ -15,7 +16,7 @@ import httpx
 import pytest
 
 from construction_games import roles
-from construction_games.agent.answer import NO_ACCOUNT, answer
+from construction_games.agent.answer import AccountFailed, answer
 from construction_games.agent.harness import (
     Brief,
     Claim,
@@ -23,9 +24,12 @@ from construction_games.agent.harness import (
     Numbered,
     Offer,
     Quotation,
+    menu_of,
+    render,
 )
 from construction_games.interview.agent import ModelError
 from construction_games.roles import (
+    CHOOSE_PROMPT,
     ModelAnswerer,
     ModelCategoryProposer,
     ModelFormProposer,
@@ -126,6 +130,46 @@ def test_the_answerer_turns_a_brief_into_drafts(reply: str):
     assert sent["records"] == [{"reference": "r1", "kind": "divides", "sentence": "On decentralization, the group splits."}]  # fmt: skip
     assert sent["claims"] == [{"label": "Shared control", "claim": "Control is held by many."}]  # fmt: skip
     assert sent["quotations"][0]["text"] == "Many hands hold it."
+    SIZES.append(("write", len(system["content"]) + len(user["content"])))
+
+
+@pytest.mark.parametrize("reply", shapes([2, 1]))
+def test_the_choice_reads_a_list_of_numbers_in_the_three_shapes(reply: str):
+    model = Scripted(says(reply))
+    menu = list(menu_of(FOUND))
+    chosen = ModelAnswerer(MODEL, model.client()).choose("what does it all mean", menu)
+    assert chosen == [2, 1]
+    [body] = model.bodies
+    system, user = body["messages"]
+    assert system["content"] == CHOOSE_PROMPT
+    sent = json.loads(user["content"])
+    assert (
+        set(sent) == {"question", "menu"}
+        and sent["question"] == "what does it all mean"
+    )
+    assert all(
+        set(e) == {"number", "description", "topic", "records"} for e in sent["menu"]
+    )
+    assert [e["number"] for e in sent["menu"]] == [e.number for e in menu]
+    # nothing but the question and the menu: no finding id, record sentence or person id
+    assert not any(f.id in user["content"] for f in FOUND)
+    assert not any(render(f) in user["content"] for f in FOUND)
+    assert not re.search(r"\bp-[0-9a-f]|\bs-[0-9a-f]", user["content"])
+    SIZES.append(("choice", len(system["content"]) + len(user["content"])))
+
+
+@pytest.mark.parametrize("reply", ["no idea", json.dumps({"x": 1}), json.dumps(["a"])])
+def test_an_unusable_choice_reply_raises_or_names_nothing(reply: str):
+    model = Scripted(says(reply))
+    try:
+        got = ModelAnswerer(MODEL, model.client()).choose("q", list(menu_of(FOUND)))
+    except ModelError:
+        return
+    assert got == []
+
+
+#: the sizes (characters of system plus user message) of the two requests, as the tests built them
+SIZES: list[tuple[str, int]] = []
 
 
 @pytest.mark.parametrize(
@@ -136,15 +180,15 @@ def test_the_answerer_turns_a_brief_into_drafts(reply: str):
         json.dumps({"account": []}),
     ],
 )
-def test_an_unusable_answer_falls_back_to_the_records(reply: str):
+def test_an_unusable_answer_is_no_account_and_shows_no_records(reply: str):
     model = Scripted(says(reply))
     answerer = ModelAnswerer(MODEL, model.client())
     with pytest.raises(ModelError):
         _ = answerer.write(BRIEF)
     again = ModelAnswerer(MODEL, Scripted(says(reply)).client())
     question = "where does the group split on ethereum"
-    given = answer(question, FOUND, grammar(), again, GROUND)
-    assert (given.account, given.note) == ([], NO_ACCOUNT) and given.sentences
+    with pytest.raises(AccountFailed):
+        _ = answer(question, FOUND, grammar(), again, GROUND)
 
 
 def test_a_malformed_paragraph_is_left_out_and_the_rest_kept(

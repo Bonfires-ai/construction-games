@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import asdict, fields, replace
 from typing import cast
 
@@ -19,8 +19,7 @@ import pytest
 from construction_games.agent.answer import (
     ANSWERER_PROMPT,
     COUNTED,
-    NO_ACCOUNT,
-    Answer,
+    AccountFailed,
     Answerer,
     Paragraph,
     activation,
@@ -33,12 +32,14 @@ from construction_games.agent.harness import (
     Brief,
     Claim,
     Draft,
+    MenuEntry,
     Numbered,
     Offer,
     Quotation,
     RecheckFault,
     ground_of,
-    question_forms,
+    menu_of,
+    render,
 )
 from construction_games.analysis import findings
 from construction_games.analysis.categories import CategorySet
@@ -114,7 +115,7 @@ def test_the_answerer_is_given_the_question_records_claims_quotations_and_what_i
     name, each once in the order the records name them, with label and claim; their quotations in one list, each sent
     with its number (from 0) and the label it is for, its work and passage; and the fixed line of what a count covers.
     Nothing else."""
-    said = Scripted()
+    said = Scripted(Draft("A paragraph.", ("r1",)))
     _ = answer(ETHEREUM_SPLIT, FOUND, grammar(), said, GROUND)
     (given,) = said.given
     assert given == Brief(
@@ -311,39 +312,33 @@ def test_a_run_the_brief_itself_holds_is_no_contributors_run(
     assert found.dropped == 1
 
 
-def test_a_failing_answerer_gives_the_records_and_the_note(
+def test_a_failing_answerer_gives_no_account_and_no_records(
     caplog: pytest.LogCaptureFixture,
 ):
     """The model fails, returns nothing, returns only paragraphs that are dropped, or returns drafts of the wrong shape
-    (no text, quotations that are no list, no list at all): the answer is the records alone, with the fixed note, and
-    no forms. A failure is logged by its type alone."""
+    (no text, quotations that are no list, no list at all): ``AccountFailed`` (the server says try again), no records.
+    A failure is logged by its type alone."""
     caplog.set_level(logging.WARNING)
-    failed = answer(ETHEREUM_SPLIT, FOUND, grammar(), Failing(), GROUND)
-    nothing = answer(ETHEREUM_SPLIT, FOUND, grammar(), Scripted(), GROUND)
-    dropped = answer(
-        ETHEREUM_SPLIT, FOUND, grammar(), Scripted(Draft("x", ("r9",))), GROUND
-    )
     no_text = Scripted(Draft(cast(str, cast(object, None)), ("r1",)))
     no_list = Scripted(
         Draft("zqx kept text", ("r1",), cast(tuple[int, ...], cast(object, 3)))
     )
     not_drafts = Scripted()
     not_drafts.written = cast(list[Draft], [None])
-    malformed = [
-        answer(ETHEREUM_SPLIT, FOUND, grammar(), writer, GROUND)
-        for writer in (no_text, no_list, not_drafts)
-    ]
-    for alone in (failed, nothing, dropped, *malformed):
-        assert (alone.sentences, alone.references) == (
-            [RENDERED[RAISED], RENDERED[SPLIT]],
-            ["r1", "r2"],
-        )
-        assert (alone.account, alone.note, alone.forms) == ([], NO_ACCOUNT, [])
-    assert (failed.dropped, nothing.dropped, dropped.dropped) == (0, 0, 1)
-    assert [a.dropped for a in malformed] == [0, 0, 0]
+    writers = (
+        Failing(),
+        Scripted(),
+        Scripted(Draft("x", ("r9",))),
+        no_text,
+        no_list,
+        not_drafts,
+    )
+    for writer in writers:
+        with pytest.raises(AccountFailed):
+            _ = answer(ETHEREUM_SPLIT, FOUND, grammar(), writer, GROUND)
     assert "RuntimeError" in caplog.text and "TypeError" in caplog.text
+    assert "1 dropped" in caplog.text
     assert "zqx" not in caplog.text
-    assert "zqx" not in json.dumps(asdict(failed))
 
 
 def test_the_reasons_paragraphs_were_dropped_are_logged_with_their_counts(
@@ -366,26 +361,122 @@ def test_the_reasons_paragraphs_were_dropped_are_logged_with_their_counts(
     assert "zqx" not in caplog.text
 
 
-def test_unmatched_question_says_what_can_be_asked():
-    """Nothing triggered: no answerer is asked, and the answer lists the questions the findings can answer."""
+def test_no_findings_at_all_is_the_plain_line_and_no_call():
+    """Replaces "an unmatched question makes no call": only an analysis with no findings makes none."""
     silent = Silent()
-    found = answer("what is the weather like", FOUND, grammar(), silent, GROUND)
+    found = answer("what is the weather like", [], grammar(), silent, GROUND)
     assert silent.asked == 0
-    assert found == Answer(
-        sentences=[],
-        dropped=0,
-        activation={
-            "grammar": "g-test",
-            "constructions": [],
-            "contributions": 0,
-            "records": [],
-        },
-        references=[],
-        account=[],
-        forms=question_forms(FOUND),
-        note="",
+    assert (found.sentences, found.account, found.forms, found.note) == ([], [], [], "")
+
+
+def test_a_question_no_form_reads_and_naming_nothing_gets_every_finding_and_one_call():
+    said = Scripted(Draft("The group is varied.", ("r1",)))
+    found = answer("what is the weather like", FOUND, grammar(), said, GROUND)
+    assert len(said.given) == 1
+    assert len(found.sentences) == len(FOUND) == len(said.given[0].records)
+    assert found.account == [Paragraph("The group is varied.", ["r1"], [])]
+
+
+def test_an_overview_answers_with_each_finding_of_the_topic_once():
+    """A question naming a topic gets that topic's findings only, each rendered once."""
+    said = Scripted(Draft("The group reads it plainly.", ("r1",)))
+    found = answer(
+        "how does the group understand decentralization", FOUND, grammar(), said, GROUND
     )
-    assert ETHEREUM_SPLIT in found.forms
+    topic = [f for f in FOUND if f.topic == "decentralization"]
+    assert len(found.sentences) == len(topic) == len(set(found.sentences))
+    assert found.references == [f"r{n}" for n in range(1, len(topic) + 1)]
+    assert found.account == [Paragraph("The group reads it plainly.", ["r1"], [])]
+
+
+class Choosing(Scripted):
+    """A writer that also chooses: it picks the menu numbers it was given to pick, and keeps what it was offered."""
+
+    def __init__(self, picks: object, *written: Draft):
+        super().__init__(*written)
+        self.picks: object = picks
+        self.offered: list[tuple[str, list[MenuEntry]]] = []
+
+    def choose(self, question: str, menu: Sequence[MenuEntry]) -> list[int]:
+        self.offered.append((question, list(menu)))
+        if isinstance(self.picks, Exception):
+            raise self.picks
+        return cast(list[int], self.picks)
+
+
+def test_a_choice_of_two_entries_gives_exactly_their_findings_to_the_writer(
+    caplog: pytest.LogCaptureFixture,
+):
+    caplog.set_level(logging.INFO)
+    menu = menu_of(FOUND)
+    two = list(menu)[:2]
+    wanted = {f.id for e in two for f in menu[e]}
+    writer = Choosing([two[0].number, two[1].number], Draft("Both.", ("r1",)))
+    found = answer("anything at all", FOUND, grammar(), writer, GROUND)
+    expected = [f.id for f in FOUND if f.id in wanted]
+    assert len(found.sentences) == len(expected)
+    assert [r.reference for r in writer.given[0].records] == [
+        f"r{n}" for n in range(1, len(expected) + 1)
+    ]
+    assert (
+        f"{len(menu)} entries offered, 2 chosen, {len(expected)} records" in caplog.text
+    )
+
+
+@pytest.mark.parametrize(
+    "picks", [[], [0, 999, -1], [True], RuntimeError("zqx private")], ids=str
+)
+def test_an_unusable_choice_falls_back_and_the_log_says_so(
+    picks: object, caplog: pytest.LogCaptureFixture
+):
+    caplog.set_level(logging.INFO)
+    named = Choosing(picks, Draft("x", ("r1",)))
+    found = answer(
+        "how does the group understand decentralization",
+        FOUND,
+        grammar(),
+        named,
+        GROUND,
+    )
+    topic = [f for f in FOUND if f.topic == "decentralization"]
+    assert len(found.sentences) == len(topic)
+    assert "fallback chosen" in caplog.text and "zqx" not in caplog.text
+    nothing = Choosing(picks, Draft("x", ("r1",)))
+    found = answer("what is the weather like", FOUND, grammar(), nothing, GROUND)
+    assert len(found.sentences) == len(FOUND)
+
+
+def test_the_menu_is_one_entry_per_kind_and_topic_with_findings_and_no_record_text():
+    menu = menu_of(FOUND)
+    assert len({(e.kind, e.topic) for e in menu}) == len(menu)
+    assert {(f.kind and _kind(f.kind), f.topic) for f in FOUND} == {
+        (e.kind, e.topic) for e in menu
+    }
+    assert [e.number for e in menu] == list(range(1, len(menu) + 1))
+    assert sum(e.count for e in menu) == len(FOUND)
+    text = json.dumps([asdict(e) for e in menu])
+    assert not any(render(f) in text for f in FOUND)
+    assert not any(f.id in text for f in FOUND)
+
+
+def _kind(kind: str) -> str:
+    return "viewpoints" if kind == "viewpoints_not_separable" else kind
+
+
+def test_a_choice_that_fails_with_findings_present_still_writes_the_account():
+    found = answer(
+        "anything",
+        FOUND,
+        grammar(),
+        Choosing(RuntimeError("x"), Draft("A.", ("r1",))),
+        GROUND,
+    )
+    assert [p.text for p in found.account] == ["A."]
+
+
+def test_the_prompt_says_to_answer_the_question_and_to_say_when_the_records_do_not():
+    assert "Answer the question that was asked from these records." in ANSWERER_PROMPT
+    assert "say so in one sentence and say what the records do cover" in ANSWERER_PROMPT
 
 
 def test_a_record_that_no_longer_rechecks_is_neither_offered_nor_shown():
@@ -416,9 +507,14 @@ def test_every_answer_carries_what_is_counted_beside_its_sentences():
     shown = answer(
         ETHEREUM_SPLIT, FOUND, grammar(), Scripted(Draft("x", ("r1",))), GROUND
     )
-    unmatched = answer("what is the weather like", FOUND, grammar(), Silent(), GROUND)
-    nothing = answer(ETHEREUM_SPLIT, FOUND, grammar(), Scripted(), GROUND)
-    assert {a.counted for a in (shown, unmatched, nothing)} == {COUNTED}
+    unmatched = answer(
+        "what is the weather like",
+        FOUND,
+        grammar(),
+        Scripted(Draft("x", ("r1",))),
+        GROUND,
+    )
+    assert {a.counted for a in (shown, unmatched)} == {COUNTED}
     assert not any(COUNTED in s for s in shown.sentences)
 
 
@@ -494,7 +590,7 @@ def test_nothing_given_to_the_answerer_holds_a_person_a_row_a_finding_id_or_a_co
     found = all_findings(table, SEED, CATEGORIES)
     ground = ground_of(private.sessions, table, SEED, CATEGORIES)
     for question in (VIEWPOINTS, ETHEREUM_SPLIT, DECENTRALIZATION_CONSENSUS):
-        said = Scripted()
+        said = Scripted(Draft("A paragraph.", ("r1",)))
         _ = answer(question, found, grammar(), said, ground)
         (given,) = said.given
         shown = repr(given)
@@ -505,7 +601,7 @@ def test_nothing_given_to_the_answerer_holds_a_person_a_row_a_finding_id_or_a_co
 
 
 def test_the_offer_of_a_bounds_divide_says_up_to():
-    said = Scripted()
+    said = Scripted(Draft("A paragraph.", ("r1",)))
     _ = answer(ETHEREUM_SPLIT, FOUND, grammar(), said, GROUND)
     by_ref = {o.reference: o.sentence for o in said.given[0].records}
     assert by_ref["r2"] == RENDERED[SPLIT] and "up to 2 of the 6" in by_ref["r2"]

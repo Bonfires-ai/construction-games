@@ -10,9 +10,10 @@ no engine runs. A question is read through the question forms, one finding const
 aside and any words before it. A form with a ``{topic}`` slot triggers the findings of its kind whose topic the slot
 names, or one of whose categories it names: by a label (one of the finding's own, or a seed category's in the grammar)
 or by a seed term (``Grammar.terms``, through ``seed.build.terms_in``). A form with no slot triggers every finding of
-its kind. A question no form reads, or whose slot names nothing a finding holds, triggers nothing; the questions that
-can be asked are then ``question_forms(findings)``: each form of a kind present, once per topic it holds. The shipped
-seed has no terms, so on the real data a question names categories by their labels alone.
+its kind. Where no form triggers anything, the question selects every finding of the topics, categories or terms it
+names (anywhere in it), else every finding: every question is answered, the forms are suggestions
+(``question_forms(findings)``: the overview of each topic first, then each form of a kind present, once per topic it
+holds). The shipped seed has no terms, so on the real data a question names categories by their labels alone.
 
 **Rendering** (``render``): one sentence per record from its kind's template, filled only from its ``text_slots``.
 Numbers are digits, labels are bare, and no template uses a quantity word ("most", "all", "none", "majority", a share)
@@ -134,6 +135,8 @@ __all__ = [
     "CONTRIBUTOR",
     "FAULT",
     "NO_RECORD",
+    "MenuEntry",
+    "OVERVIEW",
     "QUESTION_FORMS",
     "QUOTE_MARK",
     "Brief",
@@ -149,6 +152,7 @@ __all__ = [
     "brief",
     "check",
     "ground_of",
+    "menu_of",
     "question_forms",
     "quotations_for",
     "rechecks",
@@ -173,6 +177,8 @@ QUESTION_FORMS: dict[str, str] = {
     "outside_literature": "what does the group hold on {topic} that the literature does not",
 }
 _SLOT = "{topic}"
+#: the overview, offered first: no form reads it, so ``triggered`` answers it with every finding of the topic it names
+OVERVIEW = "how does the group understand {topic}"
 
 #: why a paragraph of the account was dropped (fixed, no text)
 NO_RECORD = "it names no record, or a record that was not offered"
@@ -241,8 +247,9 @@ def _strings(slots: Slots) -> set[str]:
 def triggered(
     question: str, findings: Sequence[Finding], grammar: Grammar
 ) -> list[Finding]:
-    """The findings ``question`` triggers, read through ``QUESTION_FORMS`` (see the module docstring), in the order of
-    ``findings``; [] when no form reads it or its slot names nothing a finding of the form's kind holds."""
+    """The findings ``question`` selects, in the order of ``findings``: those the forms that read it trigger; else,
+    when none does, every finding of the topics, categories or terms the question names; else every finding. Only
+    when there are no findings is the result empty."""
     key = lookup_key(question)
     chosen: set[str] = set()
     for kind, form in QUESTION_FORMS.items():
@@ -253,24 +260,75 @@ def triggered(
         if _SLOT not in form:
             chosen |= {f.id for f in of_kind}
             continue
-        slot = match.group("slot")
-        topics = {topic for topic in TOPICS if _names(slot, topic)}
-        named = {c for term in terms_in(slot, grammar.terms) for c in term.categories}
-        named |= {cid for cid, c in grammar.categories.items() if _names(slot, c.label)}
         chosen |= {
-            f.id
-            for f in of_kind
-            if f.topic in topics
-            or _strings(f.text_slots) & named
-            or any(_names(slot, label) for label in _labels(f))
+            f.id for f in of_kind if _names_finding(match.group("slot"), f, grammar)
+        }
+    if not chosen:  # no form triggers anything: what the question names, else all
+        chosen = {f.id for f in findings if _names_finding(key, f, grammar)} or {
+            f.id for f in findings
         }
     return [f for f in findings if f.id in chosen]
 
 
+def _names_finding(text: str, finding: Finding, grammar: Grammar) -> bool:
+    """Whether ``text`` names the finding's topic, one of its categories (a label or a seed term) or one of its
+    own labels."""
+    named = {c for term in terms_in(text, grammar.terms) for c in term.categories}
+    named |= {cid for cid, c in grammar.categories.items() if _names(text, c.label)}
+    return (
+        any(_names(text, topic) for topic in TOPICS if finding.topic == topic)
+        or bool(_strings(finding.text_slots) & named)
+        or any(_names(text, label) for label in _labels(finding))
+    )
+
+
+@dataclass(frozen=True)
+class MenuEntry:
+    """One thing the analysis holds that the agent may choose to read: a kind of finding on a topic, described by its
+    question form, and how many records it holds. ``number`` counts from 1. No record text."""
+
+    number: int
+    kind: str
+    topic: str
+    description: str
+    count: int
+
+
+def menu_of(findings: Sequence[Finding]) -> dict[MenuEntry, list[Finding]]:
+    """The menu of ``findings``: one entry per (kind, topic) that has findings, in ``QUESTION_FORMS`` then ``TOPICS``
+    order, each with its findings in their own order."""
+    kinds, topics = list(QUESTION_FORMS), list(TOPICS)
+    groups: dict[tuple[str, str], list[Finding]] = {}
+    for f in findings:
+        groups.setdefault((_form_kind(f.kind), f.topic), []).append(f)
+
+    def place(key: tuple[str, str]) -> tuple[int, int]:
+        kind, topic = key
+        return (
+            kinds.index(kind) if kind in kinds else len(kinds),
+            topics.index(topic) if topic in topics else len(topics),
+        )
+
+    out: dict[MenuEntry, list[Finding]] = {}
+    for number, key in enumerate(sorted(groups, key=place), start=1):
+        kind, topic = key
+        form = QUESTION_FORMS.get(kind, kind)
+        description = form.replace(_SLOT, topic) if topic else form.replace(_SLOT, "")
+        out[MenuEntry(number, kind, topic, description.strip(), len(groups[key]))] = (
+            groups[key]
+        )
+    return out
+
+
 def question_forms(findings: Sequence[Finding]) -> list[str]:
     """The questions that can be asked of ``findings``: each form of a kind present (in ``QUESTION_FORMS`` order),
-    once per topic its findings hold (in ``TOPICS`` order) when it has a slot."""
-    out: list[str] = []
+    once per topic its findings hold (in ``TOPICS`` order) when it has a slot; first, the overview of each topic that
+    holds any finding (``OVERVIEW``)."""
+    out = [
+        OVERVIEW.replace(_SLOT, t)
+        for t in TOPICS
+        if any(f.topic == t for f in findings)
+    ]
     for kind, form in QUESTION_FORMS.items():
         held = {f.topic for f in findings if _form_kind(f.kind) == kind}
         if not held:
