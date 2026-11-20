@@ -1466,6 +1466,7 @@ def test_a_run_writes_the_seed_prints_counts_per_work_and_stops_the_engine(
 # -- on the engine ---------------------------------------------------------------------------------------------------
 
 
+@SUPERSEDED
 @pytest.mark.needs_fcg
 def test_form_the_kernel_refuses_is_dropped_with_its_reason(interview_engine: Any):
     proposer = Scripted(

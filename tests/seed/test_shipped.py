@@ -21,8 +21,9 @@ from construction_games.analysis.categories import (
     seed_categories,
     seed_phrasings,
 )
+from construction_games.analysis.category_grammar import Category as Phrased
 from construction_games.analysis.category_grammar import Kept, build_categories
-from construction_games.interview.reader import ASKED_ABOUT, SLOT
+from construction_games.interview.reader import ASKED_ABOUT, SLOT, Reader
 from construction_games.interview.schema import TOOL_STATE
 from construction_games.seed.model import (
     MAX_PASSAGE,
@@ -129,7 +130,7 @@ def test_every_shipped_quotation_checks_against_the_pinned_works():
 
 
 def _effects(
-    reader: Any, sentence: str, asked: tuple[str, str] | None = None
+    reader: Reader, sentence: str, asked: tuple[str, str] | None = None
 ) -> list[tuple[str, str, str]]:
     return [
         (e.tool, e.about, e.text)
@@ -310,7 +311,7 @@ def test_every_shipped_phrasing_is_taught_in_its_category_grammar(
 ):
     """Each topic and state's categories of the store's root, built as a batch builds them: nothing refused, and each
     category's first phrasing reads as that category."""
-    groups: dict[tuple[str, str], list[Any]] = {}
+    groups: dict[tuple[str, str], list[Phrased]] = {}
     for category in seed_categories(SEED).categories:
         groups.setdefault((category.topic, category.state), []).append(category)
     assert len(groups) == 21
