@@ -117,20 +117,24 @@ def _agent_spans(
     topic: str, ordered: Sequence[Event]
 ) -> dict[tuple[str, str, int, str], tuple[Span, ...]]:
     """The spans of the sound ``agent_fill`` events, by the identity of the entry the fold makes of them (state,
-    about key, turn, squashed words): one entry, and every place the agent read it."""
+    about key, turn, squashed words): one entry, and every place the agent read it. A fill reads the turn before it,
+    or the one its ``turn`` names (an analysis's note of a correction), as the fold reads it."""
     found: dict[tuple[str, str, int, str], tuple[Span, ...]] = {}
     last: Event | None = None
+    said: dict[int, Event] = {}
     for event in ordered:
         if event.kind == "said":
-            last = event
-        elif event.kind == "agent_fill" and last and event.span and event.state:
+            last = said[event.seq] = event
+            continue
+        read = last if event.turn is None else said.get(event.turn)
+        if event.kind == "agent_fill" and read and event.span and event.state:
             start, end = event.span
-            text = last.text or ""
+            text = read.text or ""
             words = squash(text[start:end])
             if not (0 <= start < end <= len(text) and words):
                 continue  # the fold skips it
             about = topic if event.state == "meaning" else squash(event.about or "")
-            same = (event.state, about, last.seq, words)
+            same = (event.state, about, read.seq, words)
             found[same] = (*found.get(same, ()), (start, end))
     return found
 

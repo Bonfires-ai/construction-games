@@ -10,11 +10,13 @@ Every sentence here is invented."""
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from itertools import permutations
 from typing import Literal
 
 import pytest
 
+from construction_games.analysis import statements as statements_module
 from construction_games.analysis.findings import divides, grounded_or_bare
 from construction_games.analysis.statements import spans, standing, statements
 from construction_games.analysis.table import Edge, Session, Shape, Table, build_table
@@ -552,6 +554,25 @@ def test_an_agent_reading_made_twice_is_one_statement_with_both_places():
     assert spans(p1.state, p1.events)[entry_] == ((3, 11), (16, 24))
     table = build_table({"s": p1}, by_words(CHEAP))
     assert held(table, "reason") == {"r-agent": "confirmed"}
+
+
+def test_a_note_that_names_its_turn_is_found_in_that_turn():
+    """An analysis notes the analyst's reading of a member check's correction after the check, naming the turn
+    (``turn``), and a check can hold several corrections: the note's place is in the turn it names, as the fold and
+    the batch read it, not in the last turn."""
+    first, second = "It is fair enough now.", "The waiting is the problem."
+    events = [
+        *reason_turn(FORK),
+        said("s-1", 4, first),
+        said("s-1", 5, second),
+        replace(agent(6, "reason", "fees", (6, 17)), turn=4),
+        agent(7, "reason", "fees", (4, 11)),
+    ]
+    found = statements_module._agent_spans(E, events)  # pyright: ignore[reportPrivateUsage]
+    assert found == {
+        ("reason", "fees", 4, "fair enough"): ((6, 17),),
+        ("reason", "fees", 5, "waiting"): ((4, 11),),
+    }
 
 
 def test_words_that_recur_in_a_turn_are_found_whatever_their_case_and_spacing():
