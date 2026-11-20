@@ -29,8 +29,11 @@
   border-radius: var(--radius) var(--radius) 4px var(--radius); padding: 8px 12px; white-space: pre-wrap;
 }
 .turn.waiting { color: var(--soft); }
-mark.carried { background: var(--carried); color: inherit; border-radius: 4px; padding: 0 2px; }
-.turn blockquote { margin: 0 0 4px; padding-left: 10px; border-left: 3px solid var(--carried); }
+mark.carried {
+  background: var(--accent-soft); color: inherit; border-radius: 4px; padding: 0 2px;
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+.turn blockquote { margin: 0 0 4px; padding-left: 10px; border-left: 3px solid var(--accent); }
 .below { padding: 0 max(16px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); display: grid; gap: 10px; }
 .composer {
   position: sticky; bottom: 0; background: var(--bg);

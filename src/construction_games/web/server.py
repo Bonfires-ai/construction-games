@@ -844,7 +844,10 @@ def main(argv: Sequence[str] | None = None, data_dir: Path = INTERVIEW_DIR) -> i
         return 2
     _ = os.environ.setdefault("MK_TURN_SPACY_MODEL", "en_core_web_sm")
     _ = os.environ.setdefault("HF_HUB_OFFLINE", "1")
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    # the request log (this module's INFO lines) and every library's warnings; no library's INFO, which this module's
+    # rules do not cover
+    logging.basicConfig(level=logging.WARNING, format="%(message)s")
+    _log.setLevel(logging.INFO)
     engine = RuntimeEngine(ENGINE_PORT, ENGINE_DATA, out=data_dir / "engine")
     server: ThreadingHTTPServer | None = None
     try:

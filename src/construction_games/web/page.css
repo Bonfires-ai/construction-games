@@ -8,7 +8,6 @@
   --accent: #2c6b5e;
   --accent-ink: #ffffff;
   --accent-soft: #e2eeea;
-  --carried: #fbefc6;
   --gap: 16px;
   --radius: 14px;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -23,7 +22,6 @@
     --accent: #7fc2b0;
     --accent-ink: #0e1916;
     --accent-soft: #22312d;
-    --carried: #3d3622;
   }
 }
 * { box-sizing: border-box; }
