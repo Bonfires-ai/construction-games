@@ -761,7 +761,8 @@ class Harness:
         """The open places the next question may be about, best first, at most ``policy.MAX_PLACES`` (see the module
         docstring): what ``next(choice)`` chooses among. [] when the next move is not a question: after a turn that
         could not be read, when a pending move is given again, once the recap was given or the questions are spent,
-        and when the log cannot be read. It logs nothing. Only while a start or a turn waits for its move."""
+        and when the log cannot be read. It logs nothing. Only while a start or a turn waits for its move; a fill
+        admitted after it can change what is offered, so the agent asks once its fills are proposed."""
         if not self._pending:
             raise HarnessError("places: no turn is waiting for a move")
         if self._stale or self._failed or self._reissue is not None:
