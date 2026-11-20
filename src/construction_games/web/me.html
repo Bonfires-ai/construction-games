@@ -4,39 +4,35 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
-<title>Your view</title>
+<title>My view</title>
 <link rel="icon" href="data:,">
 <style>
 /*@page.css*/
 </style>
 <style>
-.topic { display: grid; gap: 10px; }
+.cards { display: grid; gap: 20px; }
+.card { background: var(--panel); border: 1px solid var(--edge); border-radius: var(--radius); padding: 14px; display: grid; gap: 14px; }
+.card h2 { margin: 0; }
+.card .tree { gap: 10px; }
+.card .tree > li { display: grid; grid-template-columns: 1fr auto; column-gap: 8px; align-items: start; }
+.card .tree > li > details { grid-column: 1; min-width: 0; }
+.card .tree > li > button.quiet { grid-column: 2; }
+.card .instead { grid-column: 1 / -1; display: grid; gap: 6px; margin-top: 6px; }
 .tree details > summary { color: inherit; display: block; padding: 4px 0; }
 .tree details > summary::before { content: none; }
 .tree details[open] > summary .words { text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
 .behind { margin: 6px 0 4px; padding-left: 10px; border-left: 3px solid var(--line); color: var(--soft); font-size: .92rem; white-space: pre-wrap; }
-.check { border-top: 1px solid var(--line); padding-top: 18px; display: grid; gap: 12px; }
-.choices { display: flex; gap: 8px; flex-wrap: wrap; }
 </style>
 </head>
 <body>
 <main class="page">
   <header>
-    <h1>Your view</h1>
-    <p class="soft">What we have understood from what you said, in your own words. Tap a line to see what you said.</p>
+    <h1>Here is how we have understood you</h1>
+    <p class="soft">In your own words. Tap a line to see what you said. If a line is not quite your view, say so, and what you would say instead.</p>
   </header>
   <p id="notice" class="notice" role="status" hidden></p>
-  <div id="topics"></div>
+  <div id="sessions" class="cards"></div>
   <p id="nothing" class="soft" hidden>Nothing yet. Your view will be here once you have talked with the interviewer.</p>
-  <section id="check" class="check" aria-labelledby="question" hidden>
-    <h2 id="question">Is this your view?</h2>
-    <div class="choices">
-      <button type="button" data-answer="right" aria-pressed="false">Right</button>
-      <button type="button" data-answer="partly" aria-pressed="false">Partly</button>
-      <button type="button" data-answer="wrong" aria-pressed="false">Wrong</button>
-    </div>
-    <p id="thanks" class="soft small" hidden>Thank you. You can change your answer at any time.</p>
-  </section>
 </main>
 <script>
 /*@page.js*/
@@ -45,50 +41,88 @@
 "use strict";
 const api = "/api/me/" + tokenOfPage();
 const byId = (id) => document.getElementById(id);
-const choices = Array.from(document.querySelectorAll("[data-answer]"));
 
 function showNotice(text) {
   byId("notice").textContent = text || "";
   byId("notice").hidden = !text;
 }
 
-function pressed(answer) {
-  for (const button of choices) button.setAttribute("aria-pressed", String(button.dataset.answer === answer));
-  byId("thanks").hidden = !answer;
-}
-
 /* a line of the tree that opens on the words it was read from */
-function line(row) {
+function line(row, ...more) {
   const words = el("summary", {},
     el("span", { className: "state", text: STATE_WORDS[row.state] || row.state }),
     el("span", { className: "words", text: "“" + row.words + "”" }));
   const shown = el("details", {}, words, el("p", { className: "behind", text: row.said }));
   const depth = Math.max(0, Math.min(4, Number(row.depth) || 0));
-  return el("li", { className: "d" + depth }, shown);
+  return el("li", { className: "d" + depth }, shown, ...more);
 }
 
-function render(view) {
-  byId("topics").replaceChildren(...view.topics.map((topic) =>
-    el("section", { className: "topic" },
-      el("h2", { text: capitalised(topic.topic) }),
-      el("ol", { className: "tree" }, ...topic.lines.map(line)))));
-  byId("nothing").hidden = view.topics.length > 0;
-  byId("check").hidden = view.topics.length === 0;
-  pressed(view.checked);
-}
-
-for (const button of choices) {
-  button.addEventListener("click", async () => {
-    const { data } = await call("POST", api + "/check", { answer: button.dataset.answer });
-    if (data && data.checked) { pressed(data.checked); showNotice(""); }
-    else showNotice((data && data.notice) || TRY_AGAIN);
+/* a line of the member check: beside it "not quite", which opens a box for what the person would say instead */
+function checkLine(row, place, changed) {
+  const box = el("textarea", { attrs: { rows: "2", "aria-label": "What you would say instead of “" + row.words + "”" } });
+  const instead = el("label", { className: "instead" },
+    el("span", { className: "soft small", text: "What would you say instead?" }), box);
+  instead.hidden = true;
+  const toggle = el("button", { className: "quiet", text: "Not quite", attrs: { type: "button", "aria-expanded": "false" } });
+  toggle.addEventListener("click", () => {
+    instead.hidden = !instead.hidden;
+    toggle.setAttribute("aria-expanded", String(!instead.hidden));
+    if (!instead.hidden) box.focus();
+    changed();
   });
+  const shown = line(row, toggle, instead);
+  shown.dataset.place = String(place);
+  return shown;
+}
+
+const SAID = { kept: "You said this is your view.", corrected: "You sent corrections to this view." };
+const WAIT = " It will be open to look over again after the next analysis.";
+
+/* one session's view: its tree, and the member check when it can be given: one button for the whole card, sent once */
+function card(session) {
+  const head = el("h2", { text: capitalised(session.topic) });
+  if (!session.open) {
+    const note = session.checked ? SAID[session.checked] + WAIT
+      : "The conversation is not finished yet. You can look this over once it is.";
+    return el("section", { className: "card" }, head,
+      el("ol", { className: "tree" }, ...session.lines.map((row) => line(row))),
+      el("p", { className: "soft small", text: note }));
+  }
+  const send = el("button", { className: "primary", text: "That is my view", attrs: { type: "button" } });
+  const said = el("p", { className: "soft small", attrs: { role: "status" } });
+  said.hidden = true;
+  const tree = el("ol", { className: "tree" });
+  const open = () => Array.from(tree.children)
+    .filter((row) => !row.querySelector(".instead").hidden)
+    .map((row) => ({ line: Number(row.dataset.place), instead: row.querySelector("textarea").value.trim() }));
+  const label = () => { send.textContent = open().length ? "Send my corrections" : "That is my view"; };
+  tree.append(...session.lines.map((row, place) => checkLine(row, place, label)));
+  send.addEventListener("click", async () => {
+    send.disabled = true;
+    const body = { topic: session.topic, nth: session.nth, not_quite: open() };
+    const { status, data } = await call("POST", api + "/check", body);
+    if (data && data.checked) {
+      // sent once: the card stays exactly as the person left it, and can no longer be changed
+      for (const control of tree.querySelectorAll("button")) control.disabled = true;
+      for (const box of tree.querySelectorAll("textarea")) box.readOnly = true;
+      send.hidden = true;
+      said.textContent = "Thank you. " + SAID[data.checked];
+      said.hidden = false;
+      showNotice("");
+      return;
+    }
+    send.disabled = false;  // nothing typed is cleared by a failure
+    showNotice(status === 409 ? "This view was already looked over, or has changed. Reload the page to see it as it is."
+      : (data && data.notice) || TRY_AGAIN);
+  });
+  return el("section", { className: "card" }, head, tree, el("div", {}, send), said);
 }
 
 (async () => {
   const { data } = await call("GET", api);
-  if (data && data.topics) render(data);
-  else showNotice((data && data.notice) || TRY_AGAIN);
+  if (!data || !data.sessions) return showNotice((data && data.notice) || TRY_AGAIN);
+  byId("sessions").replaceChildren(...data.sessions.map(card));
+  byId("nothing").hidden = data.sessions.length > 0;
 })();
 </script>
 </body>

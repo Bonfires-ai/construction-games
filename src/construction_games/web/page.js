@@ -52,15 +52,6 @@ function capitalised(text) {
   return text ? text.charAt(0).toUpperCase() + text.slice(1) : "";
 }
 
-/* one line of a person's tree: the state's word above the person's own words, set at its depth */
-function treeLine(row, ...more) {
-  const depth = Math.max(0, Math.min(4, Number(row.depth) || 0));
-  return el("li", { className: "d" + depth },
-    el("span", { className: "state", text: STATE_WORDS[row.state] || row.state }),
-    el("span", { className: "words", text: "“" + row.words + "”" }),
-    ...more);
-}
-
 /* a quotation of a work, set apart: its words, then the work and the passage */
 function quotation(text, work, passage) {
   return el("figure", { className: "quotation" },

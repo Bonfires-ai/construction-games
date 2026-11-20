@@ -10,12 +10,11 @@
 /*@page.css*/
 </style>
 <style>
-.split { display: flex; flex-direction: column; min-height: 100dvh; }
+.talk { display: flex; flex-direction: column; min-height: 100dvh; max-width: 48rem; margin: 0 auto; }
 .top {
   padding: max(14px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 10px max(16px, env(safe-area-inset-left));
   border-bottom: 1px solid var(--line);
 }
-.talk { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .thread {
   list-style: none; margin: 0; flex: 1;
   padding: 16px max(16px, env(safe-area-inset-right)) 8px max(16px, env(safe-area-inset-left));
@@ -33,78 +32,42 @@ mark.carried {
   box-shadow: inset 0 -2px 0 var(--accent);
 }
 .turn blockquote { margin: 0 0 4px; padding-left: 10px; border-left: 3px solid var(--accent); }
-.below { padding: 0 max(16px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); display: grid; gap: 10px; }
-.composer {
-  position: sticky; bottom: 0; background: var(--bg);
-  display: flex; gap: 8px; align-items: flex-end; padding-top: 8px;
+.below {
+  position: sticky; bottom: 0; background: var(--bg); display: grid; gap: 10px;
+  padding: 8px max(16px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
 }
+.composer { display: grid; gap: 8px; }
+.composer .row { display: flex; gap: 8px; align-items: flex-end; }
 .composer textarea { min-height: 48px; max-height: 40dvh; }
-.recap { background: var(--panel); border: 1px solid var(--edge); border-radius: var(--radius); padding: 14px; display: grid; gap: 14px; }
-.recap h2 { margin: 0; }
-.recap .tree { gap: 10px; }
-.recap .tree > li { display: grid; grid-template-columns: 1fr auto; column-gap: 8px; align-items: start; }
-.recap .tree > li > .state, .recap .tree > li > .words { grid-column: 1; }
-.recap .tree > li > button.quiet { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
-.recap .instead { grid-column: 1 / -1; display: grid; gap: 6px; margin-top: 6px; }
+.composer .quiet { justify-self: start; }
 .end { display: grid; gap: 10px; justify-items: start; }
 .end a { display: inline-flex; align-items: center; min-height: 44px; }
-.view { border-bottom: 1px solid var(--line); padding: 0 max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left)); }
-.view .tree { margin: 4px 0 12px; }
-.view .empty { margin: 4px 0 12px; }
-.viewtitle { flex: none; }
-.viewlatest { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
-/* below 900 px the view is a bar that stays in sight: the line read last, and the whole tree when opened */
-@media (max-width: 899px) {
-  .view { position: sticky; top: 0; z-index: 2; background: var(--bg); max-height: 60dvh; overflow-y: auto; }
-}
-@media (min-width: 900px) {
-  .split {
-    height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr) minmax(18rem, 24rem);
-    grid-template-rows: auto minmax(0, 1fr);
-  }
-  .top { grid-column: 1 / -1; }
-  .talk { grid-column: 1; grid-row: 2; overflow-y: auto; }
-  .thread, .below { width: 100%; max-width: 48rem; align-self: center; }
-  .view { grid-column: 2; grid-row: 2; overflow-y: auto; border-bottom: 0; border-left: 1px solid var(--line); padding: 10px 20px; }
-  .view > details > summary { color: var(--ink); font-weight: 650; cursor: default; }
-  .view > details > summary::before, .viewlatest { display: none; }
-}
 </style>
 </head>
 <body>
-<div class="split">
+<main class="talk">
   <header class="top"><h1 id="topic">&nbsp;</h1></header>
-  <aside class="view" aria-label="Your view so far">
-    <details id="viewbox">
-      <summary id="viewsummary"><span class="viewtitle">Your view so far</span><span id="viewlatest" class="viewlatest"></span></summary>
-      <ol id="tree" class="tree"></ol>
-      <p id="empty" class="soft small empty">What you say will gather here, in your own words.</p>
-    </details>
-  </aside>
-  <main class="talk">
-    <ol id="thread" class="thread" aria-live="polite"></ol>
-    <div class="below">
-      <section id="recap" class="recap" aria-labelledby="recaphead" hidden>
-        <h2 id="recaphead">Here is how we have understood you</h2>
-        <ol id="recaplines" class="tree"></ol>
-        <div><button id="recapsend" class="primary" type="button">That is my view</button></div>
-      </section>
-      <p id="notice" class="notice" role="status" hidden></p>
-      <form id="composer" class="composer">
+  <ol id="thread" class="thread" aria-live="polite"></ol>
+  <div class="below">
+    <p id="notice" class="notice" role="status" hidden></p>
+    <form id="composer" class="composer">
+      <div class="row">
         <label class="sr" for="answer">Your answer</label>
         <textarea id="answer" rows="2" placeholder="Write your answer" autocomplete="off"></textarea>
         <button id="send" class="primary" type="submit">Send</button>
-      </form>
-      <div id="end" class="end" hidden>
-        <a id="mine" href="#">See your view</a>
       </div>
-      <div id="changed" class="end" hidden>
-        <p>This conversation was begun with an earlier version of the interview, so it cannot go on. You can start a new one.</p>
-        <button id="again" class="primary" type="button">Start again</button>
-      </div>
+      <button id="done" class="quiet" type="button">That’s all from me</button>
+    </form>
+    <div id="end" class="end" hidden>
+      <p>Your view will be ready to look over once the material has been analysed.</p>
+      <a id="mine" href="#">My view</a>
     </div>
-  </main>
-</div>
+    <div id="changed" class="end" hidden>
+      <p>This conversation was begun with an earlier version of the interview, so it cannot go on. You can start a new one.</p>
+      <button id="again" class="primary" type="button">Start again</button>
+    </div>
+  </div>
+</main>
 <script>
 /*@page.js*/
 </script>
@@ -114,9 +77,7 @@ const token = tokenOfPage();
 const api = "/api/s/" + token;
 const byId = (id) => document.getElementById(id);
 const answer = byId("answer");
-const wide = window.matchMedia("(min-width: 900px)");
 let busy = false;
-let shownRecap = "";
 
 function showNotice(text) {
   byId("notice").textContent = text || "";
@@ -135,111 +96,47 @@ function line(text, quote) {
   return [shown];
 }
 
-/* a turn of the thread; a recap shows its opening line alone */
 function turn(item) {
   if (item.who === "you") return el("li", { className: "turn you", text: item.text });
-  if (item.kind === "recap") return el("li", { className: "turn interviewer", text: String(item.text).split("\n")[0] });
   return el("li", { className: "turn interviewer" }, ...line(String(item.text), item.quote));
-}
-
-/* the rows of the member check that are open: each line by its place, with what the person wrote instead */
-function openRows() {
-  return Array.from(byId("recaplines").children)
-    .filter((row) => !row.querySelector(".instead").hidden)
-    .map((row) => ({ line: Number(row.dataset.place), instead: row.querySelector("textarea").value.trim() }));
-}
-
-function sendLabel() {
-  byId("recapsend").textContent = openRows().length ? "Send my corrections" : "That is my view";
-}
-
-/* the member check: the tree, and beside each line "not quite", which opens its box */
-function recapLines(recap) {
-  return recap.lines.map((row, place) => {
-    const box = el("textarea", { attrs: { rows: "2", "aria-label": "What you would say instead of “" + row.words + "”" } });
-    const instead = el("label", { className: "instead" },
-      el("span", { className: "soft small", text: "What would you say instead?" }), box);
-    instead.hidden = true;
-    const toggle = el("button", { className: "quiet", text: "Not quite", attrs: { type: "button", "aria-expanded": "false" } });
-    toggle.addEventListener("click", () => {
-      instead.hidden = !instead.hidden;
-      toggle.setAttribute("aria-expanded", String(!instead.hidden));
-      if (!instead.hidden) box.focus();
-      sendLabel();
-    });
-    const shown = treeLine(row, toggle, instead);
-    shown.dataset.place = String(place);
-    return shown;
-  });
 }
 
 function render(view) {
   const topic = capitalised(view.topic);
   byId("topic").textContent = topic;
   document.title = topic ? topic + " · interview" : "Interview";
-  // the recap being answered is the card below the thread, not a turn in it
-  const items = view.recap ? view.thread.slice(0, -1) : view.thread;
-  byId("thread").replaceChildren(...items.map(turn));
-  const recap = view.recap ? JSON.stringify(view.recap) : "";
-  if (recap !== shownRecap) {  // a card the person is filling in is never rebuilt under them
-    byId("recaplines").replaceChildren(...(view.recap ? recapLines(view.recap) : []));
-    shownRecap = recap;
-    sendLabel();
-  }
-  byId("recap").hidden = !view.recap;
-  byId("tree").replaceChildren(...view.view.map((row) => treeLine(row)));
-  byId("empty").hidden = view.view.length > 0;
-  byId("viewlatest").textContent = view.latest ? "“" + view.latest + "”" : "";
+  byId("thread").replaceChildren(...view.thread.map(turn));
   showNotice(view.notice);
-  byId("composer").hidden = Boolean(view.finished || view.changed || view.recap);
+  byId("composer").hidden = Boolean(view.finished || view.changed);
   byId("end").hidden = !view.finished;
   byId("changed").hidden = !view.changed;
-  scrollDown();
-}
-
-/* the newest turn in sight: the conversation column scrolls on its own from 900 px, the page below that */
-function scrollDown() {
-  const talk = document.querySelector(".talk");
-  talk.scrollTop = talk.scrollHeight;
-  window.scrollTo(0, document.documentElement.scrollHeight);
+  window.scrollTo(0, document.documentElement.scrollHeight);  // the newest turn in sight
 }
 
 function waiting(on) {
   busy = on;
   byId("send").disabled = on;
-  byId("recapsend").disabled = on;
+  byId("done").disabled = on;
   const held = byId("thread").querySelector(".waiting");
   if (on && !held) byId("thread").append(el("li", { className: "turn interviewer waiting", text: "…" }));
   if (!on && held) held.remove();
 }
 
-async function load() {
-  const { data } = await call("GET", api);
+/* a request that answers with the session; on any failure the page stays as it was, with a notice */
+async function send(method, url, body) {
+  if (busy) return null;
+  waiting(true);
+  const { data } = await call(method, url, body);
+  waiting(false);
   if (data && data.thread) render(data);
   else showNotice((data && data.notice) || TRY_AGAIN);
+  return data;
 }
 
 async function say(text) {
-  if (busy || !text) return;
-  waiting(true);
-  const { data } = await call("POST", api + "/say", { text });
-  waiting(false);
-  if (data && data.thread) {
-    render(data);
-    if (!data.notice) answer.value = "";
-  } else {
-    showNotice((data && data.notice) || TRY_AGAIN);
-  }
-}
-
-/* the member check, sent once: on any failure the card stays exactly as the person left it */
-async function check() {
-  if (busy) return;
-  waiting(true);
-  const { data } = await call("POST", api + "/recap", { not_quite: openRows() });
-  waiting(false);
-  if (data && data.thread) render(data);
-  else showNotice((data && data.notice) || TRY_AGAIN);
+  if (!text) return;
+  const data = await send("POST", api + "/say", { text });
+  if (data && data.thread && !data.notice) answer.value = "";  // what was typed is cleared only once it was heard
 }
 
 byId("composer").addEventListener("submit", (event) => {
@@ -252,14 +149,10 @@ answer.addEventListener("keydown", (event) => {
     say(answer.value.trim());
   }
 });
-byId("recapsend").addEventListener("click", check);
-byId("again").addEventListener("click", load);
+byId("done").addEventListener("click", () => send("POST", api + "/end", {}));
+byId("again").addEventListener("click", () => send("GET", api));
 byId("mine").setAttribute("href", "/me/" + token);
-const keepOpen = () => { byId("viewbox").open = wide.matches; };
-wide.addEventListener("change", keepOpen);
-byId("viewsummary").addEventListener("click", (event) => { if (wide.matches) event.preventDefault(); });
-keepOpen();
-load();
+send("GET", api);
 </script>
 </body>
 </html>
