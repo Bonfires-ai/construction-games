@@ -22,7 +22,9 @@ Eight kinds of event are logged (a ninth, ``reflected``, is read and never writt
   text. The fold and the batch take what was answered from this record and from nothing else, so another grammar
   never moves it. (An older log's record may answer a question's carried reading, at place 0: the fold ignores it.)
 * ``agent_fill``: a fill the interviewing agent read itself: ``state``, ``about``, the ``span`` (start, end) of the text
-  of the session's most recent preceding ``said`` event, the agent's ``model`` and, for a link, its target ``to``.
+  of the session's most recent preceding ``said`` event, the agent's ``model`` and, for a link, its target ``to``. One
+  an analysis logs for a member check's correction that no form read (the analyst's reading, after the check) names
+  the correction's ``said`` event by its ``seq`` in ``turn``, and its ``span`` is of that event's text.
 * ``closed``: the interviewer gave the session's closing line; logged once per session and carrying nothing beyond the
   fields every event has and its ``grammar`` (no text). It changes no state; the batch counts closed sessions
   (``growth.batch.due``).

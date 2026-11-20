@@ -657,6 +657,33 @@ def test_replay_turns_an_agent_fill_into_a_construction_fill(
     assert any(e.kind == "agent_fill" for e in log.events("s-stands"))
 
 
+@pytest.mark.usefixtures("kernel")
+def test_an_agent_fill_that_names_an_earlier_turn_is_an_example_from_that_turn(
+    tmp_path: Path,
+):
+    """A reading noted after a later turn, naming the turn it reads (as an analysis notes a member check's correction),
+    that the person kept at their member check: the proposer is asked for its form with that turn's sentence."""
+    log = a_log(
+        tmp_path,
+        said("s-1", "p-1", 1, STANDS_TURN),
+        said("s-1", "p-1", 2, FEE_TURN),
+        replace(
+            agent("s-1", "p-1", 3, "meaning", TOPIC, STANDS_TURN, "shared control"),
+            turn=1,
+        ),
+        listed("s-1", "p-1", 4, "meaning", TOPIC, "shared control", 1),
+        said("s-1", "p-1", 5, "yes"),
+        record("s-1", "p-1", 6, 5, "yes", "bare_yes"),
+        graded("s-1", "p-1", 7, "bare_yes", 5),
+        closed("s-1", "p-1", 8),
+    )
+    proposer = FakeProposer()
+    _ = batch_of(log, root(SEED), proposer)
+    assert [(c.text, c.example) for c in proposer.calls if c.example] == [
+        (STANDS_TURN, ("meaning", TOPIC, "shared control"))
+    ]
+
+
 def test_gap_becomes_a_trial_form_for_the_asked_state(
     kernel: StubKernel, tmp_path: Path
 ):

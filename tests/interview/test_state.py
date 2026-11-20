@@ -274,6 +274,7 @@ class Script:
         span: tuple[int, int],
         model: str = "m-test",
         to: str | None = None,
+        turn: int | None = None,
     ) -> None:
         self.events.append(
             Event(
@@ -287,6 +288,7 @@ class Script:
                 span=span,
                 model=model,
                 to=to,
+                turn=turn,
             )
         )
 
@@ -801,6 +803,30 @@ def test_an_agent_fill_with_a_bad_span_state_or_no_turn_is_skipped() -> None:
     alone.agent_fill("meaning", TOPIC, (0, 3))
     folded = run(alone)
     assert folded.fills == {} and folded.unattached == []
+
+
+def test_an_agent_fill_that_names_its_turn_reads_that_turn_whatever_came_after() -> (
+    None
+):
+    """An analysis notes a reading of a member check's correction after the check is logged, and a check can hold
+    several corrections: a fill that names its turn (``turn``) is read against that ``said`` event, not the last one;
+    one that names a turn that is no earlier ``said`` is skipped; one that names none is read against the last, as
+    before."""
+    script = held()
+    first = script.said(AGENT_TURN)
+    second = script.said(AGENT_LINK_TURN)
+    script.agent_fill("reason", TOPIC, span_of(AGENT_TURN, "gas costs"), turn=first)
+    script.agent_fill("reason", TOPIC, span_of(AGENT_LINK_TURN, "early web"))
+    state = run(script)
+    assert [(f.text, f.turn) for f in state.entries("reason", TOPIC)] == [
+        ("gas costs", first),
+        ("early web", second),
+    ]
+    for wrong in (second + 5, script.events[0].seq - 1):
+        stray = Script()
+        stray.events = list(script.events)
+        stray.agent_fill("reason", TOPIC, (0, 3), turn=wrong)
+        assert run(stray) == state, wrong
 
 
 def test_a_whitespace_span_is_refused_and_skipped() -> None:

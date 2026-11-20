@@ -36,7 +36,10 @@ The fold has three phases, each a function:
    filled relative to a reply.
 
 An agent fill is an input: the fold applies every structurally sound one whatever the state's status. Whether its
-key was reachable is checked once, before it is logged, by the harness through ``admit_agent_fill``.
+key was reachable is checked once, before it is logged, by the harness (or the analysis) through ``admit_agent_fill``.
+It reads the words of the ``said`` event before it: the most recent one, or the one its ``turn`` names when it names
+one (an analysis's reading of a member check's correction, logged after the check, which can hold several); one that
+names no earlier ``said`` event is skipped.
 
 A failed turn. A ``failed`` event names (``turn``) a ``said`` event the live harness could not read when it was given.
 That turn answers nothing, live and on replay (``paired``, the one pairing rule the fold, the harness and the replay
@@ -412,6 +415,7 @@ def _collect(ordered: list[Event], read: ReadFn, topic: str) -> _Collected:
     answers, _ = paired(ordered)
     recorded = records(ordered)
     last_said: Event | None = None
+    said: dict[int, Event] = {}  # the turns so far, by seq
     for event in ordered:
         if event.kind in ("closed", "graded", "failed", "asked", "answered"):
             continue
@@ -422,9 +426,11 @@ def _collect(ordered: list[Event], read: ReadFn, topic: str) -> _Collected:
             pending = answers[event.seq]
             record = recorded.get(event.seq)
             _collect_said(out, topic, event, pending, read, record)
-            last_said = event
+            last_said = said[event.seq] = event
         elif event.kind == "agent_fill":
-            _collect_agent_fill(out, topic, event, last_said)
+            # the turn it names (an analysis's reading of a member check's correction), else the last one
+            turn = last_said if event.turn is None else said.get(event.turn)
+            _collect_agent_fill(out, topic, event, turn)
         else:
             raise ValueError(f"unknown event kind {event.kind!r}")
     return out

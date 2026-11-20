@@ -615,20 +615,24 @@ def _stood(events: Sequence[Event]) -> set[Identity]:
 
 
 def _span(events: Sequence[Event], fill: Fill) -> tuple[int, int] | None:
-    """The span of the agent fill event that gave ``fill``: of its turn, its state, its words."""
+    """The span of the agent fill event that gave ``fill``: of its turn (the ``said`` event before it, or the one its
+    ``turn`` names, as the fold reads it), its state, its words."""
     last: Event | None = None
+    said: dict[int, Event] = {}
     for event in events:
         if event.kind == "said":
-            last = event
-        elif (
+            last = said[event.seq] = event
+            continue
+        read = last if event.turn is None else said.get(event.turn)
+        if (
             event.kind == "agent_fill"
-            and last is not None
-            and last.seq == fill.turn
+            and read is not None
+            and read.seq == fill.turn
             and event.state == fill.state
             and event.span is not None
         ):
             start, end = event.span
-            if squash((last.text or "")[start:end]) == squash(fill.text):
+            if squash((read.text or "")[start:end]) == squash(fill.text):
                 return event.span
     return None
 
