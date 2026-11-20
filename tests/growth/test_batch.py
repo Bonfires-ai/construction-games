@@ -550,6 +550,57 @@ def test_an_agent_reading_that_stood_through_the_member_check_is_an_example(
     ]
 
 
+def older(session: str, person: str) -> list[Event]:
+    """A session an older version logged: it holds a ``reflected`` event (a check), which the fold does not read."""
+    check = Event(
+        "reflected",
+        session,
+        person,
+        TOPIC,
+        2,
+        text="too quick",
+        state="position",
+        about="the release",
+        turn=1,
+    )
+    return [
+        said(session, person, 1, QUICK_TURN),
+        check,
+        said(session, person, 3, "yes"),
+        graded(session, person, 4, "bare_yes", 3, QUICK),
+        closed(session, person, 5),
+    ]
+
+
+def test_a_batch_leaves_out_the_sessions_an_older_version_logged(
+    kernel: StubKernel, tmp_path: Path, caplog: pytest.LogCaptureFixture
+):
+    """A log holds two sessions with a check from an older version beside one of this version: the batch drops the
+    two before any grammar is built, says how many in a fixed line, and batches the rest. Their turns and their
+    grades (a yes to a check, which would credit ``QUICK``) are not read. A log of such sessions alone builds
+    nothing."""
+    log = a_log(
+        tmp_path / "mixed",
+        *older("s-old-1", "p-8"),
+        *STANDS_SESSION,
+        *older("s-old-2", "p-9"),
+    )
+    proposer = FakeProposer(lambda call: STANDS if call.example else None)
+    with caplog.at_level(logging.WARNING):
+        child, report = batch_of(log, head_with(trial=(QUICK,)), proposer)
+    assert report.sessions == ("s-stands",) and report.closed_sessions == ("s-stands",)
+    assert (child.trial, report.new_forms) == ((QUICK, STANDS), 1)
+    assert [call.text for call in proposer.calls] == [STANDS_TURN]
+    assert "batch: 2 sessions hold a check from an older version and are left out" in [
+        r.getMessage() for r in caplog.records
+    ]
+    built = len(kernel.builds)
+    only_old = a_log(tmp_path / "old", *older("s-old-1", "p-8"))
+    same, empty = batch_of(only_old, root(SEED), FakeProposer())
+    assert same.hash == root(SEED).hash and empty.sessions == ()
+    assert len(kernel.builds) == built  # no grammar was built for it
+
+
 @pytest.mark.usefixtures("kernel")
 def test_confirmed_agent_fill_becomes_a_trial_form(tmp_path: Path):
     """The proposer is given the sentence, the asked state, the open states and the example (state, target, span); an
@@ -1934,6 +1985,29 @@ def test_an_engine_fault_leaves_the_head_unchanged(
 
 
 # -- when a batch is due ---------------------------------------------------------------------------------------------
+
+
+def test_sessions_an_older_version_logged_never_make_a_batch_due(tmp_path: Path):
+    """A batch leaves such sessions out and never names them as batched, so ``due`` does not count them either:
+    three closed ones are not due, and they add nothing to two closed sessions of this version."""
+    log = a_log(
+        tmp_path,
+        *older("s-old-1", "p-7"),
+        *older("s-old-2", "p-8"),
+        *older("s-old-3", "p-9"),
+    )
+    assert not due(log, set())
+    for event in (
+        said("s-1", "p-1", 1, MEANING),
+        closed("s-1", "p-1", 2),
+        said("s-2", "p-2", 1, MEANING),
+        closed("s-2", "p-2", 2),
+    ):
+        log.append(event)
+    assert not due(log, set())
+    log.append(said("s-3", "p-3", 1, MEANING))
+    log.append(closed("s-3", "p-3", 2))
+    assert due(log, set())
 
 
 def test_due_after_three_closed_sessions(tmp_path: Path):

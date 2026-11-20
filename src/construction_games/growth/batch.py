@@ -92,6 +92,11 @@ in ``BatchReport.closed_sessions``, from which the caller keeps ``batched``: so 
 toward the next once it closes. A session a person abandons never closes and never counts. An empty log builds no
 grammar: the head comes back with a report of zeros.
 
+Sessions an older version logged. A session that holds a ``reflected`` event (a check, which this version never
+gives and the fold does not read) is left out of the batch before any grammar is built: its turns are not replayed,
+its grades are not folded, it is in neither ``sessions`` nor ``closed_sessions``, and ``due`` does not count it. The
+batch logs how many it left out (a count, in a fixed line) and batches the rest. Nothing migrates such a session.
+
 ``should_stop(reports)``: growth stops when the last two batches added no new category (``new_categories``: the
 categories over fills step 6 added).
 """
@@ -261,9 +266,12 @@ class BatchError(RuntimeError):
 def due(log: InputLog, batched: AbstractSet[str]) -> bool:
     """Whether a batch is due: at least ``DUE_AFTER`` sessions of ``log`` have a ``closed`` event and are not in
     ``batched``: the ``closed_sessions`` of the earlier batches' reports (not their ``sessions``, which hold sessions
-    still open then, whose close must still count)."""
-    closed = {event.session for event in log.events() if event.kind == "closed"}
-    return len(closed - set(batched)) >= DUE_AFTER
+    still open then, whose close must still count). A session an older version logged (one holding a ``reflected``
+    event) is never batched, so it is not counted."""
+    events = log.events()
+    closed = {event.session for event in events if event.kind == "closed"}
+    older = {event.session for event in events if event.kind == "reflected"}
+    return len(closed - older - set(batched)) >= DUE_AFTER
 
 
 def should_stop(reports: Sequence[BatchReport]) -> bool:
@@ -325,6 +333,13 @@ def _run(
     # a broken store ends the batch before any engine work
     grown_from = category_base(categories, seed)
     logged = sessions(log)
+    older = [sid for sid, events in logged.items() if _older(events)]
+    if older:  # a check from an older version: the fold does not read it, and nothing migrates it
+        logger.warning(
+            "batch: %d sessions hold a check from an older version and are left out",
+            len(older),
+        )
+        logged = {sid: logged[sid] for sid in logged if sid not in older}
     if not logged:  # nothing to read: no grammar is built
         return head, BatchReport(head.hash, 0.0, 0.0, 0.0, 0, 0, [], []), grown_from
     fold_grades((event for events in logged.values() for event in events), standing)
@@ -418,6 +433,11 @@ def _run(
         sum(report.refused.values()),
     )
     return child, report, categorised.categories
+
+
+def _older(events: Sequence[Event]) -> bool:
+    """Whether a session holds a ``reflected`` event: a check, which an older version logged (``harness.OlderLog``)."""
+    return any(event.kind == "reflected" for event in events)
 
 
 # -- builds ------------------------------------------------------------------------------------------------------------
