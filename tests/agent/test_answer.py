@@ -87,7 +87,9 @@ def test_the_answerer_is_shown_references_kinds_sentences_and_quotations():
         "consensus",
         RENDERED[PLAIN],
     )
-    assert [(q.work, q.passage) for q in offer.quotations] == [("w-two", "chapter one")]
+    assert [(q.on, q.work, q.passage) for q in offer.quotations] == [
+        ("label of dm-plain", "w-two", "chapter one")
+    ]
 
 
 def test_an_answer_renders_the_chosen_records_in_order():
@@ -98,7 +100,9 @@ def test_an_answer_renders_the_chosen_records_in_order():
         "where does the group split on ethereum", FOUND, grammar(), said, GROUND
     )
     split = RENDERED[SPLIT]
-    assert found.sentences[0].startswith(split[:-1] + "; w-two (chapter one) writes: “")
+    assert found.sentences[0].startswith(
+        split[:-1] + "; on label of p-captured, w-two (chapter one) writes: “"
+    )
     assert (
         found.sentences[1]
         == RENDERED["divides:objection:ethereum:position:p-neutral:o-fees"]

@@ -15,6 +15,7 @@ from dataclasses import replace
 
 import pytest
 
+from construction_games.agent import harness
 from construction_games.agent.harness import (
     NOT_RECHECKED,
     NOT_TRIGGERED,
@@ -197,12 +198,59 @@ def test_pending_people_are_said_only_to_wait_and_are_in_no_count():
     )
 
 
-def test_a_chosen_quotation_is_appended_verbatim_with_its_work_and_passage():
+def test_a_chosen_quotation_is_appended_verbatim_with_its_category_work_and_passage():
     found = record(PLAIN)
     (quoted,) = quotations_for(found, GROUND)
     assert render(found, quoted) == (
         "On decentralization, 6 of the 6 who spoke here hold the meaning label of dm-plain; 1 of them has "
-        "confirmed it; w-two (chapter one) writes: “an invented passage for dm-plain”."
+        "confirmed it; on label of dm-plain, w-two (chapter one) writes: “an invented passage for dm-plain”."
+    )
+
+
+def test_a_quotation_on_a_record_of_several_categories_says_which_it_is_for():
+    """A divide holds two sides and their reasons: each quotation names the category it is attached through."""
+    split = record(SPLIT)
+    assert [(q.on, q.work) for q in quotations_for(split, GROUND)] == [
+        ("label of p-captured", "w-two"),
+        ("label of p-neutral", "w-one"),
+        ("label of r-open", "w-one"),
+    ]
+    first = quotations_for(split, GROUND)[0]
+    assert render(split, first).endswith(
+        "; on label of p-captured, w-two (chapter one) writes: “an invented passage for p-captured”."
+    )
+
+
+def test_every_kind_has_a_template():
+    assert set(harness._TEMPLATES) | {"divides"} == {  # pyright: ignore[reportPrivateUsage]
+        *(kind.__name__ for kind in KINDS),
+        "viewpoints_not_separable",
+    }
+
+
+def test_people_too_sparse_to_separate_are_said_so():
+    """Three people who each filled two places: every pair shares too few places (findings tests' sparse table)."""
+    rows = [
+        built(
+            row,
+            state(
+                E, entry("meaning", f"{row} means"), entry("position", f"{row} holds")
+            ),
+        )
+        for row in ("p1", "p2", "p3")
+    ]
+    found = {f"{s.row} means": "m-tool" for s in rows} | {
+        f"{s.row} holds": "p-neutral" for s in rows
+    }
+    table = build_table({f"s-{n}": s for n, s in enumerate(rows)}, by_words(found))
+    (sparse,) = [
+        f
+        for f in all_findings(table, SEED, CATEGORIES)
+        if f.kind == "viewpoints_not_separable"
+    ]
+    assert render(sparse) == (
+        "Viewpoints cannot be told apart among the 3 who spoke here: 3 of the 3 pairs of them share too little of "
+        "what they said to be compared."
     )
 
 
@@ -441,7 +489,8 @@ def test_question_forms_are_built_from_the_kinds_present():
 
 def test_the_quotations_lookup_gives_each_quotation_with_its_work_and_passage():
     lookup = seed_quotations(SEED, CATEGORIES)
-    assert lookup(["dm-plain", "b-local", "no-such-category"]) == (
-        Quotation("w-two", "chapter one", "an invented passage for dm-plain"),
+    quoted = Quotation("w-two", "chapter one", "an invented passage for dm-plain")
+    assert lookup(["dm-plain", "b-local", "no-such-category"]) == (quoted,)
+    assert quotations_for(record(PLAIN), GROUND) == (
+        replace(quoted, on="label of dm-plain"),
     )
-    assert quotations_for(record(PLAIN), GROUND) == lookup(["dm-plain"])

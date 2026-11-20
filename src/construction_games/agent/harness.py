@@ -28,10 +28,11 @@ only the fixed sentence for a place nobody has spoken on yet says "nobody". The 
 * a place where m is 0 (an empty table): a fixed sentence that nobody has spoken on it yet, never "of the 0".
 
 Slots no template renders: a divide's per-side depth and breadth, and a viewpoint's member rows (``row_*``), which never
-leave the module. A chosen quotation is appended verbatim inside one fixed pair of quotation marks, with its work and
-passage: "…; <work> (<passage>) writes: “<quotation>”." The quotations allowed for a record come through one lookup
-(``Quotations``: category ids to quotations, each with its work and passage), today ``seed_quotations`` over
-``analysis.literature``; ``quotations_for`` gives a record's, in a fixed order, and the answerer picks by index.
+leave the module. A chosen quotation is appended verbatim inside one fixed pair of quotation marks, with the label of
+the category it is for, its work and its passage: "…; on <label>, <work> (<passage>) writes: “<quotation>”." The
+quotations allowed for a record come through one lookup (``Quotations``: category ids to quotations, each with its
+work and passage), today ``seed_quotations`` over ``analysis.literature``; ``quotations_for`` gives a record's, one
+category at a time in sorted order, each marked with its category's label, and the answerer picks by index.
 
 **The answerer's choice** (``Item``: a record reference and at most one quotation index, no text) is checked by
 ``check``, each item dropped with a fixed reason at the first rule it fails:
@@ -64,7 +65,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from construction_games.analysis.categories import CategorySet
 from construction_games.analysis.finding import Finding, Slots
@@ -226,11 +227,13 @@ def question_forms(findings: Sequence[Finding]) -> list[str]:
 
 @dataclass(frozen=True)
 class Quotation:
-    """A quotation a sentence may carry: the work, where in the work (a locator), and its words."""
+    """A quotation a sentence may carry: the work, where in the work (a locator), its words, and the label of the
+    record's category it is attached through (``on``: set by ``quotations_for``; the lookup leaves it empty)."""
 
     work: str
     passage: str
     text: str
+    on: str = ""
 
 
 #: the one lookup quotations come through: a finding's category ids to the quotations allowed, each with its work and
@@ -281,10 +284,31 @@ def ground_of(
     return Ground(table, sessions, seed, categories, lookup)
 
 
+def _category_labels(slots: Slots) -> dict[str, str]:
+    """Each category id of the slots with its label from the slots ("category" and "label", "category_a" and
+    "label_a", "<x>_<i>" and "<x>_<i>_label", "objection" and "objection_label")."""
+    out: dict[str, str] = {}
+    for key, label in slots.items():
+        if not _is_label_key(key):
+            continue
+        named = {"label": "category", "label_a": "category_a", "label_b": "category_b"}
+        cid = slots.get(named.get(key, key.removesuffix("_label")))
+        if isinstance(cid, str) and isinstance(label, str):
+            _ = out.setdefault(cid, label)
+    return out
+
+
 def quotations_for(record: Finding, ground: Ground) -> tuple[Quotation, ...]:
-    """The quotations ``record`` may carry: those of the works its categories cite, its category ids in sorted order."""
+    """The quotations ``record`` may carry: those of the works its categories cite, its category ids in sorted order,
+    each marked with the label of the category it is for (``on``), each distinct one once."""
     held = {c.id for c in ground.categories.categories}
-    return ground.quotations(sorted(_strings(record.text_slots) & held))
+    labels = _category_labels(record.text_slots)
+    found = (
+        replace(quoted, on=labels.get(cid, ""))
+        for cid in sorted(_strings(record.text_slots) & held)
+        for quoted in ground.quotations([cid])
+    )
+    return tuple(dict.fromkeys(found))
 
 
 def _literal_reading(session: Session, state: str) -> bool:
@@ -609,7 +633,8 @@ def render(record: Finding, quotation: Quotation | None = None) -> str:
         said = _TEMPLATES[record.kind](slots)
     if quotation is not None:
         where = f" ({quotation.passage})" if quotation.passage else ""
-        said += f"; {quotation.work}{where} writes: “{quotation.text}”"
+        on = f"on {quotation.on}, " if quotation.on else ""
+        said += f"; {on}{quotation.work}{where} writes: “{quotation.text}”"
         if quotation.text.rstrip().endswith((".", "!", "?", "…")):
             return said
     return said + "."
