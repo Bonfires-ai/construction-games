@@ -71,7 +71,9 @@ The kinds:
   none of them holds. It never fires because someone merely lacks a category the others hold. ``opposed`` says whether
   the opposition relation pairs the two (description, not a condition).
 * ``uptake_per_work``: each work the seed's categories cite: how many of its categories people hold, by how many
-  people, on how many cells. A work whose constructions never fire has zeros.
+  people, on how many cells. A work whose constructions never fire has zeros. A category citing several works
+  (``literature.Literature.works``) counts for each of them, so one fill can count toward several works and the works'
+  counts do not add up to the categories held.
 * ``outside_literature``: each batch category people hold, of any state. A batch category is outside the literature
   by definition.
 """
@@ -425,10 +427,10 @@ def lone_dissent(table: Table, seed: Seed, categories: CategorySet) -> list[Find
 
 def uptake_per_work(table: Table, seed: Seed, categories: CategorySet) -> list[Finding]:
     lit = literature(seed, categories)
-    works = sorted({w for k in lit.categories.values() for w in k.works})
+    works = sorted({w for k in lit.categories.values() for w in lit.works(k.id)})
     out: list[Finding] = []
     for work in works:
-        cited = [k for k in lit.categories.values() if work in k.works]
+        cited = [k for k in lit.categories.values() if work in lit.works(k.id)]
         ids = {k.id for k in cited}
         places = {(k.topic, k.state) for k in cited}
         spoke = {r for place in places for r in table.spoke_here(place)}

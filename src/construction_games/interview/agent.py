@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol, cast, runtime_checkable
 
@@ -323,24 +323,32 @@ def _calls(message: Mapping[str, Any]) -> list[_Call]:
     return found
 
 
-@runtime_checkable
-class CitedCategory(Protocol):
-    """What the system block shows of a cited category (``seed.model.Category`` has these): seed data, never the
-    person's words."""
+class CitedSource(Protocol):
+    """What the system block shows of one source of a cited category (``seed.model.Source`` has these): the work and
+    where in it, never its quotation."""
 
-    @property
-    def label(self) -> str: ...
     @property
     def work(self) -> str: ...
     @property
     def passage(self) -> str: ...
+
+
+@runtime_checkable
+class CitedCategory(Protocol):
+    """What the system block shows of a cited category (``seed.model.Category`` has these): seed data, never the
+    person's words, and never a quotation."""
+
+    @property
+    def label(self) -> str: ...
+    @property
+    def sources(self) -> Sequence[CitedSource]: ...
     @property
     def claim(self) -> str: ...
 
 
 def _cited_lines(context: TurnContext) -> list[str]:
-    """The categories the turn's construction readings echoed (``context.cited``), under a line that keeps them out of
-    the person's words; [] when there are none."""
+    """The categories the turn's construction readings echoed (``context.cited``), each with every work it cites and
+    the passage, under a line that keeps them out of the person's words; [] when there are none."""
     cited = [c for c in context.cited if isinstance(c, CitedCategory)]
     if not cited:
         return []
@@ -348,7 +356,10 @@ def _cited_lines(context: TurnContext) -> list[str]:
         "",
         "What the person's words this turn echoed in the seed's works (seed data, not the person's words; never put "
         + "these into a reflection and never attribute them to the person):",
-        *(f"- {c.label} ({c.work}, {c.passage}): {c.claim}" for c in cited),
+        *(
+            f"- {c.label} ({'; '.join(f'{s.work}, {s.passage}' for s in c.sources)}): {c.claim}"
+            for c in cited
+        ),
     ]
 
 

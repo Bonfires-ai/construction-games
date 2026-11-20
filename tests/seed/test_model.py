@@ -16,9 +16,11 @@ from construction_games.seed.model import (
     Category,
     Form,
     Seed,
+    Source,
     Step,
     Term,
     dump_seed,
+    literal_problems,
     load_seed,
     slots,
     step_slot,
@@ -31,15 +33,26 @@ TEXT = (
     "The gardeners agreed that every bed should be tended by whoever passed it.\n"
     "A path, they said, is a promise kept by many feet."
 )
-TEXTS = {WORK: TEXT}
+OTHER_WORK = "w-orchard"
+OTHER_TEXT = "In the orchard the pickers shared every ladder and every basket they had made together that spring."
+TEXTS = {WORK: TEXT, OTHER_WORK: OTHER_TEXT}
 QUOTE = "every bed should be tended by whoever passed it"
-#: the work's first sentence, twelve words and more: as a label, claim or passage it copies the work
+#: the work's first sentence, twelve words and more: as a label or claim it copies the work
 COPIED = "The gardeners agreed that every bed should be tended by whoever passed it."
 OTHER_QUOTE = "a promise kept by many feet"
+ORCHARD_QUOTE = "the pickers shared every ladder and every basket"
+#: the second work's words: thirteen of them in a row as written (its last word keeps a full stop there)
+ORCHARD_COPIED = "the pickers shared every ladder and every basket they had made together that spring"
 
 
 def sha(quote: str) -> str:
     return hashlib.sha256(squash(quote).encode("utf-8")).hexdigest()
+
+
+def source(quote: str = QUOTE, work: str = WORK) -> Source:
+    return Source(
+        work=work, passage="the first page", quote=quote, quote_sha256=sha(quote)
+    )
 
 
 def category(
@@ -51,20 +64,20 @@ def category(
         state=state,
         label=f"label of {id}",
         claim=f"the claim of {id}",
-        work=WORK,
-        passage="the first page",
-        quote=quote,
-        quote_sha256=sha(quote),
+        sources=(source(quote),),
     )
 
 
 MEANING = category("c-tended", "meaning")
 POSITION = category("c-many-feet", "position", OTHER_QUOTE)
-REASON = category("c-passers-by", "reason")
+REASON = replace(category("c-passers-by", "reason"), under="c-many-feet")
 OPPOSED = replace(
     category("c-one-gardener", "position"),
     opposes=("c-many-feet",),
     opposition="inferred",
+)
+LINK = replace(
+    category("c-to-the-chain", "link"), under="c-many-feet", other_topic="ethereum"
 )
 
 HOLD = Step("hold", {"about": "{X}", "text": "tended by many"}, "c-many-feet")
@@ -84,7 +97,7 @@ ANSWER = Form(
 TERM = Term("stigmergy", "decentralization", ("c-tended",))
 
 GOOD = Seed(
-    categories=(MEANING, POSITION, REASON, OPPOSED),
+    categories=(MEANING, POSITION, REASON, OPPOSED, LINK),
     forms=(TENDED, TWO_STEPS, ANSWER),
     terms=(TERM,),
 )
@@ -94,6 +107,17 @@ def with_category(index: int, **changes: object) -> Seed:
     categories = list(GOOD.categories)
     categories[index] = replace(categories[index], **changes)
     return replace(GOOD, categories=tuple(categories))
+
+
+def with_source(index: int, **changes: object) -> Seed:
+    """``GOOD`` with the first source of its ``index``-th category changed."""
+    first, *rest = GOOD.categories[index].sources
+    return with_category(index, sources=(replace(first, **changes), *rest))
+
+
+def with_second_source(index: int, second: Source) -> Seed:
+    """``GOOD`` with a second source added to its ``index``-th category."""
+    return with_category(index, sources=(*GOOD.categories[index].sources, second))
 
 
 def with_form(index: int, form: Form) -> Seed:
@@ -121,12 +145,29 @@ def test_a_correct_seed_has_no_problems():
     assert structural_problems(GOOD) == []
 
 
+def test_a_category_citing_two_works_checks_each_quotation():
+    """Two sources, one per work: each quotation is checked against its own work, and both pass; a bad second one is
+    reported as the second source's (the ``PROBLEMS`` rows ``second_source_*``)."""
+    seed = with_second_source(0, source(ORCHARD_QUOTE, OTHER_WORK))
+    assert seed.problems(TEXTS) == []
+    assert [s.work for s in seed.categories[0].sources] == [WORK, OTHER_WORK]
+
+
+def test_a_passage_is_a_locator_and_may_be_a_long_title():
+    """A passage names where the quotation is (a post or essay title can be twelve words of the work and more), so it
+    is never checked for copying, only capped; a label or claim of the same words is refused (``PROBLEMS``)."""
+    assert with_source(0, passage=COPIED).problems(TEXTS) == []
+    assert len(COPIED) <= 120
+    copied = with_category(0, claim=COPIED).problems(TEXTS)
+    assert len(copied) == 1 and "claim copies" in copied[0], copied
+
+
 #: (a seed with one problem, a fragment of the one sentence that reports it)
 PROBLEMS: dict[str, tuple[Callable[[], Seed], str]] = {
     # categories
-    "work_not_in_texts": (lambda: with_category(0, work="w-elsewhere"), "not among"),
+    "work_not_in_texts": (lambda: with_source(0, work="w-elsewhere"), "not among"),
     "quote_not_found": (
-        lambda: with_category(
+        lambda: with_source(
             0,
             quote="every bed must be tended",
             quote_sha256=sha("every bed must be tended"),
@@ -134,12 +175,86 @@ PROBLEMS: dict[str, tuple[Callable[[], Seed], str]] = {
         "not found",
     ),
     "quote_too_long": (
-        lambda: with_category(0, quote="x" * 301, quote_sha256=sha("x" * 301)),
+        lambda: with_source(0, quote="x" * 301, quote_sha256=sha("x" * 301)),
         "longer than 300",
     ),
     "quote_sha256_mismatch": (
-        lambda: with_category(0, quote_sha256="0" * 64),
+        lambda: with_source(0, quote_sha256="0" * 64),
         "quote_sha256",
+    ),
+    "second_source_quote_too_long": (
+        lambda: with_second_source(
+            0,
+            replace(
+                source(ORCHARD_QUOTE, OTHER_WORK),
+                quote="x" * 301,
+                quote_sha256=sha("x" * 301),
+            ),
+        ),
+        "source 2: the quotation is longer than 300",
+    ),
+    "second_source_quote_sha256_mismatch": (
+        lambda: with_second_source(
+            0, replace(source(ORCHARD_QUOTE, OTHER_WORK), quote_sha256="0" * 64)
+        ),
+        "source 2: quote_sha256",
+    ),
+    "second_source_quote_not_in_its_work": (
+        lambda: with_second_source(0, source(ORCHARD_QUOTE, WORK)),
+        "source 2: the quotation is not found in the work 'w-garden'",
+    ),
+    "no_source": (lambda: with_category(0, sources=()), "cites no source"),
+    "reason_under_nothing": (
+        lambda: with_category(2, under=""),
+        "a reason hangs under a position",
+    ),
+    "under_an_unknown_id": (
+        lambda: with_category(2, under="c-nowhere"),
+        "which is not a category",
+    ),
+    "under_a_category_of_the_wrong_state": (
+        lambda: with_category(2, under="c-tended"),
+        "a meaning category; a reason hangs under a position",
+    ),
+    "under_a_category_of_another_topic": (
+        lambda: replace(
+            GOOD,
+            categories=(
+                *GOOD.categories[:2],
+                replace(REASON, under="c-chain-view"),
+                *GOOD.categories[3:],
+                category("c-chain-view", "position", topic="ethereum"),
+            ),
+        ),
+        "another topic",
+    ),
+    "a_meaning_under_a_category": (
+        lambda: with_category(0, under="c-many-feet"),
+        "a meaning hangs under nothing",
+    ),
+    "a_position_under_a_reason": (
+        lambda: with_category(1, under="c-passers-by"),
+        "a position hangs under a meaning or nothing",
+    ),
+    "link_without_its_other_topic": (
+        lambda: with_category(4, other_topic=""),
+        "a link names its other topic",
+    ),
+    "link_to_its_own_topic": (
+        lambda: with_category(4, other_topic="decentralization"),
+        "a link names its other topic",
+    ),
+    "other_topic_on_a_category_not_a_link": (
+        lambda: with_category(1, other_topic="ethereum"),
+        "only a link names an other topic",
+    ),
+    "claim_copies_a_second_work": (
+        lambda: with_category(
+            0,
+            sources=(source(), source(ORCHARD_QUOTE, OTHER_WORK)),
+            claim=ORCHARD_COPIED,
+        ),
+        "claim copies 12 or more consecutive words of the work 'w-orchard'",
     ),
     "unknown_category_topic": (
         lambda: with_category(3, topic="gardening"),
@@ -168,7 +283,7 @@ PROBLEMS: dict[str, tuple[Callable[[], Seed], str]] = {
         "label is longer than 80",
     ),
     "passage_too_long": (
-        lambda: with_category(0, passage="p" * 121),
+        lambda: with_source(0, passage="p" * 121),
         "passage is longer than 120",
     ),
     "claim_too_long": (
@@ -185,18 +300,14 @@ PROBLEMS: dict[str, tuple[Callable[[], Seed], str]] = {
         lambda: with_category(0, claim=COPIED.replace("gardeners", "gar-\ndeners")),
         "claim copies",
     ),
-    "passage_copies_the_work": (
-        lambda: with_category(0, passage=COPIED),
-        "passage copies",
-    ),
     "quote_too_short": (
-        lambda: with_category(
+        lambda: with_source(
             0, quote="every bed should", quote_sha256=sha("every bed should")
         ),
         "too short or cuts a word",
     ),
     "quote_cuts_a_word": (
-        lambda: with_category(
+        lambda: with_source(
             0,
             quote="very bed should be tended by",
             quote_sha256=sha("very bed should be tended by"),
@@ -467,6 +578,34 @@ def test_a_slot_of_another_kind_is_refused(slot: str):
     ]
 
 
+def test_a_literal_argument_must_be_words_of_the_forms_text():
+    """A step's literal argument (not a slot, not the reader's ``ASKED_ABOUT``) must occur in the form's text outside
+    its slots, as whole words, case and spacing aside: else the words a reading records are words nobody said."""
+
+    def hold(text: str, literal: str) -> Form:
+        return Form(text, (Step("hold", {"about": "{X}", "text": literal}),))
+
+    assert literal_problems(hold("{X} is too slow", "too slow")) == []
+    assert literal_problems(hold("{X} is Too  Slow", "too slow")) == []
+    assert literal_problems(ANSWER) == []
+    assert literal_problems(TWO_STEPS) == []
+    for form in (
+        hold("{X}!", "fine"),
+        hold("{X} is too slowly", "slow"),
+        hold("{X} is too {Y} slow", "too slow"),
+    ):
+        assert literal_problems(form) == [
+            f"form {form.text!r}, step 1: the literal {form.steps[0].args['text']!r} is not words of the form's text"
+        ]
+    link = Form(
+        "{X} is tied to {Y}",
+        (Step("link", {"about": "{X}", "text": "{Y}", "to": "ethereum"}),),
+    )
+    assert literal_problems(link) == [
+        f"form {link.text!r}, step 1: the literal 'ethereum' is not words of the form's text"
+    ]
+
+
 def test_a_term_of_non_ascii_letters_and_hyphens_has_no_problem():
     seed = replace(
         GOOD,
@@ -486,9 +625,21 @@ def test_problems_never_raise_on_an_empty_texts_mapping():
 
 def test_dump_and_load_round_trip(tmp_path: Path):
     path = tmp_path / "seed.json"
-    dump_seed(GOOD, path)
-    assert load_seed(path) == GOOD
+    seed = with_category(
+        0,
+        sources=(source(), source(ORCHARD_QUOTE, OTHER_WORK)),
+        says=("nobody tends it alone", "every bed is everyone's"),
+    )
+    dump_seed(seed, path)
+    assert load_seed(path) == seed
     raw = path.read_text(encoding="utf-8")
+    assert json.loads(raw)["categories"][0]["sources"][1] == {
+        "work": OTHER_WORK,
+        "passage": "the first page",
+        "quote": ORCHARD_QUOTE,
+        "quote_sha256": sha(ORCHARD_QUOTE),
+    }
+    assert json.loads(raw)["categories"][4]["other_topic"] == "ethereum"
     assert raw.endswith("}\n")
     assert (
         raw
@@ -529,13 +680,17 @@ def _write(tmp_path: Path, data: object) -> Path:
 def test_fields_with_a_default_may_be_absent(tmp_path: Path):
     data = _raw(tmp_path)
     for row in data["categories"]:
-        del row["opposes"], row["opposition"]
+        del row["opposes"], row["opposition"], row["says"], row["under"]
+        del row["other_topic"]
     for row in data["forms"]:
         del row["answers"]
         for step in row["steps"]:  # pyright: ignore[reportGeneralTypeIssues]
             del step["category"]
     seed = load_seed(_write(tmp_path, data))
     assert all(c.opposes == () and c.opposition is None for c in seed.categories)
+    assert all(
+        (c.says, c.under, c.other_topic) == ((), "", "") for c in seed.categories
+    )
     assert all(f.answers is None for f in seed.forms)
     assert all(s.category is None for f in seed.forms for s in f.steps)
 
@@ -554,8 +709,12 @@ def test_a_missing_file_raises(tmp_path: Path):
 
 def test_a_missing_field_raises(tmp_path: Path):
     data = _raw(tmp_path)
-    del data["categories"][0]["quote"]
+    del data["categories"][0]["sources"][0]["quote"]  # pyright: ignore[reportArgumentType, reportIndexIssue]
     with pytest.raises(SeedError, match="quote"):
+        _ = load_seed(_write(tmp_path, data))
+    data = _raw(tmp_path)
+    del data["categories"][0]["sources"]
+    with pytest.raises(SeedError, match="sources"):
         _ = load_seed(_write(tmp_path, data))
     data = _raw(tmp_path)
     del data["terms"]
@@ -568,12 +727,27 @@ def test_a_missing_field_raises(tmp_path: Path):
     [
         lambda d: d["categories"][0].update(opposes="c-many-feet"),
         lambda d: d["categories"][0].update(opposition="maybe"),
+        lambda d: d["categories"][0].update(sources={"work": WORK}),
+        lambda d: d["categories"][0]["sources"][0].update(quote=3),
+        lambda d: d["categories"][0].update(says="nobody tends it alone"),
+        lambda d: d["categories"][0].update(under=None),
         lambda d: d["forms"][0].update(steps={"tool": "hold"}),
         lambda d: d["forms"][0]["steps"][0].update(args={"about": 3, "text": "x"}),
         lambda d: d["terms"][0].update(categories=[1]),
         lambda d: d.update(forms={}),
     ],
-    ids=["opposes", "opposition", "steps", "args", "term-categories", "forms"],
+    ids=[
+        "opposes",
+        "opposition",
+        "sources",
+        "source-quote",
+        "says",
+        "under",
+        "steps",
+        "args",
+        "term-categories",
+        "forms",
+    ],
 )
 def test_a_mistyped_field_raises(
     tmp_path: Path, edit: Callable[[dict[str, object]], None]

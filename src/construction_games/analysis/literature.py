@@ -1,8 +1,10 @@
 """What the findings know of the seed and the category set, and the opposition relation built from it.
 
 ``literature(seed, categories)`` is the only place that reads the seed's shape, so a seed change touches this one
-function. Of each category it reads only the id, topic, state, source, label and the works it cites (a seed category
-cites its ``work``, a batch category none), and of the seed which pairs it declares opposed.
+function. Of each category it reads only the id, topic, state, source, label and the works it cites with their
+quotations (a seed category cites one work or more, each with a quotation, a work cited at two passages with two; a
+batch category cites none: ``Literature.works`` and ``Literature.quotations``), and of the seed which pairs it declares
+opposed.
 
 Opposition is data, never inferred, and is kept as a relation over category nodes outside the group graph
 (``table.Table.edges``), so the graph stays acyclic. Three sources:
@@ -17,7 +19,7 @@ Opposition is data, never inferred, and is kept as a relation over category node
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 from construction_games.analysis.categories import CategorySet
@@ -42,7 +44,7 @@ OppositionSource = Literal["seed", "objection", "model"]
 
 @dataclass(frozen=True)
 class Known:
-    """A category as the findings know it."""
+    """A category as the findings know it: ``works`` are the works it cites, each once, in the order of its sources."""
 
     id: str
     topic: str
@@ -54,10 +56,12 @@ class Known:
 
 @dataclass(frozen=True)
 class Literature:
-    """The categories by id, and the opposed pairs the seed declares (each a sorted pair of ids) with their mark."""
+    """The categories by id, the opposed pairs the seed declares (each a sorted pair of ids) with their mark, and each
+    seed category's quotations as ``(work, quotation)`` in the order of its sources."""
 
     categories: dict[str, Known]
     declared: dict[tuple[str, str], str]
+    quoted: dict[str, tuple[tuple[str, str], ...]] = field(default_factory=dict)
 
     def known(self, category: str) -> Known:
         """The category ``category``. ``UnknownCategory`` when the category set does not hold it."""
@@ -68,6 +72,19 @@ class Literature:
             )
         return found
 
+    def works(self, category: str) -> tuple[str, ...]:
+        """Every work ``category`` cites, each once, in the order of its sources; () for a batch category.
+        ``UnknownCategory`` when the category set does not hold it."""
+        return self.known(category).works
+
+    def quotations(self, category: str, work: str) -> tuple[str, ...]:
+        """The quotations of ``work`` that ``category`` cites, in the order of its sources (two passages of one work
+        give two); () when it does not cite that work. ``UnknownCategory`` when the category set does not hold it."""
+        _ = self.known(category)
+        return tuple(
+            quote for cited, quote in self.quoted.get(category, ()) if cited == work
+        )
+
 
 class UnknownCategory(ValueError):
     """A cell's category is not in the category set the findings were given: the table and the set do not match."""
@@ -75,7 +92,12 @@ class UnknownCategory(ValueError):
 
 def literature(seed: Seed, categories: CategorySet) -> Literature:
     """What the findings read of ``seed`` and ``categories`` (see the module docstring)."""
-    works = {c.id: (c.work,) for c in seed.categories}
+    quoted = {
+        c.id: tuple((s.work, s.quote) for s in c.sources) for c in seed.categories
+    }
+    works = {
+        cid: tuple(dict.fromkeys(w for w, _ in found)) for cid, found in quoted.items()
+    }
     known = {
         c.id: Known(c.id, c.topic, c.state, c.source, c.label, works.get(c.id, ()))
         for c in categories.categories
@@ -86,7 +108,8 @@ def literature(seed: Seed, categories: CategorySet) -> Literature:
             a, b = sorted((c.id, other))
             if declared.get((a, b)) != "cited":
                 declared[(a, b)] = c.opposition or "inferred"
-    return Literature(known, dict(sorted(declared.items())))
+    held = {cid: found for cid, found in quoted.items() if cid in known}
+    return Literature(known, dict(sorted(declared.items())), held)
 
 
 @dataclass(frozen=True)

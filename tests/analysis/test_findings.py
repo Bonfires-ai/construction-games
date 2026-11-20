@@ -56,12 +56,13 @@ from construction_games.analysis.findings import (
     viewpoints,
 )
 from construction_games.analysis import finding, findings
+from construction_games.analysis.literature import UnknownCategory, literature
 from construction_games.analysis.table import RowKind, Session, Table, build_table
 from construction_games.interview.log import Event
 from construction_games.interview.schema import Status
 from construction_games.interview.state import Fill, fold, squash
 from construction_games.seed.model import Category as SeedCategory
-from construction_games.seed.model import Seed
+from construction_games.seed.model import Seed, Source
 from tests.analysis.test_table import (
     D,
     E,
@@ -84,7 +85,9 @@ def seed_category(
     work: str,
     opposes: tuple[str, ...] = (),
     opposition: str | None = None,
+    also: tuple[str, ...] = (),
 ) -> SeedCategory:
+    """A seed category citing ``work``, then each work of ``also``."""
     quote = f"an invented passage for {id}"
     return SeedCategory(
         id=id,
@@ -92,10 +95,16 @@ def seed_category(
         state=state,
         label=f"label of {id}",
         claim=f"the claim of {id}",
-        work=work,
-        passage="chapter one",
-        quote=quote,
-        quote_sha256=hashlib.sha256(squash(quote).encode("utf-8")).hexdigest(),
+        sources=tuple(
+            Source(
+                work=cited,
+                passage="chapter one",
+                quote=said,
+                quote_sha256=hashlib.sha256(squash(said).encode("utf-8")).hexdigest(),
+            )
+            for n, cited in enumerate((work, *also))
+            for said in [quote if n == 0 else f"{quote}, {n}"]
+        ),
         opposes=opposes,
         opposition="cited"
         if opposition == "cited"
@@ -606,6 +615,51 @@ def test_uptake_counts_the_people_who_spoke_where_the_work_sits():
     assert slots(by_id["uptake_per_work:w-three"], "n", "m") == (3, 6)
     assert slots(by_id["uptake_per_work:w-one"], "n", "m") == (5, 8)
     assert slots(by_id["uptake_per_work:w-two"], "n", "m") == (8, 8)
+
+
+#: ``SEED`` with ``r-open`` citing w-one, then w-three, then w-one again (two passages of one work)
+TWO_WORKS = Seed(
+    categories=tuple(
+        seed_category("r-open", E, "reason", "w-one", also=("w-three", "w-one"))
+        if c.id == "r-open"
+        else c
+        for c in SEED.categories
+    ),
+    forms=(),
+    terms=(),
+)
+
+
+def test_literature_gives_every_work_of_a_category_and_each_works_quotations():
+    lit = literature(TWO_WORKS, CATEGORIES)
+    assert lit.works("r-open") == ("w-one", "w-three")
+    assert lit.quotations("r-open", "w-one") == (
+        "an invented passage for r-open",
+        "an invented passage for r-open, 2",
+    )
+    assert lit.quotations("r-open", "w-three") == ("an invented passage for r-open, 1",)
+    assert lit.quotations("r-open", "w-four") == ()
+    assert lit.works("m-tool") == ("w-one",)
+    batch_id = next(c.id for c in CATEGORIES.categories if c.source == "batch")
+    assert (lit.works(batch_id), lit.quotations(batch_id, "w-one")) == ((), ())
+    with pytest.raises(UnknownCategory):
+        _ = lit.works("no-such-category")
+
+
+def test_uptake_counts_a_category_for_each_work_it_cites():
+    """``r-open`` cites w-one and w-three: its holders count for both works, so one fill counts toward two works and
+    the works' counts no longer add up to the categories held."""
+    before = {f.id: f for f in uptake_per_work(TABLE, SEED, CATEGORIES)}
+    after = {f.id: f for f in uptake_per_work(TABLE, TWO_WORKS, CATEGORIES)}
+    open_cells = {
+        cell for cell in before["uptake_per_work:w-one"].cells if cell[1][2] == "r-open"
+    }
+    assert open_cells
+    assert after["uptake_per_work:w-one"] == before["uptake_per_work:w-one"]
+    three, was = after["uptake_per_work:w-three"], before["uptake_per_work:w-three"]
+    assert slots(three, "categories", "held") == (2, 2)
+    assert slots(was, "categories", "held") == (1, 1)
+    assert set(three.cells) == set(was.cells) | open_cells
 
 
 def test_outside_literature():

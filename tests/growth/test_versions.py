@@ -43,6 +43,7 @@ from construction_games.seed.model import (
     Category,
     Form,
     Seed,
+    Source,
     Step,
     structural_problems,
 )
@@ -61,10 +62,14 @@ def category(id: str, state: str) -> Category:
         state=state,
         label=f"label of {id}",
         claim=f"the claim of {id}",
-        work="w-invented",
-        passage="chapter one",
-        quote=quote,
-        quote_sha256=hashlib.sha256(squash(quote).encode("utf-8")).hexdigest(),
+        sources=(
+            Source(
+                work="w-invented",
+                passage="chapter one",
+                quote=quote,
+                quote_sha256=hashlib.sha256(squash(quote).encode("utf-8")).hexdigest(),
+            ),
+        ),
     )
 
 

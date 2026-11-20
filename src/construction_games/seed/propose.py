@@ -2,6 +2,13 @@
 only what can be verified and reports everything it drops, with the reason. The model is not trusted: it proposes, and
 this code checks.
 
+**Superseded** (2026-11-19) by the synthesis: the demo's seed (``seed.model.SEED_FILE``) is converted from a set of
+categories readers synthesised from whole works on the topic × state grid (``scripts/convert_seed.py``), with generic
+capture forms that no work supplies. Chunk-by-chunk proposals gave forms specific to one article. This module is kept,
+not deleted; nothing on the demo's path imports it. Its categories cite one work each (one ``Source``) and hang under
+nothing, so the tree rule of ``Seed.problems`` refuses its reasons, objections, conditions, links and examples: the
+tests that keep one are expected failures.
+
 ``propose_seed(works, proposer, engine)`` cuts each work's text into ``chunks`` (about 6,000 characters, on paragraph
 breaks) and asks ``proposer.propose(work, chunk, topics)`` for each one's proposal (``PROPOSAL_SHAPE``). What it keeps:
 
@@ -116,6 +123,7 @@ from construction_games.seed.model import (
     Category,
     Form,
     Seed,
+    Source,
     Step,
     Term,
     dump_seed,
@@ -745,10 +753,14 @@ class _Assembly:
             state=state,
             label=label.strip(),
             claim=cast(str, row["claim"]).strip(),
-            work=work.id,
-            passage=cast(str, row["passage"]).strip(),
-            quote=quote,
-            quote_sha256=quote_sha256(quote),
+            sources=(
+                Source(
+                    work=work.id,
+                    passage=cast(str, row["passage"]).strip(),
+                    quote=quote,
+                    quote_sha256=quote_sha256(quote),
+                ),
+            ),
         )
         self.squashed[candidate] = squashed
         self.chunk_strings.extend(
@@ -937,9 +949,11 @@ class _Assembly:
         kept: dict[str, Counter[str]] = {}
         words: dict[str, list[str]] = {}
         for category in self.categories.values():
-            kept.setdefault(category.work, Counter())["category"] += 1
-            words.setdefault(category.work, []).extend(
-                (category.label, category.passage, category.claim)
+            # a proposed category cites the one work it was read from
+            [source] = category.sources
+            kept.setdefault(source.work, Counter())["category"] += 1
+            words.setdefault(source.work, []).extend(
+                (category.label, source.passage, category.claim)
             )
         for form in self.forms:
             work = self.origins[form.text][0]

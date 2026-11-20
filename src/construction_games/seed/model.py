@@ -1,18 +1,24 @@
-"""The seed as data: categories compressed from the bibliography, the forms that express them and the terms they
-define, with its JSON form and the checks that keep each citation attached to the construction that carries it.
+"""The seed as data: categories synthesised from the bibliography, the forms that read a turn and the terms they
+define, with its JSON form and the checks that keep each citation attached to the category that carries it.
 
-A ``Category`` is one thing one work says, with a verbatim quotation (checked against the work's text by
-``Seed.problems``). A ``Form`` is a sentence pattern taught as one construction whose body runs its ``Step``s in order;
-a step may express a category. A form with ``answers`` is an answer form (read only when that state was asked), with
-one step whose ``about`` is the reader's ``ASKED_ABOUT`` literal. A ``Term`` is a word (or a hyphenated one) defined by
-meaning categories (two works that define it differently give two); it is no construction: its categories are cited
-when it occurs in an entry's words, by ``seed.build.terms_in``, which compares texts as ``lookup_key`` gives them.
+A ``Category`` is one view the literature holds, citing one or more works: each ``Source`` is a work, a passage (where
+in the work: a locator) and a verbatim quotation of it, checked against that work's text by ``Seed.problems``. It hangs
+in the tree of states (``under``: a reason, objection, condition or link under a position, an example under a reason, a
+position under a meaning or nothing, a meaning under nothing), a link names the ``other_topic`` it links to, and its
+``says`` are the everyday phrasings the category grammar is taught (``analysis.categories.seed_categories``). A
+``Form`` is a sentence pattern taught as one construction whose body runs its ``Step``s in order; a step may express a
+category. A form with ``answers`` is an answer form (read only when that state was asked), with one step whose
+``about`` is the reader's ``ASKED_ABOUT`` literal. A ``Term`` is a word (or a hyphenated one) defined by meaning
+categories (two works that define it differently give two); it is no construction: its categories are cited when it
+occurs in an entry's words, by ``seed.build.terms_in``, which compares texts as ``lookup_key`` gives them.
 
 ``Seed.problems(texts)`` lists every problem in a plain sentence each; ``structural_problems`` is the part of them that
-makes a build meaningless (``seed.build.build_grammar`` raises for those). The JSON is
-``{"categories": [...], "forms": [...], "terms": [...]}``, a form being ``{"text", "steps": [{"tool", "args",
-"category"}], "answers"}``. ``load_seed`` refuses a missing, mistyped or unknown field; ``dump_seed`` writes canonical
-JSON (sorted keys, 2-space indent, trailing newline).
+makes a build meaningless (``seed.build.build_grammar`` raises for those). ``literal_problems(form)`` is a separate
+check of a form's literal arguments (words the person says), not part of either. The JSON is
+``{"categories": [...], "forms": [...], "terms": [...]}``, a category's sources being ``[{"work", "passage", "quote",
+"quote_sha256"}]`` and a form ``{"text", "steps": [{"tool", "args", "category"}], "answers"}``. ``load_seed`` refuses a
+missing, mistyped or unknown field; ``dump_seed`` writes canonical JSON (sorted keys, 2-space indent, trailing
+newline). The demo's seed is the file ``SEED_FILE``, written by ``scripts/convert_seed.py``.
 """
 
 from __future__ import annotations
@@ -36,6 +42,7 @@ from construction_games.interview.reader import (
     unknown_slot_kind,
 )
 from construction_games.interview.schema import (
+    PARENT,
     STATES,
     TOOL_STATE,
     TOPICS,
@@ -60,9 +67,11 @@ _WORD = re.compile(r"[^\W_]+(?:[-'’][^\W_]+)*")
 #: what the term lookup reads as one space: runs of whitespace, hyphens (ASCII, U+2010, U+2011) and en dashes
 _JOINS = re.compile(r"[\s\-\u2010\u2011\u2013]+")
 OPPOSITIONS = ("cited", "inferred")
-#: the longest a category's label, passage and claim, a form's text, a step's literal argument and a term may be, in
-#: characters, and the most steps a form may have: only a quotation carries a work's words, and it is capped by
-#: ``texts.MAX_QUOTE``
+#: the demo's seed, beside the bibliography it cites
+SEED_FILE = Path(__file__).with_name("seed.json")
+#: the longest a category's label, a source's passage and a category's claim, a form's text, a step's literal argument
+#: and a term may be, in characters, and the most steps a form may have: only a quotation carries a work's words, and
+#: it is capped by ``texts.MAX_QUOTE`` (a passage is a locator, capped and never checked for copying)
 MAX_LABEL = 80
 MAX_PASSAGE = 120
 MAX_CLAIM = 400
@@ -70,7 +79,17 @@ MAX_FORM_TEXT = 120
 MAX_LITERAL = 80
 MAX_TERM = 40
 MAX_STEPS = 3
-_CATEGORY_CAPS = (("label", MAX_LABEL), ("passage", MAX_PASSAGE), ("claim", MAX_CLAIM))
+#: the fields of a category checked for their cap and for copying the works it cites
+_CATEGORY_CAPS = (("label", MAX_LABEL), ("claim", MAX_CLAIM))
+
+
+@dataclass(frozen=True)
+class Source:
+    work: str  # a Work id from the bibliography
+    # where in the work (page, chapter or post title), free text: a locator
+    passage: str
+    quote: str  # verbatim, at most 300 characters
+    quote_sha256: str  # sha256 of squash(quote), hex
 
 
 @dataclass(frozen=True)
@@ -79,11 +98,13 @@ class Category:
     topic: str  # one of TOPICS
     state: str  # one of STATES
     label: str  # short name, written by a model or a person
-    claim: str  # the compressed statement of what the work says
-    work: str  # a Work id from the bibliography
-    passage: str  # where in the work (page, chapter or post title), free text
-    quote: str  # verbatim, at most 300 characters
-    quote_sha256: str  # sha256 of squash(quote), hex
+    claim: str  # the compressed statement of the view the works hold
+    # one or more: each work it cites, with a passage and a quotation
+    sources: tuple[Source, ...]
+    says: tuple[str, ...] = ()  # everyday phrasings, taught to the category grammar
+    # the id of the category it hangs under, or "" (a meaning; a position may)
+    under: str = ""
+    other_topic: str = ""  # a link's other topic; "" for every other state
     opposes: tuple[str, ...] = ()  # category ids
     opposition: Literal["cited", "inferred"] | None = (
         None  # required when opposes is not empty
@@ -154,6 +175,40 @@ def term_problems(term: Term, categories: Mapping[str, Category]) -> list[str]:
     """Every problem of ``term`` taken on its own, one plain sentence each: not one word, an unknown topic, a category
     that is unknown or not a meaning. ``categories`` maps the ids it may name."""
     return [sentence for _, sentence in _term_checks([term], categories)]
+
+
+def literal_problems(form: Form) -> list[str]:
+    """Each literal argument of ``form``'s steps that is not words of the form's text, one plain sentence each. A
+    literal (an argument that names no slot and is not the reader's ``ASKED_ABOUT``) must occur in the text outside its
+    slots, as whole words, case and spacing aside: the words a reading records must be words the person said, or the
+    table cannot find them in the sentence (a form's literal found nowhere in its turn miscounts). This check is not
+    part of ``Seed.problems`` or ``form_problems``: the conversion of the synthesised seed and its tests run it on the
+    shipped forms."""
+    literals: list[str] = []
+    at = 0
+    for match in _SLOT.finditer(form.text):
+        literals.append(form.text[at : match.start()])
+        at = match.end()
+    literals.append(form.text[at:])
+    out: list[str] = []
+    for number, step in enumerate(form.steps, start=1):
+        for value in step.args.values():
+            words = value.split()
+            if (
+                not words
+                or value == ASKED_ABOUT
+                or _SLOT.fullmatch(value.strip()) is not None
+            ):
+                continue
+            run = re.compile(
+                r"(?<![^\W_])" + r"\s+".join(map(re.escape, words)) + r"(?![^\W_])",
+                re.IGNORECASE,
+            )
+            if not any(run.search(literal) for literal in literals):
+                out.append(
+                    f"form {form.text!r}, step {number}: the literal {value!r} is not words of the form's text"
+                )
+    return out
 
 
 def quote_sha256(quote: str) -> str:
@@ -253,33 +308,19 @@ def _category_checks(
         for field, cap in _CATEGORY_CAPS:
             if len(getattr(c, field)) > cap:
                 yield False, f"{name}: its {field} is longer than {cap} characters"
+        if not c.sources:
+            yield False, f"{name} cites no source"
+        for number, source in enumerate(c.sources, start=1):
+            yield from _source_checks(f"{name}, source {number}", source, texts)
         if texts is not None:
-            if c.work not in texts:
-                yield False, f"{name}: the work {c.work!r} is not among the texts"
-            elif len(c.quote) > MAX_QUOTE:
-                yield (
-                    False,
-                    f"{name}: the quotation is longer than {MAX_QUOTE} characters",
-                )
-            elif not verify_quote(texts[c.work], c.quote):
-                yield (
-                    False,
-                    f"{name}: the quotation is not found in the work {c.work!r}",
-                )
-            elif not quote_is_substantial(texts[c.work], c.quote):
-                yield False, f"{name}: the quotation is too short or cuts a word"
-            if c.work in texts:
+            for work in dict.fromkeys(s.work for s in c.sources if s.work in texts):
                 for field, _ in _CATEGORY_CAPS:
-                    if copies_text(texts[c.work], getattr(c, field)):
+                    if copies_text(texts[work], getattr(c, field)):
                         yield (
                             False,
-                            f"{name}: its {field} copies {COPY_RUN} or more consecutive words of the work",
+                            f"{name}: its {field} copies {COPY_RUN} or more consecutive words of the work {work!r}",
                         )
-            if c.quote_sha256 != _sha256(c.quote):
-                yield (
-                    False,
-                    f"{name}: quote_sha256 is not the sha256 of the squashed quotation",
-                )
+        yield from _tree_checks(c, known)
         for other in c.opposes:
             if other == c.id:
                 yield False, f"{name} opposes itself"
@@ -292,6 +333,81 @@ def _category_checks(
             )
         if c.opposition is not None and not c.opposes:
             yield False, f"{name} gives an opposition but opposes nothing"
+
+
+def _source_checks(
+    where: str, source: Source, texts: Mapping[str, str] | None
+) -> Iterator[tuple[bool, str]]:
+    """One source's checks: its passage's cap; with ``texts``, its work among them, its quotation within
+    ``MAX_QUOTE``, found in that work and substantial, and its ``quote_sha256``. A passage is a locator (a post or
+    essay title can be twelve words of the work and more), never checked for copying."""
+    if len(source.passage) > MAX_PASSAGE:
+        yield False, f"{where}: its passage is longer than {MAX_PASSAGE} characters"
+    if texts is None:
+        return
+    if source.work not in texts:
+        yield False, f"{where}: the work {source.work!r} is not among the texts"
+    elif len(source.quote) > MAX_QUOTE:
+        yield False, f"{where}: the quotation is longer than {MAX_QUOTE} characters"
+    elif not verify_quote(texts[source.work], source.quote):
+        yield (
+            False,
+            f"{where}: the quotation is not found in the work {source.work!r}",
+        )
+    elif not quote_is_substantial(texts[source.work], source.quote):
+        yield False, f"{where}: the quotation is too short or cuts a word"
+    if source.quote_sha256 != _sha256(source.quote):
+        yield (
+            False,
+            f"{where}: quote_sha256 is not the sha256 of the squashed quotation",
+        )
+
+
+def _tree_checks(
+    c: Category, known: Mapping[str, Category]
+) -> Iterator[tuple[bool, str]]:
+    """Where ``c`` hangs and what it links to: a meaning under nothing; a position under a meaning of its topic or
+    nothing; a reason, objection, condition or link under a position of its topic; an example under a reason of its
+    topic (``schema.PARENT``). A link names its other topic, one of ``TOPICS`` and not its own; no other state names
+    one. A category of an unknown state is reported as that (a structural problem) and not here."""
+    name = f"category {c.id!r}"
+    if c.state not in PARENT:
+        return
+    parent_state = PARENT[c.state]
+    if parent_state is None:
+        if c.under:
+            yield False, f"{name}: a meaning hangs under nothing, not {c.under!r}"
+    elif not c.under:
+        if c.state != "position":
+            yield (
+                False,
+                f"{name} hangs under nothing; a {c.state} hangs under a {parent_state}",
+            )
+    else:
+        parent = known.get(c.under)
+        wanted = (
+            "a meaning or nothing" if c.state == "position" else f"a {parent_state}"
+        )
+        if parent is None:
+            yield False, f"{name} hangs under {c.under!r}, which is not a category"
+        elif parent.state != parent_state:
+            yield (
+                False,
+                f"{name} hangs under {c.under!r}, a {parent.state} category; a {c.state} hangs under {wanted}",
+            )
+        elif parent.topic != c.topic:
+            yield (
+                False,
+                f"{name} hangs under {c.under!r}, a category of another topic",
+            )
+    if c.state == "link":
+        if c.other_topic not in TOPICS or c.other_topic == c.topic:
+            yield (
+                False,
+                f"{name}: a link names its other topic (other_topic), one of {list(TOPICS)} and not its own",
+            )
+    elif c.other_topic:
+        yield False, f"{name}: only a link names an other topic, not a {c.state}"
 
 
 def _form_checks(
@@ -514,30 +630,40 @@ def _optional_string(value: object, where: str) -> str | None:
     return value
 
 
-_CATEGORY_TEXT = (
-    "id",
-    "topic",
-    "state",
-    "label",
-    "claim",
-    "work",
-    "passage",
-    "quote",
-    "quote_sha256",
-)
+_CATEGORY_TEXT = ("id", "topic", "state", "label", "claim")
+_SOURCE_TEXT = ("work", "passage", "quote", "quote_sha256")
+
+
+def _source(row: object, where: str) -> Source:
+    data = _fields(row, where, dict.fromkeys(_SOURCE_TEXT, str))
+    return Source(**{field: data[field] for field in _SOURCE_TEXT})
 
 
 def _category(row: object, where: str) -> Category:
     data = _fields(
-        row, where, dict.fromkeys(_CATEGORY_TEXT, str), ("opposes", "opposition")
+        row,
+        where,
+        {**dict.fromkeys(_CATEGORY_TEXT, str), "sources": list},
+        ("says", "under", "other_topic", "opposes", "opposition"),
     )
     opposition = data.get("opposition")
     if opposition is not None and opposition not in OPPOSITIONS:
         raise SeedError(
             f"{where}: opposition is not one of {list(OPPOSITIONS)} or null"
         )
+    for field in ("under", "other_topic"):
+        if not isinstance(data.get(field, ""), str):
+            raise SeedError(f"{where}: {field!r} is not a str")
+    sources = cast(list[object], data["sources"])
     return Category(
         **{field: data[field] for field in _CATEGORY_TEXT},
+        sources=tuple(
+            _source(source, f"{where}, source {n}")
+            for n, source in enumerate(sources, start=1)
+        ),
+        says=_strings(data.get("says", []), f"{where}: says"),
+        under=cast(str, data.get("under", "")),
+        other_topic=cast(str, data.get("other_topic", "")),
         opposes=_strings(data.get("opposes", []), f"{where}: opposes"),
         opposition=cast(Literal["cited", "inferred"] | None, opposition),
     )
@@ -605,6 +731,12 @@ def load_seed(path: Path) -> Seed:
 def _category_json(c: Category) -> dict[str, Any]:
     return {
         **{field: getattr(c, field) for field in _CATEGORY_TEXT},
+        "sources": [
+            {field: getattr(s, field) for field in _SOURCE_TEXT} for s in c.sources
+        ],
+        "says": list(c.says),
+        "under": c.under,
+        "other_topic": c.other_topic,
         "opposes": list(c.opposes),
         "opposition": c.opposition,
     }

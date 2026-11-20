@@ -28,6 +28,7 @@ from construction_games.seed.model import (
     Category,
     Form,
     Seed,
+    Source,
     Step,
     Term,
     dump_seed,
@@ -225,10 +226,14 @@ def test_a_verified_category_is_kept_with_its_work_and_a_deterministic_id():
             state="position",
             label="One ledger, every grower!",
             claim="the claim of c1",
-            work="w-alpha",
-            passage="the first page",
-            quote=LEDGER,
-            quote_sha256=quote_sha256(LEDGER),
+            sources=(
+                Source(
+                    work="w-alpha",
+                    passage="the first page",
+                    quote=LEDGER,
+                    quote_sha256=quote_sha256(LEDGER),
+                ),
+            ),
         ),
     )
 
@@ -354,7 +359,7 @@ def test_duplicate_categories_are_merged_by_id():
     assert dropped == []
     ledger, ladders, channels = seed.categories
     assert ledger.id == cid(LONG_WORK, "one-ledger")
-    assert (ledger.label, ledger.claim, ledger.quote) == (
+    assert (ledger.label, ledger.claim, ledger.sources[0].quote) == (
         "One ledger",
         "the claim of p",
         LEDGER,
@@ -382,7 +387,7 @@ def test_the_same_label_with_a_different_quote_gets_a_suffixed_id():
         works=(LONG_WORK,),
     )
     assert dropped == []
-    assert [(c.id, c.quote) for c in seed.categories] == [
+    assert [(c.id, c.sources[0].quote) for c in seed.categories] == [
         (cid(LONG_WORK, "one-ledger-2"), CHANNELS),
         (cid(LONG_WORK, "one-ledger"), LEDGER),
         (
@@ -456,8 +461,16 @@ LEDGER_VIEW = cat("v", LEDGER, label="one ledger")
 CHANNEL_REASON = cat("r", CHANNELS, label="no owners", state="reason")
 LEDGER_ID = cid(ALPHA, "one-ledger")
 CHANNEL_ID = cid(ALPHA, "no-owners", state="reason")
+#: the superseded proposer keeps a reason category that hangs under nothing, which the tree rule refuses: its final
+#: check raises (S1 rulings 3 and 7; the proposer is kept, not repaired)
+SUPERSEDED = pytest.mark.xfail(
+    strict=True,
+    raises=SeedError,
+    reason="S1 rulings 3 and 7: the superseded proposer's reason category hangs under nothing",
+)
 
 
+@SUPERSEDED
 def test_a_kept_form_cites_the_kept_categories_its_keys_name():
     seed, dropped = run(
         proposal(
@@ -536,6 +549,7 @@ def test_a_form_citing_a_dropped_category_is_dropped():
     ]
 
 
+@SUPERSEDED
 @pytest.mark.parametrize(
     ("bad", "reason"),
     [
@@ -825,7 +839,9 @@ def test_a_proposal_not_of_the_shape_drops_its_chunk(reply: Any, reason: str):
     seed, dropped = run(
         reply, proposal(cat("c", VILLAGE, label="kept")), works=(ALPHA, BETA)
     )
-    assert [c.work for c in seed.categories] == ["w-beta"]  # the next chunk is read
+    assert [c.sources[0].work for c in seed.categories] == [
+        "w-beta"
+    ]  # the next chunk is read
     assert dropped == [Dropped("w-alpha", 1, "chunk", "", reason)]
 
 
@@ -969,6 +985,7 @@ def test_an_interrupted_run_resumes_from_the_cache(tmp_path: Path):
 # -- the returned seed -----------------------------------------------------------------------------------------------
 
 
+@SUPERSEDED
 def test_the_returned_seed_has_no_problems(tmp_path: Path):
     seed, dropped = run(
         proposal(
@@ -1238,7 +1255,7 @@ def test_without_texts_each_work_is_read_from_its_file(tmp_path: Path):
     works = load_bibliography(bibliography(tmp_path))
     proposer = Scripted(proposal(cat("c", LEDGER, label="ledger")), *[proposal()] * 3)
     seed, dropped = propose_seed(works, proposer, None)
-    assert [c.work for c in seed.categories] == ["w-alpha"] and dropped == []
+    assert [c.sources[0].work for c in seed.categories] == ["w-alpha"] and dropped == []
     assert [work for work, _, _ in proposer.calls] == ["w-alpha", *["w-long"] * 3]
     _ = (tmp_path / "w-long.txt").write_text("a changed work", encoding="utf-8")
     with pytest.raises(SeedError, match="sha256"):
@@ -1680,7 +1697,7 @@ def test_a_quotation_of_four_whole_words_is_kept():
     seed, dropped = run(
         proposal(cat("c1", "depots make every repair", label="four words"))
     )
-    assert [c.quote for c in seed.categories] == [
+    assert [c.sources[0].quote for c in seed.categories] == [
         "depots make every repair"
     ] and dropped == []
 
@@ -2056,7 +2073,7 @@ def test_the_chunk_a_proposer_is_given_holds_no_control_or_format_character(
     )
     [(_, chunk, _)] = proposer.calls
     assert chunk == SOFT_CLEAN and "\u00ad" not in chunk and "\u200b" not in chunk
-    assert [c.quote for c in seed.categories] == [quote] and dropped == []
+    assert [c.sources[0].quote for c in seed.categories] == [quote] and dropped == []
     assert verify_quote(
         SOFT_TEXT, quote
     )  # verified against the work's text as load_text gives it

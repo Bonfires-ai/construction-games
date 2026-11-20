@@ -555,19 +555,30 @@ def test_the_model_sees_the_categories_the_persons_words_echoed(tmp_path: Path):
 
     from construction_games.interview.grade import Standing
     from construction_games.interview.harness import Harness
-    from construction_games.seed.model import Category
+    from construction_games.seed.model import Category, Source
 
     quote = "an invented passage about many hands"
+    other = "another invented passage about many hands"
     echoed = Category(
         id="c-many-hands",
         topic=TOPIC,
         state="position",
         label="Many hands are slow",
         claim="Work shared by many hands moves slowly.",
-        work="w-invented-work",
-        passage="chapter two",
-        quote=quote,
-        quote_sha256=hashlib.sha256(quote.encode("utf-8")).hexdigest(),
+        sources=(
+            Source(
+                work="w-invented-work",
+                passage="chapter two",
+                quote=quote,
+                quote_sha256=hashlib.sha256(quote.encode("utf-8")).hexdigest(),
+            ),
+            Source(
+                work="w-second-work",
+                passage="chapter nine",
+                quote=other,
+                quote_sha256=hashlib.sha256(other.encode("utf-8")).hexdigest(),
+            ),
+        ),
     )
     s = Session(tmp_path)
     harness = Harness(
@@ -591,11 +602,14 @@ def test_the_model_sees_the_categories_the_persons_words_echoed(tmp_path: Path):
     # read by a construction (a seed form's: no check), and the meaning is still open
     assert agent.reply(harness, HOLD) == "And what does decentralization mean to you?"
     system = model.requests[1]["messages"][0]["content"]
-    for part in (echoed.label, echoed.work, echoed.passage, echoed.claim):
+    for part in (echoed.label, echoed.claim):
         assert part in system
+    for source in echoed.sources:  # every work it cites, with its passage
+        assert source.work in system and source.passage in system
     assert "reflection" in system and "attribute" in system
-    assert echoed.quote not in system
+    assert all(source.quote not in system for source in echoed.sources)
     # a turn that brings no entry cites nothing
     _ = agent.reply(harness, UNREAD)
     quiet = model.requests[3]["messages"][0]["content"]
-    assert echoed.label not in quiet and echoed.work not in quiet
+    assert echoed.label not in quiet
+    assert all(source.work not in quiet for source in echoed.sources)
