@@ -233,6 +233,21 @@ def test_opposition_values_that_differ_within_a_category_stop_the_conversion():
         _ = convert_seed.convert({"categories": [two]}, TEXTS, keep_all_but_yes)
 
 
+def test_an_opposition_value_that_is_neither_cited_nor_inferred_stops_the_conversion():
+    """One value, but not one the model knows: the message names the allowed values, not a count."""
+    odd = row(
+        "decentralization.position.one-gardener",
+        "position",
+        opposes=[{"id": "decentralization.position.a", "opposition": "guessed"}],
+    )
+    with pytest.raises(SeedError) as raised:
+        _ = convert_seed.convert({"categories": [odd]}, TEXTS, keep_all_but_yes)
+    assert str(raised.value).endswith(
+        "its opposition is not one of ['cited', 'inferred']"
+    )
+    assert "opposition values" not in str(raised.value)
+
+
 def test_a_grid_missing_a_field_stops_the_conversion():
     broken = row("decentralization.meaning.many-feet", "meaning")
     del broken["under"]

@@ -4483,34 +4483,6 @@
   ],
   "forms": [
     {
-      "answers": null,
-      "steps": [
-        {
-          "args": {
-            "about": "{X}",
-            "text": "{Y}"
-          },
-          "category": null,
-          "tool": "mean"
-        }
-      ],
-      "text": "{X} means {Y:clause}"
-    },
-    {
-      "answers": null,
-      "steps": [
-        {
-          "args": {
-            "about": "{X}",
-            "text": "{Y}"
-          },
-          "category": null,
-          "tool": "mean"
-        }
-      ],
-      "text": "{X} is about {Y:clause}"
-    },
-    {
       "answers": "meaning",
       "steps": [
         {
@@ -4523,104 +4495,6 @@
         }
       ],
       "text": "it means {Y:clause}"
-    },
-    {
-      "answers": null,
-      "steps": [
-        {
-          "args": {
-            "about": "{X}",
-            "text": "{Y}"
-          },
-          "category": null,
-          "tool": "hold"
-        }
-      ],
-      "text": "{X} should {Y:clause}"
-    },
-    {
-      "answers": null,
-      "steps": [
-        {
-          "args": {
-            "about": "{X}",
-            "text": "{Y}"
-          },
-          "category": null,
-          "tool": "hold"
-        }
-      ],
-      "text": "{X} has to {Y:clause}"
-    },
-    {
-      "answers": null,
-      "steps": [
-        {
-          "args": {
-            "about": "{X}",
-            "text": "{Y}"
-          },
-          "category": null,
-          "tool": "hold"
-        }
-      ],
-      "text": "{X} is too {Y}"
-    },
-    {
-      "answers": null,
-      "steps": [
-        {
-          "args": {
-            "about": "{X}",
-            "text": "{Y}"
-          },
-          "category": null,
-          "tool": "hold"
-        }
-      ],
-      "text": "I think {X} should {Y:clause}"
-    },
-    {
-      "answers": null,
-      "steps": [
-        {
-          "args": {
-            "about": "{X}",
-            "text": "{Y}"
-          },
-          "category": null,
-          "tool": "hold"
-        }
-      ],
-      "text": "I think {X} has to {Y:clause}"
-    },
-    {
-      "answers": null,
-      "steps": [
-        {
-          "args": {
-            "about": "{X}",
-            "text": "{Y}"
-          },
-          "category": null,
-          "tool": "hold"
-        }
-      ],
-      "text": "I think {X} is too {Y}"
-    },
-    {
-      "answers": null,
-      "steps": [
-        {
-          "args": {
-            "about": "{X}",
-            "text": "{Y}"
-          },
-          "category": null,
-          "tool": "ground"
-        }
-      ],
-      "text": "{X} is good because {Y:clause}"
     },
     {
       "answers": "reason",
@@ -4651,20 +4525,6 @@
       "text": "the reason is {Y:clause}"
     },
     {
-      "answers": null,
-      "steps": [
-        {
-          "args": {
-            "about": "{X}",
-            "text": "{Y}"
-          },
-          "category": null,
-          "tool": "object"
-        }
-      ],
-      "text": "the problem with {X} is that {Y:clause}"
-    },
-    {
       "answers": "objection",
       "steps": [
         {
@@ -4677,34 +4537,6 @@
         }
       ],
       "text": "the problem is {Y:clause}"
-    },
-    {
-      "answers": "objection",
-      "steps": [
-        {
-          "args": {
-            "about": "asked",
-            "text": "{Y}"
-          },
-          "category": null,
-          "tool": "object"
-        }
-      ],
-      "text": "but {Y:clause}"
-    },
-    {
-      "answers": null,
-      "steps": [
-        {
-          "args": {
-            "about": "{X}",
-            "text": "{Y}"
-          },
-          "category": null,
-          "tool": "qualify"
-        }
-      ],
-      "text": "{X} only works if {Y:clause}"
     },
     {
       "answers": "condition",
@@ -4789,36 +4621,6 @@
         }
       ],
       "text": "for instance, {Y:clause}"
-    },
-    {
-      "answers": null,
-      "steps": [
-        {
-          "args": {
-            "about": "{X}",
-            "text": "{Y}",
-            "to": "{Y}"
-          },
-          "category": null,
-          "tool": "link"
-        }
-      ],
-      "text": "{X} is tied to {Y}"
-    },
-    {
-      "answers": null,
-      "steps": [
-        {
-          "args": {
-            "about": "{X}",
-            "text": "{Y}",
-            "to": "{Y}"
-          },
-          "category": null,
-          "tool": "link"
-        }
-      ],
-      "text": "{X} goes hand in hand with {Y}"
     }
   ],
   "terms": []

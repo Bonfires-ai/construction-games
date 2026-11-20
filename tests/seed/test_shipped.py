@@ -23,7 +23,7 @@ from construction_games.analysis.categories import (
 )
 from construction_games.analysis.category_grammar import Category as Phrased
 from construction_games.analysis.category_grammar import Kept, build_categories
-from construction_games.interview.reader import ASKED_ABOUT, SLOT, Reader
+from construction_games.interview.reader import ASKED_ABOUT, Reader
 from construction_games.interview.schema import TOOL_STATE
 from construction_games.seed.model import (
     MAX_PASSAGE,
@@ -65,21 +65,20 @@ def test_several_categories_cite_more_than_one_work():
 
 def test_every_shipped_form_is_generic():
     """No form carries a category; no step has a literal but the reader's ``ASKED_ABOUT``, and none that is not words
-    of its text; every state has forms, a link's only main forms (its tool takes ``to``)."""
+    of its text. Every form is an answer form (read only when its own state was asked: the only forms that file no
+    ordinary sentence under another state, ``ORDINARY``), so positions and links have none: the agent reads them."""
     assert SEED.forms
     for form in SEED.forms:
         assert literal_problems(form) == [], form.text
+        assert form.answers == TOOL_STATE[form.steps[0].tool], form.text
         for step in form.steps:
             assert step.category is None, form.text
             assert all(
                 value == ASKED_ABOUT or value.startswith("{")
                 for value in step.args.values()
             ), form.text
-    states = Counter(TOOL_STATE[form.steps[0].tool] for form in SEED.forms)
-    assert set(states) == set(TOOL_STATE.values())
-    assert all(
-        form.answers is None for form in SEED.forms if form.steps[0].tool == "link"
-    )
+    states = Counter(form.answers for form in SEED.forms)
+    assert set(states) == set(TOOL_STATE.values()) - {"position", "link"}
 
 
 def test_the_shipped_forms_are_the_conversions():
@@ -139,41 +138,12 @@ def _effects(
     ]
 
 
-#: (an invented sentence, what was asked, the effects it reads to): one or more per form, and the "I think" forms
+#: (an invented sentence, what was asked, the effects it reads to): one or more per form, then the limits pinned
 READS: list[tuple[str, tuple[str, str] | None, list[tuple[str, str, str]]]] = [
-    (
-        "decentralization means nobody is in charge.",
-        None,
-        [("mean", "decentralization", "nobody is in charge")],
-    ),
-    (
-        "ethereum is about who holds the keys.",
-        None,
-        [("mean", "ethereum", "who holds the keys")],
-    ),
     (
         "it means shared control.",
         ("meaning", "decentralization"),
         [("mean", "decentralization", "shared control")],
-    ),
-    ("ethereum should stay simple.", None, [("hold", "ethereum", "stay simple")]),
-    ("the base layer has to stay small.", None, [("hold", "base layer", "stay small")]),
-    ("ethereum is too expensive.", None, [("hold", "ethereum", "expensive")]),
-    (
-        "I think ethereum should stay simple.",
-        None,
-        [("hold", "ethereum", "stay simple")],
-    ),
-    (
-        "I think the base layer has to stay small.",
-        None,
-        [("hold", "base layer", "stay small")],
-    ),
-    ("I think ethereum is too expensive.", None, [("hold", "ethereum", "expensive")]),
-    (
-        "ethereum is good because nobody owns it.",
-        None,
-        [("ground", "ethereum", "nobody owns it")],
     ),
     (
         "because nobody owns it.",
@@ -186,24 +156,9 @@ READS: list[tuple[str, tuple[str, str] | None, list[tuple[str, str, str]]]] = [
         [("ground", "ethereum", "that nobody owns it")],
     ),
     (
-        "the problem with ethereum is that the fees are high.",
-        None,
-        [("object", "ethereum", "the fees are high")],
-    ),
-    (
         "the problem is that the fees are high.",
         ("objection", "ethereum"),
         [("object", "ethereum", "that the fees are high")],
-    ),
-    (
-        "but the fees are high.",
-        ("objection", "ethereum"),
-        [("object", "ethereum", "the fees are high")],
-    ),
-    (
-        "decentralization only works if people care.",
-        None,
-        [("qualify", "decentralization", "people care")],
     ),
     (
         "only if people care.",
@@ -235,56 +190,328 @@ READS: list[tuple[str, tuple[str, str] | None, list[tuple[str, str, str]]]] = [
         ("example", "the fees"),
         [("exemplify", "the fees", "uniswap")],
     ),
-    (
-        "ethereum is tied to decentralization.",
-        None,
-        [("link", "ethereum", "decentralization")],
-    ),
-    (
-        "cosmolocalism goes hand in hand with decentralization.",
-        None,
-        [("link", "cosmolocalism", "decentralization")],
-    ),
-    # limits pinned, for the live run: an opener other than "I think" lands in about; an answer form is read only
-    # when its state was asked
-    (
-        "but ethereum should stay simple.",
-        None,
-        [("hold", "but ethereum", "stay simple")],
-    ),
-    (
-        "honestly ethereum should stay simple.",
-        None,
-        [("hold", "honestly ethereum", "stay simple")],
-    ),
-    (
-        "I think that ethereum should stay simple.",
-        None,
-        [("hold", "that ethereum", "stay simple")],
-    ),
+    # limits pinned, for the live run: an opener before an answer form leaves the sentence unread; an answer form is
+    # read only when its own state was asked; a sentence with no answer form's opening is unread, whatever it says
+    # (no main form ships, so an opener can no longer land in about); a sentence opening with "No" peels off a reply
+    ("Well, because nobody owns it.", ("reason", "ethereum"), []),
+    ("Sure, but the fees are high.", ("objection", "ethereum"), []),
+    ("Mainly because it's cheaper.", ("reason", "ethereum"), []),
     ("because nobody owns it.", None, []),
-    # and of two forms whose literals a sentence holds, the one with more literal characters reads it: a meaning that
-    # holds "should" reads as a position
-    (
-        "decentralization means people should decide.",
-        None,
-        [("hold", "decentralization means people", "decide")],
-    ),
+    ("because nobody owns it.", ("objection", "ethereum"), []),
+    ("it means shared control.", ("reason", "ethereum"), []),
+    ("decentralization means nobody is in charge.", None, []),
+    ("To me, decentralization means power is spread out.", None, []),
+    ("Ethereum should stay simple.", None, []),
+    ("No company should run ethereum.", None, []),
 ]
 
-
-def _plain(phrasing: str) -> bool:
-    """Whether no main form's literal words occur in ``phrasing`` (whole words, case aside): then, inside
-    "<topic> means <phrasing>.", only the meaning form reads the sentence (see the last row of ``READS``)."""
-    for form in SEED.forms:
-        if form.answers is not None:
-            continue
-        for literal in SLOT.split(form.text)[::3]:
-            words = literal.split()
-            run = r"(?<![^\W_])" + r"\s+".join(map(re.escape, words)) + r"(?![^\W_])"
-            if words and re.search(run, phrasing, re.IGNORECASE):
-                return False
-    return True
+#: a negation in what a person said: a reading of a negated sentence must keep it in the text it records
+_NEGATION = re.compile(
+    r"\b(?:no|not|never|nobody|nothing|none|neither|nor|cannot)\b|n't", re.IGNORECASE
+)
+D, E, C = "decentralization", "ethereum", "cosmolocalism"
+#: ordinary interview sentences (invented; the S1 review's probe sentences and more), each with what was asked, the
+#: state a person saying it means, and whether it is negated. A shipped form may leave any of them unread; it may never
+#: read one under another state, nor record a negated one without its negation.
+ORDINARY: list[tuple[str, tuple[str, str] | None, str, bool]] = [
+    # meanings
+    ("decentralization means nobody is in charge.", None, "meaning", True),
+    ("Decentralization means that power is spread out.", None, "meaning", False),
+    ("To me, decentralization means power is spread out.", None, "meaning", False),
+    ("For me decentralization is about who holds the keys.", None, "meaning", False),
+    ("It means nobody can shut it down.", ("meaning", D), "meaning", True),
+    ("Ethereum means different things to different people.", None, "meaning", False),
+    ("I think decentralization means nobody is in charge.", None, "meaning", True),
+    (
+        "decentralization means people should decide for themselves.",
+        None,
+        "meaning",
+        False,
+    ),
+    (
+        "cosmolocalism means you share designs globally and build locally.",
+        None,
+        "meaning",
+        False,
+    ),
+    (
+        "Well, cosmolocalism is about local production with global knowledge.",
+        None,
+        "meaning",
+        False,
+    ),
+    ("it's about who holds the keys.", ("meaning", E), "meaning", False),
+    (
+        "Basically it means communities run their own stuff.",
+        ("meaning", C),
+        "meaning",
+        False,
+    ),
+    (
+        "decentralization means no single company has to be trusted.",
+        None,
+        "meaning",
+        True,
+    ),
+    ("ethereum is a world computer.", ("meaning", E), "meaning", False),
+    ("decentralization means that no one should be in charge.", None, "meaning", True),
+    ("ethereum means anyone should be able to build on it.", None, "meaning", False),
+    (
+        "cosmolocalism means production should happen close to home.",
+        None,
+        "meaning",
+        False,
+    ),
+    (
+        "decentralization means power should be spread out.",
+        ("meaning", D),
+        "meaning",
+        False,
+    ),
+    ("decentralization means power should be spread out.", None, "meaning", False),
+    ("decentralization means no one is too powerful.", None, "meaning", True),
+    ("ethereum means a ledger that is too hard to censor.", None, "meaning", False),
+    ("decentralization means nobody has to ask permission.", None, "meaning", True),
+    (
+        "cosmolocalism means communities have to make their own things.",
+        None,
+        "meaning",
+        False,
+    ),
+    (
+        "decentralization means a network that only works if many people run it.",
+        None,
+        "meaning",
+        False,
+    ),
+    ("ethereum means money that works because of math.", None, "meaning", False),
+    ("decentralization is about how power should be shared.", None, "meaning", False),
+    ("it means nobody should own the network.", ("meaning", D), "meaning", True),
+    ("No one can shut it down.", ("meaning", D), "meaning", True),
+    ("decentralization means no one can shut it down.", None, "meaning", True),
+    # positions
+    ("Ethereum should stay simple.", None, "position", False),
+    ("I think ethereum should focus on the base layer.", None, "position", False),
+    ("I believe ethereum should stay neutral.", None, "position", False),
+    ("Honestly, ethereum is too expensive for normal people.", None, "position", False),
+    ("We should keep the base layer small.", None, "position", False),
+    ("Decentralization has to come first.", None, "position", False),
+    ("I don't think ethereum should change much.", None, "position", True),
+    ("ethereum shouldn't change much.", None, "position", True),
+    ("ethereum should not change much.", None, "position", True),
+    ("Ethereum must stay neutral.", None, "position", False),
+    ("Ethereum needs to scale.", None, "position", False),
+    ("Ethereum's too slow.", None, "position", False),
+    ("Decentralization is too often just marketing.", None, "position", False),
+    ("It should be cheaper.", None, "position", False),
+    (
+        "Ethereum should stay simple because complexity breeds bugs.",
+        None,
+        "position",
+        False,
+    ),
+    ("I think that cosmolocalism should start with food.", None, "position", False),
+    ("Communities should run their own infrastructure.", None, "position", False),
+    ("cosmolocalism has to start with food.", None, "position", False),
+    ("Yeah, I think decentralization should be the default.", None, "position", False),
+    ("So ethereum has to stay credibly neutral.", None, "position", False),
+    ("No single company should run the network.", None, "position", True),
+    ("No company should run ethereum.", None, "position", True),
+    ("No company should run ethereum.", ("position", E), "position", True),
+    ("Ethereum is good for the world.", ("position", E), "position", False),
+    # reasons
+    ("Because nobody owns it.", ("reason", E), "reason", True),
+    (
+        "Because if one company controls it they can censor you.",
+        ("reason", E),
+        "reason",
+        False,
+    ),
+    ("The reason is that banks can freeze your money.", ("reason", E), "reason", False),
+    ("Ethereum is good because anyone can build on it.", None, "reason", False),
+    (
+        "Well, because otherwise a few people decide for everyone.",
+        ("reason", D),
+        "reason",
+        False,
+    ),
+    ("Mainly because it's cheaper.", ("reason", E), "reason", False),
+    ("Decentralization matters because power corrupts.", None, "reason", False),
+    ("Because ethereum has to stay neutral.", ("reason", E), "reason", False),
+    ("Because I think ethereum should be neutral.", ("reason", E), "reason", False),
+    ("I think ethereum is good because anyone can build on it.", None, "reason", False),
+    (
+        "Because it is too easy to censor a single server.",
+        ("reason", D),
+        "reason",
+        False,
+    ),
+    ("Because no one can shut it down.", ("reason", D), "reason", True),
+    ("Because it is tied to decentralization.", ("reason", E), "reason", False),
+    (
+        "Because it only works if people trust each other.",
+        ("reason", D),
+        "reason",
+        False,
+    ),
+    ("Because it is about who holds the keys.", ("reason", E), "reason", False),
+    (
+        "Because decentralization goes hand in hand with freedom.",
+        ("reason", C),
+        "reason",
+        False,
+    ),
+    (
+        "Because decentralization means nobody can censor you.",
+        ("reason", E),
+        "reason",
+        True,
+    ),
+    (
+        "Well, that means a few people decide for everyone.",
+        ("reason", D),
+        "reason",
+        False,
+    ),
+    (
+        "The problem with banks is that they can freeze your money.",
+        ("reason", D),
+        "reason",
+        False,
+    ),
+    (
+        "The problem with one company is that it can censor you.",
+        ("reason", E),
+        "reason",
+        False,
+    ),
+    ("That is good because nobody owns it.", ("reason", E), "reason", True),
+    # objections
+    (
+        "The problem with decentralization is that nobody is accountable.",
+        None,
+        "objection",
+        True,
+    ),
+    (
+        "But nobody is accountable when things go wrong.",
+        ("objection", D),
+        "objection",
+        True,
+    ),
+    ("The problem is that it's slow.", ("objection", E), "objection", False),
+    ("But the fees are too high.", ("objection", E), "objection", False),
+    ("But ethereum is too slow.", ("objection", E), "objection", False),
+    ("But ethereum should stay neutral.", ("objection", E), "objection", False),
+    ("But I think ethereum is too slow.", ("objection", E), "objection", False),
+    ("The problem with ethereum is the fees.", None, "objection", False),
+    (
+        "I'd say the problem is that nobody is accountable.",
+        ("objection", D),
+        "objection",
+        True,
+    ),
+    ("Sure, but the fees are high.", ("objection", E), "objection", False),
+    (
+        "The problem is it has to trust a few operators.",
+        ("objection", E),
+        "objection",
+        False,
+    ),
+    ("But it only works if everyone joins.", ("objection", D), "objection", False),
+    (
+        "The problem is it only works if everyone joins.",
+        ("objection", D),
+        "objection",
+        False,
+    ),
+    ("But it is not about the money.", ("objection", E), "objection", True),
+    ("That means nobody is accountable.", ("objection", D), "objection", True),
+    ("But that means nobody can fix it.", ("objection", D), "objection", True),
+    (
+        "But the old way is good because people trust it.",
+        ("objection", E),
+        "objection",
+        False,
+    ),
+    (
+        "Honestly the current system is good because it works.",
+        ("objection", D),
+        "objection",
+        False,
+    ),
+    # conditions
+    ("Only if people actually participate.", ("condition", D), "condition", False),
+    ("As long as the code stays open source.", ("condition", D), "condition", False),
+    ("Decentralization only works if people care about it.", None, "condition", False),
+    ("It only works if the community is small.", ("condition", C), "condition", False),
+    ("Probably only if people care.", ("condition", D), "condition", False),
+    ("Only if the base layer has to stay small.", ("condition", E), "condition", False),
+    ("cosmolocalism only works if designs are open.", None, "condition", False),
+    (
+        "As long as it is tied to real communities.",
+        ("condition", C),
+        "condition",
+        False,
+    ),
+    ("Only if nobody can take it over.", ("condition", D), "condition", True),
+    # examples
+    (
+        "For example, my bank froze my account last year.",
+        ("example", "the fees"),
+        "example",
+        False,
+    ),
+    (
+        "For instance the fab labs in Barcelona.",
+        ("example", "local production"),
+        "example",
+        False,
+    ),
+    (
+        "For instance, the fab labs in Barcelona.",
+        ("example", "local production"),
+        "example",
+        False,
+    ),
+    (
+        "Like when Uniswap launched without permission.",
+        ("example", "the fees"),
+        "example",
+        False,
+    ),
+    (
+        "Yeah, for example Gitcoin funds open source.",
+        ("example", "the fees"),
+        "example",
+        False,
+    ),
+    (
+        "For example I think Gitcoin should get more funding.",
+        ("example", "public goods"),
+        "example",
+        False,
+    ),
+    (
+        "For example ethereum is too slow for payments.",
+        ("example", "the fees"),
+        "example",
+        False,
+    ),
+    ("Take Gitcoin for example.", ("example", "public goods"), "example", False),
+    # links
+    ("Ethereum is tied to decentralization.", None, "link", False),
+    ("Cosmolocalism goes hand in hand with decentralization.", None, "link", False),
+    (
+        "Ethereum is tied to decentralization because it has no owner.",
+        None,
+        "link",
+        True,
+    ),
+    ("I think cosmolocalism is tied to decentralization.", None, "link", False),
+    ("Decentralization is tied to how we organize locally.", None, "link", False),
+    ("Ethereum is closely tied to decentralization.", None, "link", False),
+]
 
 
 @pytest.mark.needs_fcg
@@ -300,9 +527,49 @@ def test_every_shipped_form_is_taught_and_reads_what_it_is_for(interview_engine:
             (sentence, asked, _effects(reader, sentence, asked))
             for sentence, asked, _ in READS
         ]
+        # a sentence opening with "No" peels off a reply "no" whatever follows (K11); the rest is unread
+        peeled = [
+            (r.reply, r.unread) for r in reader.read("No company should run ethereum.")
+        ]
     finally:
         reader.close()
     assert found == READS
+    assert peeled == [("no", False), (None, True)]
+
+
+def misfiled(
+    found: dict[tuple[str, tuple[str, str] | None], list[tuple[str, str, str]]],
+) -> list[tuple[str, tuple[str, str] | None, list[tuple[str, str, str]]]]:
+    """The ``ORDINARY`` sentences whose readings in ``found`` (by sentence and what was asked) are filed under a state
+    the person did not mean, or record a negated sentence without its negation."""
+    return [
+        (sentence, asked, found[(sentence, asked)])
+        for sentence, asked, meant, negated in ORDINARY
+        if any(
+            TOOL_STATE[tool] != meant or (negated and not _NEGATION.search(text))
+            for tool, _, text in found[(sentence, asked)]
+        )
+    ]
+
+
+@pytest.mark.needs_fcg
+def test_no_shipped_form_files_an_ordinary_sentence_wrongly(interview_engine: Any):
+    """A seed form is live and its readings are never checked, so on ordinary interview sentences it may read nothing,
+    but never a state the person did not mean, nor a negated sentence without its negation. Every state a form fills
+    still reads some of them."""
+    from construction_games.seed.build import build_grammar
+
+    reader = build_grammar(SEED, interview_engine).reader()
+    try:
+        found = {
+            (sentence, asked): _effects(reader, sentence, asked)
+            for sentence, asked, _, _ in ORDINARY
+        }
+    finally:
+        reader.close()
+    assert misfiled(found) == []
+    read = {TOOL_STATE[tool] for effects in found.values() for tool, _, _ in effects}
+    assert read == {TOOL_STATE[form.steps[0].tool] for form in SEED.forms}
 
 
 @pytest.mark.needs_fcg
@@ -330,19 +597,22 @@ def test_every_shipped_phrasing_is_taught_in_its_category_grammar(
 def test_an_interview_on_the_shipped_seed_reaches_the_table(
     interview_engine: Any, tmp_path: Path
 ):
-    """The whole path on the shipped seed: a turn read by a seed form, the session replayed, its fill categorised by
-    the category grammar built from the store's root, and the table: the person holds the seed category's cell."""
+    """The whole path on the shipped seed: the meaning asked, the answer read by a seed form, the session replayed, its
+    fill categorised by the category grammar built from the store's root, and the table: the person holds the seed
+    category's cell."""
     from construction_games.analysis.table import build_table, sessions_of
     from construction_games.growth.replay import cached, replay, sessions
     from construction_games.seed.build import build_grammar
-    from tests.growth.test_batch import TOPIC, a_log, said
+    from tests.growth.test_batch import TOPIC, a_log, asked, said
 
     [meaning] = [
-        c
-        for c in SEED.categories
-        if (c.topic, c.state) == (TOPIC, "meaning") and _plain(c.says[0])
+        c for c in SEED.categories if (c.topic, c.state) == (TOPIC, "meaning")
     ][:1]
-    log = a_log(tmp_path, said("s-1", "p-1", 1, f"{TOPIC} means {meaning.says[0]}."))
+    log = a_log(
+        tmp_path,
+        asked("s-1", "p-1", 1, "meaning", TOPIC),
+        said("s-1", "p-1", 2, f"it means {meaning.says[0]}."),
+    )
     grammar = build_grammar(SEED, interview_engine)
     reader = grammar.reader()
     try:

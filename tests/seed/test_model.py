@@ -145,6 +145,20 @@ def test_a_correct_seed_has_no_problems():
     assert structural_problems(GOOD) == []
 
 
+def test_the_tree_takes_each_state_under_its_parent():
+    """The accepted directions the ``PROBLEMS`` rows refuse the other way round: an example under a reason, and a
+    position under a meaning of its topic (as under nothing)."""
+    seed = replace(
+        GOOD,
+        categories=(
+            *GOOD.categories,
+            replace(category("c-the-north-bed", "example"), under="c-passers-by"),
+            replace(category("c-every-bed", "position", OTHER_QUOTE), under="c-tended"),
+        ),
+    )
+    assert seed.problems(TEXTS) == []
+
+
 def test_a_category_citing_two_works_checks_each_quotation():
     """Two sources, one per work: each quotation is checked against its own work, and both pass; a bad second one is
     reported as the second source's (the ``PROBLEMS`` rows ``second_source_*``)."""
@@ -235,6 +249,22 @@ PROBLEMS: dict[str, tuple[Callable[[], Seed], str]] = {
     "a_position_under_a_reason": (
         lambda: with_category(1, under="c-passers-by"),
         "a position hangs under a meaning or nothing",
+    ),
+    "an_example_under_a_position": (
+        lambda: replace(
+            GOOD,
+            categories=(
+                *GOOD.categories,
+                replace(category("c-the-north-bed", "example"), under="c-many-feet"),
+            ),
+        ),
+        "hangs under 'c-many-feet', a position category; an example hangs under a reason",
+    ),
+    "an_example_under_nothing": (
+        lambda: replace(
+            GOOD, categories=(*GOOD.categories, category("c-the-north-bed", "example"))
+        ),
+        "hangs under nothing; an example hangs under a reason",
     ),
     "link_without_its_other_topic": (
         lambda: with_category(4, other_topic=""),

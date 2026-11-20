@@ -72,11 +72,6 @@ PORT = 9771
 Teach = Callable[[Sequence[Phrased]], Kept]
 
 
-def _main(text: str, tool: str) -> Form:
-    """A main form: its tool about the form's ``{X}``, its text the form's ``{Y}``."""
-    return Form(text, (Step(tool, {"about": "{X}", "text": "{Y}"}),))
-
-
 def _answer(text: str, tool: str, state: str) -> Form:
     """An answer form for ``state``: read only when it was asked, about what was asked, its text the form's ``{Y}``."""
     return Form(
@@ -84,42 +79,29 @@ def _answer(text: str, tool: str, state: str) -> Form:
     )
 
 
-def _link(text: str) -> Form:
-    """A link form: about the form's ``{X}``, its text and its target the form's ``{Y}`` (a thing: an np slot)."""
-    return Form(text, (Step("link", {"about": "{X}", "text": "{Y}", "to": "{Y}"}),))
-
-
-#: the generic capture forms: the plain ways a person gives each state, a clause slot where a sentence fills it and an
-#: np slot where a thing does. No form carries a category (the bibliography's categories are reached through their
-#: phrasings, ``analysis.categories``), and no step has a literal but the reader's ``ASKED_ABOUT``. Kept as the engine
-#: probes of S1 left them: "{X} matters because …" and "like when …" never read (a tagger case), a comma after "for
-#: example" or "for instance" stays in a slot without its own form, and "I think" before ``{X}`` lands in ``about``
-#: without the forms that write it.
+#: the generic capture forms: the plain ways a person answers a question about each state, a clause slot for what
+#: follows. No form carries a category (the bibliography's categories are reached through their phrasings,
+#: ``analysis.categories``), and no step has a literal but the reader's ``ASKED_ABOUT``. A seed form is live and its
+#: readings are never checked, so a form ships only if it files no ordinary interview sentence under a state the person
+#: did not mean and drops no negation (``tests/seed/test_shipped.py::ORDINARY``, pinned on the engine). Only answer
+#: forms pass: one is read only when its own state was asked. Every main form, which reads whatever was asked, filed an
+#: ordinary answer under another state (S1 fix round 1: "{X} should …", "{X} has to …" and "{X} is too …" took meanings
+#: and objections and dropped a negation; "{X} means …", "{X} is about …", "{X} is good because …", "the problem with
+#: {X} is that …", "{X} only works if …", "{X} is tied to …" and "{X} goes hand in hand with …" took reasons,
+#: objections or conditions that held their words), and "but …" lost objections to them. So positions and links have
+#: no form: the agent reads them, and its readings are checked. "like when …" never reads (a tagger case), and a comma
+#: after "for example" or "for instance" stays in a slot without its own form.
 FORMS: tuple[Form, ...] = (
-    _main("{X} means {Y:clause}", "mean"),
-    _main("{X} is about {Y:clause}", "mean"),
     _answer("it means {Y:clause}", "mean", "meaning"),
-    _main("{X} should {Y:clause}", "hold"),
-    _main("{X} has to {Y:clause}", "hold"),
-    _main("{X} is too {Y}", "hold"),
-    _main("I think {X} should {Y:clause}", "hold"),
-    _main("I think {X} has to {Y:clause}", "hold"),
-    _main("I think {X} is too {Y}", "hold"),
-    _main("{X} is good because {Y:clause}", "ground"),
     _answer("because {Y:clause}", "ground", "reason"),
     _answer("the reason is {Y:clause}", "ground", "reason"),
-    _main("the problem with {X} is that {Y:clause}", "object"),
     _answer("the problem is {Y:clause}", "object", "objection"),
-    _answer("but {Y:clause}", "object", "objection"),
-    _main("{X} only works if {Y:clause}", "qualify"),
     _answer("only if {Y:clause}", "qualify", "condition"),
     _answer("as long as {Y:clause}", "qualify", "condition"),
     _answer("for example {Y:clause}", "exemplify", "example"),
     _answer("for example, {Y:clause}", "exemplify", "example"),
     _answer("for instance {Y:clause}", "exemplify", "example"),
     _answer("for instance, {Y:clause}", "exemplify", "example"),
-    _link("{X} is tied to {Y}"),
-    _link("{X} goes hand in hand with {Y}"),
 )
 
 
@@ -176,10 +158,12 @@ def _category(value: object, where: str) -> Category:
         pair = _object(item, f"{where}, opposes {n}")
         opposes.append(_text(pair, "id", f"{where}, opposes {n}"))
         marks.add(_text(pair, "opposition", f"{where}, opposes {n}"))
-    if len(marks) > 1 or not marks <= set(OPPOSITIONS):
+    if len(marks) > 1:
         raise SeedError(
-            f"{where}: its opposes carry {len(marks)} opposition values; a category has one of {list(OPPOSITIONS)}"
+            f"{where}: its opposes carry {len(marks)} opposition values; a category has one"
         )
+    if not marks <= set(OPPOSITIONS):
+        raise SeedError(f"{where}: its opposition is not one of {list(OPPOSITIONS)}")
     says = _list(row, "says", where)
     if not all(isinstance(phrasing, str) for phrasing in says):
         raise SeedError(f"{where}: 'says' is not a list of strings")

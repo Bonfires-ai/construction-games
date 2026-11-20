@@ -381,19 +381,17 @@ def _tree_checks(
         if c.state != "position":
             yield (
                 False,
-                f"{name} hangs under nothing; a {c.state} hangs under a {parent_state}",
+                f"{name} hangs under nothing; {_a(c.state)} hangs under {_a(parent_state)}",
             )
     else:
         parent = known.get(c.under)
-        wanted = (
-            "a meaning or nothing" if c.state == "position" else f"a {parent_state}"
-        )
+        wanted = "a meaning or nothing" if c.state == "position" else _a(parent_state)
         if parent is None:
             yield False, f"{name} hangs under {c.under!r}, which is not a category"
         elif parent.state != parent_state:
             yield (
                 False,
-                f"{name} hangs under {c.under!r}, a {parent.state} category; a {c.state} hangs under {wanted}",
+                f"{name} hangs under {c.under!r}, {_a(parent.state)} category; {_a(c.state)} hangs under {wanted}",
             )
         elif parent.topic != c.topic:
             yield (
@@ -407,7 +405,12 @@ def _tree_checks(
                 f"{name}: a link names its other topic (other_topic), one of {list(TOPICS)} and not its own",
             )
     elif c.other_topic:
-        yield False, f"{name}: only a link names an other topic, not a {c.state}"
+        yield False, f"{name}: only a link names an other topic, not {_a(c.state)}"
+
+
+def _a(word: str) -> str:
+    """``word`` after its indefinite article: "an example", "a reason"."""
+    return f"{'an' if word[:1] in 'aeiou' else 'a'} {word}"
 
 
 def _form_checks(
