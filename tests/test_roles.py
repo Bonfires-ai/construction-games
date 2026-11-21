@@ -156,6 +156,17 @@ def test_the_answerer_turns_a_brief_into_drafts(reply: str):
     SIZES.append(("write", len(system["content"]) + len(user["content"])))
 
 
+def test_the_choice_prompt_reads_a_question_about_a_topic_as_a_whole_broadly():
+    """No "few rather than all": a question about a topic as a whole (what is missing, where people differ included)
+    bears on every entry of that topic and on the entries with no topic."""
+    assert "few rather than all" not in CHOOSE_PROMPT
+    assert (
+        "A question about a topic as a whole (how people understand it, what they think, where they differ, what is "
+        "missing or thin) bears on every entry of that topic and on the entries with no topic; pick narrowly only when "
+        "the question asks about one kind of finding."
+    ) in " ".join(CHOOSE_PROMPT.split())
+
+
 @pytest.mark.parametrize("reply", shapes([2, 1]))
 def test_the_choice_reads_a_list_of_numbers_in_the_three_shapes(reply: str):
     model = Scripted(says(reply))

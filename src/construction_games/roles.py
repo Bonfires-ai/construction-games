@@ -141,7 +141,9 @@ nothing of that kind."""
 CHOOSE_PROMPT = """\
 You are deciding which of the study's findings to read in order to answer a colleague's question. You are given the \
 question and a menu: each entry has a number, a description of a kind of finding, its topic and how many records it \
-holds. Pick every entry that could bear on the question, and few rather than all.
+holds. Pick every entry that could bear on the question. A question about a topic as a whole (how people understand \
+it, what they think, where they differ, what is missing or thin) bears on every entry of that topic and on the entries \
+with no topic; pick narrowly only when the question asks about one kind of finding.
 
 Reply with JSON only, nothing else: a list of the numbers of the entries you pick, such as [2, 5]."""
 

@@ -5,10 +5,11 @@ paragraphs on how the group understands the topics, each naming the records it r
 ``answer(question, findings, grammar, answerer, ground)``:
 
 1. The agent chooses what to read: an answerer that is a ``Chooser`` is given the question and the menu of what the
-   findings hold (``menu_of``: one entry per kind and topic, with a count, no record text) and names entries by number.
-   When it is not one, fails, or names no entry on the menu, the fallback selects (``triggered``: what the question
-   names, else every finding). Each selected finding is rechecked against the table (``rechecks``); one that does not
-   recheck is left out. The first ``MOST_RECORDS`` go on (the log says how many were left out, as counts). One log
+   findings hold (``menu_of``: one entry per kind and topic, with a count, no record text) and names entries by number;
+   the entries read are those it names plus every entry on a topic the question names (``topics_named``), so a
+   question about a topic as a whole is never narrowed to one entry of it. When it is not one, fails, or names no
+   entry on the menu, the fallback selects (``triggered``: what the question names, else every finding). Each
+   selected finding is rechecked against the table (``rechecks``); one that does not recheck is left out. The first ``MOST_RECORDS`` go on (the log says how many were left out, as counts). One log
    line of counts per question: entries offered, entries chosen or "fallback", records given, records left out. With
    no findings, or none left, no writer is asked: the answer has no sentences.
 2. Each record gets an opaque reference, its index in this answer ("r1", "r2", …, in ``findings`` order), and is marked
@@ -65,6 +66,7 @@ from construction_games.agent.harness import (
     menu_of,
     rechecks,
     render,
+    topics_named,
     triggered,
 )
 from construction_games.analysis.finding import Finding
@@ -265,12 +267,13 @@ def _chosen(
     grammar: Grammar,
     answerer: object,
 ) -> tuple[list[Finding], int, int | None]:
-    """The findings to read for ``question``, how many menu entries were offered, and how many were chosen (None for
+    """The findings to read for ``question``, how many menu entries were offered, and how many were read (None for
     the fallback). The agent chooses among the menu
     (``menu_of``) when ``answerer`` can (``Chooser``); its numbers are read leniently (a number not on the menu is
-    ignored) and the entries' findings returned in ``findings`` order. When it cannot, fails, or names no entry on the
-    menu, the fallback (``triggered``: what the question names, else every finding); the first element is then the
-    fallback's findings and the log line says fallback."""
+    ignored). The entries read are those it chose plus every entry on a topic the question names (``topics_named``),
+    and their findings are returned in ``findings`` order. When it cannot, fails, or names no entry on the menu, the
+    fallback (``triggered``: what the question names, else every finding); the first element is then the fallback's
+    findings and the log line says fallback."""
     menu = menu_of(findings)
     if isinstance(answerer, Chooser):
         try:
@@ -279,9 +282,12 @@ def _chosen(
         except Exception as error:
             _log.warning("answer: the choice failed (%s)", type(error).__name__)
             wanted = set()
-        entries = [(e, fs) for e, fs in menu.items() if e.number in wanted]
-        picked = {id(f) for _, fs in entries for f in fs}
-        if picked:
+        if any(e.number in wanted for e in menu):
+            named = topics_named(question)
+            entries = [
+                fs for e, fs in menu.items() if e.number in wanted or e.topic in named
+            ]
+            picked = {id(f) for fs in entries for f in fs}
             return [f for f in findings if id(f) in picked], len(menu), len(entries)
     return triggered(question, findings, grammar), len(menu), None
 

@@ -416,6 +416,24 @@ def test_a_choice_of_two_entries_gives_exactly_their_findings_to_the_writer(
     )
 
 
+def test_a_choice_reads_every_entry_on_a_topic_the_question_names(
+    caplog: pytest.LogCaptureFixture,
+):
+    """The entries read are those chosen plus every entry on a topic the question names: one entry of another topic
+    chosen for a question about decentralization as a whole still reads every decentralization entry. The log line's
+    "chosen" counts the entries read."""
+    caplog.set_level(logging.INFO)
+    menu = menu_of(FOUND)
+    other = next(e for e in menu if e.topic == "ethereum")
+    read = [e for e in menu if e.topic == "decentralization" or e == other]
+    writer = Choosing([other.number], Draft("All of it.", ("r1",)))
+    question = "what is missing from what people said about decentralization"
+    found = answer(question, FOUND, grammar(), writer, GROUND)
+    wanted = {f.id for e in read for f in menu[e]}
+    assert len(found.sentences) == len([f for f in FOUND if f.id in wanted])
+    assert f"{len(menu)} entries offered, {len(read)} chosen" in caplog.text
+
+
 @pytest.mark.parametrize(
     "picks", [[], [0, 999, -1], [True], RuntimeError("zqx private")], ids=str
 )

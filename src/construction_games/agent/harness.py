@@ -149,6 +149,7 @@ __all__ = [
     "rechecks",
     "render",
     "seed_quotations",
+    "topics_named",
     "triggered",
 ]
 
@@ -211,6 +212,11 @@ def _names(text: str, phrase: str) -> bool:
         return False
     body = _JOIN.join(re.escape(part) for part in parts)
     return re.search(_BEFORE + body + _AFTER, text, re.IGNORECASE) is not None
+
+
+def topics_named(text: str) -> set[str]:
+    """The topics ``text`` names as whole words, case, spacing and hyphens aside."""
+    return {topic for topic in TOPICS if _names(text, topic)}
 
 
 def _is_label_key(key: str) -> bool:
