@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import socket
 from collections import Counter
@@ -381,12 +382,12 @@ def test_each_pass_says_when_it_begins_and_what_it_did_and_asks_nothing_twice_in
     assert lines == [
         "Pass 1 begins over 2 finished sessions; a pass builds the category grammars, which takes a few minutes.",
         f"Pass 1 done, version {version}: 1 sentence and 1 group sent to the proposers, 0 more answered from "
-        + "earlier in this run; 1 new form and 0 new categories; refused: none; failed: 0; this pass used "
-        + "0 requests, 0 tokens in, 0 tokens out, $0.0000.",
+        + "earlier in this run, 0 remembered from earlier runs; 1 new form and 0 new categories; refused: none; "
+        + "failed: 0; this pass used 0 requests, 0 tokens in, 0 tokens out, $0.0000.",
         "Pass 2 begins over 2 finished sessions; a pass builds the category grammars, which takes a few minutes.",
         f"Pass 2 done, version {version}: 0 sentences and 0 groups sent to the proposers, 2 more answered from "
-        + "earlier in this run; 0 new forms and 0 new categories; refused: none; failed: 0; this pass used "
-        + "0 requests, 0 tokens in, 0 tokens out, $0.0000.",
+        + "earlier in this run, 0 remembered from earlier runs; 0 new forms and 0 new categories; refused: none; "
+        + "failed: 0; this pass used 0 requests, 0 tokens in, 0 tokens out, $0.0000.",
     ]
 
 
@@ -1282,3 +1283,114 @@ def test_without_max_cost_there_is_no_limit_and_the_run_says_its_totals(
         tally=tally,
     )
     assert billing.seen == 3 and tally.total().cost == 15.0
+
+
+# -- answers remembered across runs ------------------------------------------------------------------------------------
+
+
+class Proposing:
+    """A scripted OpenRouter for the two proposers: a form request is answered ``{"form": null}``, a group request
+    ``{"categories": []}``, each cut off by the output limit when ``cut``; it counts the requests that reached it."""
+
+    def __init__(self, cut: bool = False) -> None:
+        self.cut: bool = cut
+        self.seen: int = 0
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        self.seen += 1
+        system = json.loads(request.content)["messages"][0]["content"]
+        reply = (
+            '{"form": null}' if system == roles.FORM_PROMPT else '{"categories": []}'
+        )
+        choice = {
+            "message": {"role": "assistant", "content": reply},
+            "finish_reason": "length" if self.cut else "stop",
+        }
+        usage = {"prompt_tokens": 10, "completion_tokens": 5, "cost": 0.001}
+        return httpx.Response(200, json={"choices": [choice], "usage": usage})
+
+
+def run_remembering(
+    data: Path, model: Proposing, lines: list[str]
+) -> tuple[Any, Tally]:
+    """One run of the passes (``asking``: one sentence and one group asked a pass, nothing added) with both proposers
+    on the model, through the answers kept under ``data``; the reports and the run's tally."""
+    tally = Tally()
+    on = roles.client(KEY, transport=httpx.MockTransport(model.handle), tally=tally)
+    answers = roles.Answers(data / roles.ANSWERS)
+    _, reports = study._grow(  # pyright: ignore[reportPrivateUsage]
+        data,
+        study._sessions(data),  # pyright: ignore[reportPrivateUsage]
+        SEED,
+        UntouchableEngine(),  # pyright: ignore[reportArgumentType]
+        Versions(data / "versions"),
+        Categories(data / "categories"),
+        roles.ModelFormProposer("vendor/m", on, answers),
+        roles.ModelCategoryProposer("vendor/m", on, answers),
+        say=lines.append,
+        tally=tally,
+        answers=answers,
+    )
+    return reports, tally
+
+
+def test_a_models_answer_is_remembered_across_runs_and_asked_again_when_its_prompt_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The next run's same requests are answered from the answers file, parsed again: no request, nothing tallied,
+    and the pass line says how many were remembered. The file holds each request's digest and the reply text as
+    received. A request whose role's prompt changed is a new request, asked again."""
+    logged(tmp_path, *finished("s-1", "p-1"))
+    monkeypatch.setattr(study, "run_batch", asking([(0, 0)]))
+    first, second = Proposing(), Proposing()
+    lines: list[str] = []
+    _ = run_remembering(tmp_path, first, lines)
+    assert first.seen == 2 and "0 remembered from earlier runs" in lines[1]
+    kept = json.loads((tmp_path / roles.ANSWERS).read_text(encoding="utf-8"))
+    assert sorted(kept.values()) == ['{"categories": []}', '{"form": null}']
+    assert all(re.fullmatch(r"[0-9a-f]{64}", key) for key in kept)
+    monkeypatch.setattr(study, "run_batch", asking([(0, 0)]))
+    lines = []
+    reports, tally = run_remembering(tmp_path, second, lines)
+    assert second.seen == 0 and tally.total() == Used()
+    assert (reports[0].proposer_errors, reports[0].category_errors) == (0, 0)
+    assert (
+        "0 sentences and 0 groups sent to the proposers, 0 more answered from earlier in this run, 2 remembered from "
+        "earlier runs;"
+    ) in lines[1]
+    monkeypatch.setattr(roles, "CATEGORY_PROMPT", roles.CATEGORY_PROMPT + " Be brief.")
+    monkeypatch.setattr(study, "run_batch", asking([(0, 0)]))
+    third = Proposing()
+    lines = []
+    _ = run_remembering(tmp_path, third, lines)
+    assert third.seen == 1 and "1 remembered from earlier runs" in lines[1]
+
+
+def test_a_failed_or_cut_off_request_is_never_remembered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    logged(tmp_path, *finished("s-1", "p-1"))
+    monkeypatch.setattr(study, "run_batch", asking([(0, 0)]))
+    with pytest.raises(study.ModelFailed):
+        _ = run_remembering(tmp_path, Proposing(cut=True), [])
+    assert not (tmp_path / roles.ANSWERS).exists()
+    monkeypatch.setattr(study, "run_batch", asking([(0, 0)]))
+    again = Proposing()
+    _ = run_remembering(tmp_path, again, [])
+    assert again.seen == 2
+
+
+def test_a_remembered_answer_counts_as_a_success_for_the_every_call_failed_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """A run whose one sent request fails, beside an answer remembered from an earlier run, is no wrong key or model
+    id: an ordinary pass, not ``ModelFailed``."""
+    logged(tmp_path, *finished("s-1", "p-1"))
+    monkeypatch.setattr(study, "run_batch", asking([(0, 0)]))
+    _ = run_remembering(tmp_path, Proposing(), [])
+    monkeypatch.setattr(roles, "CATEGORY_PROMPT", roles.CATEGORY_PROMPT + " Be brief.")
+    monkeypatch.setattr(study, "run_batch", asking([(0, 0)]))
+    failing, lines = Proposing(cut=True), []
+    reports, _ = run_remembering(tmp_path, failing, lines)
+    assert failing.seen == 1 and reports[0].category_errors == 1
+    assert "1 remembered from earlier runs" in lines[1]

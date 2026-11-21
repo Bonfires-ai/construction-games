@@ -22,8 +22,11 @@ left for the next analysis. The analysis covers the finished ones:
    the forms do not read, then the category grammars), so each says when it begins and, when it ends, what it sent,
    added, refused and failed (each failure's cause in fixed words: ``_reason``). A request a later pass of the same
    run makes again (its sentence still unread) is answered from the first reply, not sent again (``_Once``); one that
-   failed fails again from memory, unsent (the next run asks it again). A pass that sent requests when every request
-   of the run so far has failed (a wrong model id, a bad key) is no saturation: the analysis stops there
+   failed fails again from memory, unsent (the next run asks it again). A request an earlier run answered is answered
+   from the answers kept under the data directory (``answers.json``, ``roles.Answers``: the reply as received, parsed
+   again; never a failed one), with nothing sent or tallied, and counts as a success below. A pass that sent requests
+   when every request of the run so far has failed (a wrong model id, a bad key) is no saturation: the analysis stops
+   there
    (``ModelFailed``), with no snapshot written; once a request of the run has succeeded, a pass whose requests all
    fail is an ordinary pass that added nothing. In each
    pass's category step the category pick comes first (``_Coder``, by the ``--picker``): a counted reading no category
@@ -217,13 +220,15 @@ def analyse(
     model: str = "",
     say: Callable[[str], None] = _silent,
     tally: Tally | None = None,
+    answers: roles.Answers | None = None,
 ) -> Analysis:
     """The analysis of the sessions under ``data_dir`` (see the module docstring) on ``engine``, which nothing else
     uses meanwhile, with the batch's proposers ``forms`` and ``grouper``, the analyst ``noter`` (``model`` names it on
     the notes it logs) and the ``picker`` that codes the readings; ``say`` is told, as it goes, what takes time (counts
     only). It touches no engine when it has nothing new to read. ``ModelFailed`` when every model call of a pass
     failed: no snapshot is written. ``tally`` counts the run's requests (``usage.Tally``); ``usage.CostLimit`` from it
-    ends the analysis the same way (the codes made so far are kept)."""
+    ends the analysis the same way (the codes made so far are kept). ``answers`` are the proposers' answers kept
+    across runs (``roles.Answers``, the ones ``forms`` and ``grouper`` were given), for ``_grow`` to count."""
     tally = tally if tally is not None else Tally()
     held = _sessions(data_dir)
     older = {
@@ -276,6 +281,7 @@ def analyse(
             say,
             tally,
             coder,
+            answers,
         )
         grammar = build_version(seed, head, engine)
         replays, notes = _read(finished, grammar, noter, model)
@@ -381,6 +387,7 @@ def _grow(
     say: Callable[[str], None] = _silent,
     tally: Tally | None = None,
     coded: _Coder | None = None,
+    answers: roles.Answers | None = None,
 ) -> tuple[GrammarVersion, list[BatchReport]]:
     """Passes of the batch over the ``finished`` sessions until one adds no form and no category, or ``should_stop``;
     each child saved, the version first, then its category set (the stores' roots first when they are empty). Each
@@ -390,7 +397,9 @@ def _grow(
     has succeeded, a pass whose requests all fail is an ordinary pass that added nothing. ``tally`` is what the run's
     requests are counted in (a pass says what its own used; ``CostLimit`` from it abandons the pass in hand, nothing of
     it saved). ``coded`` (the category pick, ``_Coder``) goes to each batch, so a reading coded to a category is not
-    offered to the category proposer; it says when a pass's picks begin and what they filed. The final head and the
+    offered to the category proposer; it says when a pass's picks begin and what they filed. ``answers`` are the
+    answers the proposers keep across runs (``roles.Answers``, given to them too): a request answered from them was
+    not sent, and counts as a success for ``ModelFailed``; a pass says how many it remembered. The final head and the
     passes' reports."""
     tally = tally if tally is not None else Tally()
     head = versions.head()
@@ -412,6 +421,7 @@ def _grow(
             )
             before = (once_forms.counts(), once_groups.counts())
             why_before = once_forms.why + once_groups.why
+            recalled = answers.recalled.copy() if answers is not None else Counter()
             spent = tally.total()
             if coded is not None:
                 coded.start(passno)
@@ -424,6 +434,9 @@ def _grow(
                     (once_forms.counts(), once_groups.counts()), before, strict=True
                 )
             )
+            # a request answered from an earlier run reached the proposer and never fails, but was not sent
+            stored = (answers.recalled - recalled) if answers is not None else Counter()
+            sent, groups = sent - stored["forms"], groups - stored["categories"]
             run_sent = once_forms.sent + once_groups.sent
             if sent + groups and once_forms.failed + once_groups.failed == run_sent:
                 raise ModelFailed(passno, sent + groups)
@@ -443,6 +456,7 @@ def _grow(
                     remembered + kept,
                     tally.total().minus(spent),
                     once_forms.why + once_groups.why - why_before,
+                    stored.total(),
                 )
             )
             if (report.new_forms, report.new_categories) == (0, 0) or should_stop(
@@ -461,10 +475,12 @@ def _pass_line(
     remembered: int,
     used: Used,
     why: Counter[str] | None = None,
+    stored: int = 0,
 ) -> str:
-    """What a pass did, said when it ends: what it sent to the proposers and what it answered from earlier in the run,
-    what it added, refused (by fixed reason) and failed (with each cause in fixed words: ``why``, ``_reason``), and
-    what its requests used (``used``: requests, tokens in and out, dollars). Counts and a version hash only."""
+    """What a pass did, said when it ends: what it sent to the proposers, what it answered from earlier in the run and
+    what it remembered from earlier runs (``stored``), what it added, refused (by fixed reason) and failed (with each
+    cause in fixed words: ``why``, ``_reason``), and what its requests used (``used``: requests, tokens in and out,
+    dollars). Counts and a version hash only."""
     refused = (
         "; ".join(f"{why} {n}" for why, n in sorted(report.refused.items())) or "none"
     )
@@ -475,7 +491,7 @@ def _pass_line(
     return (
         f"Pass {passno} done, version {report.version[:12]}: {_plural(sentences, 'sentence', 'sentences')} and "
         f"{_plural(groups, 'group', 'groups')} sent to the proposers, {remembered} more answered from earlier in "
-        f"this run; {_plural(report.new_forms, 'new form', 'new forms')} and "
+        f"this run, {stored} remembered from earlier runs; {_plural(report.new_forms, 'new form', 'new forms')} and "
         f"{_plural(report.new_categories, 'new category', 'new categories')}; refused: {refused}; "
         f"failed: {failed}; this pass used {figures(used)}."
     )
@@ -1121,19 +1137,21 @@ def main(
     picker: Picker = (
         roles.ModelPicker(model, on) if jev is None else roles.JevPicker(jev, tally)
     )
+    answers = roles.Answers(data_dir / roles.ANSWERS)
     engine = RuntimeEngine(port, ENGINE_DATA, out=data_dir / "engine")
     try:
         made = analyse(
             data_dir,
             seed,
             engine,
-            roles.ModelFormProposer(model, on),
-            roles.ModelCategoryProposer(model, on),
+            roles.ModelFormProposer(model, on, answers),
+            roles.ModelCategoryProposer(model, on, answers),
             roles.ModelNoter(model, on),
             picker=picker,
             model=model,
             say=_progress,
             tally=tally,
+            answers=answers,
         )
     except CostLimit as limit:
         print(
