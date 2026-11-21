@@ -21,7 +21,8 @@ paragraphs on how the group understands the topics, each naming the records it r
    ``references``: every record, whatever the answerer writes; and under each, at the same place in ``readings``, the
    readings it counts (``harness.readings_of``), each the person's words and the sentiment, no pseudonym and no id.
 4. The answerer is given a ``Brief`` (``brief``: the question, each record's reference, kind, sentence and readings,
-   each reading as its person's pseudonym, its sentiment and the person's words; the seed categories the records name
+   each reading as its person's pseudonym, its sentiment and the person's words, at most ``BRIEF_READINGS`` of them
+   and then how many more, so the brief stays bounded as the study grows; the seed categories the records name
    with label and claim, their quotations each with its number, and ``COUNTED``) and returns ``Draft``s: paragraphs,
    each a text, the references it rests on, and the numbers of the quotations it chooses. The real answerer is a model
    given ``ANSWERER_PROMPT`` (``roles.ModelAnswerer``); here it is a Protocol, faked in the tests. No model is called
@@ -64,6 +65,7 @@ from construction_games.agent.harness import (
     brief,
     check,
     menu_of,
+    readings_of,
     rechecks,
     render,
     topics_named,
@@ -254,9 +256,12 @@ def answer(
         activation(grammar.hash, records),
         references=list(records),
         account=account,
-        readings=[
-            [{"words": x.words, "sentiment": x.sentiment} for x in offer.readings]
-            for offer in given.records
+        readings=[  # every reading a record counts, though the writer was given at most BRIEF_READINGS of them
+            [
+                {"words": x.words, "sentiment": x.sentiment}
+                for x in readings_of(r, ground)
+            ]
+            for r in records.values()
         ],
     )
 

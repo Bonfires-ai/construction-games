@@ -53,7 +53,7 @@ import httpx
 from memory_kernel.pipeline.ledger import MODEL as JEV_MODEL
 
 from construction_games.agent.answer import ANSWERER_PROMPT
-from construction_games.agent.harness import Brief, Draft, MenuEntry
+from construction_games.agent.harness import Brief, Draft, MenuEntry, Offer
 from construction_games.growth.versions import write_atomically
 from construction_games.interview.agent import first_message
 from construction_games.interview.chat import OPENROUTER_URL
@@ -372,18 +372,7 @@ class ModelAnswerer:
     def write(self, brief: Brief) -> list[Draft]:
         given = {
             "question": brief.question,
-            "records": [
-                {
-                    "reference": o.reference,
-                    "kind": o.kind,
-                    "sentence": o.sentence,
-                    "readings": [
-                        {"person": r.person, "sentiment": r.sentiment, "words": r.words}
-                        for r in o.readings
-                    ],
-                }
-                for o in brief.records
-            ],
+            "records": [_record(o) for o in brief.records],
             "claims": [{"label": c.label, "claim": c.text} for c in brief.claims],
             "quotations": [
                 {
@@ -413,6 +402,23 @@ class ModelAnswerer:
         if malformed:
             _log.warning("answerer: %d malformed paragraph(s) left out", malformed)
         return [draft for draft in drafts if draft is not None]
+
+
+def _record(offer: Offer) -> dict[str, object]:
+    """One record as the writer is sent it: its reference, kind, sentence and readings, then, when the brief cut its
+    readings, one line saying how many more it counts (a count)."""
+    sent: dict[str, object] = {
+        "reference": offer.reference,
+        "kind": offer.kind,
+        "sentence": offer.sentence,
+        "readings": [
+            {"person": r.person, "sentiment": r.sentiment, "words": r.words}
+            for r in offer.readings
+        ],
+    }
+    if offer.more:
+        sent["more"] = f"and {offer.more} more reading{'' if offer.more == 1 else 's'}"
+    return sent
 
 
 def _draft(paragraph: object) -> Draft | None:

@@ -10,6 +10,7 @@ import logging
 import re
 import traceback
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any, cast
 
 import httpx
@@ -165,6 +166,17 @@ def test_the_choice_prompt_reads_a_question_about_a_topic_as_a_whole_broadly():
         "missing or thin) bears on every entry of that topic and on the entries with no topic; pick narrowly only when "
         "the question asks about one kind of finding."
     ) in " ".join(CHOOSE_PROMPT.split())
+
+
+def test_a_record_with_more_readings_than_the_brief_carries_says_how_many_more():
+    """Under a record whose readings the brief cut (``Offer.more``), one line after its readings: "and n more
+    readings", a count."""
+    record = replace(BRIEF.records[0], more=3)
+    model = Scripted(says(json.dumps(WRITTEN)))
+    _ = ModelAnswerer(MODEL, model.client()).write(replace(BRIEF, records=(record,)))
+    [sent] = json.loads(model.bodies[0]["messages"][1]["content"])["records"]
+    assert sent["more"] == "and 3 more readings"
+    assert list(sent) == ["reference", "kind", "sentence", "readings", "more"]
 
 
 @pytest.mark.parametrize("reply", shapes([2, 1]))

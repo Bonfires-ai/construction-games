@@ -26,6 +26,7 @@ from construction_games.agent.answer import (
     answer,
 )
 from construction_games.agent.harness import (
+    BRIEF_READINGS,
     FAULT,
     NO_RECORD,
     PSEUDONYM,
@@ -36,7 +37,9 @@ from construction_games.agent.harness import (
     Numbered,
     Offer,
     Quotation,
+    Reading,
     RecheckFault,
+    brief,
     ground_of,
     menu_of,
     render,
@@ -150,6 +153,7 @@ def test_the_answerer_is_given_the_question_records_claims_quotations_and_what_i
         "kind",
         "sentence",
         "readings",
+        "more",
     ]
     assert [f.name for f in fields(Claim)] == ["label", "text"]
     assert [f.name for f in fields(Numbered)] == ["number", "quotation"]
@@ -303,6 +307,26 @@ def test_the_answer_carries_under_each_record_its_readings_with_no_pseudonym_or_
     out = json.dumps(asdict(found)["readings"])
     assert not re.search(r"\bP\d+\b", out)
     assert not any(_whole(row, out) for row in TABLE.rows)
+
+
+def test_the_writer_is_given_at_most_eight_readings_a_record_and_the_page_shows_them_all():
+    """The brief carries at most ``BRIEF_READINGS`` (eight) readings under a record, then how many more it counts
+    (``Offer.more``: "and n more readings", a count); the page shows every reading the record counts."""
+    record = next(f for f in FOUND if f.cells)
+    row, (topic, state, category) = record.cells[0]
+    many = tuple(
+        Reading(row, "P1", topic, state, category, "neutral", f"invented words {n}")
+        for n in range(10)
+    )
+    ground = replace(GROUND, readings=many)
+    [offer] = brief("anything", {"r1": record}, ground, COUNTED).records
+    assert BRIEF_READINGS == 8
+    assert [s.words for s in offer.readings] == [r.words for r in many[:8]]
+    assert offer.more == 2
+    said = Scripted(Draft("A paragraph.", ("r1",)))
+    found = answer("anything", [record], grammar(), said, ground)
+    assert said.given[0].records[0].more == 2
+    assert [shown["words"] for shown in found.readings[0]] == [r.words for r in many]
 
 
 def test_a_failing_answerer_gives_no_account_and_no_records(

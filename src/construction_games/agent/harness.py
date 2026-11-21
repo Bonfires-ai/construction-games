@@ -123,6 +123,7 @@ from construction_games.seed.build import Grammar, terms_in
 from construction_games.seed.model import Seed, lookup_key
 
 __all__ = [
+    "BRIEF_READINGS",
     "FAULT",
     "NO_RECORD",
     "MenuEntry",
@@ -808,15 +809,20 @@ class Said:
     words: str
 
 
+#: the most readings the answerer is given under one record (the page shows them all)
+BRIEF_READINGS = 8
+
+
 @dataclass(frozen=True)
 class Offer:
-    """What the answerer is given of one record: its opaque reference, its kind, the sentence shown for it and the
-    readings it counts (``readings_of``)."""
+    """What the answerer is given of one record: its opaque reference, its kind, the sentence shown for it, the first
+    ``BRIEF_READINGS`` readings it counts (``readings_of``) and how many more it counts (``more``)."""
 
     reference: str
     kind: str
     sentence: str
     readings: tuple[Said, ...] = ()
+    more: int = 0
 
 
 @dataclass(frozen=True)
@@ -860,7 +866,8 @@ class Draft:
 def brief(
     question: str, records: Mapping[str, Finding], ground: Ground, counted: str
 ) -> Brief:
-    """What the answerer is given for ``question`` over ``records`` (by reference, in order), with ``counted``."""
+    """What the answerer is given for ``question`` over ``records`` (by reference, in order), with ``counted``: under
+    each record at most ``BRIEF_READINGS`` of its readings, and how many more."""
     seeded = {c.id: c for c in ground.seed.categories}
     named = {
         cid: None
@@ -868,6 +875,7 @@ def brief(
         for cid in sorted(_strings(r.text_slots) & seeded.keys())
     }
     quotations = {q: None for r in records.values() for q in quotations_for(r, ground)}
+    counted_by = {ref: readings_of(r, ground) for ref, r in records.items()}
     return Brief(
         question,
         tuple(
@@ -876,8 +884,10 @@ def brief(
                 r.kind,
                 render(r),
                 tuple(
-                    Said(x.person, x.sentiment, x.words) for x in readings_of(r, ground)
+                    Said(x.person, x.sentiment, x.words)
+                    for x in counted_by[ref][:BRIEF_READINGS]
                 ),
+                max(0, len(counted_by[ref]) - BRIEF_READINGS),
             )
             for ref, r in records.items()
         ),
