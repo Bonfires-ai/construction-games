@@ -174,6 +174,15 @@ def test_one_holder_with_two_confirmed_readings_is_one_holder_by_a_confirmed_rea
     )
 
 
+def test_a_consensus_nobody_has_confirmed_yet_says_nothing_of_confirming():
+    """Until someone has done a member check, "0 of them hold it by a reading they confirmed" reads as if people
+    declined to confirm: with the count at 0 the clause is left out."""
+    (consensus,) = [f for f in marked(FOUND, GROUND) if f.kind == "consensus"][:1]
+    nobody = replace(consensus, text_slots={**consensus.text_slots, "confirmed": 0})
+    assert "confirmed" not in render(nobody)
+    assert render(nobody).startswith(f"On {consensus.text_slots['topic']}, ")
+
+
 def test_a_holder_whose_confirmed_reading_is_a_trial_forms_holds_it_by_a_reading_they_confirmed():
     """The edge fix round 4 recorded: p1 holds p-neutral by a proposed reading and by a second reading, confirmed, that
     a form on trial read. A form on trial's reading counts like any other, so p1's cell is confirmed and p1 is one of
@@ -421,8 +430,7 @@ def reading_states(by: str, status: Status, unattached: bool = False) -> list[Fi
 #: it does not (rejected, corrected or unattached). The reason place has a consensus only with two people at it.
 P_NEUTRAL = "On ethereum, 3 of the 3 here hold the position label of p-neutral"
 REASON_STANDS = {
-    "consensus:ethereum:reason:r-open": "On ethereum, 2 of the 2 here hold the reason label of r-open; 0 of them "
-    + "hold it by a reading they confirmed.",
+    "consensus:ethereum:reason:r-open": "On ethereum, 2 of the 2 here hold the reason label of r-open.",
     "grounded_or_bare:ethereum:p-neutral": f"{P_NEUTRAL}; 2 of them have a reason for it and 1 does not; {SHAPE_2_1}.",
     "silences:ethereum:reason": "On ethereum, 1 person asked about the reason has no reading there, where 2 have one.",
     "uptake_per_work:w-one": "Of the 6 categories the work w-one has in the seed, 2 are held; 3 of the 3 people "
@@ -452,7 +460,7 @@ def test_a_reading_that_stands_is_counted_in_every_sentence_whoever_read_it(
     if status == "confirmed":
         consensus = "consensus:ethereum:reason:r-open"
         expected[consensus] = expected[consensus].replace(
-            "0 of them hold", "1 of them holds"
+            "r-open.", "r-open; 1 of them holds it by a reading they confirmed."
         )
     assert rendered == expected
 
@@ -569,9 +577,7 @@ def test_an_example_under_a_reason_is_neither_denied_nor_misplaced():
     assert rejected["grounded_or_bare:ethereum:p-neutral"] == (
         f"{two}; 0 of them have a reason for it and 2 do not."
     )
-    assert rejected["consensus:ethereum:position:p-neutral"] == (
-        f"{two}; 0 of them hold it by a reading they confirmed."
-    )
+    assert rejected["consensus:ethereum:position:p-neutral"] == f"{two}."
     for found in (stands, rejected):
         assert found["unanticipated:ethereum:example"] == (
             "On ethereum, 1 reading on the example is not read by the categories yet; it is held by 1 of the 1 here."

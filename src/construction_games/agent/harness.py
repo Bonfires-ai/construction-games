@@ -33,8 +33,8 @@ wording:
   (the pairs who both filled fewer than ``viewpoints.MIN_SHARED`` of the same places);
 * a silence: "s people asked about the <state> have no reading there, where c have one", never "n of m";
 * a consensus: "k of them hold it by a reading they confirmed": holders whose cell is confirmed (at their member
-  check), as the ``confirmed`` slot counts them. A cell is confirmed by any confirmed reading that stands, a form on
-  trial's included;
+  check), as the ``confirmed`` slot counts them; left out while k is 0 (before any member check it would read as if
+  people declined to confirm). A cell is confirmed by any confirmed reading that stands, a form on trial's included;
 * an objection divide: "n hold P; k of them also hold the objection O to it" (the k are among P's holders), and "c of
   them hold the reason R for it": holders with an edge from P's cell to R's;
 * an uptake: "h are held; n of the m people with a view where they sit hold a category of that work";
@@ -575,8 +575,8 @@ def _holds(slots: Slots) -> str:
 
 def _consensus(slots: Slots) -> str:
     out = _holds(slots)
-    if "confirmed" in slots:
-        confirmed = _int(slots, "confirmed")
+    confirmed = _int(slots, "confirmed") if "confirmed" in slots else 0
+    if confirmed:  # at 0 (no member check yet) the clause would read as if people declined to confirm
         # holders whose cell is confirmed (findings.consensus), not confirmed readings: one holder can have two
         out += (
             f"; {confirmed} of them {_verb(confirmed)} it by a reading they confirmed"
