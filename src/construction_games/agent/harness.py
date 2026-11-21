@@ -921,11 +921,10 @@ def _dropped_for(draft: Draft, offered: set[str]) -> str | None:
 
 
 def check(
-    drafts: Sequence[Draft], given: Brief, ground: Ground
+    drafts: Sequence[Draft], given: Brief
 ) -> tuple[list[Draft], list[tuple[Draft, str]]]:
     """The paragraphs kept, and the ones dropped with their reason, each in order (the module docstring); ``given`` is
-    what the answerer was given (``ground`` is not read: the checks need the brief alone)."""
-    del ground
+    what the answerer was given (the checks need the brief alone)."""
     offered = {o.reference for o in given.records}
     kept: list[Draft] = []
     dropped: list[tuple[Draft, str]] = []

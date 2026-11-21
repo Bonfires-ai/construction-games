@@ -857,7 +857,7 @@ def test_the_check_keeps_paragraphs_on_offered_records_and_drops_the_rest_with_f
         (Draft("As P12's words show, it is plain.", ("r1",)), PSEUDONYM),
         (Draft("P1 holds it, on nothing offered.", ("r9",)), NO_RECORD),
     ]
-    kept, dropped = check([*kept_drafts, *(d for d, _ in bad)], given, GROUND)
+    kept, dropped = check([*kept_drafts, *(d for d, _ in bad)], given)
     assert kept == kept_drafts
     assert dropped == bad
 

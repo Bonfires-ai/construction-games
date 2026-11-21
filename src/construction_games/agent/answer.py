@@ -231,7 +231,7 @@ def answer(
         over,
     )
     try:  # the model, or the shape of what it wrote, may fail: there is then no account
-        kept, dropped = check(answerer.write(given), given, ground)
+        kept, dropped = check(answerer.write(given), given)
         account = [_paragraph(d, records, given) for d in kept]
         left_out = sum(
             1 for d in kept for at in d.quotations if not _offered(at, given)

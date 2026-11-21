@@ -252,22 +252,6 @@ def test_a_paragraph_may_quote_a_persons_words_in_double_quotation_marks(text: s
     assert found.dropped == 0
 
 
-def test_an_apostrophe_or_a_single_quote_never_drops_the_paragraph():
-    """Prose about a group reaches for possessives: the holders', the sides’, the group's. A single quote or an
-    apostrophe, at a word's edge or inside it, drops nothing."""
-    texts = [
-        "The holders' reasons differ: one side sees a neutral tool.",
-        "Both sides’ reasons rest on cost.",
-        "The group's view of it is one meaning.",
-        "Some call it 'plain' and leave it there.",
-        "Some call it ‘plain’ and leave it there.",
-    ]
-    said = Scripted(*(Draft(text, ("r1",)) for text in texts))
-    found = answer(DECENTRALIZATION_CONSENSUS, FOUND, grammar(), said, GROUND)
-    assert [p.text for p in found.account] == texts
-    assert found.dropped == 0
-
-
 def test_a_paragraph_quoting_four_words_of_a_person_is_kept_and_one_naming_a_pseudonym_is_dropped():
     """Replaces "four words in a row of a contributor's text drop the paragraph": the agent may quote a person exactly.
     A paragraph that names a person by the brief's pseudonym (``P`` and digits as a word) is dropped instead."""

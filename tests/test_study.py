@@ -284,9 +284,7 @@ def test_readings_left_uncoded_run_the_analysis_and_an_older_snapshot_is_replace
 
 
 def report(new_forms: int, new_categories: int) -> BatchReport:
-    return BatchReport(
-        root(SEED).hash, 0.0, 0.0, 0.0, new_forms, new_categories, [], []
-    )
+    return BatchReport(root(SEED).hash, 0.0, 0.0, 0.0, new_forms, new_categories, [])
 
 
 @pytest.mark.parametrize(
@@ -384,7 +382,7 @@ def asking(added: list[tuple[int, int]]) -> Any:
             except Exception:
                 errors[at] += 1
         new_forms, new_categories = left.pop(0)
-        made = BatchReport(root(SEED).hash, 0.0, 0.0, 0.0, new_forms, new_categories, [], [], proposed=1,  # fmt: skip
+        made = BatchReport(root(SEED).hash, 0.0, 0.0, 0.0, new_forms, new_categories, [], proposed=1,  # fmt: skip
                            proposer_errors=errors[0], category_errors=errors[1])  # fmt: skip
         return head, made, seed_categories(seed)
 

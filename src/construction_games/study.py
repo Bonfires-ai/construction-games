@@ -13,9 +13,8 @@ covers the finished ones:
 1. When it has nothing new to read (no finished session it has not covered, no event of a covered one after what it
    read: a member check, most often) and the last snapshot left no reading uncoded, it says so and leaves the snapshot
    as it is. When no session has finished, it writes a snapshot that covers none, and says so. Otherwise it runs at
-   least one pass: the operator's running the command is what makes an analysis due (the batch's ``due`` rule, three
-   new sessions, is not consulted), and a member check the last analysis has not read is something new, and so are
-   readings left uncoded. A snapshot of an older shape (one that does not read) stands for nothing read: replaced.
+   least one pass: the operator's running the command is what makes an analysis due, and a member check the last
+   analysis has not read is something new, and so are readings left uncoded. A snapshot of an older shape (one that does not read) stands for nothing read: replaced.
 2. Passes of the batch (``growth.batch.run_batch``) over one log of the covered sessions (a scratch file under the data
    directory, removed after), each grown from the head of the saved versions (``versions/``: the seed's root saved
    first when there is none) and of the category store (``categories/``), each child saved, the version first, then
@@ -28,16 +27,14 @@ covers the finished ones:
    from the answers kept under the data directory (``answers.json``, ``roles.Answers``: the reply as received, parsed
    again; never a failed one), with nothing sent or tallied, and counts as a success below. A pass that sent requests
    when every request of the run so far has failed (a wrong model id, a bad key) is no saturation: the analysis stops
-   there
-   (``ModelFailed``), with no snapshot written; once a request of the run has succeeded, a pass whose requests all
-   fail is an ordinary pass that added nothing. In each
-   pass's category step the category pick comes first (``_Coder``, by the ``--picker``): a counted reading no category
+   there (``ModelFailed``), with no snapshot written; once a request of the run has succeeded, a pass whose requests
+   all fail is an ordinary pass that added nothing. In each pass's category step the category pick comes first (``_Coder``, by the ``--picker``): a counted reading no category
    reads is picked, once, among its topic and state's categories (seed or grown so far) and "none of these"; one filed
    under a category is that category's and is never offered to the category proposer, which is offered only the
    readings picked "none of these" (a single text may make a category). Readings a pass's new forms make are picked in
    that pass's category step, before the proposer, by the same rule.
 3. The final grammar is built and the covered sessions replayed under it. Each member check's correction no reading
-   holds yet (``recap.corrections``) goes to the analyst (``roles.ModelNoter``, offline ``NoNotes``): what it notes is
+   holds yet (``recap.corrections``) goes to the analyst (``roles.ModelNoter``): what it notes is
    held to an interviewer's bounds (a quote found word for word in the correction, not a bare yes or no, a reachable
    key with an ``about``) and logged on the session's own log as an ``agent_fill`` that names the correction's turn
    (``turn``), so the fold reads it against that turn whatever came after. The record of the member check is not
@@ -58,8 +55,9 @@ and opaque ids only, never a word of an interview.
 
 The model roles (``roles``) are behind ``--model``, an OpenRouter model id; the key is read from
 ``OPENROUTER_API_KEY``, checked before the engine starts and never printed. ``analyse`` needs it (one plain line
-without it); the offline stand-ins are test doubles, injected into ``analyse``. Every path pins the parser model as ``chat.py`` does. Output lines hold counts, version hashes (cut to 12
-characters) and fixed words; a fault is named by its type.
+without it); there is no model-less mode (``roles.NoForms`` and the like are test doubles the tests inject into
+``analyse``). Every path pins the parser model as ``chat.py`` does. Output lines hold counts, version hashes (cut to
+12 characters) and fixed words; a fault is named by its type.
 """
 
 from __future__ import annotations

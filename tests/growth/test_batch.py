@@ -31,7 +31,6 @@ from construction_games.growth.batch import (
     KERNEL_REFUSED,
     BatchError,
     BatchReport,
-    due,
     run_batch,
     should_stop,
 )
@@ -589,7 +588,7 @@ def test_a_batch_leaves_out_the_sessions_an_older_version_logged(
     proposer = FakeProposer(lambda call: STANDS if call.example else None)
     with caplog.at_level(logging.WARNING):
         child, report = batch_of(log, head_with(trial=(QUICK,)), proposer)
-    assert report.sessions == ("s-stands",) and report.closed_sessions == ("s-stands",)
+    assert report.sessions == ("s-stands",)
     assert (child.trial, report.new_forms) == ((QUICK, STANDS), 1)
     assert [call.text for call in proposer.calls] == [STANDS_TURN]
     assert "batch: 2 sessions hold a check from an older version and are left out" in [
@@ -1438,7 +1437,7 @@ def test_confirmed_fill_survives_a_different_reading(
     """A confirmed turn of two sentences: the head reads the first ("too slow", confirmed), the child also reads the
     second, a gap before, under the same key (the one way a child may read a confirmed turn differently: a new form
     reads only what nothing read before). The confirmed entry stays current, the table takes its status from it, and
-    the new reading is a proposed sibling listed in ``rereads`` by session, turn and state."""
+    the new reading is a proposed sibling."""
     turn = "onboarding is too slow. onboarding is too clunky."
     log = a_log(
         tmp_path,
@@ -1458,8 +1457,7 @@ def test_confirmed_fill_survives_a_different_reading(
         ),
     )
     child, report = batch_of(log, root(SEED), always(CLUNKY))
-    assert child.trial == (CLUNKY,)
-    assert report.rereads == [("s-1", 2, "position")]
+    assert child.trial == (CLUNKY,) and report.new_forms == 1
     state = replayed(kernel, child, log)["s-1"].state
     assert [
         (f.text, f.status, f.source) for f in state.entries("position", "onboarding")
@@ -1499,11 +1497,7 @@ def test_a_new_form_that_takes_a_sentence_from_a_live_form_is_withdrawn(
         head.live,
         (SLOW,),
     )
-    assert (report.new_forms, report.refused, report.rereads) == (
-        0,
-        {CHANGES_READING: 1},
-        [],
-    )
+    assert (report.new_forms, report.refused) == (0, {CHANGES_READING: 1})
     # the head, the child with SLOW, the child without it (the one returned)
     assert len(kernel.builds) == 3 and kernel.builds[-1] == child.hash
     state = replayed(kernel, child, log, seed)["s-1"].state
@@ -1728,37 +1722,6 @@ def test_a_trial_form_is_not_credited_with_the_fill_it_was_grown_from(
 
 
 @pytest.mark.usefixtures("kernel")
-def test_a_session_open_at_one_batch_counts_toward_the_next_once_closed(
-    tmp_path: Path,
-):
-    def session(sid: str, person: str, close: bool = True) -> list[Event]:
-        return [
-            said(sid, person, 1, MEANING),
-            *([closed(sid, person, 2)] if close else []),
-        ]
-
-    log = a_log(
-        tmp_path,
-        *session("s-1", "p-1"),
-        *session("s-2", "p-2"),
-        *session("s-3", "p-3"),
-        *session("s-4", "p-4", close=False),
-    )
-    _, report = batch_of(log, root(SEED), FakeProposer())
-    assert report.sessions == ("s-1", "s-2", "s-3", "s-4")
-    assert report.closed_sessions == ("s-1", "s-2", "s-3")
-    batched = set(report.closed_sessions)
-    assert not due(log, batched)
-    for event in (
-        closed("s-4", "p-4", 2),
-        *session("s-5", "p-5"),
-        *session("s-6", "p-6"),
-    ):
-        log.append(event)
-    assert due(log, batched)
-
-
-@pytest.mark.usefixtures("kernel")
 def test_bare_replies_are_no_turns_and_no_units(tmp_path: Path):
     """Of four turns, "yes" alone is no turn; "yes. onboarding is too slow." is one turn of one unit, read; the last is
     unread. Two of three turns and two of three units read."""
@@ -1805,7 +1768,7 @@ def test_an_empty_log_builds_nothing(kernel: StubKernel, tmp_path: Path):
     head = root(SEED)
     child, report = batch_of(InputLog(tmp_path / "no-log.jsonl"), head, FakeProposer())
     assert child is head and kernel.builds == []
-    assert report == BatchReport(head.hash, 0.0, 0.0, 0.0, 0, 0, [], [])
+    assert report == BatchReport(head.hash, 0.0, 0.0, 0.0, 0, 0, [])
 
 
 @pytest.mark.usefixtures("kernel")
@@ -2002,59 +1965,11 @@ def test_an_engine_fault_leaves_the_head_unchanged(
         assert len(kernel.builds) == 2 and kernel.builds[0] == head.hash
 
 
-# -- when a batch is due ---------------------------------------------------------------------------------------------
-
-
-def test_sessions_an_older_version_logged_never_make_a_batch_due(tmp_path: Path):
-    """A batch leaves such sessions out and never names them as batched, so ``due`` does not count them either:
-    three closed ones are not due, and they add nothing to two closed sessions of this version."""
-    log = a_log(
-        tmp_path,
-        *older("s-old-1", "p-7"),
-        *older("s-old-2", "p-8"),
-        *older("s-old-3", "p-9"),
-    )
-    assert not due(log, set())
-    for event in (
-        said("s-1", "p-1", 1, MEANING),
-        closed("s-1", "p-1", 2),
-        said("s-2", "p-2", 1, MEANING),
-        closed("s-2", "p-2", 2),
-    ):
-        log.append(event)
-    assert not due(log, set())
-    log.append(said("s-3", "p-3", 1, MEANING))
-    log.append(closed("s-3", "p-3", 2))
-    assert due(log, set())
-
-
-def test_due_after_three_closed_sessions(tmp_path: Path):
-    """Two closed sessions and one still open are not due; three closed are; three closed that were all batched are
-    not; a fourth closed one makes three unbatched again."""
-    log = a_log(
-        tmp_path,
-        said("s-1", "p-1", 1, MEANING),
-        closed("s-1", "p-1", 2),
-        said("s-2", "p-2", 1, MEANING),
-        closed("s-2", "p-2", 2),
-        said("s-3", "p-3", 1, MEANING),
-    )
-    assert not due(log, set())
-    log.append(closed("s-3", "p-3", 2))
-    assert due(log, set())
-    assert not due(log, {"s-1", "s-2", "s-3"})
-    assert not due(log, {"s-1"})
-    log.append(said("s-4", "p-4", 1, MEANING))
-    log.append(closed("s-4", "p-4", 2))
-    assert due(log, {"s-1"})
-    assert not due(InputLog(tmp_path / "no-log.jsonl"), set())
-
-
 # -- stopping -----------------------------------------------------------------------------------------------------------
 
 
 def report(new_categories: int) -> BatchReport:
-    return BatchReport("v", 0.0, 0.0, 0.0, 0, new_categories, [], [])
+    return BatchReport("v", 0.0, 0.0, 0.0, 0, new_categories, [])
 
 
 def test_stop_after_two_batches_without_a_new_category():
@@ -2158,7 +2073,7 @@ def test_a_form_with_more_literal_words_takes_a_sentence_on_the_engine(
         NoCategories(),
     )
     assert (child.parent, child.trial, child.withdrawn) == (head.hash, (), (SLOW,))
-    assert (report.refused, report.rereads) == ({CHANGES_READING: 1}, [])
+    assert report.refused == {CHANGES_READING: 1}
     grammar = build_version(SEED_GENERIC, child, interview_engine)
     words, names = receipt_of(grammar, "onboarding is too slow")
     assert (words, owner(grammar, names)) == ("slow", WORDS.text)

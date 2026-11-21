@@ -1,4 +1,5 @@
-"""The batch: after every three sessions, with no human in the loop, the grammar grows from what it did not read.
+"""The batch: with no human in the loop, the grammar grows from what it did not read (``study analyse`` runs it, pass
+after pass).
 
 ``run_batch(log, head, seed, proposer, engine, categories, category_proposer)`` gives the child version, a report and
 the category set grown under it, in this order:
@@ -83,17 +84,13 @@ Privacy. Log lines and exception messages hold no interview text and no form; ``
 state names, session ids and turn numbers, and names a flagged form by its place (``seed:<n>``, ``live:<n>``), because
 a grown form's text, and the construction names the kernel derives from it, can hold a person's words.
 
-When. ``due(log, batched)``: a batch is due once at least ``DUE_AFTER`` sessions of the log have a ``closed`` event
-(the harness logs one when it gives the closing line) and are not in ``batched``. A batch replays every session, closed
-or not (an open session's turns are data too: ``BatchReport.sessions``), and names those that were closed when it ran
-in ``BatchReport.closed_sessions``, from which the caller keeps ``batched``: so a session open at one batch counts
-toward the next once it closes. A session a person abandons never closes and never counts. An empty log builds no
-grammar: the head comes back with a report of zeros.
+A batch replays every session of the log it is given (``BatchReport.sessions``). An empty log builds no grammar: the
+head comes back with a report of zeros.
 
 Sessions an older version logged. A session that holds a ``reflected`` event (a check, which this version never
 gives and the fold does not read) is left out of the batch before any grammar is built: its turns are not replayed,
-its grades are not folded, it is in neither ``sessions`` nor ``closed_sessions``, and ``due`` does not count it. The
-batch logs how many it left out (a count, in a fixed line) and batches the rest. Nothing migrates such a session.
+its grades are not folded, and it is not in ``sessions``. The batch logs how many it left out (a count, in a fixed
+line) and batches the rest. Nothing migrates such a session.
 
 ``should_stop(reports)``: growth stops when the last two batches added no new category (``new_categories``: the
 categories over fills step 6 added).
@@ -174,8 +171,6 @@ CHANGES_READING = "changes an earlier reading"
 CHECK_FAILED = "could not be checked"
 #: how many more times a build the kernel raised in is built again before the batch stops
 REBUILDS = 2
-#: a batch is due once this many closed sessions were not in a batch yet
-DUE_AFTER = 3
 
 
 class EarlierReadingChanged(RuntimeError):
@@ -218,17 +213,13 @@ class BatchReport:
     with at least one unit, the share with none unread, and ``sentences_read`` the share of units not unread. Each share
     is 0.0 when there is nothing to count. ``new_forms``: forms this batch put on trial that are on trial in the child.
     ``new_categories``: the categories over fills this batch added (``add_categories``); ``category_errors``: the
-    offers to the category proposer that raised or gave no list. ``rereads``: ``(session, turn, state)`` of each
-    construction reading under the child, proposed, that was not an entry under the head and sits under a key holding a confirmed entry (the
-    confirmed version stays, and stays current for its turn: ``SessionState.current``). ``flagged``: live and seed
-    forms whose recomputed standing is failing, by place
-    (``seed:<n>`` in the seed's forms, ``live:<n>`` in the head's live forms). ``proposed``: requests made;
-    ``proposer_errors``: of them, the ones that raised or gave no form; ``skipped``: agent fills that stood through
-    their member check whose span is not within one sentence; ``refused``: proposed forms that did not go on trial (or were taken off it by the guard,
-    ``CHANGES_READING``), by fixed reason. ``sessions``: the
-    ids of the sessions this batch replayed (every session of the log, closed or not), in log order;
-    ``closed_sessions``: of them, those that had a ``closed`` event when it ran, which is what the caller keeps as
-    ``due``'s ``batched``. ``ungraded_replies``: the member checks that lack grades on the log (fewer ``graded``
+    offers to the category proposer that raised or gave no list. ``flagged``: live and seed forms whose recomputed
+    standing is failing, by place (``seed:<n>`` in the seed's forms, ``live:<n>`` in the head's live forms).
+    ``proposed``: requests made; ``proposer_errors``: of them, the ones that raised or gave no form; ``skipped``: agent
+    fills that stood through their member check whose span is not within one sentence; ``refused``: proposed forms
+    that did not go on trial (or were taken off it by the guard, ``CHANGES_READING``), by fixed reason. ``sessions``:
+    the ids of the sessions this batch replayed (every session of the log, closed or not), in log order.
+    ``ungraded_replies``: the member checks that lack grades on the log (fewer ``graded``
     events than the ``answered`` record has answers), counted and logged, never silently accepted; 0 unless the
     process stopped, or the log could not be written, between a record and its last grade. ``held_back``: the trial
     forms the logged grades would have made live that stay on trial in this batch because one of their constructions
@@ -241,7 +232,6 @@ class BatchReport:
     sentences_read: float
     new_forms: int
     new_categories: int
-    rereads: list[tuple[str, int, str]]
     flagged: list[str]
     proposed: int = 0
     proposer_errors: int = 0
@@ -250,7 +240,6 @@ class BatchReport:
     trial_read: int = 0
     live_read: int = 0
     sessions: tuple[str, ...] = ()
-    closed_sessions: tuple[str, ...] = ()
     ungraded_replies: int = 0
     held_back: int = 0
     category_errors: int = 0
@@ -260,17 +249,6 @@ class BatchReport:
 class BatchError(RuntimeError):
     """An engine fault, or a changed reading the guard could not undo, ended the batch; the head is unchanged. The
     message names the fault's type alone."""
-
-
-def due(log: InputLog, batched: AbstractSet[str]) -> bool:
-    """Whether a batch is due: at least ``DUE_AFTER`` sessions of ``log`` have a ``closed`` event and are not in
-    ``batched``: the ``closed_sessions`` of the earlier batches' reports (not their ``sessions``, which hold sessions
-    still open then, whose close must still count). A session an older version logged (one holding a ``reflected``
-    event) is never batched, so it is not counted."""
-    events = log.events()
-    closed = {event.session for event in events if event.kind == "closed"}
-    older = {event.session for event in events if event.kind == "reflected"}
-    return len(closed - older - set(batched)) >= DUE_AFTER
 
 
 def should_stop(reports: Sequence[BatchReport]) -> bool:
@@ -343,7 +321,7 @@ def _run(
         )
         logged = {sid: logged[sid] for sid in logged if sid not in older}
     if not logged:  # nothing to read: no grammar is built
-        return head, BatchReport(head.hash, 0.0, 0.0, 0.0, 0, 0, [], []), grown_from
+        return head, BatchReport(head.hash, 0.0, 0.0, 0.0, 0, 0, []), grown_from
     fold_grades((event for events in logged.values() for event in events), standing)
     base, grammar = _built(seed, head, engine)
     head_forms = grammar.forms
@@ -409,7 +387,7 @@ def _run(
         after, built, grown_from, category_proposer, engine, child.hash, coded
     )
     report = replace(
-        _report(child, before, after, flagged, refused),
+        _report(child, after, flagged, refused),
         new_forms=len(new),
         new_categories=categorised.new,
         category_errors=categorised.errors,
@@ -420,11 +398,6 @@ def _run(
         ungraded_replies=ungraded,
         held_back=held_back,
         sessions=tuple(logged),
-        closed_sessions=tuple(
-            sid
-            for sid, events in logged.items()
-            if any(event.kind == "closed" for event in events)
-        ),
     )
     logger.info(
         "batch: version %s, %d new forms, %d new categories, %d requests, %d proposer errors, %d refused",
@@ -771,34 +744,8 @@ def _share(part: int, whole: int) -> float:
     return part / whole if whole else 0.0
 
 
-def _rereads(
-    before: Mapping[str, Replayed], after: Mapping[str, Replayed]
-) -> list[tuple[str, int, str]]:
-    """``(session, turn, state)`` of each construction reading under the child, proposed, that was not an entry under
-    the head and sits under a key holding a confirmed entry, in order, each once."""
-    out: list[tuple[str, int, str]] = []
-    for sid, replayed in after.items():
-        earlier = {identity(fill) for fill in before[sid].entries()}
-        entries = replayed.entries()
-        confirmed = {
-            (fill.state, squash(fill.about))
-            for fill in entries
-            if fill.status == "confirmed"
-        }
-        for fill in entries:
-            if (
-                fill.source == "construction"
-                and fill.status == "proposed"
-                and identity(fill) not in earlier
-                and (fill.state, squash(fill.about)) in confirmed
-            ):
-                out.append((sid, fill.turn, fill.state))
-    return list(dict.fromkeys(out))
-
-
 def _report(
     child: GrammarVersion,
-    before: Mapping[str, Replayed],
     after: Mapping[str, Replayed],
     flagged: list[str],
     refused: Counter[str],
@@ -827,7 +774,6 @@ def _report(
         sentences_read=_share(sum(1 for u in units if not u.unread), len(units)),
         new_forms=0,
         new_categories=0,
-        rereads=_rereads(before, after),
         flagged=flagged,
         refused={reason: n for reason, n in refused.items() if n},
         trial_read=trial_read,

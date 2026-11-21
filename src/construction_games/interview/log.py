@@ -26,8 +26,8 @@ Eight kinds of event are logged (a ninth, ``reflected``, is read and never writt
   an analysis logs for a member check's correction that no form read (the analyst's reading, after the check) names
   the correction's ``said`` event by its ``seq`` in ``turn``, and its ``span`` is of that event's text.
 * ``closed``: the interviewer gave the session's closing line; logged once per session and carrying nothing beyond the
-  fields every event has and its ``grammar`` (no text). It changes no state; the batch counts closed sessions
-  (``growth.batch.due``).
+  fields every event has and its ``grammar`` (no text). It changes no state; ``study analyse`` reads the sessions that
+  hold it.
 * ``graded``: the harness graded a line at a member check: the ``grade``, the construction names it credited or
   debited (``constructions``, possibly none: the agent's reading names none), the ``grammar`` hash it was read under
   and the ``turn`` (the answer's ``seq``); no text. One is logged per answer of the ``answered`` record, in its
