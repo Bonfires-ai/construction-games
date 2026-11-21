@@ -106,11 +106,12 @@ said them; what the person is talking about goes in the slots, never in the form
 arguments, each argument either a slot of the text, written {X} or {Y} with no kind, or words of the form's text. \
 The tool of each state: meaning: mean; position: hold; reason: ground; objection: object; example: exemplify; \
 condition: qualify; link: link. Every tool takes about and text, and link also takes to. A form that only makes sense \
-as an answer to the state asked is an answer form: give answers that state, one step, its about the literal asked \
+as an answer to the state asked is an answer form: give answers that state, one step, its about the word "asked" \
 and its text the form's one slot.
 
 Reply with JSON only, nothing else: {"form": {"text": "...", "steps": [{"tool": "...", "args": {"about": "...", \
-"text": "..."}}], "answers": null}}, or {"form": null} when no form would read it well."""
+"text": "..."}}], "answers": null}}, with answers null for a main form or the state's name as a string, such as \
+"reason", for an answer form; or {"form": null} when no form would read it well."""
 
 #: what the category proposer is told
 CATEGORY_PROMPT = """\
@@ -369,8 +370,7 @@ class ModelFormProposer:
         )
         if not isinstance(written, str) or not isinstance(steps, list):
             raise ModelError("the form is not one")
-        if answers is not None and not isinstance(answers, str):
-            raise ModelError("the form's answers is not a state")
+        answered = _answers(answers, asked)
         made: list[Step] = []
         for step in cast(list[object], steps):
             tool, args = _field(step, "tool"), _field(step, "args")
@@ -382,7 +382,36 @@ class ModelFormProposer:
             ):
                 raise ModelError("a step's args are not words")
             made.append(Step(tool, cast(dict[str, str], dict(pairs))))
-        return Form(written, tuple(made), answers)
+        return Form(written, tuple(made), answered)
+
+
+#: why a form's ``answers`` field is not read, by the type of its JSON value: fixed words, never the value
+_NOT_A_STATE = {
+    "list": "the form's answers field is a list, not a state's name",
+    "dict": "the form's answers field is an object, not a state's name",
+    "int": "the form's answers field is a number, not a state's name",
+    "float": "the form's answers field is a number, not a state's name",
+}
+
+
+def _answers(value: object, asked: str | None) -> str | None:
+    """A form's ``answers`` field, read leniently (the code decides after: ``model.form_problems``): ``true`` is the
+    state asked (``asked``); ``false``, ``""`` and ``null`` are none; a list holding one string is that string; a string
+    is the state's name. Anything else raises ``ModelError`` in fixed words naming its type (``_NOT_A_STATE``)."""
+    if value is True:
+        return asked
+    if value is False or value is None or value == "":
+        return None
+    if isinstance(value, str):
+        return value
+    held = cast(list[object], value) if isinstance(value, list) else []
+    if len(held) == 1 and isinstance(held[0], str):
+        return _answers(held[0], asked)
+    raise ModelError(
+        _NOT_A_STATE.get(
+            type(value).__name__, "the form's answers field is not a state's name"
+        )
+    )
 
 
 class ModelCategoryProposer:

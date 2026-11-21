@@ -272,6 +272,66 @@ def test_the_form_proposer_gives_a_form(reply: str):
     }
 
 
+def answering(answers: object) -> str:
+    """A reply proposing an answer form whose ``answers`` field is ``answers``."""
+    step = {"tool": "ground", "args": {"about": "asked", "text": "{Y}"}}
+    form = {"text": "mostly because of {Y}", "steps": [step], "answers": answers}
+    return json.dumps({"form": form})
+
+
+@pytest.mark.parametrize(
+    ("given", "asked", "read"),
+    [
+        (True, "reason", "reason"),
+        (True, None, None),
+        (False, "reason", None),
+        ("", "reason", None),
+        (None, "reason", None),
+        (["reason"], "reason", "reason"),
+        ("reason", None, "reason"),
+    ],
+)
+def test_the_form_proposers_answers_field_is_read_leniently(
+    given: object, asked: str | None, read: str | None
+):
+    """``true`` is the state asked; ``false``, ``""`` and ``null`` are none; a list holding one string is that string
+    (the code decides after, ``form_problems``)."""
+    model = Scripted(says(answering(given)))
+    found = ModelFormProposer(MODEL, model.client()).propose(
+        "mostly because of the fees.", asked, ("reason",)
+    )
+    assert found is not None and found.answers == read
+
+
+@pytest.mark.parametrize(
+    ("given", "kind"),
+    [
+        (["reason", "objection"], "a list"),
+        ([], "a list"),
+        ({"state": "reason"}, "an object"),
+        (0, "a number"),
+        (1.5, "a number"),
+    ],
+)
+def test_any_other_answers_field_fails_with_fixed_words_naming_its_type(
+    given: object, kind: str
+):
+    model = Scripted(says(answering(given)))
+    with pytest.raises(ModelError) as failed:
+        _ = ModelFormProposer(MODEL, model.client()).propose(
+            "mostly because of the fees.", "reason", ("reason",)
+        )
+    assert (
+        str(failed.value) == f"the form's answers field is {kind}, not a state's name"
+    )
+
+
+def test_the_form_prompt_shows_the_answers_field_as_a_states_name():
+    """The reply's shape shows ``answers`` null for a main form and a state's name, as a string, for an answer form."""
+    assert '"answers": null}}, with answers null for a main form or the state\'s name as a string, such as "reason", for an answer form' in roles.FORM_PROMPT  # fmt: skip
+    assert 'its about the word "asked"' in roles.FORM_PROMPT
+
+
 def test_the_form_proposer_may_propose_nothing():
     model = Scripted(says(json.dumps({"form": None})))
     assert ModelFormProposer(MODEL, model.client()).propose("x.", None, ()) is None
