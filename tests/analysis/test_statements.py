@@ -590,6 +590,15 @@ def test_words_that_recur_in_a_turn_are_found_whatever_their_case_and_spacing():
     assert spans(p1.state, p1.events)[entry_] == ((0, 14), (25, 40))
 
 
+def test_words_are_found_where_they_stand_as_whole_words():
+    """An entry's words are found only as whole words: "fair" is not in "Unfair", nor "own" in "owns"; overlapping
+    places are still found, case aside."""
+    occurrences = statements_module._occurrences  # pyright: ignore[reportPrivateUsage]
+    assert occurrences("fair", "Unfair rules. It is fair.") == ((20, 24),)
+    assert occurrences("own", "Nobody owns it.") == ()
+    assert occurrences("no NO", "No no no") == ((0, 5), (3, 8))
+
+
 def test_an_uncounted_reading_is_offered_unless_a_counted_reading_overlaps_it():
     """Each uncounted reading is judged alone against the counted ones: the agent's reading of the second sentence,
     which the person rejected, overlaps none, so it stands for the proposer, though another rejected reading runs from

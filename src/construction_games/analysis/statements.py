@@ -13,7 +13,8 @@ Three things hold, and the rules below are there for them:
 
 **Where an entry's words are** (``spans``). Each placed entry has one or more spans of characters in its turn's text.
 They depend on that entry and on the session's events alone: never on another entry, and so never on the order in
-which entries arrived. Words are found case and spacing aside, as the fold compares them.
+which entries arrived. Words are found as whole words ("fair" is not in "Unfair"), case and spacing aside, as the fold
+compares them.
 
 * **Words said more than once in the turn: every place they occur in the turn**, whatever kind of entry it is. An
   entry is one identity (key, turn, words), and the fold makes one entry of the same words read at two places: two
@@ -85,6 +86,10 @@ Span = tuple[int, int]
 _TURN: Span = (0, sys.maxsize)
 #: the order of arrival of a turn's entries by source: a turn's readings, then the agent's, then the replies'
 _SOURCES = ("construction", "agent", "reply")
+#: where an entry's words are found, they stand as whole words: no letter or digit right before them, none right after
+#: (the after-boundary sits inside the lookahead, after the words, ``_occurrences``)
+_BEFORE = r"(?<![^\W_])"
+_AFTER = r"(?![^\W_])"
 
 
 @dataclass(frozen=True)
@@ -104,13 +109,14 @@ def counts(fill: Fill) -> bool:
 
 
 def _occurrences(words: str, text: str) -> tuple[Span, ...]:
-    """Every place ``words`` occur in ``text``, case and spacing aside (as the fold compares words: ``squash``),
-    overlapping places included."""
+    """Every place ``words`` occur in ``text`` as whole words (``_BEFORE``, ``_AFTER``: "fair" is not in "Unfair"),
+    case and spacing aside (as the fold compares words: ``squash``), overlapping places included."""
     parts = words.split()
     if not parts:
         return ()
     run = r"\s+".join(re.escape(part) for part in parts)
-    return tuple(m.span(1) for m in re.finditer(f"(?=({run}))", text, re.IGNORECASE))
+    pattern = f"{_BEFORE}(?=({run}){_AFTER})"
+    return tuple(m.span(1) for m in re.finditer(pattern, text, re.IGNORECASE))
 
 
 def _agent_spans(
