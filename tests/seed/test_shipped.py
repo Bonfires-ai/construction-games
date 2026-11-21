@@ -192,7 +192,8 @@ READS: list[tuple[str, tuple[str, str] | None, list[tuple[str, str, str]]]] = [
     ),
     # limits pinned, for the live run: an opener before an answer form leaves the sentence unread; an answer form is
     # read only when its own state was asked; a sentence with no answer form's opening is unread, whatever it says
-    # (no main form ships, so an opener can no longer land in about); a sentence opening with "No" peels off a reply
+    # (no main form ships, so an opener can no longer land in about); a sentence opening with "No" and a word is read
+    # whole, no reply peeled off it
     ("Well, because nobody owns it.", ("reason", "ethereum"), []),
     ("Sure, but the fees are high.", ("objection", "ethereum"), []),
     ("Mainly because it's cheaper.", ("reason", "ethereum"), []),
@@ -527,14 +528,12 @@ def test_every_shipped_form_is_taught_and_reads_what_it_is_for(interview_engine:
             (sentence, asked, _effects(reader, sentence, asked))
             for sentence, asked, _ in READS
         ]
-        # a sentence opening with "No" peels off a reply "no" whatever follows (K11); the rest is unread
-        peeled = [
-            (r.reply, r.unread) for r in reader.read("No company should run ethereum.")
-        ]
+        # a sentence opening with "No" and a word is read whole: one read, no reply peeled off it
+        whole = [r.reply for r in reader.read("No company should run ethereum.")]
     finally:
         reader.close()
     assert found == READS
-    assert peeled == [("no", False), (None, True)]
+    assert whole == [None]
 
 
 def misfiled(

@@ -367,6 +367,22 @@ def test_a_reply_is_a_whole_token(stub: StubRuntime, stub_reader: Reader):
     ]
 
 
+def test_a_reply_token_followed_by_a_word_is_read_whole(
+    stub: StubRuntime, stub_reader: Reader
+):
+    """A leading "No" or "Yes" is peeled only when it ends the sentence or punctuation follows it (after any spaces):
+    followed by a word it opens a statement, which is planned whole ("No one should own it.", never a reply and
+    "one should own it.")."""
+    texts = (
+        "No one should own it.",
+        "Yes because it works.",
+        "no single party runs it",
+    )
+    for text in texts:
+        assert [r.reply for r in stub_reader.read(text)] == [None], text
+    assert [turn.text for turn, _ in stub.calls] == list(texts)
+
+
 def test_a_joiner_makes_the_token_part_of_a_word(stub_reader: Reader):
     joined = (
         "No-one reads the docs",

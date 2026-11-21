@@ -2,9 +2,11 @@
 
 A turn is split into sentences by a fixed rule (``split_sentences``). A sentence that begins with the token ``yes`` or
 ``no`` followed by more words starts with a reply, which the reader peels off whatever the grammar holds (turn
-segmentation, which the kernel does not do); the token ends at the end of the sentence, at whitespace, or at
-punctuation other than a joiner (``-``, ``‐``, ``‑``, ``'``, ``’``) followed by a letter or digit, so "No-one" is no
-reply. What follows the token goes through the same path again (a second reply token is a second reply). A sentence
+segmentation, which the kernel does not do); the token ends at the end of the sentence, or at punctuation (after any
+whitespace) other than a joiner (``-``, ``‐``, ``‑``, ``'``, ``’``) followed by a letter or digit, so "No-one" is no
+reply. A token followed by whitespace and then a word is no reply either: "No one should own it." opens a statement
+and is read whole (and so is "Yes because it works.", with no comma). What follows the token goes through the same
+path again (a second reply token is a second reply). A sentence
 that is only a reply (its token followed by punctuation and whitespace alone) is the kernel's to read: it is planned
 as written, and its reply is the one the plan's reply frame names (the kernel's base reply rows read "yes", "no",
 alone, with one final ``.`` or ``!``, or, since kernel 2.0.2, with any trailing run of punctuation but a question mark:
@@ -169,8 +171,15 @@ def _reply(sentence: str) -> Literal["yes", "no"] | None:
         n = len(word)
         if sentence[:n].lower() != word:
             continue
-        if len(sentence) == n or sentence[n].isspace():
+        if len(sentence) == n:
             return word
+        if sentence[n].isspace():
+            after = (
+                sentence[n:].lstrip()
+            )  # a word after the spaces opens a statement: "No one should own it."
+            if not after or _is_punctuation(after[0]):
+                return word
+            continue
         if not _is_punctuation(sentence[n]):
             continue
         joined = (
