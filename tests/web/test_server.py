@@ -38,6 +38,7 @@ from construction_games.interview.schema import TOPICS
 from construction_games.interview.state import Read, fold
 from construction_games.seed.build import Grammar
 from construction_games.seed.model import Seed
+from construction_games import study
 from construction_games.usage import Tally
 from construction_games.web import server
 from construction_games.web.server import TRY_AGAIN, main, make_server, mint
@@ -1134,6 +1135,33 @@ THREE = [
 
 def session_of(site: Site, token: str) -> str:
     return cast(str, tokens_of(site.data)[token]["sessions"][-1])
+
+
+def test_a_session_the_analysis_closed_is_shown_finished_and_takes_its_member_check(
+    tmp_path: Path,
+):
+    """A person left with a question pending; the analysis (run while the server is down) closed the session. After
+    the restart the page shows it finished, with the person's turns, never begun again; my view lists it, and its member
+    check is taken as any other's."""
+    site = Site(tmp_path / "data")
+    try:
+        token = begun(site)
+        _ = say(site, token, MEANING)
+    finally:
+        site.stop()
+    held = study._sessions(tmp_path / "data")  # pyright: ignore[reportPrivateUsage]
+    assert study._close_left_open(held, ()) == 1  # pyright: ignore[reportPrivateUsage]
+    again = Site(tmp_path / "data")
+    try:
+        status, view = again.get(f"/api/s/{token}")
+        assert (status, view["finished"]) == (200, True)
+        assert view["thread"] == [{"who": "you", "text": MEANING}]
+        [row] = mine(again, token)
+        assert row["ready"] and row["open"]
+        assert check(again, token)[0] == 200
+        assert len(tokens_of(again.data)[token]["sessions"]) == 1
+    finally:
+        again.stop()
 
 
 def test_my_view_waits_for_the_close_and_then_for_the_analysis(site: Site):

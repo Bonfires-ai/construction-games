@@ -5,8 +5,10 @@
 
 **Analyse** (``analyse``) reads every session the server logged under the data directory (``logs/<session>.jsonl``)
 while no interview runs: it refuses while the engine's port (``chat.PORT``) is in use, which it is while the server is
-up. A session an older version logged (a ``reflected`` event) is left out and counted; so is a session still open,
-left for the next analysis. The analysis covers the finished ones:
+up. A session an older version logged (a ``reflected`` event) is left out and counted. A session left open that holds
+at least one answer is closed first, as the harness closes one at an ordinary end (``_close_left_open``; one line says
+how many), so the person's words are analysed; one with no answer is still open, left out and counted. The analysis
+covers the finished ones:
 
 1. When it has nothing new to read (no finished session it has not covered, no event of a covered one after what it
    read: a member check, most often) and the last snapshot left no reading uncoded, it says so and leaves the snapshot
@@ -236,6 +238,13 @@ def analyse(
         for sid, (_, events) in held.items()
         if any(e.kind == "reflected" for e in events)
     }
+    left = _close_left_open(held, older)
+    if left:
+        say(
+            f"{_plural(left, 'session left open with an answer was', 'sessions left open with an answer were')} "
+            + f"closed, so this analysis reads {'it' if left == 1 else 'them'}."
+        )
+        held = _sessions(data_dir)
     finished = {
         sid: held[sid] for sid in held if sid not in older and closed(held[sid][1])
     }
@@ -314,6 +323,30 @@ def analyse(
     )
     _ = write(snapshot, data_dir)
     return replace(counted, passes=tuple(reports), corrections=notes, snapshot=snapshot)
+
+
+def _close_left_open(
+    held: Mapping[str, tuple[Path, tuple[Event, ...]]], older: Iterable[str]
+) -> int:
+    """Close each session of ``held`` (but the ``older`` ones) that holds at least one answer and no close, as the
+    harness closes one at an ordinary end: a ``closed`` event on its log with the next ``seq`` and the grammar of the
+    session's last event that names one (the reader it was asked under). The server and the analysis never run at once
+    (one engine), so no live interview is cut. How many were closed."""
+    skipped = set(older)
+    count = 0
+    for sid, (path, events) in held.items():
+        if (
+            sid in skipped
+            or closed(events)
+            or not any(e.kind == "said" for e in events)
+        ):
+            continue
+        grammar = next((e.grammar for e in reversed(events) if e.grammar), None)
+        first = events[0]
+        end = Event("closed", sid, first.person, first.topic, events[-1].seq + 1, grammar=grammar)  # fmt: skip
+        InputLog(path).append(end)
+        count += 1
+    return count
 
 
 class ModelFailed(RuntimeError):

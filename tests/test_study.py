@@ -174,6 +174,40 @@ def test_with_nothing_to_analyse_it_writes_a_snapshot_that_says_so(tmp_path: Pat
     assert "Nothing to analyse yet: the snapshot says so." in lines
 
 
+def test_a_session_left_open_with_an_answer_is_closed_and_analysed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """At the start of an analysis, a session that holds at least one answer and no close gets the close, as the
+    harness writes it at an ordinary end (the next ``seq``, the grammar it was asked under), so it is analysed. One
+    with no answer stays open; one an older version logged is left as it is. One progress line says how many."""
+    logged(
+        tmp_path,
+        replace(asked("s-left", "p-1", 1, "meaning", TOPIC), grammar="g-asked"),
+        turn("s-left", "p-1", 2, "decentralization means nobody owns it."),
+        replace(asked("s-left", "p-1", 3, "position", TOPIC), grammar="g-asked"),
+        asked("s-empty", "p-2", 1, "meaning", TOPIC),
+        Event("reflected", "s-old", "p-3", TOPIC, 1, state="meaning", about=TOPIC),
+        turn("s-old", "p-3", 2, "decentralization means nobody owns it."),
+    )
+    monkeypatch.setattr(study, "run_batch", each_pass_asks(()))
+    monkeypatch.setattr(study, "build_version", lambda *args: grammar_with({}))
+    monkeypatch.setattr(study, "_read", lambda *args: ({}, (0, 0, 0)))
+    lines: list[str] = []
+    engine: Any = UntouchableEngine()
+    made = analyse(tmp_path, SEED, engine, NoForms(), NoCategories(), NoNotes(), NoPicks(), say=lines.append)  # fmt: skip
+    assert (
+        lines[0]
+        == "1 session left open with an answer was closed, so this analysis reads it."
+    )
+    assert (made.covered, made.open, made.older) == (1, 1, 1)
+    held = study._sessions(tmp_path)  # pyright: ignore[reportPrivateUsage]
+    assert held["s-left"][1][-1] == Event(
+        "closed", "s-left", "p-1", TOPIC, 4, grammar="g-asked"
+    )
+    assert [e.kind for e in held["s-empty"][1]] == ["asked"]
+    assert [e.kind for e in held["s-old"][1]] == ["reflected", "said"]
+
+
 def test_with_nothing_new_it_leaves_the_snapshot_as_it_was(tmp_path: Path):
     logged(tmp_path, *finished("s-1", "p-1"))
     standing = make(
