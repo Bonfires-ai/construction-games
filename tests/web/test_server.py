@@ -39,6 +39,7 @@ from construction_games.interview.state import Read, fold
 from construction_games.seed.build import Grammar
 from construction_games.seed.model import Seed
 from construction_games.usage import Tally
+from construction_games.web import server
 from construction_games.web.server import TRY_AGAIN, main, make_server, mint
 from tests.interview.test_harness import (
     BECAUSE,
@@ -909,8 +910,10 @@ CLOSE = {"who": "interviewer", "kind": "close", "text": CLOSING_LINE, "quote": N
 
 
 def _to_the_close(site: Site, token: str) -> dict[str, Any]:
-    """Four questions, each answered: the interviewer has nothing left to ask and closes."""
-    for text in (MEANING, HOLD, BECAUSE):
+    """Seven questions, each answered: the meaning, a position and its reason, then each place left (an example of
+    the reason, an objection, a condition, a link), each asked once and answered with nothing read; the interviewer
+    has nothing left to ask and closes."""
+    for text in (MEANING, HOLD, BECAUSE, UNREAD, UNREAD, UNREAD):
         assert say(site, token, text)["finished"] is False
     return say(site, token, UNREAD)
 
@@ -921,8 +924,27 @@ def test_a_session_is_questions_then_the_close_with_nothing_put_back(site: Site)
     assert closed["finished"] is True and closed["thread"][-1] == CLOSE
     assert {item.get("kind") for item in closed["thread"]} == {None, "ask", "close"}
     kinds = [e.kind for e in events_of(site.data, token)]
-    assert kinds == ["asked", "said"] * 4 + ["closed"]
+    assert kinds == ["asked", "said"] * 7 + ["closed"]
     assert not (site.data / "standing.json").exists()
+
+
+def test_a_session_asks_up_to_the_servers_budget_of_questions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The server passes its own question budget (``BUDGET``, eight) to each session's harness: a session goes on
+    past four questions while places are open, and closes once the budget is spent (here set to five)."""
+    assert server.BUDGET == 8
+    monkeypatch.setattr(server, "BUDGET", 5)
+    site = Site(tmp_path / "data")
+    try:
+        token = begun(site)
+        for text in (MEANING, HOLD, UNREAD, UNREAD):
+            assert say(site, token, text)["finished"] is False
+        assert say(site, token, UNREAD)["finished"] is True
+        kinds = [e.kind for e in events_of(site.data, token)]
+        assert kinds == ["asked", "said"] * 5 + ["closed"]
+    finally:
+        site.stop()
 
 
 def test_thats_all_from_me_closes_the_session(site: Site):
@@ -962,7 +984,8 @@ def test_a_finished_session_is_shown_as_finished_and_never_restarted(tmp_path: P
         assert (status, view["finished"], view["changed"]) == (200, True, False)
         # the thread is the interview: what the person wrote at their member check is no turn of it
         assert view["thread"] == [
-            {"who": "you", "text": text} for text in (MEANING, HOLD, BECAUSE, UNREAD)
+            {"who": "you", "text": text}
+            for text in (MEANING, HOLD, BECAUSE, UNREAD, UNREAD, UNREAD, UNREAD)
         ]
         assert events_of(again.data, token) == logged
         assert len(tokens_of(again.data)[token]["sessions"]) == 1

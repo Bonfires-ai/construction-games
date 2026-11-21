@@ -157,6 +157,9 @@ _log = logging.getLogger(__name__)
 PORT = 8770
 #: the largest request body read, in bytes
 MAX_BODY = 8 * 1024
+#: the questions a session asks on its topic before the interviewer closes it (the meaning's included); a session
+#: closes earlier when no place is left to ask about
+BUDGET = 8
 HERE = Path(__file__).resolve().parent
 _TOKEN = re.compile(r"[0-9a-f]{32}")
 #: the routes: method, pattern (what the log names) and the path's shape
@@ -746,6 +749,7 @@ class Site:
             self.reader,
             self._log(session),
             session=session,
+            budget=BUDGET,
             cited=self.grammar.cite,
         )
         try:
