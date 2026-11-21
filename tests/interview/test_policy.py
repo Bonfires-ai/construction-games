@@ -151,6 +151,19 @@ def test_probe_prefers_child_of_focus():
     )
 
 
+def test_a_place_is_asked_once_and_the_meaning_at_most_twice():
+    """A place whose answer was not read stays open, but it is not asked again; only the meaning may be asked a second
+    time (with nothing else open, a session would otherwise close after its first question)."""
+    state = state_after(MEANING, HOLD_X, HOLD_Y)
+    assert next_probe(state, {("reason", "validators"): 1}) == (
+        "objection",
+        "validators",
+    )
+    empty = state_after()
+    assert next_probe(empty, {("meaning", TOPIC): 1}, budget=10) == ("meaning", TOPIC)
+    assert next_probe(empty, {("meaning", TOPIC): 2}, budget=10) is None
+
+
 def test_without_a_child_of_the_focus_the_shallowest_is_asked():
     state = state_after(MEANING, HOLD_X, HOLD_Y)
     asked_out = {
@@ -182,10 +195,10 @@ def test_never_asks_a_closed_state():
     filled = state_after(MEANING)
     assert ("meaning", TOPIC) not in filled.open()
     assert next_probe(filled, {}) == ("position", TOPIC)
-    # a key asked twice is never asked again; with nothing else open there is no probe
+    # the meaning asked twice is never asked again; with nothing else open there is no probe
     empty = state_after()
     assert next_probe(empty, {("meaning", TOPIC): 2}, budget=10) is None
-    # whatever was asked, every probe is a key of open()
+    # whatever was asked, every probe is a key of open(), each asked once
     state = state_after(MEANING, HOLD_X, HOLD_Y)
     counts: dict[tuple[str, str], int] = {}
     seen: list[tuple[str, str]] = []
@@ -193,5 +206,5 @@ def test_never_asks_a_closed_state():
         assert key in state.open()
         counts[key] = counts.get(key, 0) + 1
         seen.append(key)
-    assert all(counts[key] == 2 for key in state.open())
-    assert len(seen) == 2 * len(state.open())
+    assert all(counts[key] == 1 for key in state.open())
+    assert len(seen) == len(state.open())

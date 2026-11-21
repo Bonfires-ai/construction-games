@@ -4,8 +4,10 @@
 A probe is one of ``state.open()``. They are ranked: a key whose parent is the state's focus (the key of the last
 placed reading or agent fill) comes first, so the interview follows what the person just said; then the shallowest
 key, the fewest hops from the topic's meaning; in the order of ``open()`` among equals. The agent chooses among the
-first ``MAX_PLACES``; the first is asked when it chooses nothing. A key already asked ``MAX_ASKS`` times is never
-asked again, and once ``budget`` questions were asked on the topic nothing is.
+first ``MAX_PLACES``; the first is asked when it chooses nothing. A key already asked ``MAX_ASKS`` times (once) is
+never asked again, even when its answer was not read; the meaning alone may be asked a second time, since with nothing
+else open a session would close after its first question. Once ``budget`` questions were asked on the topic nothing
+is.
 """
 
 from __future__ import annotations
@@ -26,8 +28,8 @@ FAILED_LINE = "Something went wrong on our side. Please send that again."
 CLOSING_LINE = "Thank you. That is everything I wanted to ask about this."
 #: what the interviewer says after several turns in a row could not be read
 UNAVAILABLE_LINE = "We cannot continue right now. What you have said so far is saved."
-#: a key asked this many times is never asked again
-MAX_ASKS = 2
+#: a key asked this many times is never asked again (the meaning: once more)
+MAX_ASKS = 1
 #: the agent is offered at most this many open places to choose the next question from
 MAX_PLACES = 3
 
@@ -40,7 +42,11 @@ def probes(
     meaning keyed by the topic); their total is held against ``budget``."""
     if sum(asked_counts.values()) >= budget:
         return []
-    candidates = [key for key in state.open() if asked_counts.get(key, 0) < MAX_ASKS]
+    candidates = [
+        key
+        for key in state.open()
+        if asked_counts.get(key, 0) < MAX_ASKS + (key[0] == "meaning")
+    ]
     ranked = sorted(  # stable: the order of open() among equals
         candidates,
         key=lambda key: (

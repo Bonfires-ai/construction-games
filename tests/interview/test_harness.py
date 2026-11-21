@@ -708,10 +708,11 @@ def test_repeated_bare_no_does_not_loop(s: Session, filling: bool):
     assert len(asked) <= 4
     assert moves[-1] == Move("close", text=CLOSING_LINE)
     if not filling:
-        # a "no" judges nothing: the meaning stands and is asked once; the position it left empty is asked again
+        # a "no" judges nothing: the meaning stands and is asked once; the position it left empty is not asked again,
+        # and with nothing else open the session closes
         assert Counter((e.state, e.about) for e in asked) == {
             ("meaning", TOPIC): 1,
-            ("position", TOPIC): 2,
+            ("position", TOPIC): 1,
         }
     else:
         # the agent's fills of the meaning turn are admitted and carried; its fills of each "no" are refused
@@ -846,8 +847,9 @@ def test_propose_fill_of_words_already_held_returns_the_held_entry(s: Session):
     # logged as an input, but the fold drops a repeat of held words: the held entry is what the words resolve to
     assert s.events()[-1].kind == "agent_fill"
     assert fill == held
-    # a seed form's entry: no check, and the position (asked once, answered with nothing) is asked again
-    assert s.harness.next() == Move("ask", "position", TOPIC, quote="nobody owns it")
+    # a seed form's entry: no check; the position (asked once, answered with nothing) is not asked again, and with
+    # nothing else open the session closes
+    assert s.harness.next() == Move("close", text=CLOSING_LINE)
 
 
 def test_a_fourth_fill_in_a_turn_is_refused(s: Session):
@@ -951,17 +953,20 @@ def test_earlier_turns_are_not_read_again(s: Session):
 def test_resuming_a_session_from_its_log(s: Session):
     _ = s.opened()
     _ = s.exchange(MEANING)  # the next question carries its words
-    _ = s.harness.turn(UNREAD)  # and the harness stopped before its move
+    _ = s.harness.turn(HOLD)  # and the harness stopped before its move
     first_events = s.events()
     assert first_events[-1].kind == "said"
     resumed = s.new_harness()
     context = resumed.start()
-    assert [(f.state, f.text) for f in context.fills] == [("meaning", "nobody owns it")]
+    assert [(f.state, f.text) for f in context.fills] == [
+        ("meaning", "nobody owns it"),
+        ("position", "too slow"),
+    ]
     # the log ends in a turn: the session goes on from it, and nothing logged before is logged again
     move = resumed.next()
-    assert move == Move("ask", "position", TOPIC, quote="nobody owns it")
-    _ = resumed.turn(HOLD)
-    assert resumed.next() == Move("ask", "reason", TOPIC, quote="too slow")
+    assert move == Move("ask", "reason", TOPIC, quote="too slow")
+    _ = resumed.turn(UNREAD)
+    assert resumed.next() == Move("ask", "objection", TOPIC)
     events = s.events()
     assert events[: len(first_events)] == first_events
     assert [e.kind for e in events[len(first_events) :]] == ["asked", "said", "asked"]
@@ -1152,6 +1157,26 @@ def test_the_agents_choice_is_asked_and_logged(s: Session):
     assert asked.chosen is True
     _ = s.harness.turn(UNREAD)
     assert s.reader.calls[-1] == (UNREAD, ("condition", TOPIC))
+
+
+def test_a_place_is_asked_once_and_an_entrys_words_are_carried_only_the_first_time(
+    s: Session,
+):
+    """An answer that was not read leaves its place open, and it is not asked again: the next question is about the
+    next place. Every child of the position carries the position's words, so only the first question carries them; a
+    later one whose words would be the same, from the same turn, carries none (logged with no text and no turn)."""
+    _held_position(s)
+    assert s.harness.next() == Move("ask", "reason", TOPIC, quote="too slow")
+    _ = s.harness.turn(UNREAD)
+    assert s.harness.places()[0] == Place("objection", TOPIC, ("position", TOPIC), None)
+    assert s.harness.next() == Move("ask", "objection", TOPIC)
+    asked = s.events()[-1]
+    assert (asked.kind, asked.state, asked.text, asked.turn) == (
+        "asked",
+        "objection",
+        None,
+        None,
+    )
 
 
 @pytest.mark.parametrize("choice", [None, 3, 99, -1])
@@ -1376,16 +1401,17 @@ def test_the_demonstration_grammar_reads_a_meaning_and_an_asked_reason(
         graded = [(e.grade, e.constructions) for e in log.events() if e.kind == "graded"]  # fmt: skip
         assert ("elaborated_yes", meaning.receipt.constructions) in graded
         assert form in meaning.receipt.constructions and len(graded) == 3
-        # a "no" the reader peels off "No one" judges nothing in an interview: ledger K11 cannot hurt one
+        # a turn opening with "No" judges nothing in an interview (ledger K11 cannot hurt one): the meaning stands; the
+        # position, asked once and answered with nothing read, is not asked again, so the session closes
         again = Harness(PERSON, TOPIC, reader, InputLog(tmp_path / "again.jsonl"))
         _ = again.start()
         _ = again.next()
         _ = again.turn("decentralization means nobody can switch it off")
         assert again.next().quote == "nobody can switch it off"
         _ = again.turn("No one asked me before.")
-        _ = again.next()
+        assert again.next() == Move("close", text=CLOSING_LINE)
         entry = again.state().current("meaning", TOPIC)
         assert entry is not None and entry.status == "proposed"
-        assert {e.kind for e in again._log.events()} == {"asked", "said"}  # pyright: ignore[reportPrivateUsage]
+        assert {e.kind for e in again._log.events()} == {"asked", "said", "closed"}  # pyright: ignore[reportPrivateUsage]
     finally:
         reader.close()

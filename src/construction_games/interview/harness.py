@@ -658,23 +658,26 @@ class Harness:
     def _offered(self, events: list[Event]) -> list[tuple[Key, str | None, int | None]]:
         """The open keys the next question may be about (``policy.probes``: ranked, at most ``MAX_PLACES``), each with
         the words a question about it carries and their turn: those of the entry it hangs under (``_carried``, as
-        ``carried_words`` gives them); none, with no turn, for the meaning; [] once the session is closed or the
-        questions are spent."""
+        ``carried_words`` gives them), only the first time: none when an earlier ``asked`` event carried the same words
+        from the same turn; none, with no turn, for the meaning; [] once the session is closed or the questions are
+        spent."""
         if closed(events):
             return []
+        asked = [event for event in events if event.kind == "asked"]
         counts = Counter(
             key
-            for event in events
-            if event.kind == "asked"
-            and (key := _asked_in(self._topic_key, event)) is not None
+            for event in asked
+            if (key := _asked_in(self._topic_key, event)) is not None
         )
+        carried = {(event.text, event.turn) for event in asked if event.text}
         offered: list[tuple[Key, str | None, int | None]] = []
         for key in probes(self._state, counts, self._budget):
             entry = self._carried(key)
             words = carried_words(entry.text) if entry is not None else None
-            offered.append(
-                (key, words, entry.turn if entry is not None and words else None)
-            )
+            if entry is None or not words or (words, entry.turn) in carried:
+                offered.append((key, None, None))
+            else:
+                offered.append((key, words, entry.turn))
         return offered
 
     def _question(self, events: list[Event], choice: int | None) -> Move | None:
