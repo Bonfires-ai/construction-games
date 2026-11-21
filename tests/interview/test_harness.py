@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from construction_games.interview.agent import TemplateAgent
+from construction_games.interview.agent import TemplateAgent, template_line
 from construction_games.interview.harness import (
     Harness,
     HarnessError,
@@ -23,6 +23,7 @@ from construction_games.interview.harness import (
     OlderLog,
     Place,
     TurnContext,
+    wording_refused,
 )
 from construction_games.interview.log import Event, InputLog
 from construction_games.interview.policy import (
@@ -351,6 +352,23 @@ def test_a_trial_forms_reading_is_carried_in_the_next_question_like_any_other(
         "too fragile",
         said_seq(s, FRAGILE),
     )
+
+
+def test_a_carried_quote_is_the_entrys_words_without_their_final_marks(s: Session):
+    """An entry noted from a whole sentence keeps its full stop. The words a question carries are the entry's words
+    without their trailing run of marks, so the place offered, the move, the logged question and the check all hold the
+    same words: a wording that ends the quote where the person's sentence ends is not refused."""
+    _ = s.opened()
+    _ = s.exchange(MEANING)
+    _ = s.harness.turn(UNREAD)
+    noted = s.harness.propose_fill("position", TOPIC, UNREAD, "model-a")
+    assert isinstance(noted, Fill) and noted.text == UNREAD
+    words = UNREAD.removesuffix(".")
+    assert {place.quote for place in s.harness.places()} == {words}
+    move = s.harness.next()
+    assert move.quote == words and s.events()[-1].text == words
+    assert wording_refused(move, f"When you say “{words}”, why is that?") is None
+    assert template_line(move).startswith(f"When you say “{words}”, ")
 
 
 def test_the_context_lists_new_entries_and_unread_sentences(s: Session):

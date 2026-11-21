@@ -23,8 +23,9 @@ The interview, per person turn:
 
    * a question (``ask``, logged as ``asked``) about the place chosen, while fewer than ``budget`` questions were
      asked. It carries the reading it follows from: the words of the current entry of the key it hangs under
-     (``SessionState.current``); a question about the meaning carries nothing. The words are ``Move.quote``, logged
-     as the event's ``text`` with their ``turn``, and the agent must say them word for word (``wording_refused``);
+     (``SessionState.current``), without their trailing run of marks (``carried_words``); a question about the
+     meaning carries nothing. The words are ``Move.quote``, logged as the event's ``text`` with their ``turn``, and
+     the agent must say them word for word (``wording_refused``);
    * the closing line (``close``, logged as ``closed`` once per session) when no place is left or the budget is used.
      ``end()`` gives it when the person says they are done. A closed session asks nothing more;
    * after a turn that could not be read, the fixed failure line.
@@ -95,7 +96,11 @@ from construction_games.interview.policy import (
     parent_key,
     probes,
 )
-from construction_games.interview.reader import EngineUnavailable, Reader
+from construction_games.interview.reader import (
+    EngineUnavailable,
+    Reader,
+    without_final_marks,
+)
 from construction_games.interview.recap import identity_of
 from construction_games.interview.schema import PARENT
 from construction_games.interview.state import (
@@ -201,6 +206,13 @@ def wording_refused(move: Move, wording: str) -> Refused | None:
             return None
         return Refused("quote_dropped")
     return None if wording == (move.text or "") else Refused("not_the_text")
+
+
+def carried_words(text: str) -> str | None:
+    """The words a question carries from an entry whose words are ``text``: ``text`` without its trailing run of ``.``,
+    ``!`` and whitespace (``reader.without_final_marks``), so the model, the check, the template and the page hold the
+    same words; None when nothing is left."""
+    return without_final_marks(text) or None
 
 
 def _whole(quote: str, text: str) -> bool:
@@ -449,10 +461,7 @@ class Harness:
         except (OSError, ValueError):
             return []  # next() says so
         topic = self._state.topic
-        return [
-            Place(*key, parent_key(topic, key), entry.text if entry else None)
-            for key, entry in offered
-        ]
+        return [Place(*key, parent_key(topic, key), words) for key, words, _ in offered]
 
     def coverage(self) -> dict[str, Coverage]:
         """How far the person has gone in each state (``policy.coverage``: filled, thin or untouched), from the latest
@@ -646,10 +655,11 @@ class Harness:
 
     # -- the move -----------------------------------------------------------------------------------------------------
 
-    def _offered(self, events: list[Event]) -> list[tuple[Key, Fill | None]]:
+    def _offered(self, events: list[Event]) -> list[tuple[Key, str | None, int | None]]:
         """The open keys the next question may be about (``policy.probes``: ranked, at most ``MAX_PLACES``), each with
-        the entry a question about it carries (``_carried``); [] once the session is closed or the questions are
-        spent."""
+        the words a question about it carries and their turn: those of the entry it hangs under (``_carried``, as
+        ``carried_words`` gives them); none, with no turn, for the meaning; [] once the session is closed or the
+        questions are spent."""
         if closed(events):
             return []
         counts = Counter(
@@ -658,10 +668,14 @@ class Harness:
             if event.kind == "asked"
             and (key := _asked_in(self._topic_key, event)) is not None
         )
-        return [
-            (key, self._carried(key))
-            for key in probes(self._state, counts, self._budget)
-        ]
+        offered: list[tuple[Key, str | None, int | None]] = []
+        for key in probes(self._state, counts, self._budget):
+            entry = self._carried(key)
+            words = carried_words(entry.text) if entry is not None else None
+            offered.append(
+                (key, words, entry.turn if entry is not None and words else None)
+            )
+        return offered
 
     def _question(self, events: list[Event], choice: int | None) -> Move | None:
         """The question about the place at ``choice`` among those offered (``_offered``), or about the first when
@@ -671,8 +685,7 @@ class Harness:
         if not offered:
             return None
         at = choice if choice is not None and 0 <= choice < len(offered) else None
-        key, entry = offered[at or 0]
-        words, turn = (entry.text, entry.turn) if entry is not None else (None, None)
+        key, words, turn = offered[at or 0]
         self._log.append(
             self._event(
                 "asked",
