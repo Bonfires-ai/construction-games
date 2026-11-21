@@ -539,7 +539,7 @@ class FakeJev:
 
 
 def test_the_jev_picker_sends_one_choice_through_the_kernels_sender_and_tallies_its_cost():
-    jev, tally = FakeJev("2"), Tally()
+    jev, tally = FakeJev("02"), Tally()
     assert roles.JevPicker(jev, tally).pick(TEXT, ASKED, OPTIONS) == 1
     [(wire, provider)] = jev.wires
     assert provider == "openrouter"
@@ -549,7 +549,7 @@ def test_the_jev_picker_sends_one_choice_through_the_kernels_sender_and_tallies_
         "questions": {
             "pick": {
                 "type": "choice",
-                "criteria": {"1": OPTIONS[0], "2": OPTIONS[1], "3": OPTIONS[2]},
+                "criteria": {"01": OPTIONS[0], "02": OPTIONS[1], "03": OPTIONS[2]},
                 "instructions": roles.JEV_INSTRUCTIONS + ASKED,
             }
         },
@@ -557,10 +557,21 @@ def test_the_jev_picker_sends_one_choice_through_the_kernels_sender_and_tallies_
     assert tally.by_role() == {"jev": Used(1, 120, 3, 0.0004)}
 
 
+def test_jevs_options_keep_their_order_when_the_kernel_sorts_their_keys():
+    """The kernel shows Jev the criteria in sorted key order: zero-padded keys keep twelve options in order, "none of
+    these" last, where "1", "10", "11", …, "2" would put it in the middle."""
+    jev = FakeJev("12")
+    options = [f"option {n}" for n in range(1, 12)] + ["none of these"]
+    assert roles.JevPicker(jev, Tally()).pick(TEXT, ASKED, options) == 11
+    criteria = jev.wires[0][0]["questions"]["pick"]["criteria"]
+    assert [criteria[k] for k in sorted(criteria)] == options
+
+
 @pytest.mark.parametrize(
     "jev",
     [
-        FakeJev("4"),
+        FakeJev("04"),
+        FakeJev("2"),
         FakeJev("none"),
         FakeJev(fails=RuntimeError("provider request failed: HTTP 500")),
     ],

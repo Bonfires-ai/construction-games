@@ -56,7 +56,7 @@ SENTIMENTS = ("in favour", "critical", "mixed", "neutral")
 #: the last option of every category pick
 NONE_OF_THESE = "none of these"
 #: what each pick asks
-CATEGORY_QUESTION = "This text is a {state} a person stated about {topic}. Which category holds what it says?"
+CATEGORY_QUESTION = "This text states a person's {state} about {topic}. Which category holds what it says?"
 SENTIMENT_QUESTION = "What is the person's stance toward {topic} in this statement?"
 
 

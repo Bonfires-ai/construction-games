@@ -37,6 +37,7 @@ from construction_games.analysis.codes import (
     Coded,
     key,
     load_codes,
+    pick_category,
     save_codes,
 )
 from construction_games.analysis.snapshot import OLDER, SNAPSHOT, load, make, write
@@ -45,6 +46,7 @@ from construction_games.growth.batch import BatchReport
 from construction_games.growth.replay import Replayed
 from construction_games.growth.versions import Versions, root
 from construction_games.interview.log import Event, InputLog, Line
+from construction_games.interview.schema import STATES
 from construction_games.roles import NoCategories, NoForms, NoJson, NoNotes, NoPicks
 from construction_games.seed.model import Seed
 from construction_games.study import analyse, main, said
@@ -1192,6 +1194,17 @@ def test_a_grown_category_is_offered_as_its_label_and_a_failed_pick_leaves_the_r
     assert (none, made) == ({}, Coded(failed=2))
     fill = two_meanings()["s-1"].state.fills[("meaning", TOPIC)][0]
     assert (categorised(fill, TOPIC), felt(fill, TOPIC)) == (None, None)
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_the_category_pick_asks_in_plain_words_for_every_state(state: str):
+    """No "a objection" or "a example": the question names the state after "a person's"."""
+    picker = Picking()
+    _ = pick_category("words", TOPIC, state, [(None, NONE_OF_THESE)], picker)
+    [(_, asked, _)] = picker.given
+    assert asked == (
+        f"This text states a person's {state} about {TOPIC}. Which category holds what it says?"
+    )
 
 
 def test_the_coding_line_says_what_was_coded_in_counts():

@@ -633,7 +633,7 @@ class ModelPicker:
 class JevPicker:
     """``analysis.codes.Picker`` by Jev, the kernel's decision model: one choice question through the kernel's own
     sender (``sender``: ``memory_kernel.pipeline.llm.JevSender``, called as the kernel calls it), its options the
-    criteria by number from 1, the text the state. The cost limit is checked before it is sent, and what it used is
+    criteria by number from 1, zero-padded ("01", "02", …), the text the state. The cost limit is checked before it is sent, and what it used is
     tallied under ``jev``. None when the sender fails (logged by its type) or the choice names no option."""
 
     def __init__(
@@ -643,7 +643,8 @@ class JevPicker:
         self._tally: Tally = tally
 
     def pick(self, text: str, question: str, options: Sequence[str]) -> int | None:
-        criteria = {str(n): option for n, option in enumerate(options, 1)}
+        # zero-padded, so the kernel's sorted key order is the options' order ("none of these" last)
+        criteria = {f"{n:02d}": option for n, option in enumerate(options, 1)}
         wire = {
             "model": JEV_MODEL,
             "state": {"text": text},
