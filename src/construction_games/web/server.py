@@ -1060,6 +1060,8 @@ def main(argv: Sequence[str] | None = None, data_dir: Path = INTERVIEW_DIR) -> i
     logging.basicConfig(level=logging.WARNING, format="%(message)s")
     _log.setLevel(logging.INFO)
     logging.getLogger("construction_games.agent.answer").setLevel(logging.INFO)
+    # the kernel's warnings can quote a slot's text (a person's words): errors only
+    logging.getLogger("memory_kernel").setLevel(logging.ERROR)
     interviewer, answerer, on = roles_for(model, key, seed)
     engine = RuntimeEngine(ENGINE_PORT, ENGINE_DATA, out=data_dir / "engine")
     server: ThreadingHTTPServer | None = None

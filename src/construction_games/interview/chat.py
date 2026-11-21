@@ -13,7 +13,8 @@ The harness cites through the grammar's ``cite`` (forms by receipt, terms by loo
 map from the seed's categories. The grammar lives in this process only.
 
 The person gets a fresh id (``p-`` and 8 hex characters) that is never printed; the session's input log goes to
-``data/interview/logs/<session>.jsonl``, which is git-ignored.
+``data/interview-chat/logs/<session>.jsonl`` (``CHAT_DIR``), which is git-ignored: its own folder, so a conversation
+tried by hand is never read by ``study analyse``, which reads ``data/interview/logs``.
 The person's lines come from stdin, or from ``--script`` (one line per turn, blank lines skipped, each echoed); the
 interviewer's lines are printed. The chat ends at the closing line or when the lines run out. Without ``--model`` the
 interviewer is the ``TemplateAgent``; with it, the ``ModelAgent`` on OpenRouter, which needs ``OPENROUTER_API_KEY`` in
@@ -49,6 +50,8 @@ PORT = 9771
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DATA_DIR = REPO_ROOT / ".tools" / "mk-data"
 INTERVIEW_DIR = REPO_ROOT / "data" / "interview"
+#: where a chat tried by hand keeps its logs: its own folder, never the one ``study analyse`` reads (``INTERVIEW_DIR``)
+CHAT_DIR = REPO_ROOT / "data" / "interview-chat"
 OPENROUTER_URL = "https://openrouter.ai/api/v1"
 
 
@@ -137,8 +140,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     _ = os.environ.setdefault("MK_TURN_SPACY_MODEL", "en_core_web_sm")
     _ = os.environ.setdefault("HF_HUB_OFFLINE", "1")
     session = f"s-{uuid.uuid4().hex[:12]}"
-    log_path = INTERVIEW_DIR / "logs" / f"{session}.jsonl"
-    engine = RuntimeEngine(PORT, DATA_DIR, out=INTERVIEW_DIR / "engine")
+    log_path = CHAT_DIR / "logs" / f"{session}.jsonl"
+    engine = RuntimeEngine(PORT, DATA_DIR, out=CHAT_DIR / "engine")
     reader: Reader | None = None
     client: httpx.Client | None = None
     try:

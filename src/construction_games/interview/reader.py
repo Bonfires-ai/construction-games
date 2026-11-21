@@ -174,9 +174,8 @@ def _reply(sentence: str) -> Literal["yes", "no"] | None:
         if len(sentence) == n:
             return word
         if sentence[n].isspace():
-            after = (
-                sentence[n:].lstrip()
-            )  # a word after the spaces opens a statement: "No one should own it."
+            # a word after the spaces opens a statement: "No one should own it."
+            after = sentence[n:].lstrip()
             if not after or _is_punctuation(after[0]):
                 return word
             continue

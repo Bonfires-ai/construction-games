@@ -611,13 +611,15 @@ def test_chat_stops_the_engine_when_closing_the_reader_fails(
         chat, "build_grammar", lambda _seed, _engine: GrammarWithAFailingReader()
     )
     monkeypatch.setattr(chat, "INTERVIEW_DIR", tmp_path / "interview")
+    monkeypatch.setattr(chat, "CHAT_DIR", tmp_path / "interview-chat")
     script = tmp_path / "script.txt"
     _ = script.write_text("yes\n", encoding="utf-8")
     with pytest.raises(OSError):
         _ = chat.main(["--topic", TOPIC, "--script", str(script)])
     assert StoppedEngine.stopped == 1
-    # the session was logged where the chat was told to log it
-    assert list((tmp_path / "interview" / "logs").glob("*.jsonl"))
+    # the session was logged in the chat's own folder, never in the one the study reads
+    assert list((tmp_path / "interview-chat" / "logs").glob("*.jsonl"))
+    assert not (tmp_path / "interview").exists()
 
 
 class ClosingReader(FakeReader):
@@ -651,7 +653,7 @@ def _chat_with_seed(
 
     monkeypatch.setattr(chat, "RuntimeEngine", StoppedEngine)
     monkeypatch.setattr(chat, "build_grammar", build)
-    monkeypatch.setattr(chat, "INTERVIEW_DIR", tmp_path / "interview")
+    monkeypatch.setattr(chat, "CHAT_DIR", tmp_path / "interview-chat")
     script = tmp_path / "script.txt"
     _ = script.write_text("yes\n", encoding="utf-8")
     assert chat.main(["--topic", TOPIC, "--script", str(script), *extra]) == 0

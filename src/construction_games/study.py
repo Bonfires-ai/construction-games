@@ -1113,6 +1113,8 @@ def main(
     _ = os.environ.setdefault("MK_TURN_SPACY_MODEL", "en_core_web_sm")
     _ = os.environ.setdefault("HF_HUB_OFFLINE", "1")
     logging.basicConfig(level=logging.WARNING, format="%(message)s")
+    # the kernel's warnings can quote a slot's text (a person's words): errors only
+    logging.getLogger("memory_kernel").setLevel(logging.ERROR)
     tally = Tally(cast(float | None, args.max_cost))
     on = roles.client(key, tally=tally)
     jev = JevSender(api_key=key) if cast(str, args.picker) == "jev" else None
