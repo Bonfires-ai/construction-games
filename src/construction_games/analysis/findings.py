@@ -9,8 +9,7 @@ A ``Finding`` (``analysis.finding``):
 
 * ``text_slots`` holds only category ids and labels, topic and state names, work ids, row ids and counts. It never
   holds a person's words. Labels of batch categories are model-written from people's words, so a finding is private
-  data like the category store: nothing here logs one or puts a label in a message. The category proposer refuses a
-  label that copies four words of its texts (``categories.COPIES_TEXT``).
+  data like the category store: nothing here logs one or puts a label in a message.
 * ``cells`` holds the (row, column) of every cell its statement rests on, and ``contributions`` is their number:
   each side's categories and the reason, condition, meaning, position or objection cells it counts.
 * ``constructions`` holds opaque construction ids, never names (``finding.construction_names`` is the checker's map).

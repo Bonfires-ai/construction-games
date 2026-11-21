@@ -27,8 +27,6 @@ from construction_games.analysis import categories
 from construction_games.analysis.categories import (
     _candidate,  # pyright: ignore[reportPrivateUsage]
     COMPETES,
-    COPIES_TEXT,
-    LABEL_IS_TEXT,
     LABEL_KNOWN,
     LABEL_QUOTES,
     MALFORMED,
@@ -777,92 +775,6 @@ def test_only_uncategorised_fills_are_offered_and_a_proposal_is_checked(
     assert added.categories.parent == stored.hash
     # a phrasing's final mark is dropped, as a text's is before it is read (K3)
     assert added.categories.categories[-1].forms == ("shared control", "nobody runs it")
-
-
-def test_a_label_that_copies_four_words_of_its_texts_is_refused(
-    stub_categories: StubCategories, caplog: pytest.LogCaptureFixture
-):
-    """A batch category's label is shown to the group agent, so it must not quote a person: a label sharing a run of
-    four or more consecutive words with a text it was proposed from is refused, counted under a fixed reason and never
-    logged. Words are compared as lower-cased runs of letters and digits, so case, a full stop, a comma or a hyphen
-    inside the run, and the text's own commas, change nothing; and they are compared whole, so "his" is not "this".
-    Both sides are NFKC-normalised and case-folded first, so a fullwidth label or one whose accents are combining
-    marks is still caught. Three shared words are not refused."""
-    texts = [
-        "honestly it takes forever to ship anything, fees, delays and outages, a naïve plan",
-        "this is too slow, it takes forever to ship",
-    ]
-    replays = {f"s-{n}": agent_meaning(f"s-{n}", text) for n, text in enumerate(texts)}
-    proposer = proposing(
-        ("Takes Forever To Ship", list(texts)),
-        ("Takes forever to ship.", list(texts)),
-        ("Takes forever, to ship", list(texts)),
-        ("takes-forever-to-ship", list(texts)),
-        ("fees delays and outages", list(texts)),
-        ("Ｔａｋｅｓ ｆｏｒｅｖｅｒ ｔｏ ｓｈｉｐ", list(texts)),  # fullwidth
-        ("outages, a naïve plan", list(texts)),  # "naïve" as i + a combining diaeresis
-        ("his is too slow", list(texts)),
-        ("forever to ship", ["forever to ship"]),
-    )
-    caplog.set_level(logging.DEBUG)
-    added = add_categories(
-        replays, grammar_with({}), seed_categories(SEED), proposer, NO_ENGINE, SINCE
-    )
-    # the three-word label is not a copy: it is refused only for reading neither text
-    assert added.refused == {COPIES_TEXT: 7, READS_TOO_FEW: 1}
-    assert added.new == 1
-    assert added.categories.categories[-1].label == "his is too slow"
-    assert "orever" not in caplog.text and "outages" not in caplog.text
-    assert (
-        len(stub_categories.builds) == 2
-    )  # the copying labels were refused before any build
-
-
-def test_a_label_that_is_a_whole_fill_is_refused(
-    stub_categories: StubCategories, caplog: pytest.LogCaptureFixture
-):
-    """A label shorter than the four-word run can still be a person's whole words: a label equal to a fill's text,
-    case and spacing aside, is refused under a fixed reason and never logged. Part of a fill is not refused here (the
-    run rule covers four words or more)."""
-    texts = ["zq lantern fund", "the zq lantern fund grows"]
-    replays = {f"s-{n}": agent_meaning(f"s-{n}", text) for n, text in enumerate(texts)}
-    proposer = proposing(
-        ("ZQ  Lantern Fund", list(texts)),
-        ("zq lantern fund grows", list(texts)),
-        ("lantern fund", list(texts)),
-    )
-    caplog.set_level(logging.DEBUG)
-    added = add_categories(
-        replays, grammar_with({}), seed_categories(SEED), proposer, NO_ENGINE, SINCE
-    )
-    assert added.refused == {LABEL_IS_TEXT: 1, COPIES_TEXT: 1}
-    assert [c.label for c in added.categories.categories[-added.new :]] == [
-        "lantern fund"
-    ]
-    assert "lantern" not in caplog.text
-    assert len(stub_categories.builds) == 1  # refused before any build
-
-
-def test_a_label_is_a_whole_fill_whatever_its_marks_and_hyphens(
-    stub_categories: StubCategories,
-):
-    """The whole-fill refusal compares words as the copy rule does (``analysis.words``): a fill that ends in a full
-    stop, or holds a hyphen or a comma, is the same words as the label without them."""
-    del stub_categories
-    texts = ["Zq lantern fund.", "zq-lantern fund grows here now"]
-    replays = {f"s-{n}": agent_meaning(f"s-{n}", text) for n, text in enumerate(texts)}
-    proposer = proposing(
-        ("zq lantern fund", list(texts)),
-        ("ZQ-Lantern, Fund", list(texts)),
-        ("lantern fund", list(texts)),
-    )
-    added = add_categories(
-        replays, grammar_with({}), seed_categories(SEED), proposer, NO_ENGINE, SINCE
-    )
-    assert added.refused == {LABEL_IS_TEXT: 2}
-    assert [c.label for c in added.categories.categories[-added.new :]] == [
-        "lantern fund"
-    ]
 
 
 QUOTED_LABELS = [

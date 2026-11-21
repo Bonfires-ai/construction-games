@@ -130,8 +130,8 @@ condition or a link) and texts people said, one per reading, none of them in a c
 say the same thing in other words, and name each group.
 
 A label is a short plain name for what its group holds, at most 80 characters, in your own words: no quotation marks \
-of any kind, and never four or more words in a row from a text. A group's texts are copied exactly as given, each \
-text in one group at most; leave out a text that fits no group. A group may hold a single text.
+of any kind. A group's texts are copied exactly as given, each text in one group at most; leave out a text that fits \
+no group. A group may hold a single text.
 
 Reply with JSON only, nothing else: {"categories": [{"label": "...", "texts": ["...", "..."]}]}, or \
 {"categories": []} when no group fits."""

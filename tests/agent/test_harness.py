@@ -784,8 +784,8 @@ def test_no_rendered_sentence_says_what_was_said_or_holds_a_fill_a_person_or_a_q
       apostrophe between two letters, as in a contraction or possessive, is none; a chosen quotation travels beside
       the sentence), and no quantity word.
 
-    Four words, not three: a short label naming a category will use words people said, and a label equal to a whole
-    fill is refused where categories are made (``categories.LABEL_IS_TEXT``); the renderer writes labels as they are.
+    Four words, not three: a short label naming a category will use words people said (a single short text may be its
+    own label); the renderer writes labels as they are.
     """
     sessions, found, ground = fixture_of(fixture)
     texts = [

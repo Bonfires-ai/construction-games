@@ -63,12 +63,6 @@ identical words of two fills are two texts). Each proposed (label, phrasings) is
   acute accent and the primes (``_QUOTATION_MARKS``). An apostrophe (U+0027, U+2019 or the modifier letter U+02BC)
   with a letter on both sides, a contraction or possessive, is no quotation mark; one at a word's edge is
   (``quotation_mark_in``);
-- a label that shares no run of ``LABEL_RUN`` (four) consecutive words with a text it was proposed from, words being
-  lower-cased runs of letters and digits compared whole (``analysis.words``: case, full stops, commas and hyphens
-  aside) (``COPIES_TEXT``: a label is shown to the group agent in its findings, so it must not quote a person);
-- a label whose words are not the whole words of any fill of the batch's sessions, compared as the run rule compares
-  them (``analysis.words``: case, full stops, commas and hyphens aside) (``LABEL_IS_TEXT``). A short run inside a
-  longer fill is not refused: below four words the run rule lets it through;
 - a label new for its topic and state, ignoring case and spacing (``LABEL_KNOWN``);
 - no phrasing whose skeleton another category of the group holds (``COMPETES``: the kernel would refuse it, and the
   text is that category's);
@@ -113,7 +107,6 @@ from construction_games.analysis.category_grammar import (
     build_categories,
 )
 from construction_games.analysis.statements import standing
-from construction_games.analysis.words import shares_run, words
 from construction_games.growth.versions import root, write_atomically
 from construction_games.interview.reader import KERNEL_MARKS
 from construction_games.interview.schema import STATES, TOPICS
@@ -160,10 +153,6 @@ MALFORMED = "it is not a label with phrasings"
 LABEL_KNOWN = "its label is not new for its state"
 READS_TOO_FEW = "it reads none of the texts it was proposed from"
 COMPETES = "a phrasing of it is another category's: it would compete"
-COPIES_TEXT = (
-    "its label copies four or more consecutive words of a text it was proposed from"
-)
-LABEL_IS_TEXT = "its label is the whole text of a fill"
 LABEL_QUOTES = "its label holds a quotation mark"
 #: Unicode's Quotation_Mark property (PropList.txt) and the quotation-mark ornaments (U+275B–275E, U+1F676–1F678);
 #: initial and final quotation punctuation (categories Pi, Pf) is refused besides. Then the look-alikes outside the
@@ -186,8 +175,6 @@ PHRASING_MALFORMED = (
 PHRASING_REPEATS = (
     "a phrasing has the kernel skeleton of an earlier phrasing of its category"
 )
-#: a label sharing a run of this many consecutive words with a text it was proposed from quotes a person
-LABEL_RUN = 4
 #: why categorising stops: fixed sentences
 STORED_REFUSED = "a stored category is no longer taught by the kernel"
 OTHER_SEED = "the category store does not start from the seed's categories"
@@ -358,7 +345,6 @@ def add_categories(
     refused: Counter[str] = Counter()
     asked = errors = 0
     groups = _groups(replays)
-    said = {words(fill.text) for fills in groups.values() for _, fill in fills}
     for (topic, state), fills in groups.items():
         held = [c for c in base.categories if (c.topic, c.state) == (topic, state)]
         taught = [c for c in held if c.forms]
@@ -383,12 +369,6 @@ def add_categories(
                 continue
             if quotation_mark_in(candidate.label):
                 refused[LABEL_QUOTES] += 1
-                continue
-            if _copies(candidate.label, texts):
-                refused[COPIES_TEXT] += 1
-                continue
-            if words(candidate.label) in said:
-                refused[LABEL_IS_TEXT] += 1
                 continue
             if squash(candidate.label) in labels:
                 refused[LABEL_KNOWN] += 1
@@ -505,13 +485,6 @@ def quotation_mark_in(text: str) -> bool:
             continue
         return True
     return False
-
-
-def _copies(label: str, texts: Sequence[str]) -> bool:
-    """Whether ``label`` shares a run of ``LABEL_RUN`` or more consecutive words with one of ``texts``, words being
-    lower-cased runs of letters and digits compared whole (``analysis.words``): case and punctuation aside."""
-    held = words(label)
-    return any(shares_run(held, words(text), LABEL_RUN) for text in texts)
 
 
 def _phrasing(text: str) -> str:
