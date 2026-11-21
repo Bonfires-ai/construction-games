@@ -1139,8 +1139,8 @@ def main(
     port: int = ENGINE_PORT,
 ) -> int:
     """``analyse``: refused without ``--model``; refused while ``port`` (the engine's) is in use; then the key; then
-    the seed, the engine on ``port`` and the analysis, the engine stopped in ``finally``. ``report``: no engine, no
-    model (``report``)."""
+    the seed, the engine on ``port`` and the analysis, the engine stopped in ``finally``. An analysis stopped by Ctrl-C
+    or SIGTERM says so in one plain line and returns 130. ``report``: no engine, no model (``report``)."""
     args = _parser().parse_args(argv)
     _ = signal.signal(signal.SIGTERM, _terminate)
     if cast(str, args.command) == "report":
@@ -1196,10 +1196,19 @@ def main(
             tally=tally,
             answers=answers,
         )
+    except (
+        KeyboardInterrupt
+    ):  # Ctrl-C, or SIGTERM (``_terminate``): stopping a long pass is an ordinary act
+        print(
+            "The analysis was stopped. What it saved before stands, the codes included; no snapshot was written.",
+            file=sys.stderr,
+        )
+        return 130
     except CostLimit as limit:
         print(
             f"The analysis stopped: the cost limit of ${limit.limit:.4f} was reached ({figures(limit.spent)}). "
-            + "The pass in hand was not saved; the passes before it are, and no snapshot was written.",
+            + "The pass in hand was not saved; the passes before it and the codes made so far are, and no snapshot "
+            + "was written.",
             file=sys.stderr,
         )
         return 1

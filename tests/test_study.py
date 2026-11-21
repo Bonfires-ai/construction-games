@@ -48,7 +48,7 @@ from construction_games.interview.log import Event, InputLog, Line
 from construction_games.roles import NoCategories, NoForms, NoJson, NoNotes, NoPicks
 from construction_games.seed.model import Seed
 from construction_games.study import analyse, main, said
-from construction_games.usage import CutOff, ModelError, Tally, Used
+from construction_games.usage import CostLimit, CutOff, ModelError, Tally, Used
 from tests.analysis.test_categories import (
     CategoryCall,
     FakeCategoryProposer,
@@ -748,6 +748,47 @@ def test_main_makes_sigterm_stop_the_analysis_as_ctrl_c_does(
     assert main(["report"], data_dir=tmp_path) == 0
     with pytest.raises(KeyboardInterrupt):
         installed[signal.SIGTERM](signal.SIGTERM, None)
+
+
+@pytest.mark.parametrize(
+    ("stop", "code", "said"),
+    [
+        (
+            KeyboardInterrupt(),
+            130,
+            "The analysis was stopped. What it saved before stands, the codes included; no snapshot was written.",
+        ),
+        (
+            CostLimit(Used(2, 200, 40, 1.2), 1.0),
+            1,
+            "The analysis stopped: the cost limit of $1.0000 was reached (2 requests, 200 tokens in, 40 tokens out, "
+            "$1.2000). The pass in hand was not saved; the passes before it and the codes made so far are, and no "
+            "snapshot was written.",
+        ),
+    ],
+    ids=["ctrl-c or sigterm", "cost limit"],
+)
+def test_a_stopped_analysis_says_so_in_one_plain_line(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    stop: BaseException,
+    code: int,
+    said: str,
+):
+    """Ctrl-C, or SIGTERM (which ``main`` turns into it), during ``study analyse`` prints one plain line, no
+    traceback, and returns 130; the cost limit's line says the codes made so far were kept."""
+    logged(tmp_path, *finished("s-1", "p-1"))
+
+    def stopped(*args: object, **kwargs: object) -> object:
+        raise stop
+
+    monkeypatch.setattr(study, "RuntimeEngine", StoppedEngine)
+    monkeypatch.setattr(study, "analyse", stopped)
+    monkeypatch.setenv("OPENROUTER_API_KEY", KEY)
+    got = main(["analyse", "--model", "vendor/m"], data_dir=tmp_path, port=free_port())
+    assert got == code
+    assert capsys.readouterr().err.strip() == said
 
 
 def studied(data: Path) -> None:
