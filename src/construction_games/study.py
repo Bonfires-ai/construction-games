@@ -452,7 +452,9 @@ def _grow(
             )
             before = (once_forms.counts(), once_groups.counts())
             why_before = once_forms.why + once_groups.why
-            recalled = answers.recalled.copy() if answers is not None else Counter()
+            recalled = (
+                answers.recalled.copy() if answers is not None else Counter[str]()
+            )
             spent = tally.total()
             if coded is not None:
                 coded.start(passno)
@@ -466,7 +468,9 @@ def _grow(
                 )
             )
             # a request answered from an earlier run reached the proposer and never fails, but was not sent
-            stored = (answers.recalled - recalled) if answers is not None else Counter()
+            stored = (
+                (answers.recalled - recalled) if answers is not None else Counter[str]()
+            )
             sent, groups = sent - stored["forms"], groups - stored["categories"]
             run_sent = once_forms.sent + once_groups.sent
             if sent + groups and once_forms.failed + once_groups.failed == run_sent:
