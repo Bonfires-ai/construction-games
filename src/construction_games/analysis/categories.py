@@ -43,10 +43,11 @@ again. A caller saves each store's root (``versions.root(seed)``, ``seed_categor
 done, grows it. It takes the entry that stands for each statement of every session (``statements.standing`` with the
 replay's events, the table's own selection: each turn's reading of each statement, never a withdrawn one, and a
 reading the person rejected among them where no counted reading overlaps its words), grouped by (topic, state)
-in order of first appearance, and keeps the uncategorised ones. For each of these it first asks the picker's code
-(``coded``: the category pick is made there, the first time, before the proposer): a fill coded to a category is
-categorised (the last step above), and one picked "none of these" stays uncategorised. So every fill the table tallies as uncategorised is offered. For a group with stored phrasings it
-builds that group's category grammar to know which. A group of at least ``MIN_TEXTS`` (one: a single text is enough)
+in order of first appearance, and keeps the uncategorised ones (every group's, first: for a group with stored
+phrasings it builds that group's category grammar to know which). ``coded.begin`` is told them all at once; then, for
+each, it asks the picker's code (``coded``: the category pick is made there, the first time, before the proposer): a
+fill coded to a category is categorised (the last step above), and one picked "none of these" stays uncategorised. So
+every fill the table tallies as uncategorised is offered. A group of at least ``MIN_TEXTS`` (one: a single text is enough)
 such fills is offered to the ``CategoryProposer`` once, with one text per fill, in session, key and turn order (so the
 identical words of two fills are two texts). Each proposed (label, phrasings) is checked, in order:
 
@@ -91,7 +92,7 @@ import logging
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast
@@ -139,10 +140,22 @@ __all__ = [
 ]
 
 SOURCES: tuple[Source, ...] = ("seed", "batch")
-#: the category the analysis's picker codes a fill of a session to (``analysis.codes``; the pick made the first time it
-#: is asked), or None: asked, with its topic and its group's categories (what a pick chooses among), for a fill no
-#: category reads, before the proposer is offered it
-CodedAs = Callable[[str, Fill, str, Sequence["Category"]], "str | None"]
+
+
+class CodedAs(Protocol):
+    """The analysis's codes in a batch's category step: called, it gives the category the picker codes a fill of a
+    session to (``analysis.codes``; the pick made the first time it is asked), or None: asked, with its topic and its
+    group's categories (what a pick chooses among), for a fill no category reads, before the proposer is offered it.
+    ``begin`` is told first, once, every fill no category reads, each with its session (so it can say how many picks
+    the step makes)."""
+
+    def __call__(
+        self, sid: str, fill: Fill, topic: str, held: Sequence[Category]
+    ) -> str | None: ...
+
+    def begin(self, fills: Sequence[tuple[str, Fill]]) -> None: ...
+
+
 #: the fewest uncategorised fills a group needs to be offered, and the fewest of them a new category must read: a
 #: category may be made for a single text
 MIN_TEXTS = 1
@@ -344,14 +357,20 @@ def add_categories(
     accepted: list[Category] = []
     refused: Counter[str] = Counter()
     asked = errors = 0
-    groups = _groups(replays)
-    for (topic, state), fills in groups.items():
+    # each place's uncategorised fills first, so the codes are told at once how many picks the step makes
+    places: list[tuple[str, str, list[Category], list[Category], list[tuple[str, Fill]]]] = []  # fmt: skip
+    for (topic, state), fills in _groups(replays).items():
         held = [c for c in base.categories if (c.topic, c.state) == (topic, state)]
         taught = [c for c in held if c.forms]
+        left = _uncategorised(fills, topic, grammar, taught, engine)
+        places.append((topic, state, held, taught, left))
+    if coded is not None:
+        coded.begin([pair for *_, left in places for pair in left])
+    for topic, state, held, taught, left in places:
         # the pick comes before the proposer: a fill coded to a category is that category's, and is not offered
         texts = [
             f.text
-            for sid, f in _uncategorised(fills, topic, grammar, taught, engine)
+            for sid, f in left
             if coded is None or coded(sid, f, topic, held) is None
         ]
         if len(texts) < MIN_TEXTS:

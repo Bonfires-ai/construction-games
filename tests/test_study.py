@@ -20,6 +20,8 @@ import pytest
 
 from construction_games import roles, study
 from construction_games.analysis.categories import (
+    LABEL_KNOWN,
+    READS_TOO_FEW,
     Categories,
     Category,
     CategorySet,
@@ -417,12 +419,22 @@ def test_each_pass_says_when_it_begins_and_what_it_did_and_asks_nothing_twice_in
         "Pass 1 begins over 2 finished sessions; a pass builds the category grammars, which takes a few minutes.",
         f"Pass 1 done, version {version}: 1 sentence and 1 group sent to the proposers, 0 more answered from "
         + "earlier in this run, 0 remembered from earlier runs; 1 new form and 0 new categories; refused: none; "
-        + "failed: 0; this pass used 0 requests, 0 tokens in, 0 tokens out, $0.0000.",
+        + "category refused: 0; failed: 0; this pass used 0 requests, 0 tokens in, 0 tokens out, $0.0000.",
         "Pass 2 begins over 2 finished sessions; a pass builds the category grammars, which takes a few minutes.",
         f"Pass 2 done, version {version}: 0 sentences and 0 groups sent to the proposers, 2 more answered from "
         + "earlier in this run, 0 remembered from earlier runs; 0 new forms and 0 new categories; refused: none; "
-        + "failed: 0; this pass used 0 requests, 0 tokens in, 0 tokens out, $0.0000.",
+        + "category refused: 0; failed: 0; this pass used 0 requests, 0 tokens in, 0 tokens out, $0.0000.",
     ]
+
+
+def test_a_pass_line_says_which_categories_were_refused_by_fixed_reason():
+    """The categories a pass's category step refused are said apart from the forms', with each fixed reason."""
+    made = replace(report(0, 0), category_refused={LABEL_KNOWN: 2, READS_TOO_FEW: 1})
+    line = study._pass_line(1, made, 0, 1, 0, Used())  # pyright: ignore[reportPrivateUsage]
+    assert (
+        "refused: none; category refused: 3 (it reads none of the texts it was proposed from 1, its label is not new "
+        "for its state 2); failed: 0;"
+    ) in line
 
 
 class FailingEachWay:
@@ -1109,18 +1121,20 @@ def test_a_reading_picked_none_of_these_is_offered_to_the_proposer():
     assert offered(coder).calls == [CategoryCall(("it has no boss",), "meaning", TOPIC)]
     assert sorted(codes.values(), key=str) == [Code("c-owned", None), Code(None, None)]
     assert coder.made == Coded(seed=1, none=1)
-    # a pass's category picks say when they begin and, when it ends, what they filed: counts only
-    assert lines == [
-        "Pass 1: category picks begin, each reading no category reads picked as its place's category step meets it."
-    ]
+    # a pass's category picks say when they begin, for how many readings, and, when it ends, what they filed: counts
+    assert lines == ["Pass 1: category picks begin: 2 readings."]
     assert coder.done(1) == (
         "Pass 1 category picks done: 2 readings picked: 1 filed under a seed category, 0 under a grown one, "
         + "1 none of these; 0 failed."
     )
-    again = Filing({})  # a second pass meets the same readings: nothing is picked again
-    coder = study._Coder(codes, again, MEANINGS)  # pyright: ignore[reportPrivateUsage]
+    again, lines = (
+        Filing({}),
+        [],
+    )  # a second pass meets the same readings: nothing is picked again, nor said
+    coder = study._Coder(codes, again, MEANINGS, lines.append)  # pyright: ignore[reportPrivateUsage]
+    coder.start(2)
     assert offered(coder).calls == [CategoryCall(("it has no boss",), "meaning", TOPIC)]
-    assert again.given == []
+    assert again.given == [] and lines == []
 
 
 def test_a_grown_category_is_offered_as_its_label_and_a_failed_pick_leaves_the_reading_uncoded():
@@ -1142,9 +1156,8 @@ def test_a_grown_category_is_offered_as_its_label_and_a_failed_pick_leaves_the_r
 def test_the_coding_line_says_what_was_coded_in_counts():
     made = Coded(seed=2, grown=1, none=3, failed=1, sentiments=Counter({"critical": 4, "mixed": 2}))  # fmt: skip
     assert study._coding_line(made, Used(7, 700, 7, 0.0021)) == (  # pyright: ignore[reportPrivateUsage]
-        "Coded 6 readings: 2 to a seed category, 1 to a grown one, 3 to none of these; 1 pick failed; "
-        + "sentiment: in favour 0, critical 4, mixed 2, neutral 0; this used 7 requests, 700 tokens in, "
-        + "7 tokens out, $0.0021."
+        "Sentiment picked for 6 readings: in favour 0, critical 4, mixed 2, neutral 0; category picks: 2 seed, "
+        + "1 grown, 3 none of these; 1 pick failed; this used 7 requests, 700 tokens in, 7 tokens out, $0.0021."
     )
 
 

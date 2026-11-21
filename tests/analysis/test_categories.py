@@ -700,16 +700,22 @@ def test_a_reading_coded_to_a_category_is_not_offered_again():
     """``categorise``'s last step is the reading's code: a reading the picker coded to a category is that category's
     from then on, so the proposer is not offered it; one coded "none of these" (no category) is. The code is asked for
     a reading no category reads, before the proposer, with its session, its topic and its group's categories (what a
-    pick chooses among)."""
+    pick chooses among). Before any of it, the codes are told every reading no category reads (``begin``)."""
     replays = {
         sid: agent_meaning(sid, words)
         for sid, words in (("s-1", "nobody runs it"), ("s-2", "it has no boss"))
     }
     seen: list[tuple[str, str, str, list[str]]] = []
 
-    def coded(sid: str, fill: Fill, topic: str, held: Sequence[Category]) -> str | None:
-        seen.append((sid, fill.text, topic, [c.id for c in held]))
-        return "c-slow" if sid == "s-1" else None
+    class Codes:
+        def begin(self, fills: Sequence[tuple[str, Fill]]) -> None:
+            seen.append(("begin", ", ".join(f.text for _, f in fills), "", []))
+
+        def __call__(
+            self, sid: str, fill: Fill, topic: str, held: Sequence[Category]
+        ) -> str | None:
+            seen.append((sid, fill.text, topic, [c.id for c in held]))
+            return "c-slow" if sid == "s-1" else None
 
     proposer = proposing()
     _ = add_categories(
@@ -719,10 +725,11 @@ def test_a_reading_coded_to_a_category_is_not_offered_again():
         proposer,
         NO_ENGINE,
         SINCE,
-        coded,
+        Codes(),
     )
     assert proposer.calls == [CategoryCall(("it has no boss",), "meaning", TOPIC)]
     assert seen == [
+        ("begin", "nobody runs it, it has no boss", "", []),
         ("s-1", "nobody runs it", TOPIC, []),  # SEED's categories are positions
         ("s-2", "it has no boss", TOPIC, []),
     ]

@@ -232,7 +232,8 @@ class BatchReport:
     events than the ``answered`` record has answers), counted and logged, never silently accepted; 0 unless the
     process stopped, or the log could not be written, between a record and its last grade. ``held_back``: the trial
     forms the logged grades would have made live that stay on trial in this batch because one of their constructions
-    is among the names such a record's missing grades carry."""
+    is among the names such a record's missing grades carry. ``category_refused``: the proposed categories
+    ``add_categories`` refused, by fixed reason."""
 
     version: str
     construction_read_share: float
@@ -253,6 +254,7 @@ class BatchReport:
     ungraded_replies: int = 0
     held_back: int = 0
     category_errors: int = 0
+    category_refused: dict[str, int] = field(default_factory=dict)
 
 
 class BatchError(RuntimeError):
@@ -411,6 +413,7 @@ def _run(
         new_forms=len(new),
         new_categories=categorised.new,
         category_errors=categorised.errors,
+        category_refused=categorised.refused,
         proposed=len(requests),
         proposer_errors=errors,
         skipped=skipped,

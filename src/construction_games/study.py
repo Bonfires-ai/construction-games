@@ -511,12 +511,16 @@ def _pass_line(
     stored: int = 0,
 ) -> str:
     """What a pass did, said when it ends: what it sent to the proposers, what it answered from earlier in the run and
-    what it remembered from earlier runs (``stored``), what it added, refused (by fixed reason) and failed (with each
-    cause in fixed words: ``why``, ``_reason``), and what its requests used (``used``: requests, tokens in and out,
-    dollars). Counts and a version hash only."""
+    what it remembered from earlier runs (``stored``), what it added, the forms and the categories it refused (each by
+    fixed reason) and what failed (with each cause in fixed words: ``why``, ``_reason``), and what its requests used
+    (``used``: requests, tokens in and out, dollars). Counts and a version hash only."""
     refused = (
         "; ".join(f"{why} {n}" for why, n in sorted(report.refused.items())) or "none"
     )
+    groups_refused = f"{sum(report.category_refused.values())}"
+    if report.category_refused:
+        reasons = ", ".join(f"{r} {n}" for r, n in sorted(report.category_refused.items()))  # fmt: skip
+        groups_refused += f" ({reasons})"
     failed = f"{report.proposer_errors + report.category_errors}"
     reasons = "; ".join(f"{r} {n}" for r, n in sorted((why or Counter()).items()) if n)
     if reasons:
@@ -526,7 +530,7 @@ def _pass_line(
         f"{_plural(groups, 'group', 'groups')} sent to the proposers, {remembered} more answered from earlier in "
         f"this run, {stored} remembered from earlier runs; {_plural(report.new_forms, 'new form', 'new forms')} and "
         f"{_plural(report.new_categories, 'new category', 'new categories')}; refused: {refused}; "
-        f"failed: {failed}; this pass used {figures(used)}."
+        f"category refused: {groups_refused}; failed: {failed}; this pass used {figures(used)}."
     )
 
 
@@ -725,8 +729,8 @@ class _Coder:
     of these" (``analysis.codes.pick_category``) and keeps the pick in ``codes``, counted in ``made``: it is never made
     again, and a reading filed under a category is never offered to the proposer. A failed pick keeps nothing: the
     reading is offered, and picked again later in the run. Its sentiment is picked after the passes. Progress, counts
-    only (``say``): a pass's first pick says that its picks begin (``start``: how many is not known before its
-    category step meets them, place by place), and ``done`` is what they filed."""
+    only (``say``): when a pass's category step begins (``begin``) it says how many readings its picks are for, and
+    ``done`` is what they filed."""
 
     def __init__(
         self,
@@ -740,13 +744,22 @@ class _Coder:
         self.seed: Seed = seed
         self.made: Coded = Coded()
         self._say: Callable[[str], None] = say
-        self._begin: str | None = None
+        self._passno: int = 0
         self._pass: Coded = Coded()
 
     def start(self, passno: int) -> None:
-        """A pass begins: its first pick will say so."""
-        self._begin = f"Pass {passno}: category picks begin, each reading no category reads picked as its place's category step meets it."  # fmt: skip
+        """Pass ``passno`` begins."""
+        self._passno = passno
         self._pass = Coded()
+
+    def begin(self, fills: Sequence[tuple[str, Fill]]) -> None:
+        """The pass's category step begins, over ``fills`` (each with its session), which no category reads: says how
+        many readings it will pick (those that count and have no code yet), when there are any."""
+        todo = {key(sid, fill) for sid, fill in fills if counts(fill)} - set(self.codes)
+        if todo:
+            self._say(
+                f"Pass {self._passno}: category picks begin: {_plural(len(todo), 'reading', 'readings')}."
+            )
 
     def done(self, passno: int) -> str | None:
         """What the picks of the pass filed (None when it made none)."""
@@ -764,9 +777,6 @@ class _Coder:
     ) -> str | None:
         at = key(sid, fill)
         if at not in self.codes and counts(fill):
-            if self._begin is not None:
-                self._say(self._begin)
-                self._begin = None
             choices = options(held, self.seed, topic, fill.state)
             picked = pick_category(fill.text, topic, fill.state, choices, self.picker)
             if picked is None:
@@ -781,14 +791,14 @@ class _Coder:
 
 
 def _coding_line(made: Coded, used: Used) -> str:
-    """What the coding did, said when it ends: the readings coded, by where their category was picked (a seed
-    category, a grown one, "none of these"; the rest were read by a category already), the picks that failed, the
-    sentiments chosen, and what the picks used. Counts only."""
+    """What the coding did, said when it ends, its two tallies apart: the readings whose sentiment was picked this run,
+    by sentiment; and this run's category picks (the passes' and those after them), by where they filed the reading (a
+    seed category, a grown one, "none of these"); then the picks that failed and what the picks used. Counts only."""
     sentiments = ", ".join(f"{s} {made.sentiments[s]}" for s in SENTIMENTS)
     coded = sum(made.sentiments.values())
     return (
-        f"Coded {_plural(coded, 'reading', 'readings')}: {made.seed} to a seed category, {made.grown} to a grown one, "
-        f"{made.none} to none of these; {_plural(made.failed, 'pick', 'picks')} failed; sentiment: {sentiments}; "
+        f"Sentiment picked for {_plural(coded, 'reading', 'readings')}: {sentiments}; category picks: {made.seed} "
+        f"seed, {made.grown} grown, {made.none} none of these; {_plural(made.failed, 'pick', 'picks')} failed; "
         f"this used {figures(used)}."
     )
 

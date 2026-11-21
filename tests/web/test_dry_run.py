@@ -213,7 +213,7 @@ def test_a_small_study_runs_end_to_end_offline(
         p.startswith("Sentiment picks begin") for p in progress[categorising + 1 : -1]
     )
     # the offline picker codes each reading no category reads "none of these", and every reading "neutral"
-    assert progress[-1].startswith("Coded ") and " 0 picks failed;" in progress[-1]
+    assert progress[-1].startswith("Sentiment picked for ") and " 0 picks failed;" in progress[-1]  # fmt: skip
     assert second.corrections == (
         1,
         0,
