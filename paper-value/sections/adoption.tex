@@ -43,10 +43,10 @@ an epoch when it has adopted it and the construction did necessary work in that 
 epoch, as shown by receipts that anyone can re-execute. Holding is what the protocol counts
 (Section~\ref{sec:reward}).
 
-\paragraph{What is counted.} Epidemic models have been fitted to the spread of an idea, Feynman diagrams among
+\paragraph{What is counted.} Epidemic models have been fitted to the spread of an idea (Feynman diagrams) among
 physicists \citep{bettencourt2006power}. Epidemiology separates how many are newly infected in a period from how
-many are infected at one time. The protocol counts the second: breadth is the number of Bonfires that hold a
-construction in an epoch, and nothing is counted for the passage itself (Section~\ref{sec:reward}).
+many are infected at one time. The protocol counts the second: breadth is the number of independent Bonfires that hold
+a construction in an epoch, and nothing is counted for the passage itself.
 
 \paragraph{Many Bonfires.} In naming games on networks with strong community structure, different conventions can
 coexist for a long time \citep{dallasta2006nonequilibrium,lu2009naming}. We expect the same of constructions among
@@ -58,8 +58,8 @@ meet, both can last. Section~\ref{sec:prior} takes up what this means for consen
 \centering
 \input{figures/fig-transmission}
 \caption{Transmission across Bonfires (thought experiment). Two constructions that answer the same need start in
-different groups. Each spreads through its own group, and the middle group holds both. Breadth counts the filled
-circles other than the originator.}\label{fig:transmission}
+different groups. Each spreads through its own group, and the middle group holds both, with one Bonfire trying the
+second and one not yet reached. Breadth counts the filled circles other than the originator.}\label{fig:transmission}
 \end{figure}
 
 Adoption is free, and it is pulled by need: no Bonfire can place a construction in another. A Bonfire that starts

@@ -1,64 +1,64 @@
 % fig:transmission -- two constructions spreading through three groups of five Bonfires (thought experiment)
 % Each group is a ring of five, L, M and R. The outer rings point up and the middle ring points down, so the two links
-% between neighbouring groups do not run along a ring's edge. x starts at L2, z at R5; each arrow runs from the
-% Bonfire a construction came from to the one that took it, along a link.
+% between neighbouring groups do not run along a ring's edge. u starts at L2, v at R5; each arrow runs from the
+% Bonfire a construction came from to the one that took it, along a link. M1, at the bottom of the middle ring, sits
+% between a holder of u and a holder of v and has not been reached.
 \begin{tikzpicture}[
   font=\small,
   bf/.style={circle, inner sep=0pt, minimum size=0.42cm, line width=0.5pt},
-  holdx/.style={bf, draw=cxnnavy, fill=cxnnavy},
-  holdz/.style={bf, draw=okgreen, fill=okgreen},
-  trialz/.style={bf, draw=okgreen, fill=white, line width=1.6pt},
+  holdu/.style={bf, draw=cxnnavy, fill=cxnnavy},
+  holdv/.style={bf, draw=okgreen, fill=okgreen},
+  trialv/.style={bf, draw=okgreen, fill=white, line width=1.6pt},
   unreached/.style={bf, draw=black!40, fill=white},
   orig/.style={double=white, double distance=1.3pt, line width=0.8pt},
   link/.style={draw=black!40, line width=0.5pt},
   desc/.style={-{Stealth[length=5pt]}, thick, cxnnavy},
   note/.style={font=\scriptsize, text=black!70, text height=1.5ex, text depth=0.4ex}
 ]
-  % left group: all hold x
-  \node[holdx]       (L1) at ($(0,0)+(90:1.3)$)  {};
-  \node[holdx, orig] (L2) at ($(0,0)+(162:1.3)$) {};
-  \node[holdx]       (L3) at ($(0,0)+(234:1.3)$) {};
-  \node[holdx]       (L4) at ($(0,0)+(306:1.3)$) {};
-  \node[holdx]       (L5) at ($(0,0)+(18:1.3)$)  {};
-  % middle group: two hold x, two hold z, one has z on trial
-  \node[trialz]      (M1) at ($(4.6,0)+(270:1.3)$) {};
-  \node[holdx]       (M2) at ($(4.6,0)+(126:1.3)$) {};
-  \node[holdx]       (M3) at ($(4.6,0)+(198:1.3)$) {};
-  \node[holdz]       (M4) at ($(4.6,0)+(342:1.3)$) {};
-  \node[holdz]       (M5) at ($(4.6,0)+(54:1.3)$)  {};
-  % right group: all hold z
-  \node[holdz]       (R1) at ($(9.2,0)+(90:1.3)$)  {};
-  \node[holdz]       (R2) at ($(9.2,0)+(162:1.3)$) {};
-  \node[holdz]       (R3) at ($(9.2,0)+(234:1.3)$) {};
-  \node[holdz]       (R4) at ($(9.2,0)+(306:1.3)$) {};
-  \node[holdz, orig] (R5) at ($(9.2,0)+(18:1.3)$)  {};
-  \node[text=cxnnavy, left=3pt of L2]  {$x$};
-  \node[text=okgreen, right=3pt of R5] {$z$};
+  % left group: all hold u
+  \node[holdu]       (L1) at ($(0,0)+(90:1.3)$)  {};
+  \node[holdu, orig] (L2) at ($(0,0)+(162:1.3)$) {};
+  \node[holdu]       (L3) at ($(0,0)+(234:1.3)$) {};
+  \node[holdu]       (L4) at ($(0,0)+(306:1.3)$) {};
+  \node[holdu]       (L5) at ($(0,0)+(18:1.3)$)  {};
+  % middle group: two hold u, one holds v, one has v on trial, one not yet reached
+  \node[unreached]   (M1) at ($(4.6,0)+(270:1.3)$) {};
+  \node[holdu]       (M2) at ($(4.6,0)+(126:1.3)$) {};
+  \node[holdu]       (M3) at ($(4.6,0)+(198:1.3)$) {};
+  \node[holdv]       (M4) at ($(4.6,0)+(342:1.3)$) {};
+  \node[trialv]      (M5) at ($(4.6,0)+(54:1.3)$)  {};
+  % right group: all hold v
+  \node[holdv]       (R1) at ($(9.2,0)+(90:1.3)$)  {};
+  \node[holdv]       (R2) at ($(9.2,0)+(162:1.3)$) {};
+  \node[holdv]       (R3) at ($(9.2,0)+(234:1.3)$) {};
+  \node[holdv]       (R4) at ($(9.2,0)+(306:1.3)$) {};
+  \node[holdv, orig] (R5) at ($(9.2,0)+(18:1.3)$)  {};
+  \node[text=cxnnavy, left=3pt of L2]  {$u$};
+  \node[text=okgreen, right=3pt of R5] {$v$};
   % links that carried nothing
   \draw[link] (L4) -- (L5);
-  \draw[link] (M2) -- (M3) (M3) -- (M1) (M4) -- (M5) (M5) -- (M2);
+  \draw[link] (M2) -- (M3) (M3) -- (M1) (M1) -- (M4) (M4) -- (M5) (M5) -- (M2);
   \draw[link] (R2) -- (R3);
-  % x: from its originator through the left group, and over both links into the middle group
+  % u: from its originator through the left group, and over both links into the middle group
   \draw[desc] (L2) -- (L1);
   \draw[desc] (L2) -- (L3);
   \draw[desc] (L1) -- (L5);
   \draw[desc] (L3) -- (L4);
   \draw[desc] (L5) -- (M2);
   \draw[desc] (L4) -- (M3);
-  % z: from its originator through the right group, over both links into the middle group, and on to a trial
+  % v: from its originator through the right group, and over both links into the middle group, one of them to a trial
   \draw[desc, okgreen] (R5) -- (R1);
   \draw[desc, okgreen] (R5) -- (R4);
   \draw[desc, okgreen] (R1) -- (R2);
   \draw[desc, okgreen] (R4) -- (R3);
   \draw[desc, okgreen] (R2) -- (M5);
   \draw[desc, okgreen] (R3) -- (M4);
-  \draw[desc, okgreen] (M4) -- (M1);
   % legend
   \matrix[anchor=center] at (4.6,-2.15) {
-    \node[holdx] {}; &[2pt] \node[note] {holds $x$}; &[10pt]
-    \node[holdz] {}; &[2pt] \node[note] {holds $z$}; &[10pt]
-    \node[trialz] {}; &[2pt] \node[note] {has $z$ on trial}; &[10pt]
+    \node[holdu] {}; &[2pt] \node[note] {holds $u$}; &[10pt]
+    \node[holdv] {}; &[2pt] \node[note] {holds $v$}; &[10pt]
+    \node[trialv] {}; &[2pt] \node[note] {has $v$ on trial}; &[10pt]
     \node[unreached] {}; &[2pt] \node[note] {not yet reached}; &[10pt]
-    \node[holdx, orig] {}; &[2pt] \node[note] {originator}; \\
+    \node[holdu, orig] {}; &[2pt] \node[note] {originator}; \\
   };
 \end{tikzpicture}
