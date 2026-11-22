@@ -4,9 +4,12 @@
 To earn under the protocol, a Bonfire must originate constructions that at least $n_0$ independent Bonfires adopt
 and go on holding, or constructions from which such constructions are declared to descend. A party that wants to
 earn without that must make its constructions appear widely held. Where it does so by posing as several Bonfires,
-it commits a fault, and under the assumptions below, if it supplies the nodes itself, it is paid in proportion to
-the stake it pledges and can lose, at a rate that rises with the credit it fakes and falls as honest stake is
-pledged.
+it commits a fault. Under the assumptions below, a party that supplies the nodes itself is paid the stake it
+pledges multiplied by a rate that rises with the credit it fakes and falls as honest stake is pledged, and no rule
+on stake limits the credit it fakes. It does not profit while that rate is at most the cost of capital plus the
+expected loss from being caught. Whatever credit it fakes and whoever runs the nodes, a party that poses as $n_0$
+or more Bonfires does not profit where the bonds of $n_0$ Bonfires cost at least $R$ to hold and to risk for an
+epoch.
 \end{proposition}
 
 The argument rests on four assumptions: (1)~the host chain orders registrations and commitments honestly; (2)~every
@@ -28,7 +31,8 @@ Repeating a use, or inventing members & A Bonfire counts once per epoch toward a
 (Section~\ref{sec:reward}) \\
 A Bonfire using its own grammar & Use inside the originating Bonfire counts nothing \\
 A few Bonfires adopting one another's constructions & Breadth below the threshold $n_0$ earns nothing \\
-Registering many constructions & Each needs its own breadth \\
+Registering many constructions & Each needs its own breadth, which one set of holders can give to any number
+(Limits) \\
 Copying a construction, or renaming its form & Credit belongs to the earliest registration that gives the same
 reading (Section~\ref{sec:lineage}) \\
 Adopting a construction in order to misuse it & Failures are never subtracted from credit \\
@@ -36,10 +40,12 @@ Signing a false receipt & Re-execution by an honest node, a vote if disputed; th
 (Section~\ref{sec:bond}) \\
 Challenging oneself to recover stake & Only a fraction $\varphi$ of a slash reaches any challenger \\
 Borrowing stake for a day & The lock \\
-One party posing as several Bonfires & Paid only in proportion to the stake pledged to it; the bonds and the chance
-of challenge (below) \\
+One party posing as several Bonfires & Stake, under conditions: it does not pay while a pledge behind the credit
+faked earns no more than the cost of capital plus the expected loss, or where the bonds of $n_0$ Bonfires cost at
+least $R$ to hold and risk for an epoch; the credit faked is the party's to choose (below) \\
 Paying independent Bonfires to hold a construction & Open (Limits) \\
-Many independent Bonfires agreeing to hold one another's constructions & Accepted. The threshold sets how many must agree; where it should sit is open \\
+Many independent Bonfires agreeing to hold one another's constructions & Open (Limits). The threshold sets how many
+must agree, and nothing now bounds what they can bring one another \\
 A committed minority capturing a convention & Accepted. The network agrees on a ledger, not on one language
 (Section~\ref{sec:prior}) \\
 \bottomrule
@@ -47,21 +53,22 @@ A committed minority capturing a convention & Accepted. The network agrees on a 
 \caption{Attacks and the rules that answer them.}\label{tab:attacks}
 \end{table}
 
-The last four rows are not answered by a rule. Two are accepted and one is open. Posing as several Bonfires is
-answered by stake, and the rest of this section is about when that answer holds.
+The last four rows are not answered by a rule. One is accepted and two are open. Posing as several Bonfires is
+answered by stake only under conditions, and the rest of this section states them and what they leave open.
 
 \paragraph{Posing as many.} A party that wants breadth it has not earned must supply the Bonfires itself. It founds
 at least $n_0$ of them, bonds each, has them adopt the constructions of a Bonfire it also controls, and generates
 discourse in each so that the constructions do necessary work there. Every receipt re-executes, because the
 computations are real. Nothing in a receipt shows who controls a Bonfire.
 
-What limits the arrangement is stated first in words. Each sham Bonfire must carry the minimum bond. The
-originating Bonfire is paid in proportion to its credit multiplied by the pledges behind it, so the party must also
-commit pledges. All of that stake has a holding cost, and in every epoch all of it may be lost; an owner who brings
-the challenge itself recovers only the challenger's fraction. So what posing as many brings in is a multiple of the
-stake pledged, and the multiple is what an epoch pays a pledge behind the credit faked. The protocol does not set
-it: it falls as honest stake is pledged, and it rises with the credit faked, which each further sham Bonfire raises
-at the cost of a bond and each further construction the shams hold raises at no cost in stake.
+What stands against the arrangement, and what does not, is stated first in words. Each sham Bonfire must carry the
+minimum bond. The originating Bonfire is paid in proportion to its credit multiplied by the pledges behind it, so
+the party must also commit at least one pledge. All of that stake has a holding cost, and in every epoch all of it
+may be lost; an owner who brings the challenge itself recovers only the challenger's fraction. So what posing as
+many brings in is a multiple of the stake pledged, and the multiple is what an epoch pays a pledge behind the
+credit faked. The protocol does not set it: it falls as honest stake is pledged, and it rises with the credit
+faked, which each further sham Bonfire raises at the cost of a bond and each further construction the shams hold
+raises at no cost in stake.
 
 Let $r$ be the cost of capital per epoch, the return given up by locking a token; $p$ the probability of
 assumption~4; and $\varphi$ the challenger's fraction. What an epoch pays for each unit of pledged stake and each
@@ -70,36 +77,43 @@ $\rho = R / (q \sum_j C_j k_j)$, so that $e_B = \rho\,C_B\,k_B\,q$ in Equation~(
 behind $B$ earns $s\,\rho\,C_B\,q$ on a pledge that costs $r\,q$ to hold, and profits when $s\,\rho\,C_B > r$. In
 the worked epoch, with $q = 1$, $\rho = 1{,}000 / 27.6 \approx 36.2$, and a pledge earns about $61$ behind $A$ and
 $26$ behind $B$. A party that poses as $n \ge n_0$ Bonfires has them hold the constructions of a Bonfire $F$ it
-controls, and serves $F$ with $k$ nodes of its own. The credit of $F$, $C_F$, is $g(n)$ for each of its
-constructions that all $n$ hold. The party keeps both the nodes' share and the stakeholders', so it is paid
-$\rho\,C_F\,k\,q$; its own pledges are counted in $\rho$ and lower it. Its stake is $n\,m + k\,q$, which costs
-$r\,(n\,m + k\,q)$ to hold and is exposed to an expected loss of $(1-\varphi)\,p\,(n\,m + k\,q)$. It does not
-profit when
+controls, and serves $F$ with $k$ nodes of its own. The credit of $F$, $C_F$, is $g(n)$ summed over its
+constructions that all $n$ hold, so it grows with their number. The party keeps both the nodes' share and the
+stakeholders', so it is paid $\rho\,C_F\,k\,q$; its own pledges are counted in $\rho$ and lower it. Its stake is
+$n\,m + k\,q$, which costs $r\,(n\,m + k\,q)$ to hold and is exposed to an expected loss of at least
+$(1-\varphi)\,p\,(n\,m + k\,q)$. It does not profit when
 \[
   \rho\,C_F\,k\,q \;\le\; \bigl(r + (1-\varphi)\,p\bigr)\,(n\,m + k\,q),
 \]
-for which it is enough that $\rho\,C_F \le r + (1-\varphi)\,p$.
+for which it is enough that $\rho\,C_F \le r + (1-\varphi)\,p$. The party chooses $C_F$, and as $C_F$ grows what
+it is paid approaches $R$. Unless holding and risking its stake for an epoch costs at least $R$, there is a number
+of constructions at which the condition fails.
 
-Two things must therefore hold at once: serving an honest Bonfire pays a node more than its cost of capital, and a
-party that fakes credit earns for each pledge, keeping both shares, no more than that cost plus the expected loss
-from being caught. That is,
+Two things must therefore hold at once for an honest Bonfire $B$, with $s$ the share it passes to its nodes:
+serving $B$ pays a node more than its cost of capital, and a party that fakes credit earns for each pledge, keeping
+both shares, no more than that cost plus the expected loss from being caught. That is,
 \begin{equation}\label{eq:ring}
   \frac{r}{s\,C_B} \;<\; \rho \qquad\text{and}\qquad \rho\,C_F \;\le\; r + (1-\varphi)\,p ,
 \end{equation}
-with a margin on the right. There is a value of $\rho$ at which both hold only while the credit faked is less than
-$s\,\bigl(1 + (1-\varphi)\,p/r\bigr)$ times $C_B$. For a party that fakes as much credit as $B$ has, that is
-$r\,(1-s)/s < (1-\varphi)\,p$, which sets a least share that a Bonfire must pass to its nodes.
+with a margin on the right, which this section calls the rate condition. There is a value of $\rho$ at which both
+hold only while the credit faked is less than $s\,\bigl(1 + (1-\varphi)\,p/r\bigr)$ times $C_B$. For a party that
+fakes as much credit as $B$ has, that is $r\,(1-s)/s < (1-\varphi)\,p$, which sets the least share $B$ must pass to
+its nodes for such a value to exist against that party. The condition is taken Bonfire by Bonfire. It is easiest
+to meet for the Bonfire where $s\,C_B$ is largest, behind which pledges that seek a return gather
+(Section~\ref{sec:bond}), and it cannot be met for a Bonfire with no credit.
 
 Against a party that fakes more credit than (\ref{eq:ring}) allows, what stands is the bonds. The Bonfires a party
 controls are paid at most $R$ in an epoch together, whatever credit they fake and whoever runs the nodes behind
 them, so posing as $n_0$ or more Bonfires does not pay where the bonds of $n_0$ Bonfires cost at least that much
 to hold and to risk for an epoch: $\bigl(r + (1-\varphi)\,p\bigr)\,n_0\,m \ge R$. A bond that large is also what
-every honest Bonfire must carry to count toward breadth. In a model of anonymous, decentralized blockchains such as
-Bitcoin's, the recurring payments to those who run the chain must be large relative to the one-off benefit of
-attacking it, and the constraint is softer where the technology that runs the chain is scarce and cannot be
-repurposed and an attack would collapse the chain's value \citep{budish2018limits}. In this paper's reading, the
-conditions above are of that kind: what posing as many would gain in an epoch is set against a cost that recurs in
-every epoch.
+every honest Bonfire must carry to count toward breadth: once more than $n_0\,\bigl(1 + (1-\varphi)\,p/r\bigr)$
+Bonfires carry it, holding their bonds for an epoch costs more than $R$. Whether $m$ is set that high is open
+(Section~\ref{sec:open}). In a model of anonymous, decentralized blockchains such as Bitcoin's, the recurring
+payments to those who run the chain must be large relative to the one-off benefit of attacking it, and the
+constraint is softer where the technology that runs the chain is scarce and cannot be repurposed and an attack
+would collapse the chain's value \citep{budish2018limits}. In this paper's reading, the bound on the bonds is a
+constraint of that kind: a cost that recurs in every epoch, for every Bonfire that counts, has to match the most
+that one party posing as many could take in an epoch.
 
 An honest Bonfire tempted to add sham holders needs as few as one bond, and each holder it adds raises its credit
 and so what every pledge behind it earns: the gain grows with the stake pledged to it. Those pledges are already
@@ -107,7 +121,9 @@ paid for by what it earns honestly, so their holding cost does not weigh against
 of the sham bonds and the chance of losing what the fault takes: its own bond, the sham bonds and the pledges of
 the nodes it runs. Where it runs all the nodes behind it, it is surely deterred only if what an epoch pays a pledge
 for the credit it adds is at most $(1-\varphi)\,p$; where others run them, only the bonds stand against a gain that
-grows with their pledges.
+grows with their pledges. One sham can hold every one of its constructions, so the credit it adds is summed over
+them, and for each that sits one holder below the threshold it is the whole of $g(n_0)$. The bound on the bonds
+does not reach this Bonfire, which founds fewer than $n_0$.
 
 These conditions use the following and nothing else. (a)~The minimum bond is enforced. (b)~A successful challenge
 takes the whole of the stake listed in Table~\ref{tab:faults}. (c)~Of slashed stake at most $\varphi$ reaches any
@@ -115,35 +131,45 @@ challenger and the rest is destroyed. (d)~The cost of capital is $r$ for all par
 risk. (e)~An honest party is not slashed by mistake. (f)~$p$ is a floor that holds from the first epoch. The rate
 condition is on pledged stake, not on the number of nodes: every pledge is the same size and weight is linear in
 the pledges, so dividing stake among more nodes raises nothing. Each further sham Bonfire does raise something: it
-adds to the breadth faked, at the cost of one bond.
+adds to the breadth faked, at the cost of one bond. Each further construction the shams hold raises the credit
+faked at no cost in stake.
 
 \paragraph{Limits.}
 \begin{itemize}
-  \item The bound depends on $p$, which is unmeasured (Section~\ref{sec:open}). It is also not a given: it is the
-  result of someone looking. The parties with a reason to look are challengers, paid the fraction $\varphi$, and
-  nodes whose pledges would be exposed under the rule proposed in Section~\ref{sec:bond}. If faking is rare,
+  \item Both conditions depend on $p$, which is unmeasured (Section~\ref{sec:open}). It is also not a given: it is
+  the result of someone looking. The parties with a reason to look are challengers, paid the fraction $\varphi$,
+  and nodes whose pledges would be exposed under the rule proposed in Section~\ref{sec:bond}. If faking is rare,
   looking pays little, and a protocol cannot assume that $p$ stays where it was measured.
-  \item The rate $\rho$ is not set by the protocol. It is the epoch budget divided by the stake pledged, each pledge
-  counted by the credit behind it, so it is high while little stake is pledged, and in a young network the
-  right-hand inequality of (\ref{eq:ring}) fails until honest stake arrives.
+  \item The rate $\rho$ is not set by the protocol. It is $R$ divided by the stake pledged, each pledge counted by
+  the credit behind it, so it is high while little stake is pledged or little credit has been earned. In a young
+  network the right-hand inequality of (\ref{eq:ring}) fails even for a small faked credit, and while no honest
+  construction has reached the threshold a party that fakes breadth is paid the whole of $R$. Honest stake lowers
+  $\rho$ only as far as the left-hand inequality: pledges that seek a return stop arriving when $s\,\rho\,C_B$
+  falls to $r$.
   \item Nothing in the rules on stake bounds the credit a party fakes. The shams can hold any number of its
   constructions, each needing only discourse in which it does necessary work, and what registration should cost is
-  open (Section~\ref{sec:open}). Where the bonds of $n_0$ Bonfires cost less than $R$ to hold and risk, what
-  remains against a party that fakes enough credit is the cost of that discourse and of registering the
-  constructions, both outside the condition.
+  open (Section~\ref{sec:open}). A party with the bonds of $n_0$ Bonfires and one pledge that has enough
+  constructions held is paid nearly the whole of $R$, and what every honest Bonfire is paid falls in proportion. As
+  a thought experiment on the worked epoch, three shams that hold a hundred constructions of a Bonfire with one
+  pledge give it a weight of $100$ against $27.6$, and $784$ of the $1{,}000$. Where those bonds cost less than $R$
+  to hold and risk, what remains against it is the cost of that discourse and of registering the constructions,
+  both outside the condition. The same is true where the holders are paid, or are independent Bonfires that have
+  agreed to hold one another's constructions: no fault is committed and no stake is at risk.
   \item The rate condition assumes that the party supplies the nodes itself. A pledge earns in proportion to the
-  credit of the Bonfire behind it, so faked credit itself draws pledges that seek a return; they multiply the
-  sham's payment, its owner keeps the stakeholders' share of it on stake it never put up, and only the bonds are at
-  risk. A rule under which such nodes lose part of their pledge, giving them a reason to examine a Bonfire
+  credit of the Bonfire it is pledged to, so faked credit itself draws pledges that seek a return; they multiply
+  the sham's payment, its owner keeps the stakeholders' share of it on stake it never put up, and only the bonds
+  are at risk. A rule under which such nodes lose part of their pledge, giving them a reason to examine a Bonfire
   before pledging, is proposed in Section~\ref{sec:bond} and left open.
   \item Breadth can be bought. A Bonfire needs one reading an
   epoch to hold a construction, so an originator can pay independent Bonfires, outside the protocol, to hold what they do not
-  need. No rule answers this. It costs what $n_0$ holders ask, which is a reason for a threshold that is not small.
+  need. No rule answers this. It costs what $n_0$ holders ask, whatever the number of constructions they are asked
+  to hold, which is a reason for a threshold that is not small.
   \item The evidence that several Bonfires are one party is their histories, and it is a matter of judgement.
   Deciding it reintroduces opinion at one point of the protocol.
   \item While stake is locked its holding cost is already paid. A party with stake it cannot yet withdraw is surely
-  deterred only if $\rho\,C_F \le (1-\varphi)\,p$, which is stricter than (\ref{eq:ring}). The lock should be no
-  longer than challenges require.
+  deterred only if $\rho\,C_F \le (1-\varphi)\,p$, which is stricter than the right-hand inequality of
+  (\ref{eq:ring}); the bound on the bonds loses its $r$ in the same way. The lock should be no longer than
+  challenges require.
   \item The epoch budget is shared. Faked breadth that only breaks even still takes income from honest parties,
   which is why the right-hand inequality needs a margin.
   \item A Bonfire gains by leaving receipts out. The epoch budget is shared, so a Bonfire with credit of its own
