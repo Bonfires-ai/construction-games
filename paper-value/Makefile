@@ -19,8 +19,8 @@ BANNED   := sybil-?proof|\bguarantee|\bprevents\b|\bsolves\b|\\begin\{theorem\}|
 REPLACED := adopter|adopters|staker|stakers
 # Wording of the mechanism the uptake rewrite superseded: none of it may remain.
 STALE    := own nodes?|its own user|per node per epoch|three parties|independent nodes?|joins? by (staking|locking)|price of a grammar|\bpaid uses?|\bceilings?\b|capital follows uptake|does not direct it|earns nothing by it
-# The retired symbol b, matched with case (Bonfire B is a name in the figures).
-STALESYM := \$$b\$$|\$$c\$$|c\\,k\\,q
+# The retired symbols b and c, matched with case (B and C_B are names in the paper).
+STALESYM := \$$b\$$|\$$c\$$|c\\,k\\,q|\$$c[[:space:]]*(=|<|\\le)|s\\,c\b
 # Terms of the current mechanism: each must appear somewhere. Separated by ";".
 REQUIRED := signals its grammar;lookup;adoption;breadth;governing stake;stakeholder;n_0;self-sufficient unit of knowledge;micropublication;reads it once;on every recall;carrier;sec:transmission;states its priorities;multiplied by the stake
 
