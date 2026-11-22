@@ -40,9 +40,10 @@ Signing a false receipt & Re-execution by an honest node, a vote if disputed; th
 (Section~\ref{sec:bond}) \\
 Challenging oneself to recover stake & Only a fraction $\varphi$ of a slash reaches any challenger \\
 Borrowing stake for a day & The lock \\
-One party posing as several Bonfires & Stake, under conditions: it does not pay while a pledge behind the credit
-faked earns no more than the cost of capital plus the expected loss, or where the bonds of $n_0$ Bonfires cost at
-least $R$ to hold and risk for an epoch; the credit faked is the party's to choose (below) \\
+One party posing as several Bonfires & Stake, under conditions, for a party posing as $n_0$ or more: where it
+supplies the nodes itself, it does not pay while a pledge behind the credit faked earns, with both shares, no more
+than the cost of capital plus the expected loss; whoever runs the nodes, it does not pay where the bonds of $n_0$
+Bonfires cost at least $R$ to hold and risk for an epoch; the credit faked is the party's to choose (below) \\
 Paying independent Bonfires to hold a construction & Open (Limits) \\
 Many independent Bonfires agreeing to hold one another's constructions & Open (Limits). The threshold sets how many
 must agree, and nothing now bounds what they can bring one another \\
@@ -95,10 +96,12 @@ both shares, no more than that cost plus the expected loss from being caught. Th
 \begin{equation}\label{eq:ring}
   \frac{r}{s\,C_B} \;<\; \rho \qquad\text{and}\qquad \rho\,C_F \;\le\; r + (1-\varphi)\,p ,
 \end{equation}
-with a margin on the right, which this section calls the rate condition. There is a value of $\rho$ at which both
+with a margin on the right; the right-hand inequality is what this section calls the rate condition. There is a
+value of $\rho$ at which both
 hold only while the credit faked is less than $s\,\bigl(1 + (1-\varphi)\,p/r\bigr)$ times $C_B$. For a party that
 fakes as much credit as $B$ has, that is $r\,(1-s)/s < (1-\varphi)\,p$, which sets the least share $B$ must pass to
-its nodes for such a value to exist against that party. The condition is taken Bonfire by Bonfire. It is easiest
+its nodes for such a value to exist against that party. The left-hand inequality is taken Bonfire by Bonfire. It
+is easiest
 to meet for the Bonfire where $s\,C_B$ is largest, behind which pledges that seek a return gather
 (Section~\ref{sec:bond}), and it cannot be met for a Bonfire with no credit.
 
@@ -153,8 +156,9 @@ faked at no cost in stake.
   a thought experiment on the worked epoch, three shams that hold a hundred constructions of a Bonfire with one
   pledge give it a weight of $100$ against $27.6$, and $784$ of the $1{,}000$. Where those bonds cost less than $R$
   to hold and risk, what remains against it is the cost of that discourse and of registering the constructions,
-  both outside the condition. The same is true where the holders are paid, or are independent Bonfires that have
-  agreed to hold one another's constructions: no fault is committed and no stake is at risk.
+  both outside the condition. Where the holders are paid, or are independent Bonfires that have agreed to hold one
+  another's constructions, nothing in the rules on stake bounds that credit either, whatever the bonds cost: no
+  fault is committed and no stake is at risk.
   \item The rate condition assumes that the party supplies the nodes itself. A pledge earns in proportion to the
   credit of the Bonfire it is pledged to, so faked credit itself draws pledges that seek a return; they multiply
   the sham's payment, its owner keeps the stakeholders' share of it on stake it never put up, and only the bonds
