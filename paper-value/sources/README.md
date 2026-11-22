@@ -28,52 +28,52 @@ Numbers are file prefixes in `sources/pdf/`.
 
 ### Knowledge resists sale
 
-- `01` Arrow (1962), Economic Welfare and the Allocation of Resources for Invention. Information, once produced,
+- `01` Arrow (1962), Economic Welfare and the Allocation of Resources for Invention (cited). Information, once produced,
   can be reproduced at little cost, so its producer cannot easily sell it.
-- `02` Romer (1990), Endogenous Technological Change. Ideas are non-rival and only partly excludable.
+- `02` Romer (1990), Endogenous Technological Change (cited). Ideas are non-rival and only partly excludable.
 - `30` Jones and Tonetti (2020), Nonrivalry and the Economics of Data. The same argument for data.
 - `32` Bergemann and Bonatti (2019), Markets for Information: An Introduction. How information is sold when it
   is sold at all.
 
 ### Paying a discoverer without restricting access
 
-- `35` Hirshleifer (1971), The Private and Social Value of Information and the Reward to Inventive Activity. A
+- `35` Hirshleifer (1971), The Private and Social Value of Information and the Reward to Inventive Activity (cited). A
   discoverer can gain by taking a position and then publishing.
-- `05` Kremer (1998), Patent Buyouts. Buy the discovery out and place it in the public domain. Scanned; no text
+- `05` Kremer (1998), Patent Buyouts (cited). Buy the discovery out and place it in the public domain. Scanned; no text
   layer.
-- `06` Boldrin and Levine (2008), Perfectly Competitive Innovation, and `07` their book Against Intellectual
+- `06` Boldrin and Levine (2008), Perfectly Competitive Innovation (cited), and `07` their book Against Intellectual
   Monopoly. Innovation can pay without a monopoly.
-- `08` Buterin, Hitzig and Weyl (2019), A Flexible Design for Funding Public Goods. A funding rule that favours
+- `08` Buterin, Hitzig and Weyl (2019), A Flexible Design for Funding Public Goods (cited). A funding rule that favours
   many contributors over a few large ones.
 
 ### Credit as the reward
 
-- `10` Strevens (2003), The Role of the Priority Rule in Science. Science gives the credit to whoever is first.
-- `12` Kleinberg and Oren (2011), Mechanisms for (Mis)allocating Scientific Credit. Credit given out of
+- `10` Strevens (2003), The Role of the Priority Rule in Science (cited). Science gives the credit to whoever is first.
+- `12` Kleinberg and Oren (2011), Mechanisms for (Mis)allocating Scientific Credit (cited). Credit given out of
   proportion to a project's importance can lead a community to a better division of its effort.
 
 ### The unit of knowledge
 
-- `57` Clark, Ciccarese and Goble (2014), Micropublications. The minimal form is a statement with its
+- `57` Clark, Ciccarese and Goble (2014), Micropublications (cited). The minimal form is a statement with its
   attribution; larger forms add evidence, method and challenge.
-- `58` Kuhn, Chichester, Krauthammer and Dumontier (2015), Publishing without Publishers. A network of servers
+- `58` Kuhn, Chichester, Krauthammer and Dumontier (2015), Publishing without Publishers (cited). A network of servers
   that publishes small attributed units of data with no central publisher.
-- `59` Kuhn and Dumontier (2014), Trusty URIs. Identifiers derived from a hash, so a published unit is
+- `59` Kuhn and Dumontier (2014), Trusty URIs (cited). Identifiers derived from a hash, so a published unit is
   verifiable and cannot be changed.
 
 ### How a convention spreads
 
-- `46` Baronchelli et al. (2006), Sharp Transition towards Shared Vocabularies in Multi-Agent Systems. The naming
+- `46` Baronchelli et al. (2006), Sharp Transition towards Shared Vocabularies in Multi-Agent Systems (cited). The naming
   game and its rules.
-- `47` Dall'Asta et al. (2006), Non-equilibrium Dynamics of Language Games on Complex Networks. Consensus on most
+- `47` Dall'Asta et al. (2006), Non-equilibrium Dynamics of Language Games on Complex Networks (cited). Consensus on most
   networks; long-lived splits where there are communities.
-- `48` Lu, Korniss and Szymanski (2009), The Naming Game in Social Networks. Strong community structure keeps
+- `48` Lu, Korniss and Szymanski (2009), The Naming Game in Social Networks (cited). Strong community structure keeps
   clusters of different conventions indefinitely.
-- `49` Xie et al. (2011), Social Consensus through the Influence of Committed Minorities. A committed minority of
+- `49` Xie et al. (2011), Social Consensus through the Influence of Committed Minorities (cited). A committed minority of
   about a tenth can tip a convention.
-- `50` Ashery, Aiello and Baronchelli (2025), Emergent Social Conventions and Collective Bias in LLM Populations.
+- `50` Ashery, Aiello and Baronchelli (2025), Emergent Social Conventions and Collective Bias in LLM Populations (cited).
   Populations of language-model agents form conventions the same way.
-- `51` Bettencourt et al. (2006), The Power of a Good Idea. Epidemic models fitted to the spread of Feynman
+- `51` Bettencourt et al. (2006), The Power of a Good Idea (cited). Epidemic models fitted to the spread of Feynman
   diagrams among physicists.
 - `53` Pastor-Satorras and Vespignani (2001), Epidemic Spreading in Scale-Free Networks.
 - `17` Galeotti and Goyal (2010), The Law of the Few, and `19` Bala and Goyal (1998), Learning from Neighbours.
@@ -81,37 +81,37 @@ Numbers are file prefixes in `sources/pdf/`.
 
 ### Why use by an agent can be seen
 
-- `54` Lewis et al. (2020), Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks. Knowledge kept
+- `54` Lewis et al. (2020), Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks (cited). Knowledge kept
   outside a model's parameters and fetched at the moment of use.
 - `14` von Hippel (1994), Sticky Information and the Locus of Problem Solving. Knowledge is costly to move from
   where it was made to where it is used.
 
 ### Attention
 
-- `20` Simon (1971), Designing Organizations for an Information-Rich World. A wealth of information makes
+- `20` Simon (1971), Designing Organizations for an Information-Rich World (cited). A wealth of information makes
   attention the scarce thing.
-- `22` Wu and Huberman (2007), Novelty and Collective Attention. Attention to a new item decays quickly.
+- `22` Wu and Huberman (2007), Novelty and Collective Attention (cited). Attention to a new item decays quickly.
 
 ### Stake, rewards and what a token is worth
 
 - `23` Cong, Li and Wang (2021), Tokenomics: Dynamic Adoption and Valuation. Token value follows from the demand
   of those who need the token to take part.
 - `25` Catalini and Gans (2020), Some Simple Economics of the Blockchain.
-- `26` Budish (2018), The Economic Limits of Bitcoin and the Blockchain. What a network must pay those who secure
+- `26` Budish (2018), The Economic Limits of Bitcoin and the Blockchain (cited). What a network must pay those who secure
   it, compared with what an attack would gain.
 - `28` Filecoin (2017), A Decentralized Storage Network. A network that pays for a verifiable service.
-- `34` Li and Palanisamy (2019), Incentivized Blockchain-based Social Media Platforms: A Case Study of Steemit.
+- `34` Li and Palanisamy (2019), Incentivized Blockchain-based Social Media Platforms: A Case Study of Steemit (cited).
   Rewards for attention captured by automated accounts.
 - `31` Ghorbani and Zou (2019), Data Shapley. Dividing the value of a joint result among its contributors.
 
 ### Markets on scientific claims
 
-- `33` Hanson (1995), Could Gambling Save Science? Funders pay for answers to questions they choose without
+- `33` Hanson (1995), Could Gambling Save Science? (cited) Funders pay for answers to questions they choose without
   choosing who does the work. Saved as HTML.
 - `36` Hanson (2003), Combinatorial Information Market Design, and `37` Hanson (2007), Logarithmic Market Scoring
   Rules. What a funder pays for the information a market reveals.
 - `38` Wolfers and Zitzewitz (2004), Prediction Markets. The survey.
-- `41` Dreber et al. (2015), Using Prediction Markets to Estimate the Reproducibility of Scientific Research.
+- `41` Dreber et al. (2015), Using Prediction Markets to Estimate the Reproducibility of Scientific Research (cited).
   Markets called 71% of 41 replications correctly; a survey of the same traders called 58%.
 - `39` Pennock (2004), A Dynamic Pari-Mutuel Market, and `40` Ottaviani and Sørensen (2004), The Timing of Bets
   and the Favorite-Longshot Bias. How pooled wagers form prices, and when informed money arrives.

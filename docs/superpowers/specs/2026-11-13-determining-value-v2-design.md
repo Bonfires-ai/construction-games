@@ -769,3 +769,55 @@ derivation). (2) Whether a node's income stays a share of the payment of the Bon
 document. (4) Whether a Bonfire has a score at the level of the network that its receipts feed, beyond standing.
 (5) Whether the comparison with MarketDAO belongs in the paper; the plan leaves it out. Settled on 2026-11-22: the
 page limit (the plan sets 20), and what becomes of amounts above a ceiling (there is no ceiling).
+
+**Written into the paper on 2026-11-22**, 21 pages, from commit `23f0750` onward on branch `paper/v2-literature`
+(tasks 1 to 10 of the literature rewrite plan). Every task was reviewed, and the security section was derived a
+second time by a separate reviewer before it was accepted. The page limit is now 22 (`MAXPAGES`).
+
+**What the rewrite found (2026-11-22).** Each item is in the paper as a limit or an open problem. None is decided;
+all are Carlos's.
+
+1. **The multiplier leaves the credit a party can fake unbounded by stake.** A Bonfire's credit is summed over its
+   constructions, and the same holders can hold any number of them. A party with the bonds of $n_0$ Bonfires and
+   one pledge can therefore be paid nearly all of an epoch's budget: in the worked epoch, three shams that hold a
+   hundred constructions take 784 of the 1,000. The ceiling was the rule that bounded this. The same holds with no
+   fault committed where the holders are paid, or are independent Bonfires that agree; the row of the table of
+   attacks that accepted agreeing Bonfires now reads "open". The paper as written keeps the rule and says stake
+   answers posing as many in part. Options for closing it, none taken: limit the credit one holder confers on one
+   originator; a cost in stake for each construction registered or held; count credit in a Bonfire's weight only
+   up to a multiple of the stake behind it; bonds sized to the epoch budget (beyond about
+   $n_0(1 + (1-\varphi)p/r)$ bonded Bonfires they cost more to hold than the budget pays); hold each epoch's
+   payment at risk until a challenge could arrive. Writer's suggestion, unchecked: the third option, with the
+   excess shared out again among the other Bonfires, would bound what stake can take while still paying the whole
+   budget. It answers only one of the two objections Carlos made to the ceiling: nothing is left unpaid, but a
+   Bonfire with wide uptake and few pledges is still limited.
+2. **Pledges that seek only return gather behind the Bonfires with the most credit.** At the same share, a node
+   behind one Bonfire receives, of what a node behind another receives, the ratio of their credits, however many
+   are pledged to each. The multiplier lifts a Bonfire with less credit only where its backers pledge for another
+   reason, or where it passes its nodes a share large enough to make up the difference (0.93 in the worked
+   epoch). Whether a node's income should stay a share of its Bonfire's payment is open.
+3. **Faked credit draws pledges.** A pledge is paid in proportion to the credit of the Bonfire it is pledged to,
+   so a sham with faked credit attracts nodes that seek return; they multiply its payment, and its owner risks
+   only the sham bonds. The rule that such nodes lose part of their pledge when the Bonfire is found at fault
+   (section 19, proposed and open) is the only one that gives them a reason to look.
+4. **Reporting serves the Bonfire that reports only in part.** The budget is shared, so a Bonfire with credit of
+   its own gains a little by leaving out receipts that credit others, and nothing detects it. A score at the level
+   of the network that receipts feed (open question 4 above) would give a reason to report.
+5. **An epoch in which no Bonfire has weight** has nothing to divide its budget by. That is the first epochs of
+   any network. What becomes of that budget is open.
+6. **The evidence in the prior-work section now cuts both ways.** The systems it cites paid in proportion to stake
+   and saw rewards follow stake and not service, and the new rule has the form of one of them (signal multiplied
+   by allocated stake). The paper says so, and states the departure: a pledge earns nothing without credit, and
+   credit is counted from what independent Bonfires hold.
+7. **Sources.** Nineteen were opened and eighteen are cited. Cong, Li and Wang (2021) was dropped: no honest
+   sentence links their model to stake here. More than half of the nineteen claims were narrowed to what the
+   opened text supports (for example Dreber et al.: 29 of 41 for the markets, 23 of 40 for the survey). Fourteen
+   entries cite a published version where a working paper, preprint, conference draft or author's version was
+   read; each `verified` field says which. Two web lookups carried a venue name or a publisher's domain besides
+   title and authors.
+
+**Corrections to what the writer told Carlos on 2026-11-22 before the rewrite.** "A node's income per pledge does
+not fall as more pledge to the same Bonfire" is wrong in absolute terms (every pledge lowers what all pledges
+earn) and right only as a ratio between Bonfires. "Stake multiplies a quantity stake cannot produce" is wrong:
+bonded shams can fake breadth; what is true is that a pledge cannot produce credit. Writer's notes (a) and (c)
+above stand, and note (a)'s derivation in the plan's Task 8 was superseded by the one now in the paper.
