@@ -12,22 +12,34 @@ pledged to another, so where a node places its pledges is a choice with a cost. 
 size, an operator who runs many nodes has committed many pledges, and the number of nodes behind a Bonfire is a
 measure of the stake committed to serving it.
 
-\paragraph{The ceiling.} Stake is the accountability engine of the protocol. It makes a Bonfire and a node
-answerable, and it limits what can be earned; it adds nothing to credit. In one epoch a Bonfire is paid at most a
-fixed multiple of the pledges committed to it. Writing $k$ for the number of nodes pledged to the Bonfire, $c$ for
-the multiple, the \emph{ceiling rate}, and $e$ for what the Bonfire is paid in the epoch,
-\begin{equation}\label{eq:ceiling}
-  e \;\le\; c\,k\,q .
-\end{equation}
-Breadth fills the ceiling, and the nodes committed to serving a grammar set it: uptake by other communities is the
-demand, and committed capacity is the limit. A pledge earns nothing of itself. The ceiling is linear in the number
-of pledges, so dividing or combining nodes changes nothing. A new Bonfire serves itself, and its ceiling is set by its own pledge. Pledges move toward grammars whose breadth earns more than their ceilings admit, and away from those that
-cannot fill them, so capital follows uptake and does not direct it. An amount above a ceiling is not paid; what
-becomes of it is a question of issuance, left to the token model. The reason for a ceiling and not a weight is
-empirical: where stake has raised rewards directly, rewards have followed stake and not service
-(Section~\ref{sec:prior}).
+\paragraph{The weight.} Stake is the accountability engine of the protocol. It makes a Bonfire and a node
+answerable, and it weighs: a Bonfire's credit is multiplied by the stake pledged to it when the epoch budget is
+divided (Equation~(\ref{eq:weight})). Breadth earns the credit, and the pledges show what those who commit stake
+want more of; where the pledges sit is how the network states its priorities. As a thought experiment, a Bonfire
+for mathematics with committed backers and a Bonfire for cooking with wide uptake stand to one another as $B$ to
+$A$ in Table~\ref{tab:epoch}: both are paid, and the pledges bring them closer. A pledge earns nothing where there
+is no credit. Weight is linear in the number of pledges, so dividing or combining nodes changes nothing. A new
+Bonfire serves itself, and its weight comes from its own pledge. Stake alone has directed rewards elsewhere, and
+there rewards followed stake and not service (Section~\ref{sec:prior}); here stake multiplies a quantity that stake
+cannot produce. In a model of competition for credit, allocating credit out of proportion to a project's importance
+can lead a community to a better division of its effort \citep{kleinberg2011credit}. This paper proposes that the
+pledges play that part here, moving the division of the epoch budget away from what credit alone would give;
+whether the effort of Bonfires is then better divided is untested.
 
-A node receives its part of the share $s$, so the most a pledge can yield is $s\,c$ per epoch.
+A node receives its part of the share $s$: a pledge behind Bonfire $B$ earns $s\,\rho\,C_B\,q$ in an epoch, where
+$\rho$ is what the epoch pays for each unit of pledged stake and each unit of credit (Section~\ref{sec:security}).
+That amount does not fall as more nodes pledge to the same Bonfire, so pledges that seek only the best return
+gather behind the Bonfires with the most credit. The multiplier raises a Bonfire with less credit where its backers
+pledge for another reason, or where it passes its nodes a larger share. Whether a node's income should stay a share
+of its Bonfire's payment is open (Section~\ref{sec:open}).
+
+\paragraph{What stake is for.} Stake is held for three uses: a bond, without which a Bonfire does not count toward
+the breadth of anyone's constructions; a pledge, without which a node cannot serve; and the same pledge as a
+statement of priority. Each is acquired and locked, so the stake committed grows with the number of Bonfires and
+nodes. A token's value has been modelled as following from its users' demand to transact with it on its platform,
+rather than from discounted cash flows \citep{cong2021tokenomics}. In this paper's reading, stake here is held for
+both of the reasons that model sets apart: it is locked for a use, to bond and to pledge rather than to transact,
+and bonds and pledges are paid from the epoch budget.
 
 \paragraph{Faults.} Table~\ref{tab:faults} lists what stake answers for.
 

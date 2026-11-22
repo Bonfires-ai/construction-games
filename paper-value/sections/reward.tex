@@ -1,8 +1,8 @@
 \section{Reward}\label{sec:reward}
 
 At the end of each epoch the epoch budget is divided among Bonfires according to how widely the constructions they
-originated are held by other Bonfires, and each Bonfire divides what it receives between the nodes that serve it
-and its stakeholders.
+originated are held by other Bonfires and how much stake is pledged to them, and each Bonfire divides what it
+receives between the nodes that serve it and its stakeholders.
 
 \paragraph{Breadth.} The \emph{breadth} of a construction in an epoch is the number of Bonfires that hold it
 (Section~\ref{sec:adoption}), counting only Bonfires that are independent of its originator and of one another and
@@ -39,10 +39,17 @@ inventory. Failures are never subtracted from an originator's credit. If they we
 by adopting its constructions and misusing them.
 
 \paragraph{Division.} A fixed fraction of the epoch budget is set aside to pay for spot checks
-(Section~\ref{sec:bond}). The rest is divided among Bonfires in proportion to credit, and each Bonfire's payment is
-capped by the ceiling of Section~\ref{sec:bond}. The Bonfire passes a share $s$ of its payment to the nodes pledged
-to it, equally, and the rest goes to its stakeholders. The Bonfire publishes $s$. Bonfires compete for nodes
-through this rate, so the split between those who structure and those who serve is set by the participants.
+(Section~\ref{sec:bond}), and $R$ is the rest. $R$ is divided among Bonfires in proportion to weight. A Bonfire's
+\emph{weight} is its credit multiplied by the stake pledged to it. Every pledge is the same size
+(Section~\ref{sec:bond}), so that stake is counted in nodes. With $C_B$ the credit of a Bonfire $B$ after lineage
+transfers, $k_B$ the number of nodes pledged to it, $w_B$ its weight and $e_B$ what it is paid in the epoch,
+\begin{equation}\label{eq:weight}
+  w_B \;=\; C_B\,k_B , \qquad e_B \;=\; R\,\frac{w_B}{\sum_j w_j} .
+\end{equation}
+The whole of $R$ is paid. A Bonfire with no credit has no weight, whatever is pledged to it. The Bonfire passes a
+share $s$ of its payment to the nodes pledged to it, equally, and the rest goes to its stakeholders. The Bonfire
+publishes $s$. Bonfires compete for nodes through this rate, so the split between those who structure and those
+who serve is set by the participants.
 
 \paragraph{From contribution to stake.} A registration names the members whose contributions yielded the
 construction: those who taught it, and those who confirmed it. Of the stakeholders' part of what the construction earns, a fraction published by the Bonfire vests to them
@@ -51,9 +58,10 @@ constructions that other communities keep thereby becomes a stakeholder. This is
 people who take part in making sense of something come to hold a share of what is made.
 
 \paragraph{A worked epoch.} As a thought experiment, let $n_0 = 3$ and, for illustration only, $g(n) = n - 2$ at
-or above the threshold. Let $\lambda = 0.1$, the ceiling rate $c = 0.01$ and each node's pledge $q = 10{,}000$ (Section~\ref{sec:bond}), and $s = 0.4$, with $1{,}000$ left of the epoch budget after spot checks. Bonfire $A$ originated $x$, held by six
-Bonfires, and $y$, held by two; five nodes are pledged to it. Bonfire $B$ originated $z$, a variant of $x$ held by
-four Bonfires; four nodes are pledged to it. Table~\ref{tab:epoch} follows the division.
+or above the threshold. Let $\lambda = 0.1$ and $s = 0.4$, with $R = 1{,}000$ left of the epoch budget after spot
+checks. Bonfire $A$ originated $x$, held by six Bonfires, and $y$, held by two; four nodes are pledged to it.
+Bonfire $B$ originated $z$, a variant of $x$ held by four Bonfires; six nodes are pledged to it.
+Table~\ref{tab:epoch} follows the division.
 
 \begin{table}[!htb]
 \centering\small
@@ -63,14 +71,15 @@ four Bonfires; four nodes are pledged to it. Table~\ref{tab:epoch} follows the d
 \midrule
 Credit from breadth & $x$: $4$, \ $y$: $0$ & $z$: $2$ \\
 After the lineage share ($0.2$ from $z$ to $x$) & $4.2$ & $1.8$ \\
-Share of $1{,}000$ in proportion to credit & $700$ & $300$ \\
-Ceiling, $c\,k\,q$ & $500$ & $400$ \\
-Paid & $500$ & $300$ \\
-\quad to nodes (share $s$) & $200$ & $120$ \\
-\quad to stakeholders & $300$ & $180$ \\
+Share of $1{,}000$ by credit alone & $700$ & $300$ \\
+Nodes pledged & $4$ & $6$ \\
+Weight & $16.8$ & $10.8$ \\
+Paid & $609$ & $391$ \\
+\quad to nodes (share $s$) & $244$ & $156$ \\
+\quad to stakeholders & $365$ & $235$ \\
 \bottomrule
 \end{tabular}
-\caption{A worked epoch (thought experiment). The $200$ that Bonfire $A$'s ceiling does not admit is not paid;
-what becomes of it is a question of issuance, left to the token model. Construction $y$, held by two Bonfires,
-earns nothing.}\label{tab:epoch}
+\caption{A worked epoch (thought experiment), rounded to whole units. The whole budget is paid. $B$ has less
+credit than $A$ and more stake pledged to it, and is paid $391$ where credit alone would bring it $300$.
+Construction $y$, held by two Bonfires, earns nothing.}\label{tab:epoch}
 \end{table}
