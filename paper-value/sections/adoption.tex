@@ -1,8 +1,18 @@
-\section{Adoption}\label{sec:adoption}
+\section{Transmission}\label{sec:adoption}\label{sec:transmission}
 
-A construction made in one Bonfire becomes part of another's language by the route a word takes between people.
-Someone meets a form they cannot read, learns it from a source that can, and keeps it if it goes on working. The
-protocol gives that route five steps; Figure~\ref{fig:adoption} shows the route.
+A construction passes between Bonfires the way an infection passes between people, and it is taken up only by a
+Bonfire that needs it. The \emph{carrier} is a member of two Bonfires, or an agent of one that meets an agent of
+another: through the carrier a form is used in a Bonfire whose inventory cannot read it. The protocol gives that
+passage five steps; Figure~\ref{fig:adoption} shows one passage and Figure~\ref{fig:transmission} shows many.
+
+\begin{figure}[!htb]
+\centering
+\input{figures/fig-adoption}
+\caption{Adoption. A form from Bonfire $A$ meets a gap in Bonfire $B$. $B$'s lookup finds $A$'s construction, tries
+it, and adopts it; $B$ then counts toward the breadth of $A$'s construction for as long as $B$ holds it. If $B$
+changes the construction it registers a variant with $A$'s as its parent, and a share $\lambda$ of the variant's
+credit passes to $A$.}\label{fig:adoption}
+\end{figure}
 
 \paragraph{Signal.} Each Bonfire publishes, with its grammar, a signal: a statement of what the grammar is for.
 Signals are how a grammar is found. They cost nothing to make, so a Bonfire could claim every purpose; for that
@@ -33,17 +43,27 @@ an epoch when it has adopted it and the construction did necessary work in that 
 epoch, as shown by receipts that anyone can re-execute. Holding is what the protocol counts
 (Section~\ref{sec:reward}).
 
+\paragraph{What is counted.} Epidemic models have been fitted to the spread of an idea, Feynman diagrams among
+physicists \citep{bettencourt2006power}. Epidemiology separates how many are newly infected in a period from how
+many are infected at one time. The protocol counts the second: breadth is the number of Bonfires that hold a
+construction in an epoch, and nothing is counted for the passage itself (Section~\ref{sec:reward}).
+
+\paragraph{Many Bonfires.} In naming games on networks with strong community structure, different conventions can
+coexist for a long time \citep{dallasta2006nonequilibrium,lu2009naming}. We expect the same of constructions among
+Bonfires, and Figure~\ref{fig:transmission} draws it as a thought experiment: where two constructions answer the
+same need and start in different groups of Bonfires, each spreads through its own group, and where the groups
+meet, both can last. Section~\ref{sec:prior} takes up what this means for consensus on meaning.
+
+\begin{figure}[!htb]
+\centering
+\input{figures/fig-transmission}
+\caption{Transmission across Bonfires (thought experiment). Two constructions that answer the same need start in
+different groups. Each spreads through its own group, and the middle group holds both. Breadth counts the filled
+circles other than the originator.}\label{fig:transmission}
+\end{figure}
+
 Adoption is free, and it is pulled by need: no Bonfire can place a construction in another. A Bonfire that starts
 from nothing becomes useful by adopting, and it has a reason to adopt by reference instead of copying, since a
 reference brings the construction as its originator maintains it and a copy earns its copier nothing
 (Section~\ref{sec:lineage}). A group that begins from the whole of another Bonfire's grammar is in this sense not a
 rival to it: it is one more community that holds its constructions.
-
-\begin{figure}[!htb]
-\centering
-\input{figures/fig-adoption}
-\caption{Adoption. A form from Bonfire $A$ meets a gap in Bonfire $B$. $B$'s lookup finds $A$'s construction, tries
-it, and adopts it; $B$ then counts toward the breadth of $A$'s construction for as long as $B$ holds it. If $B$
-changes the construction it registers a variant with $A$'s as its parent, and a share $\lambda$ of the variant's
-credit passes to $A$.}\label{fig:adoption}
-\end{figure}
