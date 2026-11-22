@@ -1,5 +1,14 @@
 \section{Relation to prior institutions and systems}\label{sec:prior}
 
+\paragraph{Knowledge that resists sale.} Information, once produced, can be reproduced at little or no cost, so it
+resists sale \citep{arrow1962welfare}, and technology, as an input to production, is non-rival and only partly
+excludable \citep{romer1990endogenous}. Three answers to how such work can still be paid for leave access open: a
+discoverer can gain by taking a position on the prices the discovery will change and then publishing it
+\citep{hirshleifer1971private}; a government could buy out patents at a price set from an auction of their private
+value and place most of them in the public domain \citep{kremer1998buyouts}; and innovation can be rewarded under
+competition, without a monopoly on copies \citep{boldrin2008competitive}. The protocol leaves access open as they
+do, and pays from issuance according to breadth.
+
 \paragraph{The guild.} The craft guilds of preindustrial Europe are the nearest historical model for an institution
 that holds and transmits working knowledge, and historians disagree about them in an instructive way. On one
 account guilds existed to provide transferable skills through apprenticeship, and they spread technique through
@@ -26,11 +35,16 @@ eligibility test based on queries served \citep{thegraph2026eligibility}. Where 
 as with Curve's gauge weights \citep{curve2026gauges}, markets have formed in which those votes are bought
 \citep{votium2026docs}. And a marketplace that rewarded reported trading volume saw the volume manufactured: almost
 80\% of the wash-trading operations identified on LooksRare closed at a profit \citep{lamorgia2023nft}. These are
-the reasons the second agreement is reached by re-execution, where there is nothing to copy; that stake is a
-ceiling and not a weight; and that what fills the ceiling is breadth and not volume.
+the reasons the second agreement is reached by re-execution, where there is nothing to copy, and that what earns
+credit is breadth and not volume. Among Bonfires that have credit, the rule of Section~\ref{sec:reward} resembles
+the systems above: more pledged stake brings more reward, as signal and allocated stake do in The Graph, and a node
+is paid per pledge. It departs from them in that a pledge earns nothing without credit, and credit is
+counted from what independent Bonfires hold and is not placed by those who pledge; what that leaves open is in
+Section~\ref{sec:security}.
 
 \paragraph{Paying on speech and attention.} Several systems have attached payment to posts or to persons.
-Friend.tech let users buy ``keys'' in individuals; it collected almost \$90 million in fees, and its daily fees,
+A wealth of information makes attention the scarce resource \citep{simon1971designing}, and these systems pay on
+it. Friend.tech let users buy ``keys'' in individuals; it collected almost \$90 million in fees, and its daily fees,
 which once reached \$2 million, stood below \$100 by September 2024 \citep{craig2024friendtech}. On Steemit, where
 stake-weighted votes on posts directed rewards, more than 16\% of transfers went to accounts suspected of being bots
 that sold votes \citep{li2019steem}. On Farcaster, token rewards raised the volume of posting while often failing to
@@ -61,5 +75,22 @@ prices scarcity over and above function. A protocol built on open use has no sca
 is scarce in it is credit for having been first (Section~\ref{sec:lineage}).
 
 \paragraph{The scientific process.} Science rewards the structuring of knowledge so that its use produces more of
-it, and it is the working precedent for open use with exclusive credit. A result is free to use, and what its
-author holds is priority and citation, the counterparts here of registration and lineage. 
+it, and it is the working precedent for open use with exclusive credit. Science gives the credit for a discovery to
+whoever makes it first \citep{strevens2003priority}. In a model of competition for credit, allocating credit out of
+proportion to a project's importance can lead a community to a better division of its effort
+\citep{kleinberg2011credit}; Section~\ref{sec:bond} proposes that the pledges play that part here. A result is free
+to use, and what its author holds is priority and citation, the counterparts here of registration and lineage.
+
+\paragraph{Units of publication.} A network of servers with no central publisher has been built for researchers to
+publish, retrieve and verify small attributed units of scientific data \citep{kuhn2015publishing}. An identifier
+that contains a hash of its content makes a published unit verifiable and immutable, since any change to the
+content changes the identifier \citep{kuhn2014trusty}. The protocol takes both: a construction's registration
+carries its attribution, as a micropublication does (Section~\ref{sec:constructions}), and a receipt names it by
+hash. A construction adds to such a unit an effect, and a use that anyone can repeat.
+
+\paragraph{Markets on scientific claims.} It has been proposed that, by subsidizing markets on questions it
+chooses, a funder could pay for their answers without choosing who does the work \citep{hanson1995gambling}.
+Markets on scientific claims have also been run: prediction markets on whether published psychology studies would
+replicate called 29 of 41 outcomes correctly (71\%), against 23 of 40 (58\%) for a survey of the same participants
+taken before trading \citep{dreber2015markets}. Those markets settle on whether a claim is true and need someone to
+judge it; the protocol settles each epoch on whether a construction is still held.
