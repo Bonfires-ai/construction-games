@@ -30,7 +30,8 @@ Numbers are file prefixes in `sources/pdf/`.
 
 - `01` Arrow (1962), Economic Welfare and the Allocation of Resources for Invention (cited). Information, once produced,
   can be reproduced at little cost, so its producer cannot easily sell it.
-- `02` Romer (1990), Endogenous Technological Change (cited). Ideas are non-rival and only partly excludable.
+- `02` Romer (1990), Endogenous Technological Change (cited). Technology, as an input to production, is non-rival and
+  only partly excludable.
 - `30` Jones and Tonetti (2020), Nonrivalry and the Economics of Data. The same argument for data.
 - `32` Bergemann and Bonatti (2019), Markets for Information: An Introduction. How information is sold when it
   is sold at all.
@@ -39,8 +40,8 @@ Numbers are file prefixes in `sources/pdf/`.
 
 - `35` Hirshleifer (1971), The Private and Social Value of Information and the Reward to Inventive Activity (cited). A
   discoverer can gain by taking a position and then publishing.
-- `05` Kremer (1998), Patent Buyouts (cited). Buy the discovery out and place it in the public domain. Scanned; no text
-  layer.
+- `05` Kremer (1998), Patent Buyouts (cited). Buy patents out at a price set from an auction and place most in the
+  public domain. Scanned; no text layer.
 - `06` Boldrin and Levine (2008), Perfectly Competitive Innovation (cited), and `07` their book Against Intellectual
   Monopoly. Innovation can pay without a monopoly.
 - `08` Buterin, Hitzig and Weyl (2019), A Flexible Design for Funding Public Goods (cited). A funding rule that favours
@@ -106,13 +107,14 @@ Numbers are file prefixes in `sources/pdf/`.
 
 ### Markets on scientific claims
 
-- `33` Hanson (1995), Could Gambling Save Science? (cited) Funders pay for answers to questions they choose without
+- `33` Hanson (1995), Could Gambling Save Science? (cited). Funders pay for answers to questions they choose without
   choosing who does the work. Saved as HTML.
 - `36` Hanson (2003), Combinatorial Information Market Design, and `37` Hanson (2007), Logarithmic Market Scoring
   Rules. What a funder pays for the information a market reveals.
 - `38` Wolfers and Zitzewitz (2004), Prediction Markets. The survey.
 - `41` Dreber et al. (2015), Using Prediction Markets to Estimate the Reproducibility of Scientific Research (cited).
-  Markets called 71% of 41 replications correctly; a survey of the same traders called 58%.
+  Markets called 29 of 41 outcomes correctly (71%); a survey of the same participants before trading called 23 of
+  40 (58%).
 - `39` Pennock (2004), A Dynamic Pari-Mutuel Market, and `40` Ottaviani and Sørensen (2004), The Timing of Bets
   and the Favorite-Longshot Bias. How pooled wagers form prices, and when informed money arrives.
 - `42` Chen and Kash (2011), Information Elicitation for Decision Making, and `43` Othman and Sandholm (2010),

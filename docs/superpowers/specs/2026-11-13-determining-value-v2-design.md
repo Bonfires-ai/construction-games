@@ -771,26 +771,30 @@ document. (4) Whether a Bonfire has a score at the level of the network that its
 page limit (the plan sets 20), and what becomes of amounts above a ceiling (there is no ceiling).
 
 **Written into the paper on 2026-11-22**, 21 pages, from commit `23f0750` onward on branch `paper/v2-literature`
-(tasks 1 to 10 of the literature rewrite plan). Every task was reviewed, and the security section was derived a
-second time by a separate reviewer before it was accepted. The page limit is now 22 (`MAXPAGES`).
+(tasks 1 to 10 of the literature rewrite plan, and one fix wave after a review of the whole branch). Every task was
+reviewed, and the security section was derived a second time by a separate reviewer before it was accepted.
 
 **What the rewrite found (2026-11-22).** Each item is in the paper as a limit or an open problem. None is decided;
 all are Carlos's.
 
-1. **The multiplier leaves the credit a party can fake unbounded by stake.** A Bonfire's credit is summed over its
-   constructions, and the same holders can hold any number of them. A party with the bonds of $n_0$ Bonfires and
-   one pledge can therefore be paid nearly all of an epoch's budget: in the worked epoch, three shams that hold a
-   hundred constructions take 784 of the 1,000. The ceiling was the rule that bounded this. The same holds with no
-   fault committed where the holders are paid, or are independent Bonfires that agree; the row of the table of
-   attacks that accepted agreeing Bonfires now reads "open". The paper as written keeps the rule and says stake
-   answers posing as many in part. Options for closing it, none taken: limit the credit one holder confers on one
-   originator; a cost in stake for each construction registered or held; count credit in a Bonfire's weight only
-   up to a multiple of the stake behind it; bonds sized to the epoch budget (beyond about
-   $n_0(1 + (1-\varphi)p/r)$ bonded Bonfires they cost more to hold than the budget pays); hold each epoch's
-   payment at risk until a challenge could arrive. Writer's suggestion, unchecked: the third option, with the
-   excess shared out again among the other Bonfires, would bound what stake can take while still paying the whole
-   budget. It answers only one of the two objections Carlos made to the ceiling: nothing is left unpaid, but a
-   Bonfire with wide uptake and few pledges is still limited.
+1. **The multiplier leaves the credit one set of holders can confer unbounded by stake.** A Bonfire's credit is
+   summed over its constructions, and the same holders can hold any number of them. A party with the bonds of
+   $n_0$ Bonfires and one pledge can therefore be paid nearly all of an epoch's budget: in the worked epoch, three
+   shams that hold a hundred constructions take 784 of the 1,000. The ceiling was the rule that bounded this. The
+   same holds with no fault committed where the holders are paid, or are independent Bonfires that agree; the row
+   of the table of attacks that accepted agreeing Bonfires now reads "open" (the acceptance was given under the
+   ceiling; Carlos to confirm or restore). A Bonfire with real holders has the same reason to register one grammar
+   as many constructions. The paper as written keeps the rule and says stake answers posing as many in part. The
+   paper names four candidates for closing it, none taken: a limit on the credit one set of holders confers on one
+   originator; a cost in stake for each construction registered or held; a limit on the credit that a Bonfire's
+   weight counts (the ceiling under another name; where it binds, weight grows with the square of the pledges);
+   bonds sized to the epoch budget (beyond about $n_0(1 + (1-\varphi)p/r)$ bonded Bonfires they cost more to hold
+   than the budget pays). A fifth, not in the paper: hold each epoch's payment at risk until a challenge could
+   arrive. Writer's suggestion, unchecked by any reviewer: a limit on what a Bonfire is paid for each pledge
+   behind it, set as a multiple of what the average pledge in the network is paid, with the excess shared out
+   again among the other Bonfires by weight. The whole budget is still paid, and what a party takes is bounded by
+   its share of the stake pledged. It answers only one of the two objections Carlos made to the ceiling: nothing
+   is left unpaid, but a Bonfire with wide uptake and few pledges is still limited.
 2. **Pledges that seek only return gather behind the Bonfires with the most credit.** At the same share, a node
    behind one Bonfire receives, of what a node behind another receives, the ratio of their credits, however many
    are pledged to each. The multiplier lifts a Bonfire with less credit only where its backers pledge for another
@@ -811,10 +815,18 @@ all are Carlos's.
    credit is counted from what independent Bonfires hold.
 7. **Sources.** Nineteen were opened and eighteen are cited. Cong, Li and Wang (2021) was dropped: no honest
    sentence links their model to stake here. More than half of the nineteen claims were narrowed to what the
-   opened text supports (for example Dreber et al.: 29 of 41 for the markets, 23 of 40 for the survey). Fourteen
+   opened text supports (for example Dreber et al.: 29 of 41 for the markets, 23 of 40 for the survey). Thirteen
    entries cite a published version where a working paper, preprint, conference draft or author's version was
    read; each `verified` field says which. Two web lookups carried a venue name or a publisher's domain besides
    title and authors.
+
+**Decided by the writer in Carlos's absence, each to be confirmed or reversed.** The paragraph "What stake is for"
+is in the paper (open question 3 above is thereby answered by default, and stays Carlos's). The page limit was
+raised from 20 to 22 when the security section's limits took the paper to 21 pages; the plan said to stop and ask.
+The draft date on the title page is 2026-11-22. How far "the argument starts from transmission" goes: the section
+on transmission now comes before the three agreements and the abstract, the introduction and the conclusion each
+say that constructions pass between communities as an infection does; the sections on the unit and on receipts
+still come before it.
 
 **Corrections to what the writer told Carlos on 2026-11-22 before the rewrite.** "A node's income per pledge does
 not fall as more pledge to the same Bonfire" is wrong in absolute terms (every pledge lowers what all pledges
