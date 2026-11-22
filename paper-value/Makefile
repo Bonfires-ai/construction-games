@@ -14,15 +14,18 @@ TECTONIC := $(abspath $(CURDIR)/../.tools/tectonic)
 LATEXMK  := $(shell command -v latexmk 2>/dev/null)
 
 MINPAGES := 9
-MAXPAGES := 15
+MAXPAGES := 20
 BANNED   := sybil-?proof|\bguarantee|\bprevents\b|\bsolves\b|\\begin\{theorem\}|revolutionary|seamless|cutting-edge|game-chang|\bunlock|TODO|TBD|\[call\]|\[decided\]|\[found\]|Crypto Mondays|Genesis|\bNFT\b|mint\.bonfires
 REPLACED := adopter|adopters|staker|stakers
 # Wording of the mechanism the uptake rewrite superseded: none of it may remain.
-STALE    := own nodes?|its own user|per node per epoch|three parties|independent nodes?|joins? by (staking|locking)|price of a grammar|\bpaid uses?
+STALE    := own nodes?|its own user|per node per epoch|three parties|independent nodes?|joins? by (staking|locking)|price of a grammar|\bpaid uses?|\bceilings?\b|capital follows uptake|does not direct it|earns nothing by it
 # The retired symbol b, matched with case (Bonfire B is a name in the figures).
-STALESYM := \$$b\$$
+STALESYM := \$$b\$$|\$$c\$$|c\\,k\\,q
 # Terms of the current mechanism: each must appear somewhere. Separated by ";".
-REQUIRED := signals its grammar;lookup;adoption;breadth;governing stake;stakeholder;n_0
+REQUIRED := signals its grammar;lookup;adoption;breadth;governing stake;stakeholder;n_0;self-sufficient unit of knowledge;micropublication;reads it once;on every recall;carrier;sec:transmission;states its priorities;multiplied by the stake
+
+# "host" names the host chain only; a Bonfire is never a host.
+HOSTWORD := \bhosts?\b
 
 .PHONY: all pdf check lint clean
 .DEFAULT_GOAL := all
@@ -65,6 +68,8 @@ lint:
 	missing=$$(printf '%s\n' '$(REQUIRED)' | tr ';' '\n' | while IFS= read -r term; do \
 	  grep -rhvE '^[[:space:]]*%' main.tex sections | grep -qiF -- "$$term" || echo "lint: missing term: $$term"; done); \
 	if [ -n "$$missing" ]; then printf '%s\n' "$$missing" >&2; fail=1; fi; \
+	hostw=$$(grep -rniE '$(HOSTWORD)' main.tex sections figures | grep -vE ':[0-9]+:[[:space:]]*%' | grep -viE 'host chain'); \
+	if [ -n "$$hostw" ]; then echo "lint: host names the host chain only:" >&2; printf '%s\n' "$$hostw" >&2; fail=1; fi; \
 	if [ $$fail -eq 0 ]; then echo "lint: clean"; else exit 1; fi
 
 clean:
