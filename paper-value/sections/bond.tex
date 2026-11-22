@@ -19,27 +19,29 @@ want more of; where the pledges sit is how the network states its priorities. As
 for mathematics with committed backers and a Bonfire for cooking with wide uptake stand to one another as $B$ to
 $A$ in Table~\ref{tab:epoch}: both are paid, and the pledges bring them closer. A pledge earns nothing where there
 is no credit. Weight is linear in the number of pledges, so dividing or combining nodes changes nothing. A new
-Bonfire serves itself, and its weight comes from its own pledge. Stake alone has directed rewards elsewhere, and
-there rewards followed stake and not service (Section~\ref{sec:prior}); here stake multiplies a quantity that stake
-cannot produce. In a model of competition for credit, allocating credit out of proportion to a project's importance
-can lead a community to a better division of its effort \citep{kleinberg2011credit}. This paper proposes that the
-pledges play that part here, moving the division of the epoch budget away from what credit alone would give;
-whether the effort of Bonfires is then better divided is untested.
+Bonfire serves itself; its own pledge is the stake its credit is multiplied by once others hold its constructions.
+Stake alone has directed rewards elsewhere, and there rewards followed stake and not service
+(Section~\ref{sec:prior}); here stake multiplies credit, which a pledge cannot produce. In a model of competition
+for credit, allocating credit out of proportion to a project's importance can lead a community to a better division
+of its effort \citep{kleinberg2011credit}. This paper proposes that the pledges play that part here, with a
+Bonfire's payment in the place of that model's credit and its credit in the place of importance, moving the
+division of the epoch budget away from what credit alone would give; whether the effort of Bonfires is then better
+divided is untested.
 
-A node receives its part of the share $s$: a pledge behind Bonfire $B$ earns $s\,\rho\,C_B\,q$ in an epoch, where
-$\rho$ is what the epoch pays for each unit of pledged stake and each unit of credit (Section~\ref{sec:security}).
-That amount does not fall as more nodes pledge to the same Bonfire, so pledges that seek only the best return
-gather behind the Bonfires with the most credit. The multiplier raises a Bonfire with less credit where its backers
-pledge for another reason, or where it passes its nodes a larger share. Whether a node's income should stay a share
-of its Bonfire's payment is open (Section~\ref{sec:open}).
+A node receives its part of the share $s$: the node behind a pledge to Bonfire $B$ receives $s\,\rho\,C_B\,q$ in an
+epoch, where $\rho$ is what the epoch pays for each unit of pledged stake and each unit of credit
+(Section~\ref{sec:security}). Each new pledge behind a Bonfire with credit lowers $\rho$, and so lowers what every
+node receives in the same proportion, wherever it is placed; a Bonfire's payment grows with the pledges behind it,
+so its nodes do not crowd one another out. At the same share, a node behind $B$ therefore receives $C_B/C_A$ of
+what one behind $A$ receives, however many are pledged to either, so pledges that seek only the best return gather
+behind the Bonfires with the most credit. The multiplier raises a Bonfire with less credit where its backers pledge
+for another reason, or where it passes its nodes a share large enough to make up the difference in credit. Whether
+a node's income should stay a share of its Bonfire's payment is open (Section~\ref{sec:open}).
 
 \paragraph{What stake is for.} Stake is held for three uses: a bond, without which a Bonfire does not count toward
 the breadth of anyone's constructions; a pledge, without which a node cannot serve; and the same pledge as a
 statement of priority. Each is acquired and locked, so the stake committed grows with the number of Bonfires and
-nodes. A token's value has been modelled as following from its users' demand to transact with it on its platform,
-rather than from discounted cash flows \citep{cong2021tokenomics}. In this paper's reading, stake here is held for
-both of the reasons that model sets apart: it is locked for a use, to bond and to pledge rather than to transact,
-and bonds and pledges are paid from the epoch budget.
+nodes.
 
 \paragraph{Faults.} Table~\ref{tab:faults} lists what stake answers for.
 

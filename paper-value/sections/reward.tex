@@ -1,7 +1,7 @@
 \section{Reward}\label{sec:reward}
 
 At the end of each epoch the epoch budget is divided among Bonfires according to how widely the constructions they
-originated are held by other Bonfires and how much stake is pledged to them, and each Bonfire divides what it
+originated are held by other Bonfires and to how much stake is pledged to each, and each Bonfire divides what it
 receives between the nodes that serve it and its stakeholders.
 
 \paragraph{Breadth.} The \emph{breadth} of a construction in an epoch is the number of Bonfires that hold it
@@ -46,10 +46,11 @@ transfers, $k_B$ the number of nodes pledged to it, $w_B$ its weight and $e_B$ w
 \begin{equation}\label{eq:weight}
   w_B \;=\; C_B\,k_B , \qquad e_B \;=\; R\,\frac{w_B}{\sum_j w_j} .
 \end{equation}
-The whole of $R$ is paid. A Bonfire with no credit has no weight, whatever is pledged to it. The Bonfire passes a
-share $s$ of its payment to the nodes pledged to it, equally, and the rest goes to its stakeholders. The Bonfire
-publishes $s$. Bonfires compete for nodes through this rate, so the split between those who structure and those
-who serve is set by the participants.
+Where any Bonfire has weight, the whole of $R$ is paid; what becomes of the budget of an epoch in which none has
+is open (Section~\ref{sec:open}). A Bonfire with no credit has no weight, whatever is pledged to it. The Bonfire
+passes a share $s$ of its payment to the nodes pledged to it, equally, and the rest goes to its stakeholders. The
+Bonfire publishes $s$. Bonfires compete for nodes through this rate, so the split between those who structure and
+those who serve is set by the participants.
 
 \paragraph{From contribution to stake.} A registration names the members whose contributions yielded the
 construction: those who taught it, and those who confirmed it. Of the stakeholders' part of what the construction earns, a fraction published by the Bonfire vests to them
@@ -79,7 +80,7 @@ Paid & $609$ & $391$ \\
 \quad to stakeholders & $365$ & $235$ \\
 \bottomrule
 \end{tabular}
-\caption{A worked epoch (thought experiment), rounded to whole units. The whole budget is paid. $B$ has less
-credit than $A$ and more stake pledged to it, and is paid $391$ where credit alone would bring it $300$.
-Construction $y$, held by two Bonfires, earns nothing.}\label{tab:epoch}
+\caption{A worked epoch (thought experiment), rounded to whole units; the nodes' share is taken from the rounded
+payment. The whole budget is paid. $B$ has less credit than $A$ and more stake pledged to it, and is paid $391$
+where credit alone would bring it $300$. Construction $y$, held by two Bonfires, earns nothing.}\label{tab:epoch}
 \end{table}
