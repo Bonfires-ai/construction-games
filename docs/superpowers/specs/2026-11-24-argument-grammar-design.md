@@ -1,9 +1,10 @@
 # A grammar of argument that a bonfire installs, and that learns its own order from picks
 
-Design, 2026-11-24. Status: approved by the operator on 2026-11-24 ("ok on the rest") except two points he raised,
-both answered below and awaiting his word: what teach must be able to change (part 3, rewritten to his definition),
-and whether the live grammar should be extended instead (see "The live grammar"). Nothing here is built. A throwaway spike and a
-follow-up probe sit behind it (`.superpowers/sdd/2026-11-18-qualitative-interview-grammar/spike-compose/report.md` and
+Design, 2026-11-24. Status: approved by the operator on 2026-11-24 ("ok on the rest"), then amended the same day to two
+things he said afterwards: one grammar, not a second one read at analysis time, and the argument laid over the live
+reading, which is kept. The amendment is 2a, 2b, 2g, 1e's last point and "One grammar, two layers", and it awaits his
+word. Part 3 stands as rewritten to his definition. Nothing here is built. A throwaway spike and a follow-up probe sit
+behind it (`.superpowers/sdd/2026-11-18-qualitative-interview-grammar/spike-compose/report.md` and
 `report-entrenchment.md`); their code is not kept.
 
 ## Why
@@ -39,6 +40,9 @@ The operator's decisions, in his words:
    engine".
 5. On teach, after reading this design: "the definition of the construction is the form, meaning, affordance the form
    can have multiple fillers teach should be able to modify any part."
+6. On reading with a second grammar at analysis time: "should the live grammar be extended instead?", and then "i dont
+   want to do like a half measure and then have to change it again".
+7. "can both analysis be complimentary to each other? meaning we dont discard the live one but overlap the frames".
 
 The audience is the team, internally. The standing words hold: fluid and simple; functionally elegant; not a rabbit
 hole.
@@ -51,18 +55,22 @@ hole.
    construction's reading was the one chosen over a rival's.
 3. **The kernel can show its other readings.** For one text it returns every distinct analysis, so something can choose
    among them.
-4. **The demo reads each statement's argument.** At analysis time every counted statement gets its polarity, modality,
-   hedges and inner relations. Where the grammar has more than one reading, Jev picks, and the picks entrench.
+4. **The bonfire's one grammar reads each statement's argument.** The argument constructions are installed into the
+   interview's grammar; there is no second grammar. Every counted statement gets its polarity, modality, hedges and
+   inner relations. Where the grammar has more than one reading, Jev picks, and the picks entrench.
 5. **The reading is visible.** Cards on my view and on the group page show it, the group agent is given it, and the
    report says how often the grammar's first reading was the one picked.
-6. **Teach can make and modify any part of a construction.** Its form, with as many fillers as it needs, its meaning
+6. **The two readings are layers over the same words.** What the interview records today (a statement's state and its
+   exact words) is kept as it is. The argument is read over those words and never replaces them.
+7. **Teach can make and modify any part of a construction.** Its form, with as many fillers as it needs, its meaning
    and its affordance; a root or a filler, taught as a singleton, starting at a neutral rank and earning its place.
 
 ## Not goals
 
-- **The interview's live grammar does not change in this unit.** The ten capture forms, the grown forms and the
-  category phrasings stay as they are. The argument grammar is read at analysis time. Installing the same file into
-  the live grammar is the next unit: see "The live grammar".
+- **What the interview records does not change.** A form's reading keeps its state and its words. The fold, the member
+  check, the table and the categories are untouched. The grammar's relations do not become entries in a person's
+  view: what no form reads is still noted by the interviewer, whose judgement of what is a statement stays.
+- **The category phrasings stay grammars of their own,** built to read statements into categories, as today.
 - **No change to the PropBank image**, and nothing read from it.
 - **Terms stay out.** The bibliography's vernacular (34 terms were mined in the spike) is not installed as
   constructions here, and the seed still holds no terms. Terms as fillers need one more kernel change and they
@@ -84,6 +92,8 @@ hole.
 - A picker shown a menu of near-identical options.
 - A card that shows machinery (construction ids, scores) to a person.
 - A number in the report that flatters: every count is of things actually compared.
+- A statement, a member check's answer or a category that moves because the argument constructions were installed.
+- An interview in which a person waits noticeably longer for the next question.
 
 ## What exists today
 
@@ -103,9 +113,16 @@ hole.
 - `mk catalogue install BONFIRE_ID FILE` validates a tool catalogue and sets it, refusing a bad file whole. There is
   no such door for constructions.
 - `comprehend_all` returns at most one analysis per root, so a grammar with one root shows one reading.
+- Every plan reports frames: what read which words, from each analysis of the turn, each slot's words as written. The
+  kernel's own note on them: a root that reads anything completes every message and silences the partial frames.
 
 **Demo:**
 
+- The interview's grammar is built in memory at every start: the seed's ten forms and the grown ones, each taught
+  through the kernel. A reader reads each sentence of a turn with it. A reading's tool steps are its effects (a state,
+  what it is about, the words). A sentence no form reads is unread, and the interviewer notes what it holds.
+- A replay reads a saved session again under the grammar in hand, so a reading always comes from the present grammar;
+  what a person said, what the interviewer noted and what a member check answered are inputs and never move.
 - `study analyse` grows the grammar, replays the sessions, categorises, and codes each counted reading: a category
   pick and a sentiment pick, each made once by a picker (`analysis.codes.Picker`: the chat model's or Jev's) and kept
   in `codes.json` under a key that identifies the reading across runs (`codes.key`).
@@ -144,6 +161,16 @@ a bonfire's grammar.
 the right reading first in 60 of the 64 where the grammar has it at all. But a newly taught construction has no way to
 find its rank, and nothing can correct a sentence the order gets wrong.
 
+Where the argument constructions live was a second choice, made after the first draft:
+
+- **A second grammar, built at analysis time.** The first draft. Nothing live is touched. Dropped: the operator called
+  it a half measure that would have to be changed again.
+- **One grammar, and the argument takes over.** A connective makes the head clause the recorded words and the
+  grammar's relations become entries in a person's view. It changes words that member checks were given against, the
+  fold and the growth loop, and it replaces the interviewer's judgement of what is a statement.
+- **One grammar, two layers.** Chosen (decisions 6 and 7). The constructions are in the interview's grammar; what the
+  interview records is kept; the argument is read over the same words. See "One grammar, two layers".
+
 The operator chose A step by step (decisions 1 to 4 above). What the probe adds: one global order can reach 62 of
 those 64, so the pick for the sentence in hand does the essential work, and entrenchment's real job is ranking what is
 newly taught and making the pick needed less often.
@@ -163,14 +190,16 @@ A grammar file is JSON, `kernel-grammar/v1`:
   "schema": "kernel-grammar/v1",
   "name": "argument",
   "rows": [
-    {"id": "cx.ground.mid.because", "unit": "filler", "fills": "clause", "score": 0.65,
-     "form": [{"slot": "x", "fills": "clause"}, "because", {"slot": "y", "fills": "clause"}],
-     "meaning": [["clause-span", "?yt", "?b0-r", "?r"], ["ground", "?g", "?x", "?yt", "?y"]]}
+    {"id": "cx.reason.mid.because", "unit": "filler", "fills": "clause", "score": 0.65,
+     "form": [{"slot": "h", "fills": "clause"}, "because", {"slot": "d", "fills": "clause"}],
+     "meaning": [["clause-span", "?w", "?l", "?r"], ["const", "?k", "reason"],
+                 ["relation", "?g", "?k", "?w", "?h", "?d"]]}
   ],
   "examples": [
     {"text": "I support it because it is open.",
-     "steps": [{"tool": "hold", "args": {"about": "-", "text": "I support it"}},
-               {"tool": "ground", "args": {"about": "I support it", "text": "it is open", "core": "it is open"}}]}
+     "steps": [{"tool": "statement", "args": {"text": "I support it because it is open"}},
+               {"tool": "relation", "args": {"kind": "reason", "whole": "I support it because it is open",
+                                             "head": "I support it", "text": "it is open"}}]}
   ]
 }
 ```
@@ -241,51 +270,88 @@ the one `plan` gives:
   first search too; here it does not);
 - it is bounded by a count, a node cap and a deadline of its own, restores the grammar's settings afterwards, and says
   whether it was cut short;
-- it never returns a reading that applied someone else's draft.
+- it never returns a reading that applied someone else's draft;
+- the caller may name the root the alternatives must go through. The first is then the first reading through that
+  root (a grammar with other roots may read the same words through one of them first).
 
-### Part 2. Demo: the argument grammar, read at analysis time
+### Part 2. Demo: the argument constructions in the interview's grammar
 
-**2a. The grammar.** `src/construction_games/argument/grammar.json`, a `kernel-grammar/v1` file named `argument`, and
-`argument/catalogue.json`, the tools it calls:
+**2a. The grammar.** `src/construction_games/argument/grammar.json`, a `kernel-grammar/v1` file named `argument`. It
+is installed into the interview's grammar, the one grammar the bonfire has. Every build of that grammar (the server's
+at its start, an analysis's, a replay's) installs the file into the fresh store first and then teaches the seed's
+forms and the grown ones as it does today. So the file's examples are checked against the file alone, and what the
+forms are does not decide whether it installs.
 
-- the seven tools of the interview's catalogue, the relation tools with one more argument, `core` (the head clause of
-  what a relation's text says, so a nested relation knows what it attaches to);
+Its tools are three of its own, added to the interview's catalogue:
+
+- `statement(text)`, for the root;
+- `relation(kind, whole, head, text)`, for a connective: the kind (reason, condition, objection, example), the whole
+  clause it spans, its head clause and its dependent clause, each as written;
 - `mark(kind, word, clause, scope, rest)`, for an operator.
+
+No argument row calls one of the seven state-change tools, and no form calls one of these three. So a form's steps
+and an argument's steps can never be taken for each other.
 
 Its rows:
 
-- one statement root, `{S:clause}`, which holds the statement, and the same before a final mark;
-- connectives as clause fillers with two clause slots, the slot named `x` being the head: because, since, so, if,
-  unless, only if, as long as, when, until, but, although, for example, for instance, and the frames "the reason is",
-  "an example is", "it depends on whether";
+- one statement root, `{S:clause}`, which reads any statement, and the same before a final mark. It has the lowest
+  score in the file, so a form with any literal of its own is preferred to it;
+- connectives as clause fillers with two clause slots: because, since, so, if, unless, only if, as long as, when,
+  until, but, although, for example, for instance, and the frames "the reason is", "an example is", "it depends on
+  whether";
 - operators as clause fillers that emit a `mark`: negation (not, n't with a straight and a curly apostrophe, never,
   no, nobody, nothing, none), modals (can, could, may, might, must, should, would), hedges (I think, I believe, I
   guess, maybe, perhaps, probably, in practice, sort of, kind of).
 
+**Every argument filler refers to its own whole span.** (The spike's connectives referred to their head clause; its
+operators already referred to their span.) So a slot holds the same words whoever fills it: `because {Y:clause}`
+records the clause as written, with or without a connective inside it. This one rule is what keeps the two layers
+apart. The outline is built from the spans the steps name: a relation hangs under the relation whose head or text is
+its `whole`.
+
 Starting scores state the order the spike found to work: the comma-led "but" highest, then the other connectives,
-then operators, all between 0.6 and 0.75. Its examples are the spike's 24 control sentences and those of the five
-nesting sentences that this order reads right at first sight. The nesting sentences no order reads right first (the
-same two connectives nested opposite ways; one connective used twice) are not examples: they are the fixtures of the
-pick tests. Words the probes found missing (when, the three frames) are in from the start.
+then operators, all between 0.6 and 0.75; the statement root at 0.2. Its examples are the spike's 24 control sentences
+and those of the five nesting sentences that this order reads right at first sight. The nesting sentences no order
+reads right first (the same two connectives nested opposite ways; one connective used twice) are not examples: they
+are the fixtures of the pick tests. Words the probes found missing (when, the three frames) are in from the start.
 
-**2b. Reading.** `study analyse` gains one step, after the passes and the coding, when nothing more will read the
-interview's grammar:
+**2b. Reading.** One grammar reads in two places.
 
-1. Build the argument grammar on the analysis's engine: a fresh in-memory store, the argument catalogue, `install`
-   the file.
-2. Fold what earlier analyses learned (2d) into the store's counters.
-3. For each counted reading (the reading that stands for each counted statement: the same selection the codes use)
-   that has no argument kept under this grammar file's hash, read its words, as the person wrote them, and ask for the
-   alternatives.
-4. Turn each alternative into an outline: the statement, its marks, its relations, nested, in the person's own words.
-5. One outline: keep it. More than one: the picker chooses (2c).
-6. Keep the result in `argument.json` under the data directory, written whole and atomically, under the same key as
+*At the turn,* live and in every replay. The reader walks a sentence's plan as it does today and sorts the steps by
+their tool:
+
+- state-change steps are the reading's effects, exactly as today. An answer form's gate (it counts only when its state
+  was asked) looks at those steps alone;
+- argument steps are not effects. They say what the grammar noticed in the sentence (2g);
+- a sentence whose reading has argument steps only (the statement root read it and no form did) is unread for the
+  session, as it is today: it is in the interviewer's list of unread sentences, and the growth loop still sees it as
+  a gap.
+
+So every reading, entry, receipt's grammar and member check comes out as it does now. A receipt may name the argument
+constructions that applied inside a form's slot.
+
+*At analysis,* for the argument that is kept and shown. `study analyse` gains one step, on the head grammar it has
+already built, after the sessions are replayed:
+
+1. For each counted reading (the reading that stands for each counted statement: the same selection the codes use)
+   that has no argument kept under this grammar file's hash, read its words, as the person wrote them, through the
+   statement root, and ask for the alternatives through that root.
+2. Turn each alternative into an outline: the statement, its marks, its relations, nested, in the person's own words.
+3. One outline: keep it. More than one: the picker chooses (2c).
+4. Keep the result in `argument.json` under the data directory, written whole and atomically, under the same key as
    the reading's codes.
+
+The words of a statement are read on their own, and not taken from the turn's reading, for two reasons: most
+statements are the interviewer's notes, a span of a sentence that no form read; and the pick needs the alternatives,
+which the turn's one reading does not hold.
 
 A reading is read once per grammar file. An analysis with nothing new to read asks no model and reads nothing on the
 engine for this step. A reading left unpicked because the pick failed is tried again next time, as an uncoded reading
 is; one cut short by the deadline is not (it would be cut short again). A reading missing its argument counts as work,
 so the first analysis after this lands reads every statement.
+
+A grammar version's hash still covers its forms alone, so the versions already saved under a data directory stay
+valid; the argument file is named beside it by its own hash (2e).
 
 **2c. The pick.**
 
@@ -314,9 +380,10 @@ so the first analysis after this lands reads every statement.
   against. So a construction that usually wins builds up standing, and one stray pick does not sink it.
 - **A person outranks the picker.** Pairs are folded only from readings that still count. A statement the person
   rejected or corrected at their member check gives nothing.
-- **Reproducible.** Each analysis starts from the file's scores and folds every kept pair for this grammar file, so the
-  scores are a function of the file and the kept picks. Scores do not move during a run: every new reading in one
-  analysis is read under the same scores, and that run's pairs count from the next.
+- **Reproducible.** Every build of the grammar, the server's as well as an analysis's, starts from the file's scores
+  and folds every kept pair for this grammar file. So the scores are a function of the file and the kept picks, and
+  the interview reads with what the picks have taught. Scores do not move during a run: every new reading in one
+  analysis is read under the same scores, and that run's pairs count from the next build.
 - **Remembered.** A kept pick is what is shown for its statement from then on, whatever the scores become. That is what
   handles the sentences no single order can.
 
@@ -356,6 +423,12 @@ the outline beneath it. The shared card shows them on my view and on the group p
 - The interview page is unchanged: it shows the conversation, not the analysis.
 - The group agent is given each reading's marks and outline as text beside its words, and is told what they are.
 
+**2g. What the interviewer is told.** After each turn the interviewer's context gains what the grammar noticed in the
+person's sentences, beside the list of unread sentences it already gets: for each sentence, the kinds found and the
+person's own word for each (a negation; "would"; "I think"; a condition after "if"). One sentence of instruction: it
+may ask about a hedge or a condition when that serves the interview. There is no new move and no new state, and
+nothing more is logged: any replay computes the same notice from the turn. The interview page does not show it.
+
 ### Part 3. Kernel: teach makes and modifies any part of a construction
 
 The operator's definition: a construction is its form, its meaning and its affordance; a form can have several
@@ -390,39 +463,56 @@ What teach gains:
   alternatives applies the draft: a draft at a neutral score need not be the first reading.
 - **Duplicates and rivals.** A duplicate of a live row of the same unit and skeleton is refused, as for roots.
   Competing with a different live filler is not a refusal: that is what entrenchment settles.
-- **Rank.** A taught row has no stated score, so it starts at 0.5: below everything the argument grammar installs, and,
+- **Rank.** A taught row has no stated score, so it starts at 0.5: below every filler the argument grammar installs, and,
   loading after the generated filler, still tried before leaving the clause whole. It earns its rank through choices,
   up to 0.7 at most, so it can pass an installed row only where that row started low or has been losing.
 - The teach body of `mk serve` accepts the new fields.
 
-### The live grammar
+### One grammar, two layers
 
-The operator asked whether the live grammar should be extended instead of reading with a second grammar at analysis
-time. The recommendation: one grammar is the right end, reached in two steps, and this unit is the first.
+The operator asked for one grammar ("i dont want to do like a half measure and then have to change it again") and for
+both analyses to stay ("we dont discard the live one but overlap the frames"). This is how they fit.
 
-- **The analysis-time read is needed either way.** The live forms read about a third of what people say; the
-  interviewer's notes supply the rest, and a noted statement has no construction reading at all. Only a read of each
-  statement's own words reaches all of them.
-- **Extending the live grammar changes what it already records.** A capture form's clause slot would be filled by a
-  connective, so "because it only works if people run their own nodes" would record the reason "it only works" where
-  it records the whole clause today. Every form with a clause slot would have to be taught again to name the slot's
-  whole text, which needs part 3. The session fold would have to hang a nested relation under a reason. The growth
-  guard would refuse it as it stands ("changes an earlier reading"). And a member check is kept against exact words.
-- **It costs time in the turn.** A composed reading takes about a second a sentence, and near ten for a long one,
-  while a person waits.
-- **Its payoff is a different piece of work:** an interviewer that sees a hedge or a condition and asks about it. That
-  deserves its own design.
+- **Layer one, the view.** What a form or the interviewer records: a state, what it is about, the exact words. The
+  fold, the member check, the table and the categories are built on it. Nothing in it changes.
+- **Layer two, the argument.** What the grammar reads inside those words: marks and inner relations. New.
+- **They meet on the words.** A statement is the same span of a turn in both layers. The argument never changes a
+  statement's words or its state, so a member check still holds against the exact words it was given for.
+- **One grammar gives both.** The forms and the argument constructions are rows of the same store, read by the same
+  engine in the same search. A form reads "because it only works if people run their own nodes" as a reason, with the
+  clause as written; the connective inside that clause applies in the same reading.
+- **In the kernel's terms these are frames over the same words.** A plan already reports a frame for each analysis of
+  a turn, with each slot's words as written. The form's frame and the argument inside its slot overlap; neither
+  replaces the other.
 
-What this unit does so that the second step is short: one file, one door, stable construction ids, and picks kept per
-construction. The same file installs into the live grammar later, and what the picks taught goes with it.
+Why this does not cost what the first draft said going live would cost. That list (every form with a clause slot
+taught again, the fold changed, the growth guard refusing, member checks orphaned) came from letting a connective
+change what a form records. With every argument filler referring to its whole span (2a), a slot holds the same words
+whoever fills it, and nothing recorded moves.
+
+Two things stay apart, knowingly:
+
+- **The argument that is kept is read from a statement's own words, at analysis.** Most statements are the
+  interviewer's notes, and the pick needs the alternatives (2b). It is the same grammar; it is a second read.
+- **The category phrasings** are grammars of their own, as today.
+
+One thing to know about the statement root. It reads any sentence, and the kernel warns that such a root silences the
+partial frames of a turn. In the demo nothing uses those partial frames, the forms are preferred to the root, and a
+sentence only the root read is still unread for the session. A bonfire whose agent relies on partial frames would
+install its argument constructions without that root.
+
+What can be added later without changing any of this: the grammar's relations placed as entries in a person's view
+where the interviewer notes them today, and the marks shown during the interview.
 
 ## Proof
 
 1. **Kernel suite.** The kernel's runtime tests pass on the new branch, with and without an engine, with new tests
    for each of 1a to 1e and for part 3: a filler made, and a live construction's form, meaning and affordance each
    modified alone.
-2. **Nothing moved for others.** On the kernel's engine tests and on the demo's engine set, every reading has the same
-   program and the same diagnostics as before part 1.
+2. **Nothing moved.** On the kernel's engine tests and on the demo's engine set, every reading has the same program
+   and the same diagnostics as before part 1. And with the argument file installed, the demo's made-up sessions and
+   (the controller's run, counts only) every saved session replay to the same readings and the same entries as without
+   it: the same state, about, words, status and member-check answers, by the comparison the growth guard already makes.
 3. **The file installs.** `argument/grammar.json` installs with every example passing; a file with one bad row or one
    failing example changes nothing.
 4. **The controls.** On the made-up control sets the grammar's readings are at least what the spike measured (24 of 24
@@ -436,6 +526,8 @@ construction. The same file installs into the live grammar later, and what the p
    added; a second run straight after makes no request and no engine read for this step. Under $0.10.
 7. **Pages.** My view and the group page at 1400 and 400 px, light and dark: tags and outlines read well, no console
    entry, no policy violation, nothing sideways.
+8. **The interview.** A made-up turn with a hedge and a condition: the interviewer's context names both, and the
+   turn's entries are what they are today. The time a turn's read takes, before and after, is measured and reported.
 
 ## Stop rules
 
@@ -445,6 +537,12 @@ construction. The same file installs into the live grammar later, and what the p
   itself, stop: part 3 then covers form and meaning, and affordance comes back as a question.
 - If the install's self-test cannot run without a second engine, stop.
 - If the real run's argument step would pass five minutes or $0.10, stop before running it whole.
+- If, with the argument file installed, a sentence that a form or a reply row read before reads differently (another
+  state, other words, or unread), and neither the statement root's score nor the order of loading restores it, stop.
+- If reading a turn takes more than two seconds a sentence at the median on the made-up interview set, or ordinary
+  sentences would have to be cut short by a deadline to stay under that, stop and bring the numbers.
+
+The last two are checked first, on the spike's patched copy of the kernel, before anything else is built.
 
 ## Left to the builder
 
@@ -457,8 +555,14 @@ construction. The same file installs into the live grammar later, and what the p
 - How the snapshot carries a reading's argument so that my view can find its own lines' without the snapshot naming a
   person, and the snapshot's version step.
 - The card's exact layout, within the look the UI design set (no new colour, the kinds' words).
-- How the kernel's second read of every turn (`comprehend_all`, three analyses), which finds nothing in a one-root
-  grammar and took most of the spike's run time, is bounded for the argument grammar.
+- How the kernel's further reads of every turn (`comprehend_all`'s three analyses, and its read of each bound role on
+  its own), which took most of the spike's run time, are bounded now that the statement root is in the grammar every
+  turn is read with.
+- Whether the analysis's argument step runs before the category grammars are built on the engine, or after them on
+  the head grammar built again.
+- How a build is given the kept pairs (the server's start reads them from the data directory too).
+- The exact arguments of `relation` and `mark`, as long as each step names the spans the outline is built from.
+- The wording of the interviewer's one sentence of instruction, and how the notice is laid out in its context.
 
 ## Known limits, accepted
 
@@ -475,10 +579,10 @@ construction. The same file installs into the live grammar later, and what the p
 1. **Part 3, to the operator's definition.** Affordance is read as the kernel's frame: the words that raise a
    construction's frame for the agent. Modifying means naming a live construction and giving only the part that
    changes. Installed rows can be modified, and are taught rows afterwards.
-2. **The live grammar comes next, not instead.** This unit reads at analysis time; the same file goes live in the
-   next one.
-3. What is read is the words of each counted statement's standing reading, the same selection the codes use, not
-   whole turns.
+2. **One grammar, two layers.** The argument constructions are rows of the interview's grammar. What a form records is
+   kept, because every argument filler refers to its whole span. The grammar's relations do not become entries.
+3. What is kept and shown is the argument of each counted statement's words, the same selection the codes use, read
+   through the statement root at analysis: a second read by the same grammar.
 4. The score formula: 0.5 as the neutral point, a slow step (0.04 for a first choice, 0.2 at most), scores fixed
    during a run.
 5. The picked reading beats every reading it was offered against, not only the grammar's first. This is wider than
@@ -493,3 +597,11 @@ construction. The same file installs into the live grammar later, and what the p
 13. The report's number covers every kept pick, with one engine read per kept pick in a run that learned something.
 14. A command and a library call for install; `mk serve` gains only the teach field.
 15. The table and findings are unchanged; the group agent sees the marks.
+16. The argument rows call three tools of their own, never the seven state-change tools.
+17. A sentence only the statement root read stays unread for the session, so the interviewer's notes and the growth
+    loop work as today.
+18. The interviewer is told what the grammar noticed in each turn and may ask about it; no new move. This is the one
+    thing in the amendment that changes how the interview behaves, and it can be cut without touching the rest.
+19. A grammar version's hash still covers the forms alone; the argument file is named by its own hash. Saved data
+    stays valid.
+20. The file installs before the forms are taught, at every build, and every build folds the kept picks.
