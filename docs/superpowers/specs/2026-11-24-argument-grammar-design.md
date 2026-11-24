@@ -255,6 +255,13 @@ which is why long composed sentences ran out of budget. A node test keeps only t
 slot. Every analysis stays reachable; the other orders are never built (worst probe sentence: 8.06 s to 1.89 s). The
 order in which a reading lists its applied constructions changes. See the stop rule.
 
+Amended 2026-11-24 after the stop rule tripped in the build (6 of 1388 readings of the kernel's engine tests changed:
+five diagnostics name another op index, one partial reading binds less; 394 more list the same predicates in another
+order). The test is on only for a grammar that loads a filler holding a clause slot, which is what composes and what
+no bonfire before 2.1 can hold. Every other grammar is searched exactly as on 2.0.2. A grammar that does compose may
+list a reading's predicates in another order, name another op index in a diagnostic, and bind fewer roles in a partial
+reading of a turn it does not read.
+
 **1d. A filler's slot may not be named `l` or `r`.** Such a slot silently binds the span's edge. Both doors (install
 and teach) refuse it. A row already stored with such a slot still loads, with one warning naming its id: a bonfire
 that holds one must not stop opening.
