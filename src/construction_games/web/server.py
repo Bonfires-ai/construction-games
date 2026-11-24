@@ -186,6 +186,14 @@ NOT_FOUND: dict[str, object] = {"error": "not found"}
 #: what the page says when the interviewer (or anything behind a route) is unavailable: a plain notice, never a line
 #: in the interviewer's voice
 TRY_AGAIN = "Try again in a moment"
+#: the sha256 sources of the style text a vendored library inserts at run time, allowed on every page's ``style-src``:
+#: Rough Notation's ``@keyframes rough-notation-dash { to { stroke-dashoffset: 0; } }``, which its first annotation
+#: adds to the head (a test holds each hash to the text as the vendored file gives it)
+VENDOR_STYLE_HASHES: tuple[str, ...] = (
+    "'sha256-a2IHEXu1qFG5AB5vTDZCiFizZFFc0ZNcwdq6s6vt3Og='",
+)
+#: a page's marker of a file beside this module put inline in its place: ``/*@page.css*/``, ``/*@vendor/NAME.js*/``
+_MARKER = re.compile(r"/\*@([\w./-]+)\*/")
 #: the policy of a response that is not a page
 _BARE_CSP = (
     "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
@@ -296,8 +304,9 @@ def mint(data_dir: Path, topics: Sequence[str] = TOPICS) -> dict[str, str]:
 
 
 def csp_for(html: str) -> str:
-    """The policy of ``html``: nothing but its own inline scripts and styles, each allowed by its sha256 hash, and
-    requests to this origin."""
+    """The policy of ``html``: nothing but its own inline scripts and styles, each allowed by its sha256 hash (the
+    exact text between the tags, which is what the browser hashes, a ``type="module"`` script's as a classic one's),
+    the styles a vendored library inserts (``VENDOR_STYLE_HASHES``), and requests to this origin."""
 
     def hashes(tag: str) -> str:
         bodies = re.findall(rf"<{tag}[^>]*>(.*?)</{tag}>", html, re.S)
@@ -308,20 +317,39 @@ def csp_for(html: str) -> str:
             for body in bodies
         )
 
+    styles = " ".join((hashes("style"), *VENDOR_STYLE_HASHES))
     return (
-        f"default-src 'none'; script-src {hashes('script')}; style-src {hashes('style')}; "
+        f"default-src 'none'; script-src {hashes('script')}; style-src {styles}; "
         + "connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     )
 
 
-def _page(name: str) -> tuple[bytes, str]:
-    """The page ``name`` with the shared style and script put inline, and its policy."""
-    html = (
-        (HERE / f"{name}.html")
-        .read_text(encoding="utf-8")
-        .replace("/*@page.css*/", (HERE / "page.css").read_text(encoding="utf-8"))
-        .replace("/*@page.js*/", (HERE / "page.js").read_text(encoding="utf-8"))
+def _inline(name: str) -> str:
+    """The text of the file ``name`` beside this module; a vendored ES module's global line (``NAME.global.js``, the
+    file's binding put on ``window``) follows it when there is one, so the file itself stays as its package ships it.
+    A missing file raises ``FileNotFoundError``."""
+    text = (HERE / name).read_text(encoding="utf-8")
+    exposed = HERE / f"{name.removesuffix('.js')}.global.js"
+    if not name.endswith(".js") or not exposed.exists():
+        return text
+    return (
+        text
+        + ("" if text.endswith("\n") else "\n")
+        + exposed.read_text(encoding="utf-8")
     )
+
+
+def _filled(html: str) -> str:
+    """``html`` with every marker (``/*@NAME*/``) replaced by the text of ``NAME`` beside this module (``_inline``), in
+    one pass: text put in is not read for markers again. A marker naming a file that is not there raises
+    ``FileNotFoundError``, when the server starts and not in a browser."""
+    return _MARKER.sub(lambda found: _inline(found.group(1)), html)
+
+
+def _page(name: str) -> tuple[bytes, str]:
+    """The page ``name`` with the shared style and script, and the vendored libraries it names, put inline, and its
+    policy."""
+    html = _filled((HERE / f"{name}.html").read_text(encoding="utf-8"))
     return html.encode(), csp_for(html)
 
 

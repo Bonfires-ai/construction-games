@@ -625,12 +625,102 @@ def test_every_page_carries_a_csp_holding_a_hash_of_each_inline_script_and_style
         style_src = re.search(r"style-src ([^;]*)", csp)
         assert script_src is not None and style_src is not None
         assert {_sha256(body) for body in scripts} == set(script_src.group(1).split())
-        assert {_sha256(body) for body in styles} == set(style_src.group(1).split())
+        assert {_sha256(body) for body in styles} | set(
+            server.VENDOR_STYLE_HASHES
+        ) == set(style_src.group(1).split())  # and the styles a library inserts
         assert not re.search(r"\sstyle=", html), path  # no inline style attribute
         assert not re.search(r"\son[a-z]+=", html), path  # no inline handler
         assert not re.search(r"(src|href)=\"(https?:)?//", html), (
             path
         )  # nothing from another origin
+
+
+def test_a_vendored_library_is_put_inline_and_allowed_by_its_hash(site: Site):
+    token = mint(site.data)["cosmolocalism"]
+    status, headers, html = site.request("GET", f"/s/{token}")
+    assert status == 200
+    assert "/*@vendor/" not in html  # every marker was filled
+    scripts = re.findall(r"<script[^>]*>(.*?)</script>", html, re.S)
+    script_src = re.search(r"script-src ([^;]*)", headers["content-security-policy"])
+    assert script_src is not None
+    allowed = set(script_src.group(1).split())
+    assert {_sha256(body) for body in scripts} == allowed
+
+
+def test_a_page_naming_a_library_that_is_not_vendored_fails_at_start_not_in_the_browser(
+    tmp_path: Path,
+):
+    with pytest.raises(FileNotFoundError):
+        server._filled("<script>/*@vendor/nothing-here.js*/</script>")
+
+
+def test_the_vendor_readme_names_each_file_with_its_version_licence_and_hash():
+    readme = (server.HERE / "vendor" / "README.md").read_text(encoding="utf-8")
+    for held in sorted((server.HERE / "vendor").glob("*.js")):
+        if held.name.endswith(".global.js"):
+            continue
+        assert held.name in readme
+        assert hashlib.sha256(held.read_bytes()).hexdigest() in readme
+
+
+def test_the_libraries_in_a_script_and_a_module_script_are_each_allowed_by_the_hash_of_their_exact_text():
+    """What the browser hashes is the exact text between the tags, for a module script as for a classic one; the
+    module's text is the vendored file's with its global line after it."""
+    vendor = server.HERE / "vendor"
+    html = server._filled(
+        "<script>/*@vendor/rough-notation.js*/</script>"
+        + '<script type="module">/*@vendor/auto-animate.js*/</script>'
+    )
+    rough, animate = re.findall(r"<script[^>]*>(.*?)</script>", html, re.S)
+    assert rough == (vendor / "rough-notation.js").read_text(encoding="utf-8")
+    assert animate == (vendor / "auto-animate.js").read_text(encoding="utf-8") + (
+        vendor / "auto-animate.global.js"
+    ).read_text(encoding="utf-8")
+    csp = server.csp_for(html)
+    script_src = re.search(r"script-src ([^;]*)", csp)
+    style_src = re.search(r"style-src ([^;]*)", csp)
+    assert script_src is not None and style_src is not None
+    assert set(script_src.group(1).split()) == {_sha256(rough), _sha256(animate)}
+    assert set(style_src.group(1).split()) == set(server.VENDOR_STYLE_HASHES)
+
+
+def test_the_global_line_of_auto_animate_names_the_binding_its_file_exports_as_auto_animate():
+    """The module exports its function under a minified local name; the global line must name that one, so that an
+    update of the library that renames it fails here and not silently in the browser."""
+    vendor = server.HERE / "vendor"
+    exports = re.findall(
+        r"export\s*\{([^}]*)\}",
+        (vendor / "auto-animate.js").read_text(encoding="utf-8"),
+    )
+    assert len(exports) == 1
+    local = {
+        name.strip(): binding.strip()
+        for binding, name in (
+            part.split(" as ") for part in exports[0].split(",") if " as " in part
+        )
+    }["autoAnimate"]
+    held = (vendor / "auto-animate.global.js").read_text(encoding="utf-8")
+    assert held == f"window.autoAnimate = {local};\n"
+
+
+def test_each_style_a_vendored_library_inserts_is_allowed_by_its_hash():
+    """Rough Notation adds one style element of its own at its first annotation; the policy allows exactly the text
+    the vendored file gives it, and a library that inserts a style any other way fails here."""
+    texts = [
+        text
+        for held in sorted((server.HERE / "vendor").glob("*.js"))
+        for text in re.findall(
+            r'createElement\("style"\);\w+\.textContent="([^"\\]*)"',
+            held.read_text(encoding="utf-8"),
+        )
+    ]
+    inserted = sum(
+        held.read_text(encoding="utf-8").count('createElement("style")')
+        for held in (server.HERE / "vendor").glob("*.js")
+    )
+    assert texts == ["@keyframes rough-notation-dash { to { stroke-dashoffset: 0; } }"]
+    assert inserted == len(texts)
+    assert {_sha256(text) for text in texts} == set(server.VENDOR_STYLE_HASHES)
 
 
 def test_every_response_carries_a_csp(site: Site):
