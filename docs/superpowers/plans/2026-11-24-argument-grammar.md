@@ -26,7 +26,7 @@
 
 ## Review Focus
 
-1. **A long or odd sentence in a live turn** (over 200 normalised characters, a curly `n’t`, a sentence of marks): the turn is still answered; the sentence is unread, never an error, and the read is bounded. Test in Task 7.
+1. **A long or odd sentence in a live turn** (over 240 characters, a curly `n’t`, a sentence of marks): the turn is still answered; a long sentence is read in pieces, a piece that cannot be cut is unread, never an error, and every read is bounded. Test in Task 7.
 2. **A statement whose words a form also reads** (an interviewer's note "only if it is open"): its argument comes through the statement root, never through the form. Test in Task 9.
 3. **A picker that answers nothing, or an index outside the menu:** the statement is left unpicked, nothing is kept as a pick, no pair is recorded, and the next analysis asks again. Test in Task 9.
 4. **`argument.json` torn, unreadable, or written under another grammar file's hash:** the analysis does not fail; entries of another hash are read again, and a file that does not parse stands for nothing kept. Test in Task 9.
@@ -403,9 +403,17 @@ def test_entrench_moves_a_first_reading(engine, seed): ...   # fixtures/flat-gra
   - A reading the engine cut short (`reading["complete"]` not True) is unread with no notice, as today.
   - Bounds, from Task 0 (a 70-word statement passed the engine's 5 s timeout and cost the whole turn; long statements
     took 8 to 19 s):
-    - `reader.MAX_PLANNED = 240`: a sentence of more characters is unread and never handed to the kernel. (The clause
-      filler takes at most 200 normalised characters, so with the seed's one-slot forms such a sentence was unread
-      before this unit too.)
+    - `reader.MAX_PLANNED = 240`: a sentence of more characters is split into pieces before anything is planned (the
+      operator, 2026-11-24: "can we split long sentences into statements?").
+      `split_long(sentence: str, span: tuple[int, int]) -> list[tuple[str, tuple[int, int]]]`: while a piece is longer
+      than `MAX_PLANNED`, cut it at the clause mark nearest its middle. A clause mark is `,` `;` `:` `—` or `–`
+      followed by whitespace; the mark and the whitespace belong to neither piece, and each piece's span is its
+      offsets in the turn. A piece with no clause mark stays whole, is unread and is never handed to the kernel. Each
+      piece is then read as a sentence is, with one difference: a leading "yes" or "no" is peeled from the first
+      piece of a sentence only.
+      A sentence of at most `MAX_PLANNED` characters is planned whole, as today, so what a form records from it does
+      not change. (240 is above the longest sentence a one-slot seed form can read: a clause of 200 normalised
+      characters and its literal. Below that, a split would cut a reason a form records whole today.)
     - `seed.build._runtime` builds its `Runtime` with `analyses=1` (Task 3): the reader uses the primary analysis and
       the primary's reply frame only.
     - `interview.kernel_shims.ENGINE_TIMEOUT_S = 15.0`, passed as `request_timeout` wherever product code starts an
@@ -424,13 +432,27 @@ def test_a_sentence_only_the_statement_root_read_is_unread_with_a_notice(reader)
     assert {(n.kind, n.word.lower()) for n in read.noticed} == {("hedge", "i think"), ("modal", "would"), ("negation", "not")}
 def test_an_answer_form_asked_another_state_is_still_unread(reader): ...       # "because it is open" asked ("meaning", "ethereum")
 def test_a_bare_reply_is_still_the_kernels(reader): ...                        # "yes", "No.", "yes!!"
-def test_a_sentence_past_the_bound_is_never_planned_and_the_turn_is_read(reader, planned):
-    long = "it works " + "because it is open and " * 40 + "it is free."         # far past MAX_PLANNED
-    reads = reader.read("Because the fees are too high. " + long + " It doesn’t scale. ...", asked=("reason", "ethereum"))
+LONG = ("Because the fees are too high for ordinary people, the wallets are confusing for anyone who has never used one "
+        "before, the exchanges keep changing their rules without telling anybody, and in the end it doesn’t scale to the "
+        "number of people who would need it every single day.")                 # over MAX_PLANNED, three commas
+def test_a_long_sentence_is_read_in_pieces(reader, planned):
+    reads = reader.read(LONG, asked=("reason", "ethereum"))
+    assert len(reads) == 2 and all(len(text) <= MAX_PLANNED for text in planned)   # planned: the texts handed to Runtime.plan
+    [reason] = reads[0].effects                                                  # the form reads the first piece
+    assert reason.tool == "ground" and reason.text.startswith("the fees are too high") and reason.text.endswith("used one before")
+    assert reads[1].unread and Notice("negation", "n’t") in reads[1].noticed
+    assert reason.receipt.span[1] <= LONG.index("the exchanges")                  # spans are offsets in the turn, pieces do not overlap
+def test_split_long_cuts_at_the_clause_mark_nearest_the_middle_and_keeps_offsets():
+    pieces = split_long(LONG, (10, 10 + len(LONG)))
+    assert [LONG[a - 10:b - 10] for _, (a, b) in pieces] == [text for text, _ in pieces]
+    assert pieces[0][0].endswith("used one before") and pieces[1][0].startswith("the exchanges")
+def test_a_piece_with_no_clause_mark_is_unread_and_never_planned(reader, planned):
+    run_on = "it works " + "because it is open and " * 40 + "it is free"        # far past MAX_PLANNED, no clause mark
+    reads = reader.read("Because the fees are too high. " + run_on + ". It doesn’t scale.", asked=("reason", "ethereum"))
     assert [e.text for e in reads[0].effects] == ["the fees are too high"]
-    assert reads[1].unread and long not in planned                               # planned: the texts handed to Runtime.plan
-    assert Notice("negation", "n’t") in reads[2].noticed and reads[3].unread
-def test_a_sentence_of_exactly_the_bound_is_planned(reader, planned): ...
+    assert reads[1].unread and run_on not in planned and Notice("negation", "n’t") in reads[2].noticed
+def test_only_the_first_piece_has_a_reply_peeled(reader): ...                    # a later piece "no, that is wrong" is one read, not a reply
+def test_a_sentence_of_exactly_the_bound_is_planned_whole(reader, planned): ...
 def test_the_reader_s_runtime_reads_one_analysis(grammar):
     assert grammar.runtime.analyses == 1
 ```

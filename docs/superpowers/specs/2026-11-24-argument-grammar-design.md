@@ -338,6 +338,14 @@ their tool:
 So every reading, entry, receipt's grammar and member check comes out as it does now. A receipt may name the argument
 constructions that applied inside a form's slot.
 
+A long sentence is read in pieces (the operator, 2026-11-24: "can we split long sentences into statements?"). The
+grammar's search slows steeply with a sentence's length: a 70-word statement passed the engine's timeout in the probe
+and cost the whole turn. So a sentence of more than 240 characters is cut at the clause mark nearest its middle (a
+comma, semicolon, colon or dash), again until each piece fits, and each piece is read as a sentence of its own. Up to
+240 characters a sentence is read whole, so what a form records from it does not change: 240 is past the longest
+sentence a one-slot form can read today. The reader also reads the first analysis only, and engines start with a
+longer timeout.
+
 *At analysis,* for the argument that is kept and shown. `study analyse` gains one step, on the head grammar it has
 already built, after the sessions are replayed:
 
