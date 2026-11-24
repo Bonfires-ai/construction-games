@@ -286,7 +286,8 @@ def test_a_reading_corrected_in_an_earlier_check_does_not_come_back_through_its_
 ### Task 4: My view as a graph
 
 **Files:**
-- Modify: `src/construction_games/web/me.html`, `src/construction_games/web/page.js`
+- Modify: `src/construction_games/web/me.html`, `src/construction_games/web/page.js`,
+  `src/construction_games/web/page.css` (the graph's curves and the cards' movement: colour and movement live there)
 - Test: `tests/web/page_fns.test.mjs`, `tests/web/test_pages.py`
 
 **Interfaces:**
@@ -378,13 +379,21 @@ test("one node alone is at the top", () => assert.deepEqual(tidy([{parent: null}
 ### Task 6: The group page on the shared look
 
 **Files:**
-- Modify: `src/construction_games/web/ask.html`
-- Test: `tests/web/test_pages.py`
+- Modify: `src/construction_games/web/ask.html`, `src/construction_games/agent/answer.py` (and
+  `src/construction_games/web/page.css` for what the margin layout needs of colour or movement)
+- Test: `tests/web/test_pages.py`, `tests/web/test_server.py`, `tests/agent/`
 
 **Interfaces:**
-- Consumes: `card`, `mark`, `arrive`, `waiting` (Task 2). The answer the server sends is unchanged.
+- Consumes: `card`, `mark`, `arrive`, `waiting` (Task 2).
+- Produces: each reading under a record in the answer of `/api/ask` gains `"state"`, the kind of its place (one of
+  the seven states), beside `words` and `sentiment`; nothing else of the answer changes. (Ruled after Task 2 found
+  that a reading reached the page with no kind, so that a card could neither write nor colour it. A state's name is
+  no id. The two tests that pinned the reading's keys and the page's literal `text: reading.words` are changed to
+  match, and the report names them.)
 
-- [ ] **Step 1: Write the failing tests**: `ask.html` builds a person's reading under a record with `card(`; a
+- [ ] **Step 1: Write the failing tests**: a reading in the answer of `/api/ask` holds exactly `state`, `words` and
+  `sentiment`, its `state` being its place's, and still no pseudonym or id; `ask.html` builds a person's reading
+  under a record with `card(`; a
   reading's sentiment is a `.tag` with its word as text; the page has one width query (the margin layout, at
   `1000px`); it calls `waiting(` while a question is out and `arrive(` on the answer; it still holds no list of
   questions that can be asked (the existing test stays).
