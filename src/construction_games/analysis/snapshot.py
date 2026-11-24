@@ -66,6 +66,7 @@ from construction_games.analysis.table import (
     cell_entries,
 )
 from construction_games.growth.versions import write_atomically
+from construction_games.interview.schema import STATES, TOPICS
 from construction_games.seed.model import Category as SeedCategory
 from construction_games.seed.model import Seed, Source
 
@@ -73,11 +74,13 @@ __all__ = [
     "NOT_ANALYSED",
     "OLDER",
     "SNAPSHOT",
+    "THICK",
     "Snapshot",
     "VersionRead",
     "line",
     "load",
     "make",
+    "places",
     "readings",
     "renamed",
     "write",
@@ -90,6 +93,8 @@ NOT_ANALYSED = "The material has not been analysed yet."
 #: what ``study report`` and the server say of a saved analysis that does not read (an older version's), and go on
 #: without it
 OLDER = "The saved analysis is from an older version: run `study analyse`."
+#: the people a place needs to be thick (thin: one; empty: none), in ``study report`` and on the group page's map
+THICK = 2
 
 
 @dataclass(frozen=True)
@@ -231,6 +236,18 @@ def readings(
                     )
                 )
     return tuple(out)
+
+
+def places(snapshot: Snapshot) -> dict[str, dict[str, int]]:
+    """The map of what the group covered: for each topic of ``TOPICS``, for each state of ``STATES`` (in their
+    orders), how many people hold a reading there (``Table.spoke_here``). Counts only: what ``study report`` prints
+    and the group page's map serves."""
+    return {
+        topic: {
+            state: len(snapshot.table.spoke_here((topic, state))) for state in STATES
+        }
+        for topic in TOPICS
+    }
 
 
 def line(snapshot: Snapshot | None) -> str:

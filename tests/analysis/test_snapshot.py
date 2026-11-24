@@ -22,6 +22,7 @@ from construction_games.analysis.snapshot import (
     write,
 )
 from construction_games.analysis.table import build_table
+from construction_games.interview.schema import STATES, TOPICS
 from tests.analysis.test_findings import CATEGORIES, SEED, SIX
 from tests.analysis.test_table import by_words
 
@@ -148,6 +149,35 @@ def test_the_line_under_an_answer_says_when_the_analysis_was_made_and_whom_it_co
     assert line(one) == (
         "From the analysis made on 20 November 2026 at 10:04 UTC, which covers no one yet."
     )
+
+
+def test_places_counts_the_people_who_hold_a_reading_at_each_topic_and_state():
+    """The map of what the group covered: for each topic (``TOPICS``'s order), each state (``STATES``'s), how many
+    people hold a reading there (``Table.spoke_here``): the counts ``study report`` prints for this analysis
+    (``tests/test_study.py``); a count and nothing else."""
+    found = snapshot.places(made())
+    assert list(found) == list(TOPICS)
+    assert all(list(row) == list(STATES) for row in found.values())
+    assert all(type(n) is int for row in found.values() for n in row.values())
+    assert found == {
+        "ethereum": {
+            "meaning": 6,
+            "position": 6,
+            "reason": 4,
+            "objection": 2,
+            "example": 3,
+            "condition": 6,
+            "link": 2,
+        },
+        "decentralization": {"meaning": 6, "position": 6}
+        | {state: 0 for state in STATES[2:]},
+        "cosmolocalism": dict.fromkeys(STATES, 0),
+    }
+    empty = make({}, by_words({}), SEED, CATEGORIES, made=MADE, grammar="v-1")
+    assert snapshot.places(empty) == {
+        topic: dict.fromkeys(STATES, 0) for topic in TOPICS
+    }
+    assert snapshot.THICK == 2
 
 
 def test_an_empty_snapshot_is_written_and_read_back(tmp_path: Path):

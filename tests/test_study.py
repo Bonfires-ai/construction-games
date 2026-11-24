@@ -40,7 +40,14 @@ from construction_games.analysis.codes import (
     pick_category,
     save_codes,
 )
-from construction_games.analysis.snapshot import OLDER, SNAPSHOT, load, make, write
+from construction_games.analysis.snapshot import (
+    OLDER,
+    SNAPSHOT,
+    Snapshot,
+    load,
+    make,
+    write,
+)
 from construction_games.analysis.table import sessions_of
 from construction_games.growth.batch import BatchReport
 from construction_games.growth.replay import Replayed
@@ -864,6 +871,52 @@ def test_the_report_says_how_the_study_went_in_counts_and_opaque_ids(
     ) in lines
     for words in (MEANS, COSTS, "nobody owns it", "too slow", "p-1", "s-1"):
         assert words not in printed
+
+
+#: the report's "Places" lines for ``studied``'s analysis, as they were printed before the map of the group page
+#: shared their counts (``snapshot.places``): byte for byte
+PLACES = [
+    "Places, by how many people hold a reading there (thick: 2 or more; thin: 1; empty: none):",
+    "  ethereum: meaning 6 thick, position 6 thick, reason 4 thick, objection 2 thick, example 3 thick, "
+    + "condition 6 thick, link 2 thick",
+    "  decentralization: meaning 6 thick, position 6 thick, reason 0 empty, objection 0 empty, example 0 empty, "
+    + "condition 0 empty, link 0 empty",
+    "  cosmolocalism: meaning 0 empty, position 0 empty, reason 0 empty, objection 0 empty, example 0 empty, "
+    + "condition 0 empty, link 0 empty",
+]
+
+
+def test_the_reports_places_lines_are_as_they_were(tmp_path: Path):
+    studied(tmp_path)
+    lines = study.report(tmp_path)
+    at = lines.index(PLACES[0])
+    assert lines[at : at + len(PLACES)] == PLACES
+    assert lines[at + len(PLACES)].startswith("Readings per topic")
+
+
+def test_the_reports_places_lines_are_the_counts_of_the_snapshots_places(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The report prints the counts the group page's map serves (``snapshot.places``), each thick (``THICK`` or more),
+    thin (one) or empty, topic by topic, in the order it gives."""
+    studied(tmp_path)
+    counts: dict[str, dict[str, int]] = {
+        topic: dict(zip(STATES, (n, 1, 0, 2, 0, 1, 5), strict=True))
+        for n, topic in enumerate(("ethereum", "decentralization", "cosmolocalism"), 3)
+    }
+
+    def given(snapshot: Snapshot) -> dict[str, dict[str, int]]:
+        del snapshot
+        return counts
+
+    monkeypatch.setattr(study, "places", given)
+    lines = study.report(tmp_path)
+    at = lines.index(PLACES[0])
+    assert lines[at + 1 : at + 4] == [
+        f"  {topic}: meaning {n} thick, position 1 thin, reason 0 empty, objection 2 thick, example 0 empty, "
+        + "condition 1 thin, link 5 thick"
+        for n, topic in enumerate(("ethereum", "decentralization", "cosmolocalism"), 3)
+    ]
 
 
 def showing(

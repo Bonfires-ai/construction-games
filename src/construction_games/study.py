@@ -109,10 +109,12 @@ from construction_games.analysis.statements import counts
 from construction_games.analysis.snapshot import (
     OLDER,
     SNAPSHOT,
+    THICK,
     Snapshot,
     VersionRead,
     load,
     make,
+    places,
     write,
 )
 from construction_games.analysis.table import (
@@ -143,7 +145,7 @@ from construction_games.interview.harness import REPLY_WORDS
 from construction_games.interview.log import Event, InputLog
 from construction_games.interview.reader import EngineUnavailable
 from construction_games.interview.recap import corrections, identity_of, showings
-from construction_games.interview.schema import STATES, TOPICS
+from construction_games.interview.schema import TOPICS
 from construction_games.interview.state import (
     Fill,
     Identity,
@@ -907,9 +909,6 @@ def said(analysis: Analysis, data_dir: Path) -> list[str]:
 
 # -- how the study went ------------------------------------------------------------------------------------------------
 
-#: the people a place needs to be thick (thin: one; empty: none)
-THICK = 2
-
 
 def report(data_dir: Path) -> list[str]:
     """How the study went, as ``study report`` prints it (counts, opaque ids and fixed words only):
@@ -925,8 +924,8 @@ def report(data_dir: Path) -> list[str]:
       people said its forms read and how many of the readings were its forms', the interviewer's notes and a member
       check's: did it grow to read more;
     * whether the grammar stopped finding anything new (the last analysis's passes and what the last added);
-    * every topic × state place, by how many people hold a reading there (``Table.spoke_here``): thick (``THICK`` or
-      more), thin (one) or empty;
+    * every topic × state place, by how many people hold a reading there (``snapshot.places``, the counts the group
+      page's map serves): thick (``THICK`` or more), thin (one) or empty;
     * per topic, the readings' sentiments and how many sit in seed categories, grown ones and none
       (``Snapshot.readings``);
     * how many categories the group's readings touched (the table's columns), of the seed's and of the grown.
@@ -999,15 +998,12 @@ def report(data_dir: Path) -> list[str]:
     out.append(
         f"Places, by how many people hold a reading there (thick: {THICK} or more; thin: 1; empty: none):"
     )
-    for topic in TOPICS:
-        places = [
-            (state, len(snapshot.table.spoke_here((topic, state)))) for state in STATES
-        ]
+    for topic, held in places(snapshot).items():
         out.append(
             f"  {topic}: "
             + ", ".join(
                 f"{state} {n} {'thick' if n >= THICK else 'thin' if n == 1 else 'empty'}"
-                for state, n in places
+                for state, n in held.items()
             )
         )
     source = {c.id: c.source for c in snapshot.categories.categories}

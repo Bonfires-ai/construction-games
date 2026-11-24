@@ -28,11 +28,22 @@
 .activation dl { margin: 6px 0 0; display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: .85rem; color: var(--soft); }
 .activation dd { margin: 0; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .counted { margin-top: 10px; }
+/* the map of what the group covered, above the question box and as wide as its column: where the grid is wider than
+   that (a phone) it scrolls sideways inside its frame, never the page, the topics' column staying in place; each
+   place is a button of at least 44 px each way */
+.map { display: grid; gap: 6px; min-width: 0; }
+.map-frame { overflow-x: auto; min-width: 0; padding: 4px 4px 4px 0; }
+.map table { border-collapse: separate; border-spacing: 0; width: 100%; }
+.map th, .map td { padding: 2px; }
+.map thead th { vertical-align: bottom; text-align: center; padding-bottom: 4px; }
+.map th:first-child { position: sticky; left: 0; z-index: 1; }
+.map th[scope="row"] { text-align: left; padding-right: 10px; }
+.map td button { width: 100%; min-width: 44px; min-height: 44px; padding: 0 6px; }
 /* the margin layout (the script holds the same query): the page grows to hold two columns, the account at reading
    width and its records beside it, always open, their control not shown */
 @media (min-width: 1000px) {
   .page { max-width: 74rem; }
-  .page > header, .asking, #notice { max-width: 40rem; }
+  .page > header, .asking, #notice, .map { max-width: 40rem; }
   .para { grid-template-columns: minmax(0, 40rem) minmax(0, 1fr); column-gap: 40px; align-items: start; }
   .para > .account { grid-column: 1; }
   .para > .records { grid-column: 2; margin-top: 0; }
@@ -47,6 +58,7 @@
     <h1>Ask the group</h1>
     <p class="soft">How do the people interviewed understand a topic? The answer is written over records you can open.</p>
   </header>
+  <div id="map" class="map" hidden></div>
   <form id="asking" class="asking">
     <label class="sr" for="question">Your question</label>
     <textarea id="question" rows="2" placeholder="How does the group understand decentralization?" autocomplete="off"></textarea>
@@ -83,6 +95,7 @@ let highlights = [];
 let links = [];
 
 arrive(byId("answer"));  // the answer's paragraphs settle as they arrive (the library, a module, is attached once it has run)
+arrive(byId("map"));  // and the map of what the group covered, once its counts come
 
 function showNotice(text) {
   byId("notice").textContent = text || "";
@@ -336,6 +349,97 @@ byId("asking").addEventListener("submit", (event) => { event.preventDefault(); a
 question.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); ask(); }
 });
+
+/* -- the map of what the group covered, above the question box ------------------------------------------------- */
+
+/* the line above the map: what it is */
+const MAP_INTRO = "What the group spoke about: press a number to ask about it.";
+
+/* a place's shade by how many people hold a reading there: thick at the analysis's line (thick) or more, thin at one
+   or more, empty at none (page.css: three steps of the accent) */
+function shade(n, thick) {
+  return n >= thick ? "thick" : n > 0 ? "thin" : "empty";
+}
+
+/* how many people hold a reading at a place, as the server gave it: a whole number, else none */
+function count(people, topic, state) {
+  const held = (people[topic] || {})[state];
+  return Number.isInteger(held) && held > 0 ? held : 0;
+}
+
+/* one place of the map: a button holding its count (always written: the shade is never the only sign), named by its
+   topic, its kind and the count ("Decentralization, because: 3 people"); an empty place is disabled. Pressing it puts
+   the question about that place in the box and gives the box the focus: it sends nothing. */
+function place(topic, state, n, thick) {
+  const named = capitalised(topic) + ", " + STATE_WORDS[state].toLowerCase() + ": " + n + (n === 1 ? " person" : " people");
+  const button = el("button", { className: shade(n, thick), text: String(n), attrs: { type: "button", "aria-label": named } });
+  button.disabled = n === 0;
+  button.addEventListener("click", () => {
+    question.value = questionFor(state, topic);
+    question.focus();
+  });
+  return el("td", {}, button);
+}
+
+/* the grid: the topics down, as row headers; the kinds across, each headed by its short word in its tone */
+function grid(given) {
+  const states = given.states.filter((state) => KINDS.includes(state));
+  const topics = given.topics.filter((topic) => typeof topic === "string");
+  return el("table", {},
+    el("thead", {}, el("tr", {},
+      el("th", { attrs: { scope: "col" } }, el("span", { className: "sr", text: "Topic" })),
+      ...states.map((state) => el("th", { className: "kind-" + state, text: STATE_WORDS[state], attrs: { scope: "col" } })))),
+    el("tbody", {}, ...topics.map((topic) => el("tr", {},
+      el("th", { text: capitalised(topic), attrs: { scope: "row" } }),
+      ...states.map((state) => place(topic, state, count(given.people, topic, state), given.thick))))));
+}
+
+/* the grid in its frame, named by the line above it. Where the grid is wider than the column (a phone) the frame
+   scrolls sideways, never the page, and is then a tab stop, so that the keyboard can scroll it too; it is measured
+   again whenever it or the grid changes size. A place that takes the focus is scrolled into sight clear of the
+   topics' column, which stays in place over the places scrolling under it, with 6 px left for its focus ring: the
+   browser scrolls a focused place only to the frame's edge, and not at all while part of it shows. */
+function framed(table) {
+  const frame = el("div", { className: "map-frame", attrs: { role: "region", "aria-labelledby": "map-intro" } }, table);
+  const fits = () => {
+    if (frame.scrollWidth > frame.clientWidth) frame.setAttribute("tabindex", "0");
+    else frame.removeAttribute("tabindex");
+  };
+  frame.addEventListener("focusin", (event) => {
+    if (event.target === frame) return;
+    const shown = event.target.getBoundingClientRect();
+    const fixed = table.querySelector("th").getBoundingClientRect().right;
+    const edge = frame.getBoundingClientRect().right;
+    if (shown.left < fixed + 6) frame.scrollLeft -= fixed + 6 - shown.left;
+    else if (shown.right > edge - 6) frame.scrollLeft += shown.right - (edge - 6);
+  });
+  if (typeof ResizeObserver === "function") {
+    const watching = new ResizeObserver(fits);
+    watching.observe(frame);
+    watching.observe(table);
+  } else {
+    window.addEventListener("resize", fits);
+    requestAnimationFrame(fits);
+  }
+  return frame;
+}
+
+/* the map, asked for once as the page loads and shown above the question box when the reply holds its counts; a
+   notice (nothing analysed yet), another status or no reply leaves the page as it was: no map, and no word of it */
+async function covered() {
+  try {
+    const { status, data } = await call("GET", "/api/map");
+    if (status !== 200 || !data || data.notice || !Array.isArray(data.topics) || !Array.isArray(data.states)
+      || !data.people || typeof data.people !== "object" || !Number.isInteger(data.thick)) return;
+    const parts = [el("p", { className: "soft small", text: MAP_INTRO, attrs: { id: "map-intro" } }), framed(grid(data))];
+    byId("map").hidden = false;
+    byId("map").append(...parts);
+  } catch (error) {
+    /* no map */
+  }
+}
+
+covered();
 </script>
 </body>
 </html>

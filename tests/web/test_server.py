@@ -26,6 +26,7 @@ import pytest
 from construction_games.agent.answer import COUNTED
 from construction_games.agent.harness import FAULT, Brief, Draft, RecheckFault
 from construction_games.analysis.categories import categorise, seed_categories
+from construction_games.analysis import snapshot as snapshots
 from construction_games.analysis.snapshot import NOT_ANALYSED, Snapshot, line, make
 from construction_games.analysis.table import sessions_of
 from construction_games.growth.batch import _ungraded  # pyright: ignore[reportPrivateUsage]
@@ -35,7 +36,7 @@ from construction_games.interview.harness import Harness
 from construction_games.interview.log import Event, InputLog
 from construction_games.interview.policy import CLOSING_LINE, FAILED_LINE
 from construction_games.interview.reader import Reader
-from construction_games.interview.schema import TOPICS
+from construction_games.interview.schema import STATES, TOPICS
 from construction_games.interview.state import Read, fold
 from construction_games.seed.build import Grammar
 from construction_games.seed.model import Seed
@@ -2060,6 +2061,94 @@ def test_the_server_never_builds_a_category_grammar(
     _ = _two_people(site)
     assert site.post("/api/ask", {"question": UNREAD_BY_CATEGORIES})[0] == 200
     assert built == []
+
+
+def test_the_map_of_what_the_group_covered_is_counts_and_holds_no_id_or_word(
+    site: Site,
+):
+    """``GET /api/map`` (no token, as ``/ask``): every topic and every state, and for each place how many people hold
+    a reading there (``snapshot.places``), with the line a place needs to be thick; integers only, and no row, no
+    pseudonym, no session id and no word of anyone (the fixture's every text is "words …")."""
+    from tests.analysis.test_findings import SIX
+    from tests.analysis.test_snapshot import made
+
+    site.analysed = made()
+    status, headers, text = site.request("GET", "/api/map")
+    assert status == 200
+    assert headers["content-security-policy"].startswith("default-src 'none'")
+    found = json.loads(text)
+    assert set(found) == {"topics", "states", "people", "thick"}
+    assert found["topics"] == list(TOPICS)
+    assert found["states"] == list(STATES)
+    assert found["thick"] == 2
+    assert list(found["people"]) == list(TOPICS)
+    assert all(list(row) == list(STATES) for row in found["people"].values())
+    assert all(type(n) is int for row in found["people"].values() for n in row.values())  # fmt: skip
+    assert found["people"] == snapshots.places(site.analysed)
+    assert found["people"]["ethereum"]["reason"] == 4
+    assert "row-" not in text and not re.search(r"\bP\d+\b", text)
+    assert not any(session in text for session in site.analysed.sessions)
+    assert "words" not in text and not any(said in text for said in SIX.texts)
+    assert not any(r.words in text for r in site.analysed.readings)
+
+
+def test_the_map_counts_the_people_of_the_analysis_and_none_of_their_words(
+    site: Site,
+):
+    """Two people, both with a meaning of decentralization, one with a position: two and one, and nothing of what
+    they said, of their tokens or of their sessions."""
+    tokens = _two_people(site)
+    status, found = site.get("/api/map")
+    assert status == 200
+    held = found["people"]["decentralization"]
+    assert (held["meaning"], held["position"], held["reason"]) == (2, 1, 0)
+    assert sum(n for row in found["people"].values() for n in row.values()) == 3
+    body = json.dumps(found)
+    for words in (MEANING, HOLD, OWN_MEANING, "nobody owns it", "a shared ledger", "too slow"):  # fmt: skip
+        assert words not in body
+    for token in tokens:
+        assert token not in body
+    for entry in tokens_of(site.data).values():
+        assert entry["person"] not in body
+        assert not any(session in body for session in entry["sessions"])
+
+
+def test_with_no_analysis_the_map_is_the_notice_the_page_says_elsewhere(site: Site):
+    site.analysed = None
+    assert site.get("/api/map") == (200, {"notice": NOT_ANALYSED})
+
+
+def test_the_map_logs_one_line_its_route_and_status(
+    site: Site, caplog: pytest.LogCaptureFixture
+):
+    """The request line every route logs (the route, the status and the time taken), and nothing of the counts."""
+    from tests.analysis.test_snapshot import made
+
+    site.analysed = made()
+    with caplog.at_level(logging.INFO):
+        caplog.clear()
+        assert site.get("/api/map")[0] == 200
+        deadline = time.monotonic() + 2
+        while not caplog.records and time.monotonic() < deadline:
+            time.sleep(0.01)  # the line is logged once the reply is sent
+        time.sleep(0.05)
+        said = [record.getMessage() for record in caplog.records]
+    assert len(said) == 1, said
+    assert re.fullmatch(r"GET /api/map 200 \d+ms", said[0])
+
+
+def test_the_map_is_served_while_a_turn_holds_the_lock(site: Site):
+    """It reads the snapshot alone, as a question to the group does."""
+    from tests.analysis.test_snapshot import made
+
+    site.analysed = made()
+    held = cast(Any, site.server).site.lock
+    held.acquire()
+    try:
+        status, found = site.get("/api/map")
+    finally:
+        held.release()
+    assert status == 200 and found["thick"] == 2
 
 
 def test_a_question_to_the_group_is_answered_while_a_turn_holds_the_lock(site: Site):

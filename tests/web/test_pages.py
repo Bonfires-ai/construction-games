@@ -351,14 +351,21 @@ def test_the_group_page_waits_with_the_shared_indicator_where_the_answer_will_ap
 
 
 def test_the_group_pages_answer_settles_as_it_arrives():
-    assert re.findall(r"\barrive\((.*?)\);", ask_script()) == ['byId("answer")']
+    """The answer, and the map of what the group covered (Task 7: it arrives as the page loads, above the question
+    box), each settle as they arrive, with the shared ``arrive``."""
+    assert re.findall(r"\barrive\((.*?)\);", ask_script()) == [
+        'byId("answer")',
+        'byId("map")',
+    ]
 
 
 def test_a_paragraph_and_its_records_are_linked_with_the_shared_marks():
     """A record pointed at or focused from the keyboard brackets its paragraph; a paragraph pointed at or focused from
     the keyboard underlines its records' headings; a quotation of a work is highlighted. Only a mouse links (touch has
     no hover), and only a focus the keyboard gave. A paragraph holds no control of its own, so it is a tab stop for
-    this; a record holds its own controls and gets none: the paragraph is the one tab stop the page adds."""
+    this; a record holds its own controls and gets none: the paragraph is the one tab stop the answer adds. (The
+    other "0" is the map's frame, a tab stop only while it scrolls sideways, Task 7; "-1" is the first reading a
+    "Show the other" button reveals, which takes the focus and is no tab stop.)"""
     script = ask_script()
     assert re.search(r'held\(\w+, "bracket"\)', script)
     assert re.search(r'held\(\w+, "underline"\)', script)
@@ -366,7 +373,12 @@ def test_a_paragraph_and_its_records_are_linked_with_the_shared_marks():
     assert 'event.pointerType === "mouse"' in script
     assert 'matches(":focus-visible")' in script
     assert 'el("p", { text: given.text, attrs: { tabindex: "0" } })' in script
-    assert sorted(re.findall(r'tabindex"?\s*[:,]\s*"(-?\d+)"', script)) == ["-1", "0"]
+    assert sorted(re.findall(r'tabindex"?\s*[:,]\s*"(-?\d+)"', script)) == [
+        "-1",
+        "0",
+        "0",
+    ]
+    assert 'frame.setAttribute("tabindex", "0")' in script
     assert "tabIndex" not in script
 
 
@@ -404,6 +416,131 @@ def test_a_record_shows_at_most_eight_readings_then_a_button_for_the_others():
         r'el\("button", \{ className: "[^"]*", text: "Show the other " \+ \w+\.length, attrs: \{ type: "button" \} \}\)',
         script,
     )
+
+
+#: the line above the map of what the group covered: what it is, in plain words
+MAP_INTRO = "What the group spoke about: press a number to ask about it."
+
+
+def test_the_map_stands_above_the_question_box_empty_until_its_counts_come():
+    html = (server.HERE / "ask.html").read_text(encoding="utf-8")
+    main = re.search(r"<main[^>]*>(.*?)</main>", html, re.S)
+    assert main is not None
+    assert '<div id="map" class="map" hidden></div>' in main.group(1)
+    assert main.group(1).index('id="map"') < main.group(1).index('id="asking"')
+
+
+def test_the_group_page_asks_for_the_map_once_and_says_nothing_of_it_when_none_comes():
+    """Asked once, as the page loads; shown only for a reply that holds the counts. A notice (no analysis yet),
+    another status or no reply leaves the page as it was: no map, and no notice of its own."""
+    script = ask_script()
+    assert script.count('call("GET", "/api/map")') == 1
+    covered = re.search(r"\nasync function covered\(\) \{.*?\n\}\n", script, re.S)
+    assert covered is not None
+    assert re.search(r"if \(status !== 200 \|\| !data \|\| data\.notice \|\|", covered.group(0))  # fmt: skip
+    assert "showNotice" not in covered.group(0) and "TRY_AGAIN" not in covered.group(0)
+    assert re.search(r"\ncovered\(\);\n", script)
+    assert f'const MAP_INTRO = "{MAP_INTRO}";' in script
+
+
+def test_a_place_of_the_map_is_a_button_holding_its_count_named_by_topic_kind_and_count():
+    """The count is written (colour is never the only sign) and the button is named by its place, as "Decentralization,
+    because: 3 people"; its shade is a class: thick at the analysis's line or more, thin at one or more, empty at
+    none, and an empty place is disabled."""
+    script = ask_script()
+    assert (
+        'capitalised(topic) + ", " + STATE_WORDS[state].toLowerCase() + ": " + n + (n === 1 ? " person" : " people")'
+        in script
+    )
+    assert re.search(
+        r'el\("button", \{ className: shade\(n, thick\), text: String\(n\), attrs: \{ type: "button", '
+        + r'"aria-label": \w+ \} \}\)',
+        script,
+    )
+    assert 'return n >= thick ? "thick" : n > 0 ? "thin" : "empty";' in script
+    assert re.search(r"\w+\.disabled = n === 0;", script)
+
+
+def test_pressing_a_place_puts_its_question_in_the_box_and_sends_nothing():
+    script = ask_script()
+    pressed = re.search(
+        r'addEventListener\("click", \(\) => \{\s*question\.value = questionFor\(state, topic\);\s*'
+        + r"question\.focus\(\);\s*\}\);",
+        script,
+    )
+    assert pressed is not None
+
+
+def test_the_maps_columns_are_the_kinds_in_their_words_and_tones_and_its_rows_the_topics():
+    script = ask_script()
+    assert (
+        'el("th", { className: "kind-" + state, text: STATE_WORDS[state], attrs: { scope: "col" } })'
+        in script
+    )
+    assert 'el("th", { text: capitalised(topic), attrs: { scope: "row" } })' in script
+
+
+def test_the_map_is_as_wide_as_the_question_box_and_scrolls_sideways_in_its_own_frame():
+    """Never the page: the frame scrolls (its topics' column staying in place) and is a tab stop only while it does;
+    each place is at least 44 px each way; at 1000 px and over it keeps the question box's width."""
+    styles = own_styles("ask")
+    assert re.search(r"\.map \{[^}]*min-width: 0;", styles)
+    assert re.search(r"\.map-frame \{[^}]*overflow-x: auto;", styles)
+    assert re.search(r"\.map th:first-child \{[^}]*position: sticky; left: 0;", styles)
+    assert re.search(
+        r"\.map td button \{[^}]*min-width: 44px; min-height: 44px;", styles
+    )
+    assert re.search(
+        r"\.page > header, \.asking, #notice, \.map \{ max-width: 40rem; \}", styles
+    )
+    script = ask_script()
+    assert "frame.scrollWidth > frame.clientWidth" in script
+    assert 'frame.removeAttribute("tabindex")' in script
+    assert (
+        'attrs: { role: "region", "aria-labelledby": "map-intro" }' in script
+        and 'id: "map-intro"' in script
+    )
+
+
+def test_a_focused_place_is_brought_into_sight_clear_of_the_topics_column():
+    """The topics' column stays in place over the places that scroll under it, and the browser scrolls a focused place
+    only to the frame's edge (or not at all when part of it shows): the frame scrolls it clear of both itself."""
+    script = ask_script()
+    focused = re.search(
+        r'frame\.addEventListener\("focusin", \(event\) => \{(.*?)\n  \}\);',
+        script,
+        re.S,
+    )
+    assert focused is not None
+    assert 'table.querySelector("th").getBoundingClientRect().right' in focused.group(1)
+    assert "frame.scrollLeft -= " in focused.group(1)
+    assert "frame.scrollLeft += " in focused.group(1)
+
+
+#: each shade of the map, with the colour its count is written in
+SHADES = (("thick", "accent-ink"), ("thin", "ink"), ("empty", "soft"))
+
+
+def test_the_maps_three_shades_are_steps_of_the_accent_in_both_schemes_each_reading_its_count_at_4_5_to_1():
+    """Defined once in the shared style, in both schemes; a disabled (empty) place keeps its full colour, so that its
+    count reads as well."""
+    css = (server.HERE / "page.css").read_text(encoding="utf-8")
+    for scheme in css.split("@media (prefers-color-scheme: dark)", 1):
+
+        def value(name: str, scheme: str = scheme) -> str:
+            found = re.search(rf"--{name}: (#[0-9a-f]{{6}});", scheme)
+            assert found is not None, name
+            return found.group(1)
+
+        for shade, ink in SHADES:
+            assert _contrast(value(f"shade-{shade}"), value(ink)) >= 4.5, shade
+    for shade, ink in SHADES:
+        assert css.count(f"--shade-{shade}:") == 2
+        assert re.search(
+            rf"\.map \.{shade} \{{[^}}]*background: var\(--shade-{shade}\);[^}}]*color: var\(--{ink}\);",
+            css,
+        ), shade
+    assert re.search(r"\.map button:disabled \{[^}]*opacity: 1;", css)
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not on the path")

@@ -160,6 +160,25 @@ test("a quotation holds its words in a span inside its blockquote, then the work
   assert.equal(caption.textContent, "An invented work, § 2");
 });
 
+test("the question a place of the group's map puts in the box: one per kind, its topic filled in", () => {
+  const { context } = load();
+  const asked = {};
+  for (const state of ["meaning", "position", "reason", "objection", "example", "condition", "link"]) {
+    asked[state] = context.questionFor(state, "ethereum");
+  }
+  assert.deepEqual(asked, {
+    meaning: "What does ethereum mean to the group?",
+    position: "Where do people stand on ethereum?",
+    reason: "What reasons do people give for where they stand on ethereum?",
+    objection: "What do people say against ethereum?",
+    example: "What examples do people give about ethereum?",
+    condition: "Under what conditions do people accept ethereum?",
+    link: "What do people link ethereum to?",
+  });
+  assert.equal(context.questionFor("meaning", "decentralization"), "What does decentralization mean to the group?");
+  assert.equal(context.questionFor("aside", "ethereum"), "");  // a kind it does not know asks nothing
+});
+
 test("a mark does nothing and throws nothing when the library is absent", () => {
   const { context } = load();
   const drawn = context.mark(new Element("span"), "highlight");

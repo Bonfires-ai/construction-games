@@ -205,6 +205,24 @@ function waiting(text) {
   return el("span", { className: "wait" }, el("span", { className: "sr", text }), dot(), dot(), dot());
 }
 
+/* -- the map of what the group covered (ask.html) ---------------------------------------------------------------- */
+
+/* the question a place of the map puts in the question box, one per kind, its topic filled in */
+const QUESTIONS = {
+  meaning: "What does {topic} mean to the group?",
+  position: "Where do people stand on {topic}?",
+  reason: "What reasons do people give for where they stand on {topic}?",
+  objection: "What do people say against {topic}?",
+  example: "What examples do people give about {topic}?",
+  condition: "Under what conditions do people accept {topic}?",
+  link: "What do people link {topic} to?",
+};
+
+/* the question about the place of state and topic; "" for a kind it does not know */
+function questionFor(state, topic) {
+  return Object.hasOwn(QUESTIONS, state) ? QUESTIONS[state].split("{topic}").join(topic) : "";
+}
+
 /* -- the graph of my view (me.html) ------------------------------------------------------------------------------ */
 
 /* the top of each card of a tree laid out down the page: nodes[i] is {parent}, the place of the node it hangs from

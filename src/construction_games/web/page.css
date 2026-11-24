@@ -23,6 +23,11 @@
   --critical: #b23a3a;
   --mixed: #8a5c00;
   --neutral: #62666d;
+  /* the group's map (ask.html): three steps of the accent, by how many people hold a reading at a place (thick,
+     thin, empty); the count on each reads at 4.5:1 (--accent-ink, --ink, --soft) */
+  --shade-thick: #2c6b5e;
+  --shade-thin: #b7d8ce;
+  --shade-empty: #eef3f1;
   /* one time for arriving, one for drawing, one easing */
   --t-arrive: 200ms;
   --t-draw: 700ms;
@@ -58,6 +63,9 @@
     --critical: #f28b82;
     --mixed: #e2b04f;
     --neutral: #a2a6ac;
+    --shade-thick: #7fc2b0;
+    --shade-thin: #2b4a43;
+    --shade-empty: #1a201f;
   }
 }
 * { box-sizing: border-box; }
@@ -208,6 +216,22 @@ details[open] > summary::before { content: "▾"; }
 .sentiment-critical { --tone: var(--critical); }
 .sentiment-mixed { --tone: var(--mixed); }
 .sentiment-neutral { --tone: var(--neutral); }
+
+/* the map of what the group covered (ask.html): a place's count, always written, on its shade (three steps of the
+   accent: thick, thin, empty), in a colour that reads at 4.5:1 on it; an empty place is disabled and keeps its colour.
+   A kind's column is headed by its short word in its tone, over a band of it (the card's left edge); the topics'
+   column keeps the page's ground as the grid scrolls under it. */
+.map thead th {
+  font-size: .72rem; line-height: 1.25; letter-spacing: .05em; text-transform: uppercase; font-weight: 650;
+  color: var(--tone, var(--soft)); border-bottom: 3px solid var(--tone, transparent);
+}
+.map th:first-child { background: var(--bg); }
+.map tbody th { font-size: .92rem; font-weight: 600; }
+.map td button { border-radius: 8px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.map .thick { background: var(--shade-thick); border-color: var(--shade-thick); color: var(--accent-ink); }
+.map .thin { background: var(--shade-thin); color: var(--ink); }
+.map .empty { background: var(--shade-empty); color: var(--soft); border-style: dashed; }
+.map button:disabled { opacity: 1; cursor: default; }
 
 /* the person's own words where a question picks them up (interview.html): the hand-drawn highlight is drawn on them
    (page.js: mark), and this plain one sets them apart while it is not there (the library absent, or its mark not

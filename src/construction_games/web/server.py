@@ -22,6 +22,8 @@ Routes (a token is 32 hex characters):
                                   "not_quite": [{"line": <place>, "instead": ...}, ...]}
     GET  /ask                    the group page
     POST /api/ask                a question: {"question": ...}
+    GET  /api/map                the map of what the group covered: per topic and state, how many people hold a
+                                 reading there (counts only)
 
 The build is the standard library's ``http.server`` and three static pages beside this module (``interview.html``,
 ``me.html``, ``ask.html``), each with the shared ``page.css`` and ``page.js`` put inline when the server starts. No
@@ -65,7 +67,8 @@ session's own log, in one write. ``checked`` is what the last one said, read fro
 or ``corrected`` (``_summary``). A session is named by its topic and its place among the person's sessions on it,
 never by an id. Asking the group is ``agent.answer.answer`` over the latest analysis's findings and their ground, under
 the line of when it was made and how many people it covers (``analysis.snapshot.line``): the server never categorises
-and builds no category grammar.
+and builds no category grammar. The map above the group's question box is the same analysis's counts
+(``analysis.snapshot.places``): for each topic and state, how many people hold a reading there, and nothing else.
 
 Rules. One process, one engine, one lock around every route that reads the kernel or writes: two people answering at
 once are served in order. A question to the group reads only the snapshot and is answered outside the lock. The
@@ -106,7 +109,15 @@ from memory_kernel.runtime.engine import RuntimeEngine, RuntimeEngineError
 from construction_games import roles
 from construction_games.agent.answer import AccountFailed, Answerer, answer
 from construction_games.agent.harness import FAULT, RecheckFault
-from construction_games.analysis.snapshot import OLDER, Snapshot, line, load
+from construction_games.analysis.snapshot import (
+    NOT_ANALYSED,
+    OLDER,
+    THICK,
+    Snapshot,
+    line,
+    load,
+    places,
+)
 from construction_games.growth.replay import cached
 from construction_games.growth.versions import Versions, build_version, root
 from construction_games.interview.agent import Agent, ModelAgent
@@ -127,7 +138,7 @@ from construction_games.interview.recap import (
     parents,
     showings,
 )
-from construction_games.interview.schema import TOPICS
+from construction_games.interview.schema import STATES, TOPICS
 from construction_games.interview.state import (
     ReadFn,
     SessionState,
@@ -181,6 +192,7 @@ ROUTES: tuple[tuple[str, str, re.Pattern[str]], ...] = tuple(
         ("POST", "/api/me/{token}/check"),
         ("GET", "/ask"),
         ("POST", "/api/ask"),
+        ("GET", "/api/map"),
     )
 )
 #: the body of every 404: an unknown token says no more than an unknown route
@@ -544,9 +556,12 @@ class Site:
     ) -> Reply:
         """The JSON route ``pattern``, under the one lock: every kernel read, every turn and every write is served in
         order. A question to the group is not: it reads the latest analysis alone (no engine, no write), so its
-        answerer's model call holds no one up."""
+        answerer's model call holds no one up. The map of what the group covered is not either: it reads the latest
+        analysis alone."""
         if pattern == "/api/ask":
             return self.ask(body or {})
+        if pattern == "/api/map":
+            return self.places()
         with self.lock:
             entry = self.tokens.entry(token) if token is not None else None
             if token is not None and entry is None:
@@ -594,6 +609,21 @@ class Site:
         return 200, {
             **cast(dict[str, object], asdict(given)),
             "analysed": line(snapshot),
+        }
+
+    def places(self) -> Reply:
+        """The map of what the group covered, from the latest analysis (``analysis.snapshot.places``): the topics, the
+        states, and for each topic and state how many people hold a reading there, with the people a place needs to
+        be thick (``THICK``). Counts only: no pseudonym, person id, row id, token, session id or word of anyone. With
+        no analysis, the notice the page says elsewhere (``NOT_ANALYSED``)."""
+        snapshot = self.analysed()
+        if snapshot is None:
+            return 200, {"notice": NOT_ANALYSED}
+        return 200, {
+            "topics": list(TOPICS),
+            "states": list(STATES),
+            "people": places(snapshot),
+            "thick": THICK,
         }
 
     # -- my view -----------------------------------------------------------------------------------------------------
