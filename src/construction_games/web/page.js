@@ -16,6 +16,8 @@ const STATE_WORDS = {
   condition: "When",
   link: "Linked to",
 };
+/* the same on the group page, which speaks of the people interviewed and not to one of them */
+const GROUP_WORDS = { ...STATE_WORDS, position: "Where people stand" };
 
 function el(tag, options, ...children) {
   const node = document.createElement(tag);
@@ -70,10 +72,11 @@ const KINDS = ["meaning", "position", "reason", "objection", "example", "conditi
 
 /* one card: a statement, its kind in words over the person's words in quotation marks, in its kind's tone. What it
    was read from (said) and its sentiment are the caller's to show. A kind this page does not know is written as it
-   came, with no tone of its own; a card with no kind writes none. */
-function card(row) {
+   came, with no tone of its own; a card with no kind writes none. The kind's words are those of my view unless the
+   page gives its own (the group page: GROUP_WORDS). */
+function card(row, words) {
   const kind = KINDS.includes(row.state) ? row.state : "";
-  const label = STATE_WORDS[row.state] || row.state || "";
+  const label = (words || STATE_WORDS)[row.state] || row.state || "";
   return el("div", { className: kind ? "card kind-" + kind : "card" },
     label ? el("span", { className: "state", text: label }) : null,
     el("span", { className: "words", text: "“" + row.words + "”" }));
@@ -118,8 +121,8 @@ function faded(colour, alpha) {
 
 /* the hand-drawn mark (Rough Notation), which means "these words were picked up": each style is one of the library's
    types; one stroke width; the ink is the node's tone (the accent when it has none), a highlight's faded so that the
-   words over it stay readable (HIGHLIGHT_ALPHA: the person's ink keeps 4.5:1 where two strokes overlap, in both
-   colour schemes) */
+   words over it stay readable (HIGHLIGHT_ALPHA: the person's ink keeps 4.5:1 over it, in both colour schemes). A
+   highlight is one pass of the pen, an even band; the other marks are the library's two passes. */
 const MARKS = { highlight: "highlight", underline: "underline", box: "box", crossed: "crossed-off", bracket: "bracket" };
 const STROKE = 2;
 const HIGHLIGHT_ALPHA = 0.25;
@@ -141,6 +144,7 @@ function mark(node, style) {
       type: MARKS[style],
       color: style === "highlight" ? faded(ink, HIGHLIGHT_ALPHA) : ink,
       strokeWidth: STROKE,
+      iterations: style === "highlight" ? 1 : 2,
       animationDuration: timeOf("--t-draw", 700),
       animate: !reducedMotion(),
       multiline: true,

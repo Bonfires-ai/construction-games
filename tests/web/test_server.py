@@ -1970,7 +1970,7 @@ def test_the_group_page_shows_under_a_record_the_readings_it_counts_by_text(site
     none either)."""
     _, _, page = site.request("GET", "/ask")
     assert "answer.readings" in page
-    assert "card({ state: reading.state, words: reading.words })" in page
+    assert "card({ state: reading.state, words: reading.words }, GROUP_WORDS)" in page
     assert "text: reading.sentiment" in page
     assert '" readings)"' in page  # the label counts readings, not people
     assert "innerHTML" not in page and ".person" not in page

@@ -268,7 +268,7 @@ def test_the_group_page_shows_a_reading_as_the_shared_card_with_its_sentiment_in
     """A person's reading under a record is the shared card (the kind of its place, the words in quotation marks),
     with its sentiment written in a tag; a reading with no sentiment coded has no tag, as before."""
     script = ask_script()
-    assert "card({ state: reading.state, words: reading.words })" in script
+    assert "card({ state: reading.state, words: reading.words }, GROUP_WORDS)" in script
     assert 'className: "card' not in script
     assert 'class="card' not in (server.HERE / "ask.html").read_text(encoding="utf-8")
     tagged = (
@@ -449,7 +449,7 @@ def test_a_place_of_the_map_is_a_button_holding_its_count_named_by_topic_kind_an
     none, and an empty place is disabled."""
     script = ask_script()
     assert (
-        'capitalised(topic) + ", " + STATE_WORDS[state].toLowerCase() + ": " + n + (n === 1 ? " person" : " people")'
+        'capitalised(topic) + ", " + GROUP_WORDS[state].toLowerCase() + ": " + n + (n === 1 ? " person" : " people")'
         in script
     )
     assert re.search(
@@ -474,7 +474,7 @@ def test_pressing_a_place_puts_its_question_in_the_box_and_sends_nothing():
 def test_the_maps_columns_are_the_kinds_in_their_words_and_tones_and_its_rows_the_topics():
     script = ask_script()
     assert (
-        'el("th", { className: "kind-" + state, text: STATE_WORDS[state], attrs: { scope: "col" } })'
+        'el("th", { className: "kind-" + state, text: GROUP_WORDS[state], attrs: { scope: "col" } })'
         in script
     )
     assert 'el("th", { text: capitalised(topic), attrs: { scope: "row" } })' in script
@@ -561,3 +561,23 @@ def test_the_shared_scripts_functions_pass_their_node_tests():
         check=False,
     )
     assert ran.returncode == 0, ran.stdout + ran.stderr
+
+
+def test_the_group_page_speaks_of_people_and_never_to_the_person_asking():
+    """On the group page a kind is named for a group ("Where people stand"), on the cards, the map's columns and the
+    names of its places: the words of my view ("Where you stand") speak to one person about their own view."""
+    script = ask_script()
+    assert "STATE_WORDS" not in script
+    assert script.count("GROUP_WORDS") == 3
+
+
+def test_a_map_with_nobody_anywhere_is_not_shown():
+    """An analysis that covers no one gives a count of 0 at every place: a grid of disabled zeros says nothing, so
+    the page stays as it is with no map."""
+    script = ask_script()
+    covered = re.search(r"async function covered\(\) \{.*?\n\}", script, re.S)
+    assert covered is not None
+    assert re.search(
+        r"if \(!\w+\.querySelector\(\"button:not\(:disabled\)\"\)\) return;",
+        covered.group(0),
+    )

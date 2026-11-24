@@ -30,10 +30,11 @@
 .counted { margin-top: 10px; }
 /* the map of what the group covered, above the question box and as wide as its column: where the grid is wider than
    that (a phone) it scrolls sideways inside its frame, never the page, the topics' column staying in place; each
-   place is a button of at least 44 px each way */
+   place is a button of at least 44 px each way, and the kinds' columns are all one width */
 .map { display: grid; gap: 6px; min-width: 0; }
 .map-frame { overflow-x: auto; min-width: 0; padding: 4px 4px 4px 0; }
-.map table { border-collapse: separate; border-spacing: 0; width: 100%; }
+.map table { border-collapse: separate; border-spacing: 0; width: 100%; min-width: 34rem; table-layout: fixed; }
+.map th:first-child { width: 9.5rem; }
 .map th, .map td { padding: 2px; }
 .map thead th { vertical-align: bottom; text-align: center; padding-bottom: 4px; }
 .map th:first-child { position: sticky; left: 0; z-index: 1; }
@@ -151,7 +152,7 @@ function linking(from, marks) {
    quotation marks; its sentiment written in a tag of its tone (no tag when none was coded; one the page does not know
    is in the neutral tone); no name */
 function spoken(reading) {
-  const shown = card({ state: reading.state, words: reading.words });
+  const shown = card({ state: reading.state, words: reading.words }, GROUP_WORDS);
   if (reading.sentiment) shown.append(el("span", { className: "tag sentiment-" + (SENTIMENT_TONES[reading.sentiment] || "neutral"), text: reading.sentiment }));
   return el("li", {}, shown);
 }
@@ -371,7 +372,7 @@ function count(people, topic, state) {
    topic, its kind and the count ("Decentralization, because: 3 people"); an empty place is disabled. Pressing it puts
    the question about that place in the box and gives the box the focus: it sends nothing. */
 function place(topic, state, n, thick) {
-  const named = capitalised(topic) + ", " + STATE_WORDS[state].toLowerCase() + ": " + n + (n === 1 ? " person" : " people");
+  const named = capitalised(topic) + ", " + GROUP_WORDS[state].toLowerCase() + ": " + n + (n === 1 ? " person" : " people");
   const button = el("button", { className: shade(n, thick), text: String(n), attrs: { type: "button", "aria-label": named } });
   button.disabled = n === 0;
   button.addEventListener("click", () => {
@@ -388,7 +389,7 @@ function grid(given) {
   return el("table", {},
     el("thead", {}, el("tr", {},
       el("th", { attrs: { scope: "col" } }, el("span", { className: "sr", text: "Topic" })),
-      ...states.map((state) => el("th", { className: "kind-" + state, text: STATE_WORDS[state], attrs: { scope: "col" } })))),
+      ...states.map((state) => el("th", { className: "kind-" + state, text: GROUP_WORDS[state], attrs: { scope: "col" } })))),
     el("tbody", {}, ...topics.map((topic) => el("tr", {},
       el("th", { text: capitalised(topic), attrs: { scope: "row" } }),
       ...states.map((state) => place(topic, state, count(given.people, topic, state), given.thick))))));
@@ -426,13 +427,16 @@ function framed(table) {
 }
 
 /* the map, asked for once as the page loads and shown above the question box when the reply holds its counts; a
-   notice (nothing analysed yet), another status or no reply leaves the page as it was: no map, and no word of it */
+   notice (nothing analysed yet), another status, no reply or a count of none at every place leaves the page as it
+   was: no map, and no word of it */
 async function covered() {
   try {
     const { status, data } = await call("GET", "/api/map");
     if (status !== 200 || !data || data.notice || !Array.isArray(data.topics) || !Array.isArray(data.states)
       || !data.people || typeof data.people !== "object" || !Number.isInteger(data.thick)) return;
-    const parts = [el("p", { className: "soft small", text: MAP_INTRO, attrs: { id: "map-intro" } }), framed(grid(data))];
+    const table = grid(data);
+    if (!table.querySelector("button:not(:disabled)")) return;  // nobody anywhere: a grid of zeros says nothing
+    const parts = [el("p", { className: "soft small", text: MAP_INTRO, attrs: { id: "map-intro" } }), framed(table)];
     byId("map").hidden = false;
     byId("map").append(...parts);
   } catch (error) {

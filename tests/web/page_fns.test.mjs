@@ -124,6 +124,30 @@ test("a card holds its kind in words and the words in quotation marks, in its ki
   assert.deepEqual(made.children.map((child) => child.className), ["state", "words"]);
 });
 
+test("a card on the group page names a kind for a group: only where a person stands is worded differently", () => {
+  const { context, read } = load();
+  const group = read("GROUP_WORDS");
+  const mine = read("STATE_WORDS");
+  assert.equal(group.position, "Where people stand");
+  for (const kind of read("KINDS")) if (kind !== "position") assert.equal(group[kind], mine[kind]);
+  const made = context.card({ state: "position", words: "x" }, group);
+  assert.equal(made.textContent, "Where people stand“x”");
+  assert.ok(classes(made).includes("kind-position"));
+  assert.equal(context.card({ state: "position", words: "x" }).textContent, "Where you stand“x”");
+});
+
+test("a highlight is one pass of the pen, the other marks two", () => {
+  const rough = recording();
+  const { context } = load({ rough });
+  const parent = new Element("p");
+  const node = new Element("span");
+  parent.append(node);
+  context.mark(node, "highlight");
+  context.mark(node, "underline");
+  assert.equal(rough.asked[0].config.iterations, 1);
+  assert.equal(rough.asked[1].config.iterations, 2);
+});
+
 test("a card does not show what it was read from nor the sentiment", () => {
   const { context } = load();
   const made = context.card({ state: "meaning", words: "a shared ledger", said: "the turn", sentiment: "positive" });
