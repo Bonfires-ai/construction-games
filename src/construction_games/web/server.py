@@ -54,12 +54,13 @@ My view is how we have understood the person, and it comes after analysis. The s
 (``analysed``, given to ``make_server``: a callable that gives the snapshot, ``analysis.snapshot``; none unless given;
 ``main`` reads the data dir's at start). A session still being talked is not on my view at all, nor one an older
 version logged. A finished one the analysis has not covered says only that the view will be ready (``ready`` false:
-no tree). One it has covered shows its tree as this grammar reads it (``_tree``), each line with the words it was read
-from, and the corrections the person wrote that no reading holds yet, as their own words (``_pending``). Its tree is
-the member check (``recap.member_check``) while the view is open for one (``open``: ``recap.due``, one check per
-showing that changed, against the analysis that covered it): the page knows which line a person means, so it sends
-the lines that are not quite their view by their places, each with what they wrote instead (none: "that is my view"),
-and gives back the showing it was shown (``shown``: this grammar and that analysis). The check is recorded on the
+no tree). One it has covered shows its tree as this grammar reads it (``_tree``): one line per statement (two readings
+of the same words in one place are one line), each with the words it was read from and the line it hangs from, and
+the corrections the person wrote that no reading holds yet, as their own words (``_pending``). Its tree is the member
+check (``recap.member_check``) while the view is open for one (``open``: ``recap.due``, one check per showing that
+changed, against the analysis that covered it): the page knows which line a person means, so it sends the lines that
+are not quite their view by their places, each with what they wrote instead (none: "that is my view"), and gives back
+the showing it was shown (``shown``: this grammar, that analysis and the lines it lists). The check is recorded on the
 session's own log, in one write. ``checked`` is what the last one said, read from that record: ``kept`` (every line)
 or ``corrected`` (``_summary``). A session is named by its topic and its place among the person's sessions on it,
 never by an id. Asking the group is ``agent.answer.answer`` over the latest analysis's findings and their ground, under
@@ -113,7 +114,7 @@ from construction_games.interview.chat import DATA_DIR as ENGINE_DATA
 from construction_games.interview.chat import INTERVIEW_DIR
 from construction_games.interview.chat import PORT as ENGINE_PORT
 from construction_games.interview.harness import Harness, Move, OlderLog
-from construction_games.interview.log import Event, InputLog
+from construction_games.interview.log import Event, InputLog, Line
 from construction_games.interview.policy import FAILED_LINE, UNAVAILABLE_LINE
 from construction_games.interview.reader import EngineUnavailable, Reader
 from construction_games.interview.recap import (
@@ -123,6 +124,7 @@ from construction_games.interview.recap import (
     layout,
     lines,
     member_check,
+    parents,
     showings,
 )
 from construction_games.interview.schema import TOPICS
@@ -394,21 +396,33 @@ def _said(events: Sequence[Event]) -> list[dict[str, object]]:
     ]
 
 
-def _tree(state: SessionState, said: dict[int, str]) -> list[dict[str, object]]:
-    """A person's view of a session: its lines (``recap.lines``: every reading that stands, once, in the tree's order,
-    which is the order the member check names them by), each with its state, the person's own words, its depth
-    (``recap.layout``) and the words behind it: the turn it was read from (``said``, each turn's text by its ``seq``).
-    No status, no label, no link target (the agent gives one unchecked)."""
-    listed = lines(state)
+def _tree(
+    state: SessionState, listed: Sequence[Line], said: dict[int, str]
+) -> list[dict[str, object]]:
+    """A person's view of a session: its lines (``listed``, ``recap.lines``: one per statement that counts, the
+    reading that stands for it, in the tree's order, which is the order the member check names them by), each with its
+    state, the person's own words, its depth (``recap.layout``), the place of the line it hangs from in the graph
+    (``parent``: ``recap.parents``, None for the topic) and the words behind it: the turn it was read from (``said``,
+    each turn's text by its ``seq``). No status, no label, no link target (the agent gives one unchecked)."""
     return [
         {
             "state": line[0],
             "words": line[3],
             "depth": depth,
+            "parent": parent,
             "said": said.get(line[2], ""),
         }
-        for line, depth in zip(listed, layout(state, listed), strict=True)
+        for line, depth, parent in zip(
+            listed, layout(state, listed), parents(state, listed), strict=True
+        )
     ]
+
+
+def _named(listed: Sequence[Line]) -> str:
+    """A short name of the lines ``listed`` (a hash of their identities' parts, in order): the lines a showing's
+    places name. No id of anything."""
+    held = json.dumps(listed, ensure_ascii=False).encode()
+    return hashlib.sha256(held).hexdigest()[:16]
 
 
 def _summary(events: Sequence[Event]) -> str | None:
@@ -588,11 +602,12 @@ class Site:
         snapshot = self.analysed()
         return snapshot.sessions if snapshot is not None else {}
 
-    def _shown(self, since: int) -> str:
-        """What names the tree a person is shown of a session: the grammar that read it and the analysis that covered
-        it (``since``, the last ``seq`` of the session it read). A member check gives it back: an analysis can change a
-        tree under the same grammar, and the places of another tree name other lines."""
-        return f"{self.reader.grammar}:{since}"
+    def _shown(self, since: int, listed: Sequence[Line]) -> str:
+        """What names the tree a person is shown of a session: the grammar that read it, the analysis that covered it
+        (``since``, the last ``seq`` of the session it read) and the lines it lists (``listed``, ``_named``). A member
+        check gives it back: an analysis can change a tree under the same grammar, and the places of another tree (a
+        page given its view before a statement appeared once included) name other lines."""
+        return f"{self.reader.grammar}:{since}:{_named(listed)}"
 
     def mine(self, entry: Entry) -> Reply:
         """The person's view (any of their tokens names them): per finished session, its topic and its place among
@@ -611,14 +626,15 @@ class Site:
             if session in covered:
                 since = covered[session]
                 state = self._replayed(events)
+                listed = lines(state, events)
                 said = {e.seq: e.text or "" for e in events if e.kind == "said"}
                 row = {
                     **row,
                     "ready": True,
-                    "lines": _tree(state, said),
+                    "lines": _tree(state, listed, said),
                     "pending": _pending(events, state),
-                    "shown": self._shown(since),
-                    "open": due(events, lines(state), since),
+                    "shown": self._shown(since, listed),
+                    "open": due(events, listed, since),
                     "checked": _summary(events),
                 }
             sessions.append(row)
@@ -647,9 +663,13 @@ class Site:
         if session is None:
             return 404, NOT_FOUND
         covered = self._covered()
-        if session not in covered or body.get("shown") != self._shown(covered[session]):
+        if session not in covered:
             return 409, {"error": "this view cannot be checked now"}
         try:
+            events = self._events(session)
+            listed = lines(self._replayed(events), events)
+            if body.get("shown") != self._shown(covered[session], listed):
+                return 409, {"error": "this view cannot be checked now"}
             member_check(
                 self._log(session), session, self.reader, *given, covered[session]
             )

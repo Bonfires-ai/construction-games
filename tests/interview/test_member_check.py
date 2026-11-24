@@ -240,7 +240,7 @@ def test_a_correction_takes_the_lines_place_and_counts(s: Session):
     assert (asked.about, asked.turn, asked.grammar) == ("decentralization", 4, "g-fake")
     found = state(s)
     assert statuses(s)["too slow"] == "withdrawn"
-    listed = lines(found)
+    listed = lines(found, s.events())
     assert [line[3] for line in listed] == ["nobody owns it", "too costly", "handoffs"]
     assert layout(found, listed) == (0, 1, 2)
     table = build_table(
@@ -271,7 +271,7 @@ def test_a_member_check_on_an_open_session_is_refused(s: Session):
     _ = s.opened()
     _ = s.exchange(MEANING, HOLD)
     before = s.events()
-    assert not due(before, lines(state(s)), 0)
+    assert not due(before, lines(state(s), s.events()), 0)
     with pytest.raises(CheckRefused):
         check(s)
     assert s.events() == before
@@ -304,21 +304,24 @@ def test_a_view_is_checked_again_only_when_a_later_analysis_changed_it(s: Sessio
     answered: not again. A later one that reads something new (here, their own correction, by a grown form): a new
     showing, of the lines as they then stand."""
     _ = interviewed(s)
-    assert due(s.events(), lines(state(s)), 0)
+    assert due(s.events(), lines(state(s), s.events()), 0)
     check(s, [1], {1: FINE})  # no form reads the correction yet
     once = s.events()
-    assert not due(once, lines(state(s)), 0)
+    assert not due(once, lines(state(s), s.events()), 0)
     with pytest.raises(CheckRefused):
         check(s)
     read = once[-1].seq  # a later analysis read the session up to here
     s.reader = LaterGrammar()
-    assert [line[3] for line in lines(state(s))] == ["nobody owns it", "handoffs"]
-    assert not due(once, lines(state(s)), read)
+    assert [line[3] for line in lines(state(s), s.events())] == [
+        "nobody owns it",
+        "handoffs",
+    ]
+    assert not due(once, lines(state(s), s.events()), read)
     with pytest.raises(CheckRefused):
         check(s, since=read)
     assert s.events() == once
     s.reader = LaterReads()
-    shown = lines(state(s))
+    shown = lines(state(s), s.events())
     assert [line[3] for line in shown] == ["nobody owns it", "fine for us", "handoffs"]
     assert due(once, shown, read)
     check(s, since=read)
@@ -328,7 +331,7 @@ def test_a_view_is_checked_again_only_when_a_later_analysis_changed_it(s: Sessio
     assert records(s)[1][0] == "yes"
     assert statuses(s)["too slow"] == "reopened"  # what was rejected stays so
     assert statuses(s)["fine for us"] == "confirmed"
-    assert not due(s.events(), lines(state(s)), read)
+    assert not due(s.events(), lines(state(s), s.events()), read)
 
 
 def test_a_later_analysis_that_reads_a_correction_under_the_same_grammar_opens_the_view(
@@ -356,7 +359,7 @@ def test_a_later_analysis_that_reads_a_correction_under_the_same_grammar_opens_t
             turn=turn,
         )
     )
-    shown = lines(state(s))
+    shown = lines(state(s), s.events())
     assert [line[3] for line in shown] == ["nobody owns it", "fine for us", "handoffs"]
     assert not due(
         s.events(), shown, before[0].seq

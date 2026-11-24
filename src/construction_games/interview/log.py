@@ -13,8 +13,10 @@ Eight kinds of event are logged (a ninth, ``reflected``, is read and never writt
   correction is read at (the turn after it): its ``state`` and ``about`` are the corrected line's, and its ``text``
   and ``turn`` name that line (its words and the turn they came from); it has no ``chosen``.
 * ``recap``: a showing of the person's view at their member check, after the interview; ``lines`` names each line
-  shown by its identity's parts: ``(state, about, turn, text, to)``, in the order shown (``recap.lines``). (A log
-  from before the two phases holds one before its close: the interviewer's recap, answered by a typed reply.)
+  shown by its identity's parts: ``(state, about, turn, text, to)``, in the order shown (``recap.lines``), then the
+  readings rejected with a line the person rejected, which were not shown (``recap.rivals``: the other readings of
+  that line's statement). A showing from before a line was a statement names one line per reading. (A log from before
+  the two phases holds one before its close: the interviewer's recap, answered by a typed reply.)
 * ``answered``: what the person answered of a showing's lines, recorded once, when the member check was given,
   right after its ``said`` event and before its grades: ``turn`` is that event's ``seq``, ``reply`` is ``yes`` (that
   is my view) or ``no`` (some line is not quite right) and ``answers``, per line, ``(index, grade, names)``: the

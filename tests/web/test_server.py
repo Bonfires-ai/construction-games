@@ -28,6 +28,7 @@ from construction_games.agent.harness import FAULT, Brief, Draft, RecheckFault
 from construction_games.analysis.categories import categorise, seed_categories
 from construction_games.analysis.snapshot import NOT_ANALYSED, Snapshot, line, make
 from construction_games.analysis.table import sessions_of
+from construction_games.growth.batch import _ungraded  # pyright: ignore[reportPrivateUsage]
 from construction_games.growth.replay import replay, sessions
 from construction_games.interview.agent import Agent, TemplateAgent
 from construction_games.interview.harness import Harness
@@ -63,9 +64,19 @@ QUOTED_MEANING = "Decentralization means “no owner” at all."
 COSTLY = "Decentralization is too costly."
 #: a correction no form reads
 FINE = "It is fine for us."
+#: a meaning read twice, the inner words and the whole clause: one statement, the whole clause standing for it
+TWO_READINGS = "Decentralization means nobody owns the network."
+STANDING, RIVAL = "nobody owns the network", "nobody owns"
 #: the reads the page tests add to the interview tests' table
 EXTRA: dict[str, list[Read]] = {
     "": [],  # as the real reader reads a turn with no words
+    TWO_READINGS: [
+        read_of(
+            TWO_READINGS,
+            effect("mean", "it", RIVAL, TWO_READINGS),
+            effect("mean", "it", STANDING, TWO_READINGS),
+        )
+    ],
     OWN_MEANING: [
         read_of(OWN_MEANING, effect("mean", "it", "a shared ledger", OWN_MEANING))
     ],
@@ -803,7 +814,7 @@ def test_the_log_holds_the_route_status_and_timing_and_no_token_or_body(
         checked = {
             "topic": "decentralization",
             "nth": 0,
-            "shown": "g-fake:0",
+            "shown": mine(site, token)[0]["shown"],
             "not_quite": [{"line": 1, "instead": SECRET}],
         }
         _ = site.request("POST", f"/api/me/{token}/check", json.dumps(checked).encode())
@@ -1217,9 +1228,27 @@ def record_after(site: Site, token: str, seq: int) -> tuple[str | None, object]:
 
 
 THREE = [
-    {"state": "meaning", "words": "nobody owns it", "depth": 0, "said": MEANING},
-    {"state": "position", "words": "too slow", "depth": 1, "said": HOLD},
-    {"state": "reason", "words": "handoffs", "depth": 2, "said": BECAUSE},
+    {
+        "state": "meaning",
+        "words": "nobody owns it",
+        "depth": 0,
+        "parent": None,
+        "said": MEANING,
+    },  # fmt: skip
+    {
+        "state": "position",
+        "words": "too slow",
+        "depth": 1,
+        "parent": None,
+        "said": HOLD,
+    },  # fmt: skip
+    {
+        "state": "reason",
+        "words": "handoffs",
+        "depth": 2,
+        "parent": 1,
+        "said": BECAUSE,
+    },  # fmt: skip
 ]
 
 
@@ -1275,18 +1304,19 @@ def test_my_view_waits_for_the_close_and_then_for_the_analysis(site: Site):
     site.analysed = covering({"s-another": 3})
     assert mine(site, token) == waiting
     site.analysed = covering({session_of(site, token): 9})
-    assert mine(site, token) == [
-        {
-            "topic": "decentralization",
-            "nth": 0,
-            "ready": True,
-            "lines": THREE,
-            "pending": [],
-            "shown": "g-fake:9",
-            "open": True,
-            "checked": None,
-        }
-    ]
+    (row,) = mine(site, token)
+    assert row.pop("shown").startswith(
+        "g-fake:9:"
+    )  # this grammar, that analysis, these lines
+    assert row == {
+        "topic": "decentralization",
+        "nth": 0,
+        "ready": True,
+        "lines": THREE,
+        "pending": [],
+        "open": True,
+        "checked": None,
+    }
     assert check(site, token) == (200, {"checked": "kept"})
 
 
@@ -1455,7 +1485,10 @@ def test_a_later_analysis_reopens_a_card_only_when_it_changed_the_view(
         (row,) = mine(later, token)
         assert [line["words"] for line in row["lines"]] == ["nobody owns it", "handoffs"]  # fmt: skip
         assert (row["open"], row["checked"]) == (False, "corrected")
-        assert row["shown"] == f"g-later:{read_up_to[session_of(later, token)]}"
+        assert row["shown"].startswith(
+            f"g-later:{read_up_to[session_of(later, token)]}:"
+        )
+        stale = row["shown"]
         logged = events_of(later.data, token)
         assert check(later, token)[0] == 409
         assert events_of(later.data, token) == logged
@@ -1476,7 +1509,6 @@ def test_a_later_analysis_reopens_a_card_only_when_it_changed_the_view(
         ]
         assert (row["open"], row["checked"], row["pending"]) == (True, "corrected", [])
         # a page still open from before the analysis names lines of a view that is no longer shown: refused
-        stale = f"g-later:{read_up_to[session_of(grown, token)]}"
         assert check(grown, token, (1, ""), shown=stale)[0] == 409
         assert events_of(grown.data, token) == logged
         assert check(grown, token) == (200, {"checked": "kept"})
@@ -1508,6 +1540,10 @@ def test_my_view_is_the_persons_tree_across_their_sessions_with_the_words_behind
     assert site.post(f"/api/s/{stranger}/end", {})[0] == 200
     status, view = site.get(f"/api/me/{links['decentralization']}")
     assert status == 200
+    body = json.dumps(view)
+    shown = [row.pop("shown") for row in view["sessions"]]
+    # each names this grammar, the analysis and its own lines
+    assert all(name.startswith("g-fake:0:") for name in shown) and shown[0] != shown[1]
     assert view == {
         "sessions": [
             {
@@ -1515,7 +1551,6 @@ def test_my_view_is_the_persons_tree_across_their_sessions_with_the_words_behind
                 "nth": 0,
                 "ready": True,
                 "pending": [],
-                "shown": "g-fake:0",
                 "open": True,
                 "checked": None,
                 "lines": [
@@ -1523,6 +1558,7 @@ def test_my_view_is_the_persons_tree_across_their_sessions_with_the_words_behind
                         "state": "meaning",
                         "words": "a shared ledger",
                         "depth": 0,
+                        "parent": None,
                         "said": OWN_MEANING,
                     }
                 ],
@@ -1532,7 +1568,6 @@ def test_my_view_is_the_persons_tree_across_their_sessions_with_the_words_behind
                 "nth": 0,
                 "ready": True,
                 "pending": [],
-                "shown": "g-fake:0",
                 "open": True,
                 "checked": None,
                 "lines": [
@@ -1540,12 +1575,14 @@ def test_my_view_is_the_persons_tree_across_their_sessions_with_the_words_behind
                         "state": "meaning",
                         "words": "nobody owns it",
                         "depth": 0,
+                        "parent": None,
                         "said": MEANING,
                     },
                     {
                         "state": "position",
                         "words": "too slow",
                         "depth": 1,
+                        "parent": None,
                         "said": HOLD,
                     },
                 ],
@@ -1554,9 +1591,8 @@ def test_my_view_is_the_persons_tree_across_their_sessions_with_the_words_behind
     }
     assert site.get(f"/api/me/{links['cosmolocalism']}") == (
         200,
-        view,
+        json.loads(body),
     )  # any of the person's links
-    body = json.dumps(view)
     assert "no owner" not in body  # nothing of another person's
     held = tokens_of(site.data)
     assert not any(
@@ -1583,6 +1619,143 @@ def test_each_of_a_persons_sessions_takes_its_own_member_check(site: Site):
     assert (found["decentralization"]["open"], found["decentralization"]["checked"]) == (True, None)  # fmt: skip
     assert check(site, any_link, topic="decentralization") == (200, {"checked": "kept"})
     assert [e.kind for e in events_of(site.data, links["ethereum"])].count("recap") == 1
+
+
+# -- a statement appears once ----------------------------------------------------------------------------------------
+
+
+def _read_twice(site: Site, *more: str) -> str:
+    """A new participant's finished interview whose meaning was read twice (``TWO_READINGS``), then ``more``; its
+    token."""
+    token = begun(site)
+    for text in (TWO_READINGS, *more):
+        _ = say(site, token, text)
+    assert site.post(f"/api/s/{token}/end", {})[0] == 200
+    return token
+
+
+def _turn_of(site: Site, token: str, text: str) -> int:
+    return next(e.seq for e in events_of(site.data, token) if e.text == text and e.kind == "said")  # fmt: skip
+
+
+def test_my_view_shows_a_statement_once_and_says_what_each_line_hangs_from(
+    site: Site,
+):
+    token = _read_twice(site, HOLD, BECAUSE)
+    (row,) = mine(site, token)
+    assert [
+        (line["state"], line["words"], line["depth"], line["parent"])
+        for line in row["lines"]
+    ] == [  # fmt: skip
+        ("meaning", STANDING, 0, None),
+        ("position", "too slow", 1, None),
+        ("reason", "handoffs", 2, 1),
+    ]
+    assert all(set(line) == {"state", "words", "depth", "parent", "said"} for line in row["lines"])  # fmt: skip
+    # both readings are still there: the view lists the statement, not each reading
+    assert statuses_of(site, token) == {
+        RIVAL: "proposed",
+        STANDING: "proposed",
+        "too slow": "proposed",
+        "handoffs": "proposed",
+    }
+
+
+def test_not_quite_on_a_statement_withdraws_every_reading_of_it(site: Site):
+    token = _read_twice(site)
+    before = events_of(site.data, token)
+    turn = _turn_of(site, token, TWO_READINGS)
+    assert len(analysed(site).table.spoke_here(("decentralization", "meaning"))) == 1
+    assert check(site, token, (0, "")) == (200, {"checked": "corrected"})
+    shown, said, record, *grades = events_of(site.data, token)[len(before) :]
+    # one write: the line shown, then its rival, each answered and graded; the rival's grade names no construction
+    assert shown.lines == (
+        ("meaning", TOPIC, turn, STANDING, None),
+        ("meaning", TOPIC, turn, RIVAL, None),
+    )
+    assert (said.kind, said.text, record.reply) == ("said", None, "no")
+    assert record.answers == ((0, "rejection", ("cxn.test.mean",)), (1, "rejection", ()))  # fmt: skip
+    assert [(e.kind, e.grade, e.constructions) for e in grades] == [
+        ("graded", "rejection", ("cxn.test.mean",)),
+        ("graded", "rejection", ()),
+    ]
+    assert statuses_of(site, token) == {STANDING: "reopened", RIVAL: "reopened"}
+    # the batch finds every answer graded: the check is whole
+    replayed = replay(events_of(site.data, token), site.grammar.fake.read_fn)  # pyright: ignore[reportOptionalMemberAccess]
+    assert _ungraded({"s": replayed}) == (0, set())
+    # after a replay neither reading counts, and the view of the next analysis shows neither
+    site.analysed = next_analysis = analysed(site)
+    assert next_analysis.table.spoke_here(("decentralization", "meaning")) == []
+    (row,) = mine(site, token)
+    assert (row["lines"], row["open"], row["checked"], row["pending"]) == ([], False, "corrected", [])  # fmt: skip
+
+
+def test_that_is_my_view_confirms_the_reading_that_stands(site: Site):
+    token = _read_twice(site)
+    before = events_of(site.data, token)
+    assert check(site, token) == (200, {"checked": "kept"})
+    shown, _, record, *grades = events_of(site.data, token)[len(before) :]
+    assert [line[3] for line in shown.lines or ()] == [STANDING]
+    assert record.answers == ((0, "elaborated_yes", ("cxn.test.mean",)),)
+    assert [e.kind for e in grades] == ["graded"]
+    assert statuses_of(site, token) == {STANDING: "confirmed", RIVAL: "proposed"}
+    (row,) = mine(site, token)
+    assert ([line["words"] for line in row["lines"]], row["open"], row["checked"]) == ([STANDING], False, "kept")  # fmt: skip
+
+
+def test_a_reading_corrected_in_an_earlier_check_does_not_come_back_through_its_rival(
+    site: Site,
+):
+    """The person corrects the one line of a statement read twice. Were only that reading withdrawn, its rival would
+    stand and come back at the next analysis without ever having been shown. The view holds the correction and never
+    either reading, under the analysis the check was given under, under the next one, and after the next check."""
+    token = _read_twice(site)
+    assert check(site, token, (0, OWN_MEANING)) == (200, {"checked": "corrected"})
+    assert statuses_of(site, token) == {
+        STANDING: "withdrawn",
+        RIVAL: "reopened",
+        "a shared ledger": "proposed",
+    }
+    opened: list[bool] = []
+    for analysis in (site.analysed, analysed(site)):
+        site.analysed = analysis
+        (row,) = mine(site, token)
+        assert [line["words"] for line in row["lines"]] == ["a shared ledger"]
+        assert row["pending"] == []
+        opened.append(row["open"])
+    # open again under the next analysis only: it read a line the person has not answered
+    assert opened == [False, True]
+    assert check(site, token) == (200, {"checked": "kept"})
+    assert statuses_of(site, token)[RIVAL] == "reopened"
+    (row,) = mine(site, token)
+    assert ([line["words"] for line in row["lines"]], row["open"]) == (["a shared ledger"], False)  # fmt: skip
+
+
+def test_a_correction_of_a_statement_is_shown_back_once(site: Site):
+    """One statement, one correction: what the person wrote instead belongs to the line they were shown, and no
+    reading of the statement waits as a correction of its own."""
+    token = _read_twice(site)
+    assert check(site, token, (0, FINE)) == (200, {"checked": "corrected"})
+    (row,) = mine(site, token)
+    assert row["lines"] == []
+    assert row["pending"] == [{"state": "meaning", "words": STANDING, "instead": FINE}]
+    asked = [e for e in events_of(site.data, token) if e.kind == "asked"][-1]
+    assert (asked.state, asked.text) == ("meaning", STANDING)
+
+
+def test_a_page_that_names_its_view_by_grammar_and_analysis_alone_is_refused(
+    site: Site,
+):
+    """The showing a check gives back names the lines it was shown. A page given its view before a statement appeared
+    once names it by the grammar and the analysis alone, and its places are places in a longer list: refused, with
+    nothing logged."""
+    token = _read_twice(site)
+    (row,) = mine(site, token)
+    assert row["shown"].startswith("g-fake:0:")
+    logged = events_of(site.data, token)
+    assert check(site, token, (0, ""), shown="g-fake:0")[0] == 409
+    assert events_of(site.data, token) == logged
+    assert check(site, token, (0, ""))[0] == 200
 
 
 # -- asking the group ------------------------------------------------------------------------------------------------

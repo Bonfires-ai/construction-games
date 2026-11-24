@@ -290,7 +290,7 @@ def test_no_reading_is_ever_put_back_to_the_person(s: Session):
         moves += s.exchange(UNREAD)
     assert [m.kind for m in moves[:-1]] == ["ask"] * (len(moves) - 1)
     assert moves[-1] == Move("close", text=CLOSING_LINE)
-    assert {line[3] for line in lines(s.harness.state())} == {
+    assert {line[3] for line in lines(s.harness.state(), s.events())} == {
         "nobody owns it",
         "too fragile",
         "mostly about trust",
@@ -1387,7 +1387,7 @@ def test_the_demonstration_grammar_reads_a_meaning_and_an_asked_reason(
         )
         # the three questions are asked: the close, with nothing put back to the person
         assert harness.next() == Move("close", text=CLOSING_LINE)
-        assert [line[3] for line in lines(harness.state())] == [
+        assert [line[3] for line in lines(harness.state(), log.events())] == [
             "nobody can switch it off",
             "too slow",
             "handoffs",

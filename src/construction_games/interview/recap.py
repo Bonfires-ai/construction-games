@@ -1,45 +1,62 @@
 """A person's view of a finished session and their member check of it: the lines a page shows them, in their own
-words (``lines``, ``layout``), whether the view is open for a check (``due``), and the check itself
+words (``lines``, ``layout``, ``parents``), whether the view is open for a check (``due``), and the check itself
 (``member_check``), which writes the lines as shown (a ``recap`` event) and what the person answered (the ``answered``
 record) to the session's log. The fold and the batch read that record and never this module's rule again. Nothing
 here is part of an interview: it runs over a closed session's log and a reader.
 
-The lines (``lines``). Every placed entry of the session whose status is ``proposed`` or ``confirmed`` (not a rejected,
-``reopened``, one, not a withdrawn one, and not an unattached one), once, as its identity's parts ``(state, about,
-turn, text, to)`` (``log.Line``), grouped the way the tree reads: the topic's meaning, then each position key, in the
-order its first entry arrived, with what hangs under it (its reasons, then its objections, conditions and links), each
-key's entries in order of arrival. An example is keyed by its subject, which every reason on that subject shares, so
-the model ties it to no one reason: its own reason is taken to be the latest reason on its subject (whatever that
-reason's status) given in or before the example's turn (the first one when there is none), and it is listed right
-after it. A line whose parent is not listed is an orphan: a subtree whose position or reason has no listed line (all
-rejected or withdrawn, the key still live) comes after every other line, and an example whose own reason is not listed
-comes last; each at the top level, so no other line's children follow it. A provisional entry (a form on trial read
-it), an agent's and a reply entry are listed like any other.
+The lines (``lines``). A line is a statement (``analysis.statements``: the readings of one state and one turn whose
+words overlap are one statement, and one of them stands): every statement of the session that counts, once, as the
+identity's parts ``(state, about, turn, text, to)`` (``log.Line``) of the entry that stands for it. Readings of the
+same words at two places (a meaning and a reason) are two statements, so two lines. The order is the tree's, walked
+over every placed entry whose status is ``proposed`` or ``confirmed`` (not a rejected, ``reopened``, one, not a
+withdrawn one, and not an unattached one); an entry that does not stand for its statement is then left out where it
+was, and nothing else moves. The walk: the topic's meaning, then each position key, in the order its first entry
+arrived, with what hangs under it (its reasons, then its objections, conditions and links), each key's entries in
+order of arrival. An example is keyed by its subject, which every reason on that subject shares, so the model ties it
+to no one reason: its own reason is taken to be the latest reason on its subject (whatever that reason's status) given
+in or before the example's turn (the first one when there is none), and it is listed right after it. A line whose
+parent is not walked is an orphan: a subtree whose position or reason has no such entry (all rejected or withdrawn,
+the key still live) comes after every other line, and an example whose own reason is not walked comes last; each at
+the top level, so no other line's children follow it. A provisional entry (a form on trial read it), an agent's and a
+reply entry are listed like any other. The other readings of a line's statement are its rivals (``rivals``).
 
 The depths (``layout``): a line sits one level under the line it hangs under (an example under its own reason alone),
-and at the top level when that line is not listed, never under another line. A page shows the words, the person's own
-(the bound span), with no paraphrase and no link target (the agent gives a link's target without quoting the turn).
+and at the top level when that line is not listed before it, never under another line. The graph (``parents``) hangs
+each line from the same line, except a meaning and a position, which hang from the topic, as does every line whose
+parent is not listed before it. A page shows the words, the person's own (the bound span), with no paraphrase and no
+link target (the agent gives a link's target without quoting the turn).
 
 The member check (``member_check``). The person saw every line and said which are not quite theirs, by place: a page
 that knows which line they mean gives the places of the lines they reject and, for any of them, what they would say
-instead. In one write (``InputLog.extend``: the whole check reaches the log, or none of it) it logs:
+instead. A reply to a line is a reply to its statement: a rejected line's rivals are rejected with it, or one of them
+would stand and come back at the next analysis without ever having been shown; a line left as it is is confirmed, and
+its rivals are left as they are. In one write (``InputLog.extend``: the whole check reaches the log, or none of it) it
+logs:
 
-* a ``recap`` event: the lines as they were shown, with the reader's grammar hash;
+* a ``recap`` event: the lines as they were shown, with the reader's grammar hash, then the rivals of the lines the
+  person rejected (never shown: the lines of the statements they rejected);
 * a ``said`` event with no text: the person's answer, with no words invented for them;
-* its ``answered`` record: one answer per line, its place, its grade (``checked``) and the construction names the
-  grade credits or debits (those on the receipt of the line's entry; none when the agent read it, alone or as well).
-  A line left as it is is confirmed (``grade.CONFIRMED``); a rejected one is a ``correction`` when the forms read
-  what the person would say instead, at the line's place, as other words for the line's key (or, for a link, another
-  target), else a ``rejection``;
+* its ``answered`` record: one answer per line of the ``recap`` event, its place, its grade (``checked``) and the
+  construction names the grade credits or debits (those on the receipt of the line's entry; none when the agent read
+  it, alone or as well). A line left as it is is confirmed (``grade.CONFIRMED``); a rejected one is a ``correction``
+  when the forms read what the person would say instead, at the line's place, as other words for the line's key (or,
+  for a link, another target), else a ``rejection``. A rival is a ``rejection`` and names no construction: the person
+  did not see its words, so its rejection is no evidence about the form that read them;
 * one ``graded`` event per answer: the grades are these events and nothing else (``grade.fold_grades`` reads them);
 * per correction, the person's own turn: an ``asked`` event at the line's place (its state and ``about``; its
-  ``text`` and ``turn`` name the line it replaces) and a ``said`` event holding their words, which the fold reads
-  there, so its reading takes the rejected line's place. One that holds no reading there is still logged, and the
-  line stays rejected: the next analysis reads it.
+  ``text`` and ``turn`` name the line it replaces: the line shown, never a rival, so one statement has one correction)
+  and a ``said`` event holding their words, which the fold reads there, so its reading takes the rejected line's
+  place. One that holds no reading there is still logged, and the line stays rejected: the next analysis reads it.
 
 The fold applies the record and nothing else: a confirmed line is confirmed, a corrected one withdrawn, a rejected one
-reopened, and neither of the last two counts. Everything is read before the write, so a check the engine cannot read
-now logs nothing.
+(a rival included) reopened, and neither of the last two counts. Everything is read before the write, so a check the
+engine cannot read now logs nothing.
+
+A check recorded before a line was a statement named the lines of a longer list, one per reading, by their places in
+it. It reads back as it did: the fold, the showings (``showings``) and the corrections take the lines from the
+``recap`` event the check wrote, never from ``lines`` as it is now. Its view now lists, of the lines the longer list
+would hold, the one that stands for each statement: a line the person has answered stays answered (``due``), so the
+shorter list never opens a view again, and a reading they left beside a rejected one may now be the line shown.
 
 When a view is open for a check (``due``): the session is closed, the view holds a line, and either the person has
 answered no showing of it yet, or a later analysis changed it: the showing they answered last came before the latest
@@ -56,6 +73,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
 
+from construction_games.analysis.statements import Statement, statements
 from construction_games.interview.grade import CONFIRMED, Grade
 from construction_games.interview.log import Answer, Event, InputLog, Line
 from construction_games.interview.reader import Reader
@@ -84,6 +102,8 @@ __all__ = [
     "line_of",
     "lines",
     "member_check",
+    "parents",
+    "rivals",
     "showings",
 ]
 
@@ -124,34 +144,46 @@ def _listed(state: SessionState, key: Key) -> list[Fill]:
     ]
 
 
-def lines(state: SessionState) -> tuple[Line, ...]:
-    """The lines of the view of ``state`` (see the module docstring)."""
-    main: list[Line] = []
+def lines(state: SessionState, events: Sequence[Event]) -> tuple[Line, ...]:
+    """The lines of the view of ``state``, folded from the session ``events`` (see the module docstring): one per
+    statement that counts (``analysis.statements``), the entry that stands for it, in the tree's order."""
+    return _lines(state, statements(state, events))
+
+
+def _lines(state: SessionState, found: Sequence[Statement]) -> tuple[Line, ...]:
+    """The lines of the view of ``state`` whose statements are ``found``: the walk's entries (``_walk``) that stand
+    for a statement that counts, in the walk's order."""
+    stands = {identity(statement.fill) for statement in found if statement.counts}
+    return tuple(line_of(fill) for fill in _walk(state) if identity(fill) in stands)
+
+
+def _walk(state: SessionState) -> list[Fill]:
+    """Every placed entry of ``state`` a view could list (``_listed``), once, in the tree's order (see the module
+    docstring)."""
+    main: list[Fill] = []
     orphans: list[
-        Line
+        Fill
     ] = []  # subtrees whose parent has no line listed: at the top level, after the rest
     loose: list[
-        Line
+        Fill
     ] = []  # examples whose own reason is not listed: at the top level, last
 
-    def walk(key: Key, sink: list[Line]) -> None:
+    def walk(key: Key, sink: list[Fill]) -> None:
         if key[0] == "reason":
             every = state.fills.get(key, [])
             shown = _listed(state, key)
             examples = _listed(state, ("example", key[1]))
             for reason in shown:
-                sink.append(line_of(reason))
-                sink.extend(
-                    line_of(e) for e in examples if _own_reason(e, every) is reason
-                )
+                sink.append(reason)
+                sink.extend(e for e in examples if _own_reason(e, every) is reason)
             loose.extend(
-                line_of(e)
+                e
                 for e in examples
                 if all(_own_reason(e, every) is not reason for reason in shown)
             )
             return
         own = _listed(state, key)
-        sink.extend(line_of(fill) for fill in own)
+        sink.extend(own)
         if key[0] == "meaning":
             children = [found for found in state.fills if found[0] == "position"]
         else:
@@ -165,7 +197,26 @@ def lines(state: SessionState) -> tuple[Line, ...]:
 
     if state.topic:
         walk(("meaning", state.topic), main)
-    return (*main, *orphans, *loose)
+    return [*main, *orphans, *loose]
+
+
+def rivals(
+    state: SessionState, events: Sequence[Event], line: Line
+) -> tuple[Line, ...]:
+    """The lines of the other entries of ``line``'s statement (``analysis.statements``: readings of one state and one
+    turn whose words overlap), in order of arrival; none when it has none."""
+    return _rivals(statements(state, events), line, state.topic)
+
+
+def _rivals(found: Sequence[Statement], line: Line, topic: str) -> tuple[Line, ...]:
+    """The lines of the other entries of the statement among ``found`` that holds the entry ``line`` names."""
+    same = identity_of(line, topic)
+    for statement in found:
+        if any(identity(fill) == same for fill in statement.fills):
+            return tuple(
+                line_of(fill) for fill in statement.fills if identity(fill) != same
+            )
+    return ()
 
 
 def _own_reason(example: Fill, reasons: Sequence[Fill]) -> Fill | None:
@@ -180,8 +231,29 @@ def layout(state: SessionState, listed: Sequence[Line]) -> tuple[int, ...]:
     line it hangs under when that line is listed before it, else 0 (the top level). A position hangs under a meaning
     line, a reason, objection, condition or link under a position line on its subject, and an example under its own
     reason (``_own_reason``, among every reason on its subject in ``state``), never under another reason."""
-    at_line: dict[Line, int] = {}
     depths: list[int] = []
+    for under in _under(state, listed):
+        depths.append(0 if under is None else depths[under] + 1)
+    return tuple(depths)
+
+
+def parents(state: SessionState, listed: Sequence[Line]) -> tuple[int | None, ...]:
+    """For each line of the view ``listed`` (``lines``) of a session whose state is ``state``, the place in ``listed``
+    of the line it hangs from in the graph, or None for the topic: a meaning and a position hang from the topic; a
+    reason, objection, condition or link from its position line, and an example from its own reason, as ``layout``
+    places them; any line whose parent is not listed (before it) from the topic. So a parent always comes before its
+    children."""
+    return tuple(
+        None if line[0] in ("meaning", "position") else under
+        for line, under in zip(listed, _under(state, listed), strict=True)
+    )
+
+
+def _under(state: SessionState, listed: Sequence[Line]) -> list[int | None]:
+    """For each line of ``listed``, the place of the line it hangs under (``layout``) when that line is listed before
+    it, else None."""
+    at_line: dict[Line, int] = {}
+    found: list[int | None] = []
     for at, line in enumerate(listed):
         _ = at_line.setdefault(line, at)
         parent: int | None
@@ -199,8 +271,8 @@ def layout(state: SessionState, listed: Sequence[Line]) -> tuple[int, ...]:
             parent = at_line.get(line_of(own)) if own is not None else None
         else:
             parent = _parent_at(listed, at)
-        depths.append(0 if parent is None or parent >= at else depths[parent] + 1)
-    return tuple(depths)
+        found.append(None if parent is None or parent >= at else parent)
+    return found
 
 
 def _parent_at(listed: Sequence[Line], at: int) -> int | None:
@@ -318,9 +390,10 @@ def member_check(
     docstring): ``rejected`` the places, among the lines of its view (``lines``), of the lines the person says are not
     quite theirs (none: that is their view); ``corrections`` what they would say instead, by place, for any of them;
     ``since`` the last ``seq`` of the session the latest analysis that covered it read (``due``). Every line left as
-    it is is confirmed. ``CheckRefused``, with nothing logged, unless the view is open for a check (``due``), and for a
-    place that is not a line or a correction of a line not rejected; ``EngineUnavailable``, with nothing logged, when
-    the session or a correction cannot be read now; whatever the one write raises, with nothing logged."""
+    it is is confirmed; a rejected line's rivals (``rivals``) are rejected with it. ``CheckRefused``, with nothing
+    logged, unless the view is open for a check (``due``), and for a place that is not a line or a correction of a
+    line not rejected; ``EngineUnavailable``, with nothing logged, when the session or a correction cannot be read
+    now; whatever the one write raises, with nothing logged."""
     events = sorted(log.events(session), key=lambda event: event.seq)
     topic = events[0].topic if events else ""
     held: dict[tuple[str, Key | None], list[Read]] = {}
@@ -331,7 +404,8 @@ def member_check(
         return list(held[(text, asked)])
 
     state = fold(events, read, topic)
-    shown = lines(state)
+    found = statements(state, events)
+    shown = _lines(state, found)
     if not due(events, shown, since):
         raise CheckRefused("the view is not open for a member check")
     places = set(rejected)
@@ -349,11 +423,19 @@ def member_check(
     entries = {
         identity(entry): entry for fills in state.fills.values() for entry in fills
     }
-    answers: tuple[Answer, ...] = tuple(
-        (at, grade, _credited(entries.get(identity_of(line, topic))))
-        for at, (line, grade) in enumerate(
-            zip(shown, checked(shown, places, reads, topic), strict=True)
-        )
+    # the readings of each rejected line's statement that the view did not show: rejected with it, after the lines
+    # shown, by no construction's credit (the person did not see their words)
+    with_them = tuple(
+        rival for at in sorted(places) for rival in _rivals(found, shown[at], topic)
+    )
+    answers: tuple[Answer, ...] = (
+        *(
+            (at, grade, _credited(entries.get(identity_of(line, topic))))
+            for at, (line, grade) in enumerate(
+                zip(shown, checked(shown, places, reads, topic), strict=True)
+            )
+        ),
+        *((len(shown) + at, "rejection", ()) for at in range(len(with_them))),
     )
     first = max((event.seq for event in events), default=0) + 1
     said = first + 1
@@ -362,7 +444,7 @@ def member_check(
         return Event(kind, session, events[0].person, events[0].topic, seq, **fields)  # pyright: ignore[reportArgumentType]
 
     check = [
-        event("recap", first, lines=shown, grammar=reader.grammar),
+        event("recap", first, lines=(*shown, *with_them), grammar=reader.grammar),
         event("said", said),  # the person said no words
         event(
             "answered",

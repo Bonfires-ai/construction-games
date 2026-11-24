@@ -470,6 +470,27 @@ def test_the_table_is_the_same_for_every_arrival_order_of_a_confirmed_turns_read
     assert held(tables[0], "position") == {"p-neutral": "confirmed"}
 
 
+def test_a_statement_holds_every_entry_of_its_group():
+    """Two readings of one state in one turn whose words overlap are one statement: it holds both entries, in order of
+    arrival, and the one that stands is one of them. A reading of other words in the same turn is a statement of its
+    own."""
+    turn = "honestly nobody owns the base layer, and it is cheap"
+    inner, whole_words, other = (
+        "the base layer",
+        "nobody owns the base layer",
+        "it is cheap",
+    )
+    events = position_turn(turn)
+    script = {turn: whole(turn, ("hold", AB, inner), ("hold", AB, whole_words), ("hold", AB, other))}  # fmt: skip
+    p1 = session(events, script)
+    by_text = {fill.text: fill for fill in p1.state.entries("position", AB)}
+    found = [s for s in statements(p1.state, p1.events) if s.counts and s.fill.state == "position"]  # fmt: skip
+    only, alone = found
+    assert set(only.fills) == {by_text[whole_words], by_text[inner]} and only.fill in only.fills  # fmt: skip
+    assert only.fills == (by_text[inner], by_text[whole_words])  # in order of arrival
+    assert alone.fills == (by_text[other],) and alone.fill == by_text[other]
+
+
 # -- one statement under two keys keeps both keys' edges -------------------------------------------------------------
 
 

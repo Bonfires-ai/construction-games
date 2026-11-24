@@ -6,6 +6,8 @@ Every test runs without the engine, on the harness tests' fake reader and invent
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -13,8 +15,16 @@ import pytest
 from construction_games.interview.harness import Move, wording_refused
 from construction_games.interview.log import Event, InputLog
 from construction_games.interview.policy import CLOSING_LINE
-from construction_games.interview.recap import layout, lines
-from construction_games.interview.state import Read, Refused, fold
+from construction_games.interview.recap import (
+    corrections,
+    due,
+    layout,
+    lines,
+    parents,
+    rivals,
+    showings,
+)
+from construction_games.interview.state import Read, Refused, SessionState, fold
 from tests.interview.test_harness import (
     BECAUSE,
     HOLD,
@@ -148,7 +158,7 @@ def test_the_view_lists_every_live_fill_once_in_tree_order():
     ]  # fmt: skip
     state = fold(events, _tree_read, TOPIC)
     assert [f.text for f in state.unattached] == ["no owner"]
-    listed = lines(state)
+    listed = lines(state, events)
     assert listed == (
         ("meaning", TOPIC, 1, "nobody owns it", None),
         ("position", "decentralization", 2, "too slow", None),
@@ -226,7 +236,7 @@ def test_an_example_sits_under_its_own_reason_and_an_orphan_at_the_top():
         ev(10, "answered", turn=9, reply="no", answers=((0, "rejection", ()),)),
     ]  # fmt: skip
     state = fold(events, _layout_read, TOPIC)
-    listed = lines(state)
+    listed = lines(state, events)
     assert [line[3] for line in listed] == [
         "nobody owns it",
         "too slow",
@@ -252,7 +262,7 @@ def test_an_example_whose_own_reason_is_not_listed_is_at_the_top_level_at_the_en
         ev(10, "said", text="t-rollups"),
     ]  # fmt: skip
     state = fold(events, _layout_read, TOPIC)
-    listed = lines(state)
+    listed = lines(state, events)
     assert [line[3] for line in listed] == [
         "nobody owns it",
         "too slow",
@@ -263,6 +273,175 @@ def test_an_example_whose_own_reason_is_not_listed_is_at_the_top_level_at_the_en
         "gas spikes",
     ]
     assert layout(state, listed) == (0, 1, 2, 3, 1, 2, 0)
+
+
+# -- a statement appears once, with the line it hangs from -----------------------------------------------------------
+
+#: one meaning read twice, the inner words and the whole clause: one statement
+ONCE = "Decentralization means nobody owns the network."
+SLOW = "Decentralization is too slow."
+#: two reasons of one turn whose words do not overlap: two statements
+TWO_REASONS = "Because of the fees and the handoffs."
+#: one sentence read at two places, a meaning and a reason: two statements
+BOTH_PLACES = "Because the queue never moves."
+EXAMPLE = "For example the queue at the bridge."
+LONE = "It is the handoffs."
+INNER = ("meaning", TOPIC, 1, "nobody owns", None)
+STANDS = ("meaning", TOPIC, 1, "nobody owns the network", None)
+
+STATEMENTS: dict[str, list[Read]] = {
+    MEANING: [read_of(MEANING, effect("mean", TOPIC, "nobody owns it", MEANING))],
+    ONCE: [
+        read_of(
+            ONCE,
+            effect("mean", TOPIC, "nobody owns", ONCE),
+            effect("mean", TOPIC, "nobody owns the network", ONCE),
+        )
+    ],
+    SLOW: [read_of(SLOW, effect("hold", "decentralization", "too slow", SLOW))],
+    TWO_REASONS: [
+        read_of(
+            TWO_REASONS,
+            effect("ground", "decentralization", "the fees", TWO_REASONS),
+            effect("ground", "decentralization", "the handoffs", TWO_REASONS),
+        )
+    ],
+    BOTH_PLACES: [
+        read_of(
+            BOTH_PLACES,
+            effect("mean", TOPIC, "the queue never moves", BOTH_PLACES),
+            effect("ground", "decentralization", "the queue never moves", BOTH_PLACES),
+        )
+    ],
+    EXAMPLE: [
+        read_of(
+            EXAMPLE,
+            effect("exemplify", "decentralization", "the queue at the bridge", EXAMPLE),
+        )
+    ],
+    LONE: [read_of(LONE, effect("ground", "decentralization", "the handoffs", LONE))],
+}
+
+
+def _statements_read(text: str, asked: tuple[str, str] | None) -> list[Read]:
+    del asked
+    return list(STATEMENTS.get(text, [unread(text)]))
+
+
+def told(*texts: str) -> tuple[SessionState, list[Event]]:
+    """A session of ``texts``, said in turn from seq 1, folded with ``STATEMENTS``: its state and its events."""
+    events = [ev(seq, "said", text=text) for seq, text in enumerate(texts, start=1)]
+    return fold(events, _statements_read, TOPIC), events
+
+
+def test_overlapping_readings_of_one_state_and_turn_are_one_line():
+    """The two readings of the meaning overlap: one line, the reading that stands (the later one). Two reasons of one
+    turn whose words do not overlap stay two lines."""
+    state, events = told(ONCE, SLOW, TWO_REASONS)
+    listed = lines(state, events)
+    assert len([line for line in listed if line[0] == "meaning"]) == 1
+    assert listed == (
+        STANDS,
+        ("position", "decentralization", 2, "too slow", None),
+        ("reason", "decentralization", 3, "the fees", None),
+        ("reason", "decentralization", 3, "the handoffs", None),
+    )
+    assert layout(state, listed) == (0, 1, 2, 2)
+
+
+def test_one_sentence_read_at_two_places_stays_two_lines():
+    state, events = told(ONCE, SLOW, BOTH_PLACES)
+    listed = lines(state, events)
+    assert {line[0] for line in listed} >= {"meaning", "reason"}
+    assert [line[0] for line in listed if line[3] == "the queue never moves"] == ["meaning", "reason"]  # fmt: skip
+
+
+def test_the_rivals_of_a_line_are_the_other_readings_of_its_statement():
+    state, events = told(ONCE, SLOW)
+    assert rivals(state, events, STANDS) == (INNER,)
+    assert rivals(state, events, INNER) == (STANDS,)
+    assert rivals(state, events, ("position", "decentralization", 2, "too slow", None)) == ()  # fmt: skip
+
+
+def test_a_position_and_a_meaning_hang_from_the_topic_and_an_example_from_its_reason():
+    state, events = told(ONCE, SLOW, LONE, EXAMPLE)
+    listed = lines(state, events)
+    by_state = {line[0]: at for at, line in enumerate(listed)}
+    hung = parents(state, listed)
+    assert hung[by_state["meaning"]] is None and hung[by_state["position"]] is None
+    assert hung[by_state["reason"]] == by_state["position"]
+    assert hung[by_state["example"]] == by_state["reason"]
+    assert layout(state, listed) == (0, 1, 2, 3)  # the depths, as they were
+
+
+def test_a_line_whose_parent_is_not_listed_hangs_from_the_topic():
+    """The meaning and the position were rejected at a member check (their keys still live): the reason is listed
+    alone, with no line above it."""
+    _, events = told(MEANING, SLOW, LONE)
+    rejected = (
+        ("meaning", TOPIC, 1, "nobody owns it", None),
+        ("position", "decentralization", 2, "too slow", None),
+    )
+    events += [
+        ev(4, "recap", lines=rejected),
+        ev(5, "said"),
+        ev(6, "answered", turn=5, reply="no", answers=((0, "rejection", ()), (1, "rejection", ()))),
+    ]  # fmt: skip
+    state = fold(events, _statements_read, TOPIC)
+    listed = lines(state, events)
+    assert listed == (("reason", "decentralization", 3, "the handoffs", None),)
+    assert parents(state, listed) == (None,)  # a lone reason
+    assert layout(state, listed) == (0,)
+
+
+def test_each_line_hangs_from_a_line_listed_before_it():
+    """Whatever the view, a parent comes before its children: a page can lay the tree out in one pass."""
+    for texts in ((ONCE, SLOW, TWO_REASONS, EXAMPLE), (MEANING, SLOW, LONE, EXAMPLE, BOTH_PLACES), (EXAMPLE, ONCE)):  # fmt: skip
+        state, events = told(*texts)
+        listed = lines(state, events)
+        hung = parents(state, listed)
+        assert listed and all(p is None or p < at for at, p in enumerate(hung))
+
+
+@pytest.mark.parametrize("rejected", [0, 1])
+def test_a_check_recorded_before_a_statement_appeared_once_reads_as_it_did(
+    rejected: int,
+):
+    """A member check given before the view listed statements: it showed both readings of the meaning, by their places
+    in that longer list, and the person rejected one and left the other. The fold applies the record to the lines that
+    showing holds, so the statuses are as they were; the view now lists the reading left as it is, once; and it is not
+    open again, under the analysis it was given under or under a later one that read it."""
+    old = (INNER, STANDS)
+    answers = tuple((at, "rejection" if at == rejected else "elaborated_yes", ()) for at in (0, 1))  # fmt: skip
+    events = [
+        ev(1, "said", text=ONCE),
+        ev(2, "closed"),
+        ev(3, "recap", lines=old, grammar="g-old"),
+        ev(4, "said"),
+        ev(5, "answered", turn=4, reply="no", answers=answers),
+    ]
+    state = fold(events, _statements_read, TOPIC)
+    statuses = {f.text: f.status for fills in state.fills.values() for f in fills}
+    assert statuses == {old[rejected][3]: "reopened", old[1 - rejected][3]: "confirmed"}
+    listed = lines(state, events)
+    assert listed == (old[1 - rejected],)
+    assert showings(events) == [events[2]]
+    assert not due(events, listed, 0) and not due(events, listed, 5)
+    assert corrections(events, state) == []
+
+
+@pytest.mark.parametrize(
+    "program", ["construction_games.web.server", "construction_games.study"]
+)
+def test_each_program_starts_with_no_import_circle(program: str):
+    """``recap`` reads the analysis's statements: each program that imports it starts, alone, in a new process."""
+    done = subprocess.run(
+        [sys.executable, "-m", program, "--help"],
+        capture_output=True,
+        timeout=120,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr.decode()[-2000:]
 
 
 # -- the log -----------------------------------------------------------------------------------------------------------

@@ -44,7 +44,9 @@ part. Each group is one statement:
 * the entry that stands for it is its last confirmed one, else its last. Within a key "last" is the order of arrival.
   Between keys the fold keeps no order, so it is: construction readings, then agent readings, then reply entries;
   then by key.
-* its ``keys`` are the keys of all its entries, so the children of each of those keys are its children.
+* its ``keys`` are the keys of all its entries, so the children of each of those keys are its children;
+* its ``fills`` are all its entries, in that order. A person's view lists the entry that stands (``recap.lines``),
+  and a "not quite" on it rejects every one of them (``recap.member_check``).
 
 An entry that does not count (a rejected one: reopened) is judged alone against the counted ones: it stands,
 uncounted, only when no counted entry of its state and turn is its rival. The uncounted entries left are grouped in
@@ -95,11 +97,13 @@ _AFTER = r"(?![^\W_])"
 @dataclass(frozen=True)
 class Statement:
     """One statement of a session: the entry that stands for a group of rival readings, the keys of the group's
-    entries (sorted), and whether it counts."""
+    entries (sorted), whether it counts, and every entry of the group (``fills``, in order of arrival as "Which
+    entries decide" orders them; ``fill`` is one of them)."""
 
     fill: Fill
     keys: tuple[Key, ...]
     counts: bool
+    fills: tuple[Fill, ...]
 
 
 def counts(fill: Fill) -> bool:
@@ -209,7 +213,8 @@ def statements(graph: SessionState, events: Sequence[Event]) -> list[Statement]:
         group = sorted(group, key=arrived.__getitem__)
         confirmed = [fill for fill in group if fill.status == "confirmed"]
         stands = (confirmed if counted and confirmed else group)[-1]
-        return Statement(stands, tuple(sorted({key_of[f] for f in group})), counted)
+        keys = tuple(sorted({key_of[f] for f in group}))
+        return Statement(stands, keys, counted, tuple(group))
 
     out: list[Statement] = []
     for fills in by_turn.values():
