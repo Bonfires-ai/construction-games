@@ -193,12 +193,13 @@ A grammar file is JSON, `kernel-grammar/v1`:
     {"id": "cx.reason.mid.because", "unit": "filler", "fills": "clause", "score": 0.65,
      "form": [{"slot": "h", "fills": "clause"}, "because", {"slot": "d", "fills": "clause"}],
      "meaning": [["clause-span", "?w", "?l", "?r"], ["const", "?k", "reason"],
-                 ["relation", "?g", "?k", "?w", "?h", "?d"]]}
+                 ["const", "?c", "because"], ["relation", "?g", "?k", "?c", "?w", "?h", "?d"]]}
   ],
   "examples": [
     {"text": "I support it because it is open.",
      "steps": [{"tool": "statement", "args": {"text": "I support it because it is open"}},
-               {"tool": "relation", "args": {"kind": "reason", "whole": "I support it because it is open",
+               {"tool": "relation", "args": {"kind": "reason", "word": "because",
+                                             "whole": "I support it because it is open",
                                              "head": "I support it", "text": "it is open"}}]}
   ]
 }
@@ -285,8 +286,8 @@ forms are does not decide whether it installs.
 Its tools are three of its own, added to the interview's catalogue:
 
 - `statement(text)`, for the root;
-- `relation(kind, whole, head, text)`, for a connective: the kind (reason, condition, objection, example), the whole
-  clause it spans, its head clause and its dependent clause, each as written;
+- `relation(kind, word, whole, head, text)`, for a connective: the kind (reason, condition, objection, example), the
+  person's connective word, the whole clause it spans, its head clause and its dependent clause, each as written;
 - `mark(kind, word, clause, scope, rest)`, for an operator.
 
 No argument row calls one of the seven state-change tools, and no form calls one of these three. So a form's steps
@@ -446,8 +447,9 @@ What teach gains:
   as now. Roots teach exactly as they do today, with the same draft ids.
 - **A form holds as many slots as it needs,** each of any kind the compiler accepts. What the compiler refuses, teach
   refuses with the compiler's reason.
-- **A filler's body can name a slot's head and, separately, that slot's whole text as written.** A filler with no slot
-  named X refers to its own whole span.
+- **A taught filler refers to its own whole span,** which its body may name (`{X}`), beside the words of each of its
+  slots. A filler's slot may not be named X. So a taught filler keeps the rule of 2a: a slot holds the same words
+  whoever fills it.
 - **The affordance can be stated:** the words that raise the construction's frame, any number of them, or none (it is
   then reached by its full form only). It is kept on the row, and the kernel generates the frame's parts from it.
   Unstated, it is derived as today, and such a row is stored byte for byte as today.
