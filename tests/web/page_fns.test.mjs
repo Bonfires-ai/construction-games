@@ -141,6 +141,25 @@ test("a card of a kind it does not know shows the kind as written, with no kind 
   assert.ok(!none.textContent.includes("undefined"));
 });
 
+test("a quotation holds its words in a span inside its blockquote, then the work and the passage", () => {
+  // a highlight is drawn over each of its node's boxes: a block has one, to the column's edge; the span has one per
+  // line, which ends with the words
+  const { context } = load();
+  const made = context.quotation("Words a work holds.", "An invented work", "§ 2");
+  assert.equal(made.tagName, "FIGURE");
+  assert.deepEqual(classes(made), ["quotation"]);
+  const [quote, caption] = made.children;
+  assert.equal(quote.tagName, "BLOCKQUOTE");
+  assert.equal(quote.childNodes.length, 1);
+  const [words] = quote.children;
+  assert.equal(words.tagName, "SPAN");
+  assert.deepEqual(classes(words), ["quoted"]);
+  assert.equal(words.textContent, "Words a work holds.");
+  assert.equal(quote.textContent, "Words a work holds.");
+  assert.equal(caption.tagName, "FIGCAPTION");
+  assert.equal(caption.textContent, "An invented work, § 2");
+});
+
 test("a mark does nothing and throws nothing when the library is absent", () => {
   const { context } = load();
   const drawn = context.mark(new Element("span"), "highlight");

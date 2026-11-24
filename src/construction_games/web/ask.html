@@ -192,9 +192,12 @@ function records(answer, references) {
     const entry = entries.find((found) => found.reference === reference) || {};
     return at < 0 ? null : record(answer.sentences[at], entry, answer.activation.grammar, (answer.readings || [])[at]);
   });
+  /* the records' name: their summary's words, and the list's own name, which it keeps at 1000 px and over, where the
+     summary is not shown */
+  const named = references.length === 1 ? "The record it rests on" : "The " + references.length + " records it rests on";
   const shown = el("details", { className: "records" },
-    el("summary", { className: "small", text: references.length === 1 ? "The record it rests on" : "The " + references.length + " records it rests on" }),
-    el("ol", {}, ...items),
+    el("summary", { className: "small", text: named }),
+    el("ol", { attrs: { "aria-label": named } }, ...items),
     el("p", { className: "counted soft small", text: answer.counted }));
   const shelf = { shown, chosen: false };
   shown.addEventListener("toggle", () => { if (!WIDE.matches) shelf.chosen = shown.open; });
@@ -290,10 +293,11 @@ function cleared() {
   for (const part of byId("answer").children) part.setAttribute("aria-hidden", "true");
 }
 
-/* the answer in place of the waiting indicator, then its quotations highlighted */
+/* the answer in place of the waiting indicator, then its quotations highlighted: on the words (the span quotation()
+   holds them in), so that the highlight ends with them and follows each line */
 function answered(data) {
   byId("answer").replaceChildren(...render(data));
-  for (const quote of byId("answer").querySelectorAll(".quotation blockquote")) highlight(quote);
+  for (const quote of byId("answer").querySelectorAll(".quotation blockquote > .quoted")) highlight(quote);
 }
 
 /* a question: the last answer is cleared and the waiting indicator stands where the answer will appear, its words for

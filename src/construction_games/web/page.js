@@ -54,10 +54,12 @@ function capitalised(text) {
   return text ? text.charAt(0).toUpperCase() + text.slice(1) : "";
 }
 
-/* a quotation of a work, set apart: its words, then the work and the passage */
+/* a quotation of a work, set apart: its words, then the work and the passage. The words are a span of their own
+   inside the blockquote (.quoted), which a highlight is drawn on: Rough Notation marks each box of its node, and a
+   span has one per line, ending with the words, where the block has one, to the column's edge. */
 function quotation(text, work, passage) {
   return el("figure", { className: "quotation" },
-    el("blockquote", { text }),
+    el("blockquote", {}, el("span", { className: "quoted", text })),
     el("figcaption", { text: [work, passage].filter(Boolean).join(", ") }));
 }
 

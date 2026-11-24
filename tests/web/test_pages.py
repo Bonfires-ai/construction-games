@@ -370,6 +370,33 @@ def test_a_paragraph_and_its_records_are_linked_with_the_shared_marks():
     assert "tabIndex" not in script
 
 
+def test_a_quotations_highlight_is_drawn_on_its_words_not_on_its_block():
+    """Rough Notation draws a highlight over each of its node's boxes: a blockquote has one, to the column's edge, past
+    the end of the words; the span that holds the words (``quotation`` in page.js: ``.quoted``) has one per line."""
+    script = ask_script()
+    assert re.search(
+        r'querySelectorAll\("\.quotation blockquote > \.quoted"\)\) highlight\(\w+\);',
+        script,
+    )
+    assert '.quotation blockquote")' not in script
+
+
+def test_the_records_list_is_named_as_its_summary_reads_at_every_width():
+    """At 1000 px and over the records' summary is not shown, so the list carries the same words as its name, always:
+    one sentence, written once, for both."""
+    script = ask_script()
+    named = re.search(
+        r'const (\w+) = references\.length === 1 \? "The record it rests on" : "The " \+ references\.length \+ '
+        + r'" records it rests on";',
+        script,
+    )
+    assert named is not None
+    name = named.group(1)
+    assert f'el("summary", {{ className: "small", text: {name} }})' in script
+    assert f'el("ol", {{ attrs: {{ "aria-label": {name} }} }}, ...items)' in script
+    assert script.count("records it rests on") == 1
+
+
 def test_a_record_shows_at_most_eight_readings_then_a_button_for_the_others():
     script = ask_script()
     assert "const FIRST_READINGS = 8;" in script
