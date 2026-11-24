@@ -10,20 +10,28 @@
 /*@page.css*/
 </style>
 <style>
-.sessions { display: grid; gap: 20px; }
-.session { background: var(--panel); border: 1px solid var(--edge); border-radius: var(--radius); padding: 14px; display: grid; gap: 14px; }
+.sessions { display: grid; gap: 20px; min-width: 0; }
+.session { background: var(--panel); border: 1px solid var(--edge); border-radius: var(--radius); padding: 14px; display: grid; gap: 14px; min-width: 0; }
 .session h2 { margin: 0; }
-.session .tree { gap: 10px; }
-.session .tree > li { display: grid; grid-template-columns: 1fr auto; column-gap: 8px; align-items: start; }
-.session .tree > li > details { grid-column: 1; min-width: 0; }
-.session .tree > li > button.quiet { grid-column: 2; }
-.session .instead { grid-column: 1 / -1; display: grid; gap: 6px; margin-top: 6px; }
-.tree details > summary { color: inherit; display: block; padding: 4px 0; }
-.tree details > summary::before { content: none; }
-.tree details[open] > summary .words { text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
-.behind { margin: 6px 0 4px; padding-left: 10px; border-left: 3px solid var(--line); color: var(--soft); font-size: .92rem; white-space: pre-wrap; }
+/* a session's view, one set of elements: under 720 px the indented list (the heading names the topic), at 720 px and
+   over the graph, its cards placed by the script and its curves behind them */
+.stage { position: relative; }
+.stage .root, .stage .curves { display: none; }
+.stage .tree { gap: 10px; }
+.stage .tree > li { position: relative; }
+.card .quiet { justify-self: start; margin-top: 2px; }
+.card .instead { display: grid; gap: 6px; }
 .pending { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .pending blockquote { margin: 4px 0; padding-left: 10px; border-left: 3px solid var(--accent); white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (min-width: 720px) {
+  .page { max-width: 78rem; }
+  .page > header { max-width: 44rem; }
+  /* the graph scrolls sideways inside its panel when it is wider than the panel; the page never does */
+  .scroll { overflow-x: auto; overflow-y: hidden; padding: 8px; margin: -8px; }
+  .stage .root, .stage .tree > li[class] { position: absolute; width: var(--card-width); padding-left: 0; }
+  .stage .root { display: block; }
+  .stage .curves { display: block; position: absolute; top: 0; left: 0; overflow: visible; pointer-events: none; }
+}
 </style>
 </head>
 <body>
@@ -49,36 +57,189 @@
 "use strict";
 const api = "/api/me/" + tokenOfPage();
 const byId = (id) => document.getElementById(id);
+/* a view is drawn as a graph at this width and over, as the indented list under it (the page's style holds the same
+   query) */
+const WIDE = window.matchMedia("(min-width: 720px)");
+const SVG = "http://www.w3.org/2000/svg";
+/* every session's view on the page, laid out again together */
+const views = [];
+/* a count that names each card's "You said" paragraph, which describes the card while it is open */
+let behinds = 0;
 
 function showNotice(text) {
   byId("notice").textContent = text || "";
   byId("notice").hidden = !text;
 }
 
-/* a line of the tree, the shared card, that opens on the words it was read from */
-function line(row, ...more) {
-  const shown = el("details", {}, el("summary", {}, card(row)), el("p", { className: "behind", text: row.said }));
-  const depth = Math.max(0, Math.min(4, Number(row.depth) || 0));
-  return el("li", { className: "d" + depth }, shown, ...more);
+/* a size of page.css's (--card-width, --column-gap, --row-gap), in pixels */
+function size(name) {
+  return parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name));
 }
 
-/* a line of the member check: beside it "not quite", which opens a box for what the person would say instead */
-function checkLine(row, place, changed) {
-  const box = el("textarea", { attrs: { rows: "2", "aria-label": "What you would say instead of “" + row.words + "”" } });
-  const instead = el("label", { className: "instead" },
-    el("span", { className: "soft small", text: "What would you say instead?" }), box);
-  instead.hidden = true;
-  const toggle = el("button", { className: "quiet", text: "Not quite", attrs: { type: "button", "aria-expanded": "false" } });
-  toggle.addEventListener("click", () => {
-    instead.hidden = !instead.hidden;
-    toggle.setAttribute("aria-expanded", String(!instead.hidden));
-    if (!instead.hidden) box.focus();
-    changed();
+/* one line's card (the shared card), which opens on the sentence it was read from ("You said: …") and, while the view
+   is open for a member check (changed is given), on "not quite", which opens a box for what the person would say
+   instead and marks the card. A box stays open, with its words, until "not quite" closes it, whether its card is open
+   or not and whichever way the view is drawn. */
+function lineCard(row, place, view, changed) {
+  const shown = card(row);
+  const kind = STATE_WORDS[row.state] || row.state || "";
+  shown.setAttribute("role", "button");
+  shown.setAttribute("tabindex", "0");
+  shown.setAttribute("aria-expanded", "false");
+  shown.setAttribute("aria-label", (kind ? kind + ": " : "") + "“" + row.words + "”");
+  const words = shown.querySelector(".words");
+  const item = { place, node: null, opened: false, boxOpen: false, underline: null, boxed: null };
+  const behind = row.said ? el("p", { className: "behind" }, el("b", { text: "You said: " }), row.said) : null;
+  if (behind) {
+    behinds += 1;
+    behind.id = "behind-" + behinds;
+    shown.append(behind);
+  }
+  const parts = () => {
+    if (behind) behind.hidden = !item.opened;
+    if (item.toggle) item.toggle.hidden = !(item.opened || item.boxOpen);
+    if (item.instead) item.instead.hidden = !item.boxOpen;
+  };
+  if (changed) {
+    const box = el("textarea", { attrs: { rows: "2", "aria-label": "What you would say instead of “" + row.words + "”" } });
+    const instead = el("label", { className: "instead" },
+      el("span", { className: "soft small", text: "What would you say instead?" }), box);
+    const toggle = el("button", { className: "quiet", text: "Not quite", attrs: { type: "button", "aria-expanded": "false" } });
+    toggle.addEventListener("click", () => {
+      item.boxOpen = !item.boxOpen;
+      toggle.setAttribute("aria-expanded", String(item.boxOpen));
+      parts();
+      if (item.boxOpen) {
+        box.focus();
+        item.boxed = mark(shown, "box");
+        item.boxed.show();
+      } else if (item.boxed) {
+        item.boxed.remove();
+        item.boxed = null;
+      }
+      changed();
+      view.layout();
+    });
+    Object.assign(item, { box, instead, toggle });
+    shown.append(toggle, instead);
+  }
+  const flip = () => {
+    item.opened = !item.opened;
+    shown.setAttribute("aria-expanded", String(item.opened));
+    if (behind && item.opened) shown.setAttribute("aria-describedby", behind.id);
+    else shown.removeAttribute("aria-describedby");
+    parts();
+    if (item.opened) {
+      item.underline = mark(words, "underline");
+      item.underline.show();
+    } else if (item.underline) {
+      item.underline.remove();
+      item.underline = null;
+    }
+    view.layout();
+  };
+  /* "not quite" and its box are in the card, and do not open or close it */
+  shown.addEventListener("click", (event) => {
+    if (item.toggle && (item.toggle.contains(event.target) || item.instead.contains(event.target))) return;
+    flip();
   });
-  const shown = line(row, toggle, instead);
-  shown.dataset.place = String(place);
-  return shown;
+  shown.addEventListener("keydown", (event) => {
+    if (event.target !== shown || (event.key !== "Enter" && event.key !== " ")) return;
+    event.preventDefault();
+    flip();
+  });
+  parts();
+  item.node = el("li", { className: "d" + Math.max(0, Math.min(4, Number(row.depth) || 0)) }, shown);
+  return item;
 }
+
+/* a session's view from its lines (rows): the topic's card, then a card per line in the order the server lists them
+   (the tree's order, which the member check names lines by), one set of elements whichever way it is drawn. At 720 px
+   and over they are placed as a graph: a card's column is its depth in the tree, its top is tidy's, and a curve joins
+   it to the card it hangs from (its line's parent, or the topic). Under 720 px they are the indented list and nothing
+   is placed. While the view is open for a check (changed is given), what it would send is notQuite(). */
+function viewOf(session, rows, changed) {
+  const view = {};
+  const items = rows.map((row, place) => lineCard(row, place, view, changed));
+  const root = el("div", { className: "root", text: capitalised(session.topic), attrs: { "aria-hidden": "true" } });
+  const nodes = [root, ...items.map((item) => item.node)];
+  /* node 0 is the topic, node i + 1 the line at place i; a line whose parent is not listed before it hangs from the
+     topic */
+  const tree = [{ parent: null }, ...rows.map((row, place) => ({
+    parent: Number.isInteger(row.parent) && row.parent >= 0 && row.parent < place ? row.parent + 1 : 0,
+  }))];
+  const depth = [];
+  tree.forEach(({ parent }, at) => depth.push(parent === null ? 0 : depth[parent] + 1));
+  const curves = document.createElementNS(SVG, "svg");
+  curves.setAttribute("class", "curves");
+  curves.setAttribute("aria-hidden", "true");
+  curves.addEventListener("animationend", () => curves.classList.add("drawn"));  // drawn once: never again
+  const paths = rows.map((row) => {
+    const path = document.createElementNS(SVG, "path");
+    path.setAttribute("class", KINDS.includes(row.state) ? "curve kind-" + row.state : "curve");
+    path.setAttribute("pathLength", "1");
+    return path;
+  });
+  const stage = el("div", { className: "stage" }, curves, root, el("ol", { className: "tree" }, ...items.map((item) => item.node)));
+  view.layout = () => {
+    if (!WIDE.matches) {
+      for (const node of nodes) {
+        node.style.left = "";
+        node.style.top = "";
+      }
+      stage.style.width = "";
+      stage.style.height = "";
+      return;
+    }
+    const width = size("--card-width");
+    const across = width + size("--column-gap");
+    const heights = nodes.map((node) => node.offsetHeight);
+    const top = tidy(tree, heights, size("--row-gap"));
+    nodes.forEach((node, at) => {
+      node.style.left = depth[at] * across + "px";
+      node.style.top = top[at] + "px";
+    });
+    const wide = (Math.max(...depth) + 1) * across - (across - width);
+    const tall = Math.max(...nodes.map((node, at) => top[at] + heights[at]));
+    stage.style.width = wide + "px";
+    stage.style.height = tall + "px";
+    curves.setAttribute("width", String(wide));
+    curves.setAttribute("height", String(tall));
+    paths.forEach((path, place) => {
+      const from = tree[place + 1].parent;
+      const x1 = depth[from] * across + width;
+      const y1 = top[from] + heights[from] / 2;
+      const x2 = depth[place + 1] * across;
+      const y2 = top[place + 1] + heights[place + 1] / 2;
+      const bend = (x2 - x1) / 2;
+      const d = `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`;
+      path.setAttribute("d", d);
+      path.style.setProperty("d", `path("${d}")`);  // where the browser can, the curve moves with its card
+    });
+    if (!curves.childElementCount) curves.append(...paths);  // the first time the graph is drawn
+  };
+  view.notQuite = () => items.filter((item) => item.boxOpen)
+    .map((item) => ({ line: item.place, instead: item.box.value.trim() }));
+  view.lock = () => {
+    for (const control of stage.querySelectorAll("button")) control.disabled = true;
+    for (const box of stage.querySelectorAll("textarea")) box.readOnly = true;
+  };
+  view.panel = el("div", { className: "scroll" }, stage);
+  views.push(view);
+  return view;
+}
+
+function layoutAll() {
+  for (const view of views) view.layout();
+}
+
+/* at most once a frame, however often the window is resized */
+let framed = 0;
+function relayout() {
+  if (!framed) framed = requestAnimationFrame(() => { framed = 0; layoutAll(); });
+}
+window.addEventListener("resize", relayout);
+WIDE.addEventListener("change", layoutAll);
 
 /* what the person wrote instead of a line, which no reading holds yet: their own words, so that they do not vanish */
 function pending(rows) {
@@ -92,46 +253,43 @@ function pending(rows) {
 
 const SAID = { kept: "You said this is your view.", corrected: "You sent corrections to this view." };
 
-/* what a session that takes no check says under its tree */
-function note(session) {
-  if (!session.lines.length) {
+/* what a session that takes no check says under its view */
+function note(session, rows) {
+  if (!rows.length) {
     return session.checked ? "You said none of these lines was quite your view. Thank you: that is recorded."
       : "We have not read a view from this conversation yet.";
   }
   return session.checked ? SAID[session.checked] + " You have looked this over." : "";
 }
 
-/* one finished session: a line while the analysis has not covered it; then its tree, which is the member check while
-   the view is open for one: one button for the whole session, sent once */
+/* one finished session: a line while the analysis has not covered it; then its view, which is the member check while
+   it is open for one: one button for the whole session, sent once */
 function sessionPanel(session) {
   const head = el("h2", { text: capitalised(session.topic) });
   if (!session.ready) {
     return el("section", { className: "session" }, head,
       el("p", { text: "Your view will be ready to look over once the material has been analysed." }));
   }
-  if (!session.open) {
+  const rows = session.lines || [];
+  if (!session.open || !rows.length) {
     return el("section", { className: "session" }, head,
-      el("ol", { className: "tree" }, ...session.lines.map((row) => line(row))),
+      rows.length ? viewOf(session, rows, null).panel : null,
       pending(session.pending),
-      el("p", { className: "soft small", text: note(session) }));
+      el("p", { className: "soft small", text: note(session, rows) }));
   }
   const send = el("button", { className: "primary", text: "That is my view", attrs: { type: "button" } });
   const said = el("p", { className: "soft small", attrs: { role: "status" } });
   said.hidden = true;
-  const tree = el("ol", { className: "tree" });
-  const open = () => Array.from(tree.children)
-    .filter((row) => !row.querySelector(".instead").hidden)
-    .map((row) => ({ line: Number(row.dataset.place), instead: row.querySelector("textarea").value.trim() }));
-  const label = () => { send.textContent = open().length ? "Send my corrections" : "That is my view"; };
-  tree.append(...session.lines.map((row, place) => checkLine(row, place, label)));
+  const view = viewOf(session, rows, () => {
+    send.textContent = view.notQuite().length ? "Send my corrections" : "That is my view";
+  });
   send.addEventListener("click", async () => {
     send.disabled = true;
-    const body = { topic: session.topic, nth: session.nth, shown: session.shown, not_quite: open() };
+    const body = { topic: session.topic, nth: session.nth, shown: session.shown, not_quite: view.notQuite() };
     const { status, data } = await call("POST", api + "/check", body);
     if (data && data.checked) {
       // sent once: the session stays exactly as the person left it, and can no longer be changed
-      for (const control of tree.querySelectorAll("button")) control.disabled = true;
-      for (const box of tree.querySelectorAll("textarea")) box.readOnly = true;
+      view.lock();
       send.hidden = true;
       said.textContent = "Thank you. " + SAID[data.checked];
       said.hidden = false;
@@ -146,7 +304,7 @@ function sessionPanel(session) {
   const again = session.checked
     ? el("p", { className: "soft small", text: "The analysis has read more since you last looked. Please look again." })
     : null;
-  return el("section", { className: "session" }, head, again, tree, pending(session.pending), el("div", {}, send), said);
+  return el("section", { className: "session" }, head, again, view.panel, pending(session.pending), el("div", {}, send), said);
 }
 
 (async () => {
@@ -154,6 +312,8 @@ function sessionPanel(session) {
   if (!data || !data.sessions) return showNotice((data && data.notice) || TRY_AGAIN);
   byId("sessions").replaceChildren(...data.sessions.map(sessionPanel));
   byId("nothing").hidden = data.sessions.length > 0;
+  layoutAll();  // the cards are in the page: their heights can be read
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(layoutAll);
 })();
 </script>
 </body>

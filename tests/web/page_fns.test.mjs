@@ -259,3 +259,35 @@ test("reduced motion is read from the media query", () => {
   assert.equal(load().context.reducedMotion(), false);
   assert.equal(load({ reduce: true }).context.reducedMotion(), true);
 });
+
+// tidy, the layout of a view's graph. Its result is made an array of this realm, so that deepEqual compares the
+// values and not the prototypes of two realms.
+const tidy = (nodes, heights, gap) => [...load().context.tidy(nodes, heights, gap)];
+
+test("a parent sits at the middle of its children", () => {
+  const top = tidy([{parent: null}, {parent: 0}, {parent: 0}], [40, 60, 60], 10);
+  assert.deepEqual(top, [45, 0, 70]);            // children span 0..130; the parent's middle is at 65
+});
+test("a tall parent keeps its short only child centred on it", () => {
+  assert.deepEqual(tidy([{parent: null}, {parent: 0}], [100, 20], 10), [0, 40]);
+});
+test("no two cards of one column overlap, whatever the heights", () => {
+  const nodes = [{parent: null}, {parent: 0}, {parent: 1}, {parent: 1}, {parent: 0}, {parent: 4}];
+  const heights = [30, 300, 20, 20, 30, 500];
+  const top = tidy(nodes, heights, 14);
+  // depth: 0 | 1,4 | 2,3,5
+  for (const column of [[1, 4], [2, 3, 5]])
+    for (let i = 1; i < column.length; i++)
+      assert.ok(top[column[i]] >= top[column[i - 1]] + heights[column[i - 1]] + 14);
+});
+test("one node alone is at the top", () => assert.deepEqual(tidy([{parent: null}], [50], 14), [0]));
+
+test("nodes at the top level are stacked in order", () => {
+  assert.deepEqual(tidy([{ parent: null }, { parent: null }], [20, 30], 10), [0, 30]);
+});
+
+test("a child listed after a later sibling of its parent still sits by its parent", () => {
+  // a parent always comes before its children, not always right before them
+  const top = tidy([{ parent: null }, { parent: 0 }, { parent: 0 }, { parent: 1 }], [20, 20, 20, 60], 10);
+  assert.deepEqual(top, [35, 20, 70, 0]);
+});

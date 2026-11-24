@@ -189,3 +189,36 @@ function waiting(text) {
   const dot = () => el("span", { className: "dot", attrs: { "aria-hidden": "true" } });
   return el("span", { className: "wait" }, el("span", { className: "sr", text }), dot(), dot(), dot());
 }
+
+/* -- the graph of my view (me.html) ------------------------------------------------------------------------------ */
+
+/* the top of each card of a tree laid out down the page: nodes[i] is {parent}, the place of the node it hangs from
+   (null at the top level), a parent always before its children; heights[i] is its card's height. A node with children
+   sits at the middle of the span of its children; siblings are stacked in order with gap between their spans; a
+   node's span is the larger of its own height and its children's total. Nodes at the top level are stacked as
+   siblings are. Which column a node is in (its depth) is the caller's. */
+function tidy(nodes, heights, gap) {
+  const under = nodes.map(() => []);
+  const level = [];
+  nodes.forEach((node, at) => {
+    const parent = node ? node.parent : null;
+    (Number.isInteger(parent) && parent >= 0 && parent < at ? under[parent] : level).push(at);
+  });
+  const inner = nodes.map(() => 0);
+  const span = nodes.map(() => 0);
+  for (let at = nodes.length - 1; at >= 0; at -= 1) {  // children come after their parent: they are measured first
+    inner[at] = under[at].reduce((sum, child) => sum + span[child], 0) + gap * Math.max(0, under[at].length - 1);
+    span[at] = Math.max(heights[at], inner[at]);
+  }
+  const top = nodes.map(() => 0);
+  const stack = (group, from) => {
+    let at = from;
+    for (const node of group) {
+      top[node] = at + (span[node] - heights[node]) / 2;
+      stack(under[node], at + (span[node] - inner[node]) / 2);
+      at += span[node] + gap;
+    }
+  };
+  stack(level, 0);
+  return top;
+}

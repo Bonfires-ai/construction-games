@@ -107,6 +107,49 @@ def test_a_line_of_my_view_is_built_with_the_shared_card():
     assert 'class="card' not in page and 'className: "card' not in page
 
 
+def test_my_view_holds_one_media_query_at_720px_and_no_other_width():
+    """The graph at 720 px and over, the list under it: one query in the page's style, the same one in its script,
+    which chooses the rendering by it; the shared style names no width."""
+    page = (server.HERE / "me.html").read_text(encoding="utf-8")
+    assert re.findall(r"@media\s*([^{]*?)\s*\{", own_styles("me")) == [
+        "(min-width: 720px)"
+    ]
+    assert re.findall(r"matchMedia\(\"([^\"]*)\"\)", page) == ["(min-width: 720px)"]
+    css = (server.HERE / "page.css").read_text(encoding="utf-8")
+    assert not re.search(r"@media[^{]*width", css)
+
+
+@pytest.mark.parametrize("name", ("innerHTML", "outerHTML", "insertAdjacentHTML"))
+def test_my_view_puts_no_text_in_as_markup(name: str):
+    assert name not in (server.HERE / "me.html").read_text(encoding="utf-8")
+
+
+def test_my_views_graph_and_list_are_built_from_one_reading_of_its_lines():
+    """One set of cards per session, whichever way it is drawn: the page reads a session's lines in one place."""
+    page = (server.HERE / "me.html").read_text(encoding="utf-8")
+    assert page.count("session.lines") == 1
+
+
+def test_the_graphs_sizes_are_defined_once_in_the_shared_style_and_read_by_the_page():
+    css = (server.HERE / "page.css").read_text(encoding="utf-8")
+    page = (server.HERE / "me.html").read_text(encoding="utf-8")
+    for name in ("--card-width", "--column-gap", "--row-gap"):
+        assert css.count(f"{name}:") == 1
+        assert f'"{name}"' in page
+
+
+def test_a_curve_is_dashed_only_where_motion_is_welcome():
+    """A curve draws itself as a dash that runs out. Under reduced motion no animation runs, so a dash set there would
+    leave the curve undrawn: the dash is set only where motion is welcome."""
+    css = (server.HERE / "page.css").read_text(encoding="utf-8")
+    welcome = re.search(
+        r"@media \(prefers-reduced-motion: no-preference\) \{(.*?)\n\}", css, re.S
+    )
+    assert welcome is not None
+    assert ".curve" in welcome.group(1) and "stroke-dasharray" in welcome.group(1)
+    assert css.count("stroke-dasharray") == welcome.group(1).count("stroke-dasharray")
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not on the path")
 def test_the_shared_scripts_functions_pass_their_node_tests():
     node = shutil.which("node")
