@@ -396,9 +396,10 @@ function grid(given) {
 
 /* the grid in its frame, named by the line above it. Where the grid is wider than the column (a phone) the frame
    scrolls sideways, never the page, and is then a tab stop, so that the keyboard can scroll it too; it is measured
-   again whenever it or the grid changes size. A place that takes the focus is scrolled into sight clear of the
+   again whenever it or the grid changes size. A place the keyboard focuses is scrolled into sight clear of the
    topics' column, which stays in place over the places scrolling under it, with 6 px left for its focus ring: the
-   browser scrolls a focused place only to the frame's edge, and not at all while part of it shows. */
+   browser scrolls a focused place only to the frame's edge, and not at all while part of it shows. A place pressed
+   (mouse, touch) is left where it is: moved between the press and the click, it would lose the click. */
 function framed(table) {
   const frame = el("div", { className: "map-frame", attrs: { role: "region", "aria-labelledby": "map-intro" } }, table);
   const fits = () => {
@@ -406,7 +407,7 @@ function framed(table) {
     else frame.removeAttribute("tabindex");
   };
   frame.addEventListener("focusin", (event) => {
-    if (event.target === frame) return;
+    if (event.target === frame || !event.target.matches(":focus-visible")) return;
     const shown = event.target.getBoundingClientRect();
     const fixed = table.querySelector("th").getBoundingClientRect().right;
     const edge = frame.getBoundingClientRect().right;

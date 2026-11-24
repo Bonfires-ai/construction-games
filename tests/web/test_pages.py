@@ -504,7 +504,9 @@ def test_the_map_is_as_wide_as_the_question_box_and_scrolls_sideways_in_its_own_
 
 def test_a_focused_place_is_brought_into_sight_clear_of_the_topics_column():
     """The topics' column stays in place over the places that scroll under it, and the browser scrolls a focused place
-    only to the frame's edge (or not at all when part of it shows): the frame scrolls it clear of both itself."""
+    only to the frame's edge (or not at all when part of it shows): the frame scrolls it clear of both itself. Only
+    for a focus the keyboard gave: a place pressed where it is cut off would move from under the finger between the
+    press and the click, and the click would be lost."""
     script = ask_script()
     focused = re.search(
         r'frame\.addEventListener\("focusin", \(event\) => \{(.*?)\n  \}\);',
@@ -512,6 +514,10 @@ def test_a_focused_place_is_brought_into_sight_clear_of_the_topics_column():
         re.S,
     )
     assert focused is not None
+    assert re.match(
+        r'\s*if \(event\.target === frame \|\| !event\.target\.matches\(":focus-visible"\)\) return;',
+        focused.group(1),
+    )
     assert 'table.querySelector("th").getBoundingClientRect().right' in focused.group(1)
     assert "frame.scrollLeft -= " in focused.group(1)
     assert "frame.scrollLeft += " in focused.group(1)
