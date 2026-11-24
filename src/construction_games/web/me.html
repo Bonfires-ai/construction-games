@@ -21,11 +21,17 @@
 .stage .tree > li { position: relative; }
 .card .quiet { justify-self: start; margin-top: 2px; }
 .card .instead { display: grid; gap: 6px; }
+/* a box grows with what is typed in it (the script sets its height) up to this, then scrolls */
+.card .instead textarea { max-height: 14rem; overflow-y: auto; }
 .pending { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .pending blockquote { margin: 4px 0; padding-left: 10px; border-left: 3px solid var(--accent); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* what the page says above the view: of lines above the list, of cards above the graph */
+.intro-graph { display: none; }
 @media (min-width: 720px) {
   .page { max-width: 78rem; }
   .page > header { max-width: 44rem; }
+  .intro-graph { display: block; }
+  .intro-list { display: none; }
   /* the graph scrolls sideways inside its panel when it is wider than the panel; the page never does */
   .scroll { overflow-x: auto; overflow-y: hidden; padding: 8px; margin: -8px; }
   .stage .root, .stage .tree > li[class] { position: absolute; width: var(--card-width); padding-left: 0; }
@@ -38,7 +44,8 @@
 <main class="page">
   <header>
     <h1>Here is how we have understood you</h1>
-    <p class="soft">In your own words. Tap a line to see what you said. If a line is not quite your view, say so, and what you would say instead.</p>
+    <p class="soft intro-list">In your own words. Tap a line to see what you said. If a line is not quite your view, say so, and what you would say instead.</p>
+    <p class="soft intro-graph">In your own words. Each card is something you said; a line joins it to what it is about. Open a card to see the sentence it comes from, or to say it is not quite your view.</p>
   </header>
   <p id="notice" class="notice" role="status" hidden></p>
   <div id="sessions" class="sessions"></div>
@@ -63,8 +70,8 @@ const WIDE = window.matchMedia("(min-width: 720px)");
 const SVG = "http://www.w3.org/2000/svg";
 /* every session's view on the page, laid out again together */
 const views = [];
-/* a count that names each card's "You said" paragraph, which describes the card while it is open */
-let behinds = 0;
+/* a count that names the parts a card's buttons open (aria-controls) */
+let partCount = 0;
 
 function showNotice(text) {
   byId("notice").textContent = text || "";
@@ -76,23 +83,43 @@ function size(name) {
   return parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name));
 }
 
-/* one line's card (the shared card), which opens on the sentence it was read from ("You said: …") and, while the view
-   is open for a member check (changed is given), on "not quite", which opens a box for what the person would say
-   instead and marks the card. A box stays open, with its words, until "not quite" closes it, whether its card is open
-   or not and whichever way the view is drawn. */
+/* a part a card's button opens, named for its aria-controls */
+function partId(node) {
+  partCount += 1;
+  node.id = "card-part-" + partCount;
+  return node.id;
+}
+
+/* a box as tall as what is typed in it, up to the max-height of the page's style, past which it scrolls; true when
+   its height changed */
+function fit(box) {
+  const was = box.style.height;
+  box.style.height = "auto";
+  box.style.height = box.scrollHeight + box.offsetHeight - box.clientHeight + "px";
+  return box.style.height !== was;
+}
+
+/* no arrive() on this page: a card's parts are shown and hidden, never added or taken away, so a box keeps its words */
+
+/* one line's card. The shared card stays a plain container; here its kind and words are moved into a button (the
+   opener) that opens the card on the sentence it was read from ("You said: …") and, while the view is open for a
+   member check (changed is given), on "not quite", a button beside it that opens a box for what the person would say
+   instead and marks the card. Nothing interactive is inside anything interactive. A box stays open, with its words,
+   until "not quite" closes it, whether its card is open or not and whichever way the view is drawn, and it grows with
+   what is typed in it. */
 function lineCard(row, place, view, changed) {
   const shown = card(row);
+  shown.classList.add("opens");
   const kind = STATE_WORDS[row.state] || row.state || "";
-  shown.setAttribute("role", "button");
-  shown.setAttribute("tabindex", "0");
-  shown.setAttribute("aria-expanded", "false");
-  shown.setAttribute("aria-label", (kind ? kind + ": " : "") + "“" + row.words + "”");
   const words = shown.querySelector(".words");
+  const opener = el("button", { className: "opener", attrs: { type: "button", "aria-expanded": "false",
+    "aria-label": (kind ? kind + ": " : "") + "“" + row.words + "”" } }, ...Array.from(shown.childNodes));
+  shown.append(opener);
   const item = { place, node: null, opened: false, boxOpen: false, underline: null, boxed: null };
+  const opens = [];
   const behind = row.said ? el("p", { className: "behind" }, el("b", { text: "You said: " }), row.said) : null;
   if (behind) {
-    behinds += 1;
-    behind.id = "behind-" + behinds;
+    opens.push(partId(behind));
     shown.append(behind);
   }
   const parts = () => {
@@ -105,6 +132,11 @@ function lineCard(row, place, view, changed) {
     const instead = el("label", { className: "instead" },
       el("span", { className: "soft small", text: "What would you say instead?" }), box);
     const toggle = el("button", { className: "quiet", text: "Not quite", attrs: { type: "button", "aria-expanded": "false" } });
+    opens.push(partId(toggle));
+    toggle.setAttribute("aria-controls", partId(instead));
+    box.addEventListener("input", () => {
+      if (fit(box)) view.layout();
+    });
     toggle.addEventListener("click", () => {
       item.boxOpen = !item.boxOpen;
       toggle.setAttribute("aria-expanded", String(item.boxOpen));
@@ -123,11 +155,10 @@ function lineCard(row, place, view, changed) {
     Object.assign(item, { box, instead, toggle });
     shown.append(toggle, instead);
   }
+  if (opens.length) opener.setAttribute("aria-controls", opens.join(" "));
   const flip = () => {
     item.opened = !item.opened;
-    shown.setAttribute("aria-expanded", String(item.opened));
-    if (behind && item.opened) shown.setAttribute("aria-describedby", behind.id);
-    else shown.removeAttribute("aria-describedby");
+    opener.setAttribute("aria-expanded", String(item.opened));
     parts();
     if (item.opened) {
       item.underline = mark(words, "underline");
@@ -138,15 +169,10 @@ function lineCard(row, place, view, changed) {
     }
     view.layout();
   };
-  /* "not quite" and its box are in the card, and do not open or close it */
+  opener.addEventListener("click", flip);
+  /* for a mouse, the card's own padding opens and closes it too */
   shown.addEventListener("click", (event) => {
-    if (item.toggle && (item.toggle.contains(event.target) || item.instead.contains(event.target))) return;
-    flip();
-  });
-  shown.addEventListener("keydown", (event) => {
-    if (event.target !== shown || (event.key !== "Enter" && event.key !== " ")) return;
-    event.preventDefault();
-    flip();
+    if (event.target === shown) flip();
   });
   parts();
   item.node = el("li", { className: "d" + Math.max(0, Math.min(4, Number(row.depth) || 0)) }, shown);
@@ -182,6 +208,7 @@ function viewOf(session, rows, changed) {
   });
   const stage = el("div", { className: "stage" }, curves, root, el("ol", { className: "tree" }, ...items.map((item) => item.node)));
   view.layout = () => {
+    for (const item of items) if (item.boxOpen) fit(item.box);  // its words wrap again at a new width
     if (!WIDE.matches) {
       for (const node of nodes) {
         node.style.left = "";
@@ -220,9 +247,11 @@ function viewOf(session, rows, changed) {
   };
   view.notQuite = () => items.filter((item) => item.boxOpen)
     .map((item) => ({ line: item.place, instead: item.box.value.trim() }));
-  view.lock = () => {
-    for (const control of stage.querySelectorAll("button")) control.disabled = true;
-    for (const box of stage.querySelectorAll("textarea")) box.readOnly = true;
+  view.lock = () => {  // "not quite" and the boxes; the cards still open, to read what was said
+    for (const item of items) {
+      if (item.toggle) item.toggle.disabled = true;
+      if (item.box) item.box.readOnly = true;
+    }
   };
   view.panel = el("div", { className: "scroll" }, stage);
   views.push(view);

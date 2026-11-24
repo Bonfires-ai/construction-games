@@ -107,6 +107,37 @@ def test_a_line_of_my_view_is_built_with_the_shared_card():
     assert 'class="card' not in page and 'className: "card' not in page
 
 
+def test_a_card_of_my_view_is_no_button_its_kind_and_words_are():
+    """Nothing interactive inside anything interactive: the card is a plain container; the kind and the words are a
+    real button that opens it, beside "not quite" (a button) and its box (a textarea)."""
+    page = (server.HERE / "me.html").read_text(encoding="utf-8")
+    assert 'role="button"' not in page and '"role", "button"' not in page
+    assert '"tabindex"' not in page and "tabIndex" not in page
+    assert re.search(
+        r'el\("button", \{ className: "opener", attrs: \{ type: "button"', page
+    )
+
+
+#: what the page says above the view, at 720 px and over (the graph) and under it (the list)
+INTRO_GRAPH = (
+    "In your own words. Each card is something you said; a line joins it to what it is about. Open a card to see "
+    "the sentence it comes from, or to say it is not quite your view."
+)
+INTRO_LIST = (
+    "In your own words. Tap a line to see what you said. If a line is not quite your view, say so, and what you "
+    "would say instead."
+)
+
+
+def test_my_view_says_cards_above_the_graph_and_lines_above_the_list():
+    page = (server.HERE / "me.html").read_text(encoding="utf-8")
+    graph = re.search(r'<p class="soft intro-graph">([^<]*)</p>', page)
+    listed = re.search(r'<p class="soft intro-list">([^<]*)</p>', page)
+    assert graph is not None and graph.group(1) == INTRO_GRAPH
+    assert listed is not None and listed.group(1) == INTRO_LIST
+    assert "a line joins it" not in listed.group(1)
+
+
 def test_my_view_holds_one_media_query_at_720px_and_no_other_width():
     """The graph at 720 px and over, the list under it: one query in the page's style, the same one in its script,
     which chooses the rendering by it; the shared style names no width."""

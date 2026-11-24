@@ -160,9 +160,13 @@ details[open] > summary::before { content: "▾"; }
   white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .card .behind b { font-weight: 600; color: var(--ink); }
-/* a card that opens (my view) */
-.card[role="button"] { cursor: pointer; }
-.card[role="button"]:hover { border-color: var(--tone, var(--accent)); }
+/* a card that opens (my view): its kind and words are the button that opens it (the opener), drawn as the card's own
+   text, with no button of its own to see; the focus ring is the shared one */
+.card .opener {
+  display: grid; gap: 4px; width: 100%; margin: 0; padding: 0; border: 0; border-radius: 4px;
+  background: none; text-align: left; cursor: pointer;
+}
+.card.opens:hover { border-color: var(--tone, var(--accent)); }
 
 /* my view as a graph (me.html places the cards, by --card-width, --column-gap and --row-gap): the topic at the root;
    a curve from each card to the one it hangs from, in the card's tone, drawn once as the graph first appears (over
