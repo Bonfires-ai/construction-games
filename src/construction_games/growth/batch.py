@@ -577,10 +577,12 @@ def _requests(
 
 
 def _stood(events: Sequence[Event]) -> set[Identity]:
-    """The identities of the lines the session's member checks put to the person: every line of a showing (a ``recap``
-    event) whose answer is recorded with at least one answer (``state.paired``, ``state.records``). A showing with no
-    record put nothing the person stood by. An entry among them that is still proposed or confirmed stood through the
-    member check: the person saw it and did not reject or correct it."""
+    """The identities of the lines of the session's member checks: every line of a showing (a ``recap`` event) whose
+    answer is recorded with at least one answer (``state.paired``, ``state.records``). Those are the lines it showed the
+    person (its first ``lines_shown``; all of them in a showing logged before it said so) and, after them, the rivals
+    rejected with a rejected line, which it did not show. A showing with no record put nothing the person stood by. An
+    entry among them that is still proposed or confirmed stood through the member check: the person saw it and did not
+    reject or correct it. A rival never is one: it was rejected, so it is reopened."""
     if not events:
         return set()
     topic = events[0].topic

@@ -968,6 +968,28 @@ def test_a_line_looked_over_twice_counts_once_by_its_latest_answer(tmp_path: Pat
     )
 
 
+@pytest.mark.parametrize(
+    ("shown", "counted"),
+    [
+        (None, "Lines looked over: 0 kept, 0 corrected, 2 rejected."),
+        (1, "Lines looked over: 0 kept, 0 corrected, 1 rejected."),
+    ],
+)
+def test_only_the_lines_a_showing_showed_are_counted(
+    tmp_path: Path, shown: int | None, counted: str
+):
+    """A showing says how many of its lines it showed (``lines_shown``): the rest are the readings rejected with a
+    rejected line, never shown, and are not counted. A showing recorded without it showed every line (a log from
+    before it existed): both rejections count, as before."""
+    means, slow = LINES
+    events = showing("s-1", 4, (means, slow), ("rejection", "rejection"))
+    events[0] = replace(events[0], lines_shown=shown)
+    logged(tmp_path, *finished("s-1", "p-1"), *events)
+    (held,) = InputLog(tmp_path / "logs" / "s-1.jsonl").events()[3:4]
+    assert (held.kind, held.lines_shown) == ("recap", shown)
+    assert counted in study.report(tmp_path)
+
+
 def test_the_report_before_any_analysis_says_so(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ):

@@ -15,8 +15,10 @@ Eight kinds of event are logged (a ninth, ``reflected``, is read and never writt
 * ``recap``: a showing of the person's view at their member check, after the interview; ``lines`` names each line
   shown by its identity's parts: ``(state, about, turn, text, to)``, in the order shown (``recap.lines``), then the
   readings rejected with a line the person rejected, which were not shown (``recap.rivals``: the other readings of
-  that line's statement). A showing from before a line was a statement names one line per reading. (A log from before
-  the two phases holds one before its close: the interviewer's recap, answered by a typed reply.)
+  that line's statement); ``lines_shown`` is how many of ``lines`` were shown (the first ones). A showing logged
+  before ``lines_shown`` has none: it showed every line it names (one per reading, before a line was a statement).
+  ``lines_shown`` is written only when it is set, so no other event's line changes. (A log from before the two
+  phases holds one before its close: the interviewer's recap, answered by a typed reply.)
 * ``answered``: what the person answered of a showing's lines, recorded once, when the member check was given,
   right after its ``said`` event and before its grades: ``turn`` is that event's ``seq``, ``reply`` is ``yes`` (that
   is my view) or ``no`` (some line is not quite right) and ``answers``, per line, ``(index, grade, names)``: the
@@ -110,6 +112,7 @@ class Event:
     reply: str | None = None
     answers: tuple[Answer, ...] | None = None
     chosen: bool | None = None
+    lines_shown: int | None = None
 
 
 def _str(row: dict[str, object], name: str) -> str:
@@ -225,7 +228,19 @@ def _event(row: dict[str, object]) -> Event:
         reply=_optional_str(row, "reply"),
         answers=_answers(row),
         chosen=_optional_bool(row, "chosen"),
+        lines_shown=None
+        if row.get("lines_shown") is None
+        else _int(row.get("lines_shown"), "lines_shown"),
     )
+
+
+def _row(event: Event) -> dict[str, object]:
+    """``event`` as its log line holds it: every field, but ``lines_shown`` only when it is set, so that every other
+    event, and every line of a log written before the field existed, is written as it was then, byte for byte."""
+    row = asdict(event)
+    if row["lines_shown"] is None:
+        del row["lines_shown"]
+    return row
 
 
 def _parse(line: str) -> dict[str, object]:
@@ -252,7 +267,7 @@ class InputLog:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._cut_torn_tail()
         text = "".join(
-            json.dumps(asdict(event), ensure_ascii=False) + "\n" for event in events
+            json.dumps(_row(event), ensure_ascii=False) + "\n" for event in events
         )
         with self.path.open("ab", buffering=0) as handle:
             _ = handle.write(text.encode("utf-8"))

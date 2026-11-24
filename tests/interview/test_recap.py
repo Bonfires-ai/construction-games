@@ -6,6 +6,7 @@ Every test runs without the engine, on the harness tests' fake reader and invent
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -465,3 +466,45 @@ def test_a_recap_event_and_a_carried_question_round_trip(tmp_path: Path):
     for event in (recap, asked, answered):
         log.append(event)
     assert log.events() == [recap, asked, answered]
+
+
+def test_how_many_lines_a_showing_showed_survives_a_write_and_a_read(tmp_path: Path):
+    log = InputLog(tmp_path / "log.jsonl")
+    shown = (STANDS, INNER)
+    recap = ev(3, "recap", lines=shown, lines_shown=1, grammar="g-test")
+    log.append(recap)
+    (held,) = log.events()
+    assert held == recap and held.lines_shown == 1
+
+
+#: a showing and a turn as a log recorded them before a showing said how many lines it showed: every field, no
+#: ``lines_shown``
+OLDER_LINES = (
+    {"kind": "recap", "session": SESSION, "person": PERSON, "topic": TOPIC, "seq": 3, "text": None, "state": None,
+     "about": None, "span": None, "model": None, "to": None, "turn": None, "grade": None, "constructions": None,
+     "grammar": "g-old", "lines": [list(INNER), list(STANDS)], "reply": None, "answers": None, "chosen": None},
+    {"kind": "said", "session": SESSION, "person": PERSON, "topic": TOPIC, "seq": 4, "text": "it’s “mine”",
+     "state": None, "about": None, "span": None, "model": None, "to": None, "turn": None, "grade": None,
+     "constructions": None, "grammar": None, "lines": None, "reply": None, "answers": None, "chosen": None},
+)  # fmt: skip
+
+
+def test_an_older_log_reads_with_no_count_of_lines_shown_and_is_written_again_byte_for_byte(
+    tmp_path: Path,
+):
+    older = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in OLDER_LINES)
+    path = tmp_path / "older.jsonl"
+    _ = path.write_text(older, encoding="utf-8")
+    events = InputLog(path).events()
+    assert [e.lines_shown for e in events] == [None, None]  # every line was shown
+    again = InputLog(tmp_path / "again.jsonl")
+    again.extend(events)
+    assert again.path.read_bytes() == path.read_bytes()
+
+
+def test_a_count_of_lines_shown_that_is_not_an_integer_is_refused(tmp_path: Path):
+    path = tmp_path / "bad.jsonl"
+    row = {**OLDER_LINES[0], "lines_shown": "1"}
+    _ = path.write_text(json.dumps(row) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="lines_shown"):
+        _ = InputLog(path).events()

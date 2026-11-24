@@ -34,7 +34,8 @@ its rivals are left as they are. In one write (``InputLog.extend``: the whole ch
 logs:
 
 * a ``recap`` event: the lines as they were shown, with the reader's grammar hash, then the rivals of the lines the
-  person rejected (never shown: the lines of the statements they rejected);
+  person rejected (never shown: the lines of the statements they rejected), and how many lines were shown
+  (``lines_shown``: the first ones);
 * a ``said`` event with no text: the person's answer, with no words invented for them;
 * its ``answered`` record: one answer per line of the ``recap`` event, its place, its grade (``checked``) and the
   construction names the grade credits or debits (those on the receipt of the line's entry; none when the agent read
@@ -60,8 +61,10 @@ shorter list never opens a view again, and a reading they left beside a rejected
 
 When a view is open for a check (``due``): the session is closed, the view holds a line, and either the person has
 answered no showing of it yet, or a later analysis changed it: the showing they answered last came before the latest
-analysis that covered the session (that analysis read it), and the view holds a line no showing they answered put to
-them. An analysis can change a view under the same grammar (it notes a reading of a correction no form read), so an
+analysis that covered the session (that analysis read it), and the view holds a line no showing they answered holds.
+A showing's lines are the ones it showed and, after them, the rivals rejected with a rejected line, which it did not
+show; ``due`` counts both as answered, which changes nothing, since a rejected rival is reopened on every fold and so
+is never listed again. An analysis can change a view under the same grammar (it notes a reading of a correction no form read), so an
 analysis is named by what it read of the session, not by a grammar hash. So one check per showing that changed.
 
 The corrections (``corrections``): each turn a member check logged for a correction, with whether a reading from it
@@ -341,7 +344,8 @@ def due(events: Sequence[Event], shown: Sequence[Line], since: int) -> bool:
     """Whether the view ``shown`` (``lines`` of the session ``events`` as the reader there is reads it) is open for a
     member check (see the module docstring): one check per showing that changed. ``since`` names the latest analysis
     that covered the session: the ``seq`` of the last event of it that analysis read. A showing answered after it was
-    answered under that analysis; one it read came before it."""
+    answered under that analysis; one it read came before it. A line is answered when a showing the person answered
+    holds it: among the lines it showed, or among the rivals after them (never listed again)."""
     if not closed(events) or not shown:
         return False
     answered = showings(events)
@@ -444,7 +448,13 @@ def member_check(
         return Event(kind, session, events[0].person, events[0].topic, seq, **fields)  # pyright: ignore[reportArgumentType]
 
     check = [
-        event("recap", first, lines=(*shown, *with_them), grammar=reader.grammar),
+        event(
+            "recap",
+            first,
+            lines=(*shown, *with_them),
+            lines_shown=len(shown),
+            grammar=reader.grammar,
+        ),
         event("said", said),  # the person said no words
         event(
             "answered",

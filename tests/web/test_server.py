@@ -1673,6 +1673,7 @@ def test_not_quite_on_a_statement_withdraws_every_reading_of_it(site: Site):
         ("meaning", TOPIC, turn, STANDING, None),
         ("meaning", TOPIC, turn, RIVAL, None),
     )
+    assert shown.lines_shown == 1  # the line shown; its rival after it
     assert (said.kind, said.text, record.reply) == ("said", None, "no")
     assert record.answers == ((0, "rejection", ("cxn.test.mean",)), (1, "rejection", ()))  # fmt: skip
     assert [(e.kind, e.grade, e.constructions) for e in grades] == [
@@ -1695,7 +1696,10 @@ def test_that_is_my_view_confirms_the_reading_that_stands(site: Site):
     before = events_of(site.data, token)
     assert check(site, token) == (200, {"checked": "kept"})
     shown, _, record, *grades = events_of(site.data, token)[len(before) :]
-    assert [line[3] for line in shown.lines or ()] == [STANDING]
+    assert ([line[3] for line in shown.lines or ()], shown.lines_shown) == (
+        [STANDING],
+        1,
+    )
     assert record.answers == ((0, "elaborated_yes", ("cxn.test.mean",)),)
     assert [e.kind for e in grades] == ["graded"]
     assert statuses_of(site, token) == {STANDING: "confirmed", RIVAL: "proposed"}
@@ -1741,6 +1745,26 @@ def test_a_correction_of_a_statement_is_shown_back_once(site: Site):
     assert row["pending"] == [{"state": "meaning", "words": STANDING, "instead": FINE}]
     asked = [e for e in events_of(site.data, token) if e.kind == "asked"][-1]
     assert (asked.state, asked.text) == ("meaning", STANDING)
+
+
+@pytest.mark.parametrize(
+    ("instead", "counted"),
+    [
+        ("", "Lines looked over: 2 kept, 0 corrected, 1 rejected."),
+        (OWN_MEANING, "Lines looked over: 2 kept, 1 corrected, 0 rejected."),
+    ],
+)
+def test_the_report_counts_the_lines_a_person_looked_at_not_their_rivals(
+    site: Site, instead: str, counted: str
+):
+    """A "not quite" on the meaning, read twice, and the position and reason left as they are: the showing holds the
+    three lines shown and the rival rejected with the meaning, and says how many were shown. ``study report`` counts
+    the three the person looked at, with or without a correction."""
+    token = _read_twice(site, HOLD, BECAUSE)
+    assert check(site, token, (0, instead))[0] == 200
+    assert counted in study.report(site.data)
+    (shown,) = [e for e in events_of(site.data, token) if e.kind == "recap"]
+    assert (len(shown.lines or ()), shown.lines_shown) == (4, 3)
 
 
 def test_a_page_that_names_its_view_by_grammar_and_analysis_alone_is_refused(
