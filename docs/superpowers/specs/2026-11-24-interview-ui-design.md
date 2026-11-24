@@ -1,6 +1,7 @@
 # The three pages, made easier to read and nicer to use
 
-Design, 2026-11-24. Status: waiting for the operator's approval. Nothing here is built.
+Design, 2026-11-24. Status: approved by the operator on 2026-11-24, with one change, made below: "lets make it a
+unified plan for the graph and the libraries we picked so we have a cohesive look". Nothing here is built.
 
 ## Why
 
@@ -82,6 +83,33 @@ covered, as a grid (part D).
 
 ## The design
 
+### One look (the operator's change: this comes first, and every page is built on it)
+
+The three pages are one product and are built as one, not page by page with the libraries added afterwards. One
+shared layer, in `page.css` and `page.js`, holds everything that makes the look, and each page only uses it:
+
+- **One palette of kinds.** The seven kinds of statement (what it means, where you stand, because, against it, for
+  example, when, linked to) have one colour each, in both colour schemes, defined once. The same colour marks a
+  kind's card and line in my view, its column in the group's grid, and its tag wherever a statement is shown under
+  the group's account. The kind is always written as well.
+- **One hand-drawn mark** (Rough Notation), with one stroke width, one ink colour per meaning and one drawing speed,
+  wrapped in one helper. It means "these words were picked up" everywhere it appears:
+  - in the interview, a highlight on the person's words when a question quotes them;
+  - in my view, an underline on a card's words while it is open, and a struck box round a card the person has
+    marked "not quite";
+  - on the group page, a bracket on the paragraph a record supports and a highlight on a quotation.
+- **One way of arriving** (AutoAnimate, one helper, one duration): a new turn in the interview, a new paragraph or
+  record on the group page, the list rendering of my view when a card opens. The graph's cards move to their new
+  places with the same duration and easing.
+- **One way of drawing a line**: the graph's lines and the hand-drawn marks draw themselves once, at the same speed.
+- **One way of waiting**: the same three-dot indicator on the interview and the group page.
+- **One card.** The card of my view (a kind in small capitals, the person's words in quotation marks, the kind's
+  colour on its left edge) is the same component that shows a person's statement under a record on the group page.
+- **One rule for motion**: under reduced motion nothing moves or draws; everything is shown in its final state.
+
+A page adds layout of its own (the thread, the graph, the essay with its margin) and nothing else: no colour, mark
+or movement that the shared layer does not define.
+
 ### A. My view as a graph
 
 - **Shape.** One graph per topic. The topic is the root, on the left. "What it means" and "Where you stand" hang
@@ -92,7 +120,7 @@ covered, as a grid (part D).
   and on the line that joins it to its parent. Colour is never the only sign: the kind is always written.
 - **Opening a card** shows the sentence it was read from ("You said: …") and, while the view is open for a member
   check, a "Not quite" control that opens a box for what the person would say instead. A card with an open box is
-  marked. The button under the graph reads "That is my view", or "Send my corrections" once any box is open, as
+  marked with the shared hand-drawn mark (a struck box), and an open card's words are underlined with it. The button under the graph reads "That is my view", or "Send my corrections" once any box is open, as
   today. After sending, the cards are locked, as today.
 - **Lines** are drawn as curves from a card to its parent and draw themselves once when the graph first appears
   (not again on a re-layout; never under reduced motion).
@@ -159,8 +187,8 @@ and its version written in a short `vendor/README.md`, and put inline into the p
 | Rough Notation 0.5.1 | highlights and brackets (C, D) | MIT | no dependencies |
 | AutoAnimate 0.11.0 | turns and records arriving (C, D) | MIT | no dependencies; ships as an ES module |
 
-Not taken, with the reason: Rough.js (the operator liked the plain lines; it can be added later for hand-drawn
-ones), LDRS (one loader is a few lines of CSS), NumberFlow (little to count on these pages), chart.xkcd (no chart is
+Not taken, with the reason: Rough.js (the operator liked the graph's plain lines; the hand-drawn element of the look
+is the mark, not the lines), LDRS (one loader is a few lines of CSS), NumberFlow (little to count on these pages), chart.xkcd (no chart is
 needed once the grid exists), Tufte CSS (see D), the network and treemap libraries (see Approaches).
 
 Licences and sizes were read from the npm registry on 2026-11-24; which build file of each works as a plain inline
@@ -170,8 +198,11 @@ controller asks the operator before fetching.
 
 ## Order of work
 
-A and B first, together (the view the operator asked for, and the rule that makes it honest). Then C. Then D. Each
-is usable on its own, and the work can stop after any of them.
+One plan, in this order: the two libraries copied in and proved to load under the pages' policy; the shared layer
+("One look") with the three pages moved onto it without changing what they do; then A with B (the view the operator
+asked for, and the rule that makes it honest), C and D, each built only from the shared layer; then one look at all
+three pages side by side for consistency. The pages are released together, so that no page is left in the old
+look.
 
 ## Checks
 
