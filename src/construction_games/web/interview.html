@@ -20,16 +20,12 @@
   padding: 16px max(16px, env(safe-area-inset-right)) 8px max(16px, env(safe-area-inset-left));
   display: flex; flex-direction: column; gap: 12px;
 }
-.turn { max-width: 34rem; overflow-wrap: anywhere; }
+/* a turn is positioned: the hand-drawn mark on its words is placed against it, and moves with it */
+.turn { position: relative; max-width: 34rem; overflow-wrap: anywhere; }
 .turn.interviewer { align-self: flex-start; }
 .turn.you {
   align-self: flex-end; background: var(--accent-soft);
   border-radius: var(--radius) var(--radius) 4px var(--radius); padding: 8px 12px; white-space: pre-wrap;
-}
-.turn.waiting { color: var(--soft); }
-mark.carried {
-  background: var(--accent-soft); color: inherit; border-radius: 4px; padding: 0 2px;
-  box-shadow: inset 0 -2px 0 var(--accent);
 }
 .turn blockquote { margin: 0 0 4px; padding-left: 10px; border-left: 3px solid var(--accent); }
 .below {
@@ -37,10 +33,16 @@ mark.carried {
   padding: 8px max(16px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
 }
 .composer { display: grid; gap: 8px; }
-.composer .row { display: flex; gap: 8px; align-items: flex-end; }
-.composer textarea { min-height: 48px; max-height: 40dvh; }
+/* the row an answer is written in: the answer, the place kept for a microphone beside Send (mic: empty and zero wide
+   until there is one; its two gaps make the 8px between the answer and Send), Send */
+.composer .row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 0 auto; grid-template-areas: "answer mic send";
+  column-gap: 4px; align-items: end;
+}
+.composer textarea { grid-area: answer; min-height: 48px; max-height: 40dvh; }
+#send { grid-area: send; }
 .composer .quiet { justify-self: start; }
-.composer .confirm { align-items: center; flex-wrap: wrap; }
+.composer .confirm { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .end { display: grid; gap: 10px; justify-items: start; }
 .end a { display: inline-flex; align-items: center; min-height: 44px; }
 </style>
@@ -58,7 +60,7 @@ mark.carried {
         <button id="send" class="primary" type="submit">Send</button>
       </div>
       <button id="done" class="quiet" type="button">That’s all from me</button>
-      <div id="confirm" class="row confirm" role="group" aria-labelledby="sure" hidden>
+      <div id="confirm" class="confirm" role="group" aria-labelledby="sure" hidden>
         <span id="sure">End the interview?</span>
         <button id="end-now" class="primary" type="button">End the interview</button>
         <button id="keep" class="quiet" type="button">Keep talking</button>
@@ -89,14 +91,24 @@ const token = tokenOfPage();
 const api = "/api/s/" + token;
 const byId = (id) => document.getElementById(id);
 const answer = byId("answer");
+const thread = byId("thread");
 let busy = false;
+/* the turns in the thread, in order: what each says (key), its element, the mark on the words it carries, and
+   whether that mark is shown */
+const turns = [];
+/* the waiting indicator, while it stands in the thread */
+let thinking = null;
+/* whether a thread has been shown: the first is the page's load, whose marks are shown already drawn */
+let loaded = false;
+
+arrive(thread);  // a turn settles as it arrives (the library, a module, is attached once it has run)
 
 function showNotice(text) {
   byId("notice").textContent = text || "";
   byId("notice").hidden = !text;
 }
 
-/* the interviewer's line, the person's own words it carries shown as written and marked */
+/* the interviewer's line, the person's own words it carries shown as written and set apart (highlight) */
 function line(text, quote) {
   const shown = el("p");
   const at = quote ? text.indexOf(quote) : -1;
@@ -104,7 +116,7 @@ function line(text, quote) {
     shown.textContent = text;
     return quote ? [el("blockquote", { text: "“" + quote + "”" }), shown] : [shown];
   }
-  shown.append(text.slice(0, at), el("mark", { className: "carried", text: quote }), text.slice(at + quote.length));
+  shown.append(text.slice(0, at), el("span", { className: "picked", text: quote }), text.slice(at + quote.length));
   return [shown];
 }
 
@@ -113,24 +125,129 @@ function turn(item) {
   return el("li", { className: "turn interviewer" }, ...line(String(item.text), item.quote));
 }
 
+/* once node has come to rest: the animations that move it (its arrival, its fading out) have run out; at the next
+   frame when there are none. True when it waited for some. */
+async function atRest(node) {
+  await new Promise((next) => requestAnimationFrame(next));
+  let waited = false;
+  for (let round = 0; round < 10 && node.getAnimations; round += 1) {
+    const moving = node.getAnimations();
+    if (!moving.length) break;
+    waited = true;
+    await Promise.all(moving.map((one) => one.finished.catch(() => null)));
+  }
+  return waited;
+}
+
+/* the end of the page brought into sight after change(): always, or when the person was within about a screen of it
+   before (not when they had scrolled up to read); smoothly, except on the page's load and under reduced motion. At
+   the next frame, and again once the thread has come to rest if the end was not reached: as AutoAnimate fades out a
+   turn it took out, it scrolls the page to hold it where it was, which stops a smooth scroll on its way. */
+function keepingEnd(change, always) {
+  const page = document.documentElement;
+  const away = () => page.scrollHeight - (window.scrollY + window.innerHeight);
+  const near = always || away() <= window.innerHeight;
+  change();
+  if (!near) return;
+  const behavior = always || reducedMotion() ? "auto" : "smooth";
+  const end = () => window.scrollTo({ top: page.scrollHeight, behavior });
+  requestAnimationFrame(end);
+  Promise.all([...thread.children].map(atRest)).then((waited) => {
+    if (waited.some(Boolean) && away() > 1) end();
+  });
+}
+
+/* the words a turn carries, highlighted with the shared mark. The mark is made at once, in the document (its ink is
+   the page's); Rough Notation puts it just before the words, and it is hidden from screen readers (decoration, in a
+   thread that is read out as it grows). It is shown once the turn has come to rest, because Rough Notation measures
+   the words when it shows a mark: drawn then, or already drawn (a mark shown a second time is drawn again at once,
+   with no stroke running). A mark that did not draw is taken away, so the words keep the plain style that sets them
+   apart (page.css: .picked). */
+async function highlight(entry, drawing) {
+  const words = entry.node.querySelector(".picked");
+  if (!words) return;
+  entry.mark = mark(words, "highlight");
+  const drawn = words.previousElementSibling;
+  const made = Boolean(drawn && drawn.matches("svg.rough-annotation"));
+  if (made) drawn.setAttribute("aria-hidden", "true");
+  await atRest(entry.node);
+  if (!entry.node.isConnected) return;
+  entry.mark.show();
+  if (!drawing) entry.mark.show();
+  entry.shown = made && Boolean(drawn.firstChild);
+  if (!entry.shown) entry.mark.remove();
+}
+
+/* the thread as the server gives it: the turns shown stay as they are, with their marks; from the first that differs
+   from the one shown at its place, the shown ones are taken out and the given ones added. Added turns settle as they
+   arrive and their words are highlighted: drawn, except on the page's load, where they are shown already drawn. */
+function showThread(items) {
+  const drawing = loaded;
+  loaded = true;
+  const keys = items.map((item) => JSON.stringify([item.who, item.text, item.quote || null]));
+  let kept = 0;
+  while (kept < turns.length && kept < keys.length && turns[kept].key === keys[kept]) kept += 1;
+  for (const gone of turns.splice(kept)) {
+    if (gone.mark) gone.mark.remove();
+    gone.node.remove();
+  }
+  const added = items.slice(kept).map((item, at) => ({ key: keys[kept + at], node: turn(item), mark: null, shown: false }));
+  thread.append(...added.map((entry) => entry.node));
+  turns.push(...added);
+  for (const entry of added) highlight(entry, drawing);
+}
+
+/* the marks drawn again where their words now are, already drawn, when the thread's width changes or a font arrives
+   (a mark is measured only when it is shown; once a frame) */
+let across = thread.clientWidth;
+let redrawing = false;
+function redraw() {
+  if (redrawing) return;
+  redrawing = true;
+  requestAnimationFrame(() => {
+    redrawing = false;
+    for (const entry of turns) if (entry.shown) entry.mark.show();
+  });
+}
+if (typeof ResizeObserver === "function") {
+  new ResizeObserver(() => {
+    if (thread.clientWidth === across) return;
+    across = thread.clientWidth;
+    redraw();
+  }).observe(thread);
+} else {
+  window.addEventListener("resize", redraw);
+}
+if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener("loadingdone", redraw);
+
 function render(view) {
   const topic = capitalised(view.topic);
   byId("topic").textContent = topic;
   document.title = topic ? topic + " · interview" : "Interview";
-  byId("thread").replaceChildren(...view.thread.map(turn));
-  showNotice(view.notice);
-  byId("composer").hidden = Boolean(view.finished || view.changed);
-  byId("end").hidden = !view.finished;
-  byId("changed").hidden = !view.changed;
-  window.scrollTo(0, document.documentElement.scrollHeight);  // the newest turn in sight
+  keepingEnd(() => {
+    showThread(view.thread);
+    showNotice(view.notice);
+    byId("composer").hidden = Boolean(view.finished || view.changed);
+    byId("end").hidden = !view.finished;
+    byId("changed").hidden = !view.changed;
+  }, !loaded);  // on the page's load, the newest turn in sight
 }
 
+/* while a request is out the controls wait, and the waiting indicator stands in the thread where the question will
+   appear, its words for screen readers (read once: the dots are hidden from them). It is taken out when the reply
+   comes, whatever it is, hidden from screen readers first: AutoAnimate puts back for a moment a turn it fades out. */
 function awaiting(on) {
   busy = on;
   for (const id of ["send", "done", "end-now", "keep"]) byId(id).disabled = on;
-  const held = byId("thread").querySelector(".waiting");
-  if (on && !held) byId("thread").append(el("li", { className: "turn interviewer waiting", text: "…" }));
-  if (!on && held) held.remove();
+  if (on && !thinking) {
+    const standing = el("li", { className: "turn interviewer" }, waiting("The interviewer is thinking"));
+    keepingEnd(() => thread.append(standing), !loaded);
+    thinking = standing;
+  } else if (!on && thinking) {
+    thinking.setAttribute("aria-hidden", "true");
+    thinking.remove();
+    thinking = null;
+  }
 }
 
 /* a request that answers with the session; on any failure the page stays as it was, with a notice */
@@ -138,9 +255,14 @@ async function send(method, url, body) {
   if (busy) return null;
   awaiting(true);
   const { status, data } = await call(method, url, body);
-  awaiting(false);
-  if (data && data.thread) render(data);
-  else showNotice(status === 413 ? TOO_LONG : (data && data.notice) || TRY_AGAIN);
+  try {
+    if (data && data.thread) render(data);
+    else showNotice(status === 413 ? TOO_LONG : (data && data.notice) || TRY_AGAIN);
+  } finally {
+    /* taken out after the reply's turns are in, so the page does not first shrink under the person (AutoAnimate
+       would then hold the scroll back as the indicator fades out) */
+    awaiting(false);
+  }
   return data;
 }
 

@@ -181,6 +181,79 @@ def test_a_curve_is_dashed_only_where_motion_is_welcome():
     assert css.count("stroke-dasharray") == welcome.group(1).count("stroke-dasharray")
 
 
+def interview_script() -> str:
+    """The interview page's own script (its last one)."""
+    return scripts("interview")[-1][1]
+
+
+def test_the_interview_settles_its_thread_once_and_adds_to_it_rather_than_rebuilding_it():
+    """``arrive`` once, on the thread, from the page's first run; a reply adds its turns after those shown (a rebuilt
+    thread would fade every turn out and in again, and be read out again from the start)."""
+    script = interview_script()
+    assert re.findall(r"\barrive\(([^()]*)\)", script) == ["thread"]
+    assert 'const thread = byId("thread");' in script
+    assert "replaceChildren" not in script
+
+
+def test_the_interview_waits_with_the_shared_indicator_in_its_thread():
+    script = interview_script()
+    assert script.count('waiting("The interviewer is thinking")') == 1
+    assert '"…"' not in script
+
+
+def test_the_words_a_question_carries_are_highlighted_with_the_shared_mark():
+    script = interview_script()
+    assert re.search(r'\bmark\(\w+, "highlight"\)', script)
+    assert 'el("span", { className: "picked", text: quote })' in script
+    assert 'el("mark"' not in script
+    assert "mark.carried" not in own_styles("interview")
+
+
+def test_the_picked_up_words_are_set_apart_without_the_library_and_give_way_to_its_mark():
+    """The highlight says "these are your own words": with the library absent a plain style says it; the library's
+    mark goes in just before the words, and the plain style gives way to it."""
+    css = (server.HERE / "page.css").read_text(encoding="utf-8")
+    plain = re.search(r"^\.picked \{([^}]*)\}", css, re.M)
+    assert plain is not None and "background: var(--accent-soft)" in plain.group(1)
+    assert re.search(
+        r"^\.rough-annotation \+ \.picked \{[^}]*background: none", css, re.M
+    )
+
+
+def test_the_composer_leaves_an_empty_place_for_a_microphone_beside_send():
+    styles = own_styles("interview")
+    row = re.search(r"\.composer \.row \{([^}]*)\}", styles)
+    assert row is not None and "display: grid" in row.group(1)
+    assert 'grid-template-areas: "answer mic send"' in row.group(1)
+    assert "grid-area: answer" in styles and "grid-area: send" in styles
+    assert "grid-area: mic" not in styles  # nothing stands there yet
+    html = (server.HERE / "interview.html").read_text(encoding="utf-8")
+    held = re.search(r'<div class="row">(.*?)</div>', html, re.S)
+    assert held is not None
+    assert 'id="answer"' in held.group(1) and held.group(1).count("<button") == 1
+    assert 'id="send"' in held.group(1)
+    markup = re.search(r"<body>(.*?)<script", html, re.S)
+    assert markup is not None
+    assert not re.search(r"microphone|voice|\bmic\b", markup.group(1), re.I)
+
+
+def test_what_the_interview_adds_for_the_eye_alone_is_hidden_from_screen_readers():
+    """The thread is read out as it grows: the mark on the words (Rough Notation's svg, an unnamed image otherwise)
+    and the indicator as it fades out (AutoAnimate puts it back for a moment) are hidden from screen readers."""
+    script = interview_script()
+    assert 'drawn.setAttribute("aria-hidden", "true")' in script
+    assert re.search(
+        r'thinking\.setAttribute\("aria-hidden", "true"\);\s*thinking\.remove\(\);',
+        script,
+    )
+
+
+def test_the_interview_never_scrolls_smoothly_under_reduced_motion():
+    script = interview_script()
+    assert script.count('"smooth"') == 1
+    assert 'reducedMotion() ? "auto" : "smooth"' in script
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not on the path")
 def test_the_shared_scripts_functions_pass_their_node_tests():
     node = shutil.which("node")

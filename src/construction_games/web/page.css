@@ -193,6 +193,12 @@ details[open] > summary::before { content: "▾"; }
   border: 1px solid var(--tone, var(--accent)); color: var(--tone, var(--accent));
 }
 
+/* the person's own words where a question picks them up (interview.html): the hand-drawn highlight is drawn on them
+   (page.js: mark), and this plain one sets them apart while it is not there (the library absent, or its mark not
+   drawn). Rough Notation puts its mark (svg.rough-annotation) just before the words; the plain one gives way to it. */
+.picked { background: var(--accent-soft); border-radius: 4px; padding: 0 2px; box-shadow: inset 0 -2px 0 var(--accent); }
+.rough-annotation + .picked { background: none; border-radius: 0; padding: 0; box-shadow: none; }
+
 /* one way of waiting (page.js: waiting): three quiet dots, the words for screen readers */
 .wait { display: inline-flex; align-items: center; gap: 5px; min-height: 1.5em; }
 .wait .dot {
