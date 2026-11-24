@@ -196,6 +196,10 @@ async def alternatives(self, turn: Turn, *, through: str | None = None, limit: i
   - `maximal` drops an analysis that leaves to the generated filler a piece that another alternative reads with a store filler in the same slot. It never drops `found[0]`.
   - No alternative applies a staged draft that `teach.admissible` would not admit for this turn's speaker and chat.
   - Standing is never recorded for an alternative.
+- Produces, also in `api.py` (added after Task 0: the further reads were 56.5 s of 77.0 s there and no caller of the
+  demo uses them): `Runtime(..., analyses: int = ANALYSES)`, kept as `runtime.analyses`. With `analyses=1`, `plan` reads
+  the primary analysis alone: no `comprehend_all`, and no read of the bound roles on their own (`_slot_frames`); the
+  plan's frames are the primary's. The default reads exactly as on 2.0.2. A value below 1 is a `ValueError`.
 
 - [ ] **Step 1: Write the failing engine tests** over a store holding the Task 2 rows plus `statement`, `relation`, `mark` registered as tools:
 
@@ -210,7 +214,10 @@ def test_maximal_drops_a_reading_that_leaves_a_readable_piece_whole_but_never_th
 def test_through_keeps_one_root_only(runtime): ...                    # a second root "because {Y:clause}" also reads the text
 def test_a_bound_is_reported_and_the_settings_are_restored(runtime): ...   # limit=1 -> cut_short or one found; plan() after reads as before
 def test_a_path_names_every_filled_slot_leftmost_first(runtime):
-    assert path == (("", "root.s"), ("S", "cx.because"), ("S/h", "clause"), ("S/d", "clause"))
+    assert path == (("", "root.s"), ("s", "cx.because"), ("s/h", "clause"), ("s/d", "clause"))   # slot names as stored: lowercase
+def test_with_one_analysis_a_plan_makes_one_engine_read_and_the_same_steps(runtime_one, runtime, engine_calls): ...
+    # analyses=1: the same status, tool steps and primary frame as the default runtime for a card sentence, a reply and
+    # an unread one; comprehend_all is never called; a sentence with two marked verbs makes no further read
 ```
 
 - [ ] **Step 2: Run them; they fail.**
@@ -334,6 +341,12 @@ The operator agreed to this on 2026-11-24. No subagent runs it.
   - `InProcessWriter.add_choices(deltas) -> dict[str, Standing]` (the writer protocol's new call).
   - `build_grammar(seed, engine, trial=(), *, argument: GrammarFile | None = DEFAULT) -> Grammar` where `DEFAULT` means `argument.load()` and None means no argument rows; the file is installed into the fresh store before any form is taught. `Grammar.argument: str | None` (the file's sha256). `Grammar.entrench(pairs: Iterable[tuple[str, str]]) -> None`: `record_choices(pairs)` on the grammar's store, then the engine is loaded with the store again, inside `claim_engine`. `build_version(seed, v, engine, *, argument=DEFAULT)` passes it through.
   - `grammar_hash` and `version_hash` are unchanged.
+- From Task 0 (`spike-compose/report-live-overlap.md`, and the rows in `probes/live_overlap.py`, `argument_rows`): 132
+  rows in that shape gave 24 of 24 controls with forms and replies unchanged. Three things differ here. The install
+  door stores every row as one kind, so the order the probe got from two kinds (operators `mined`, connectives `hand`)
+  must come from the scores: the file's examples say whether it does. The hedges are the spec's phrases ("I think", "I
+  believe", "I guess"), not the probe's bare "think"; a control whose annotation names the bare word is corrected in the
+  fixture. And the slot of a root is `s`, of a connective `h` and `d`, of an operator `a` and `b`.
 
 - [ ] **Step 1: Write the failing tests.** `tests/argument/test_grammar.py` (engine):
 
@@ -379,8 +392,8 @@ def test_entrench_moves_a_first_reading(engine, seed): ...   # fixtures/flat-gra
 ### Task 7: The reader sorts a plan's steps
 
 **Files:**
-- Modify: `src/construction_games/interview/state.py`, `interview/reader.py`, `tests/interview/test_reader.py`
-- Read: spec 2b ("At the turn"), 2g
+- Modify: `src/construction_games/interview/state.py`, `interview/reader.py`, `seed/build.py` (`_runtime`), `study.py`, `web/server.py`, `interview/chat.py` (where each starts its engine), `tests/interview/test_reader.py`
+- Read: spec 2b ("At the turn"), 2g; `spike-compose/report-live-overlap.md` (Step 4's "outside the set", Step 5)
 
 **Interfaces:**
 - Consumes: `argument.ARGUMENT_TOOLS`, `argument.STATEMENT_ROOT`.
@@ -388,6 +401,15 @@ def test_entrench_moves_a_first_reading(engine, seed): ...   # fixtures/flat-gra
   - `state.Notice(kind: str, word: str)` (frozen); `Read.noticed: tuple[Notice, ...] = ()`.
   - In `reader.py`: `MAX_RESUMES = 32`; a step whose tool is in `ARGUMENT_TOOLS` needs string arguments only (no `about`, no `text`); a reading's effects are its state-change steps, in order, exactly as today; `Read.noticed` holds one `Notice(kind, word)` per `relation` and `mark` step, in order, without duplicates; a reading with argument steps only is `Read(sentence, effects=(), reply=None, unread=True, noticed=...)`; the answer-form gate reads the effects alone.
   - A reading the engine cut short (`reading["complete"]` not True) is unread with no notice, as today.
+  - Bounds, from Task 0 (a 70-word statement passed the engine's 5 s timeout and cost the whole turn; long statements
+    took 8 to 19 s):
+    - `reader.MAX_PLANNED = 240`: a sentence of more characters is unread and never handed to the kernel. (The clause
+      filler takes at most 200 normalised characters, so with the seed's one-slot forms such a sentence was unread
+      before this unit too.)
+    - `seed.build._runtime` builds its `Runtime` with `analyses=1` (Task 3): the reader uses the primary analysis and
+      the primary's reply frame only.
+    - `interview.kernel_shims.ENGINE_TIMEOUT_S = 15.0`, passed as `request_timeout` wherever product code starts an
+      engine (`study.py`, `web/server.py`, `interview/chat.py`; not `seed/propose.py`, which never reads a turn).
 
 - [ ] **Step 1: Write the failing tests** (engine, the built seed grammar):
 
@@ -402,10 +424,15 @@ def test_a_sentence_only_the_statement_root_read_is_unread_with_a_notice(reader)
     assert {(n.kind, n.word.lower()) for n in read.noticed} == {("hedge", "i think"), ("modal", "would"), ("negation", "not")}
 def test_an_answer_form_asked_another_state_is_still_unread(reader): ...       # "because it is open" asked ("meaning", "ethereum")
 def test_a_bare_reply_is_still_the_kernels(reader): ...                        # "yes", "No.", "yes!!"
-def test_a_sentence_past_the_bounds_is_unread_and_the_turn_is_read(reader):
-    long = "it works " + "because it is open and " * 40 + "it is free."         # past 200 normalised characters in one clause
-    reads = reader.read(long + " It doesn’t scale. ...")
-    assert reads[0].unread and Notice("negation", "n’t") in reads[1].noticed and reads[2].unread
+def test_a_sentence_past_the_bound_is_never_planned_and_the_turn_is_read(reader, planned):
+    long = "it works " + "because it is open and " * 40 + "it is free."         # far past MAX_PLANNED
+    reads = reader.read("Because the fees are too high. " + long + " It doesn’t scale. ...", asked=("reason", "ethereum"))
+    assert [e.text for e in reads[0].effects] == ["the fees are too high"]
+    assert reads[1].unread and long not in planned                               # planned: the texts handed to Runtime.plan
+    assert Notice("negation", "n’t") in reads[2].noticed and reads[3].unread
+def test_a_sentence_of_exactly_the_bound_is_planned(reader, planned): ...
+def test_the_reader_s_runtime_reads_one_analysis(grammar):
+    assert grammar.runtime.analyses == 1
 ```
 
 - [ ] **Step 2: Run them; they fail.**
