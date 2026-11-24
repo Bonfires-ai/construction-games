@@ -355,16 +355,19 @@ def test_the_group_pages_answer_settles_as_it_arrives():
 
 
 def test_a_paragraph_and_its_records_are_linked_with_the_shared_marks():
-    """A record pointed at or focused from the keyboard brackets its paragraph; a paragraph pointed at underlines its
-    records' headings; a quotation of a work is highlighted. Only a mouse links (touch has no hover), and only a focus
-    the keyboard gave; no tab stop is added for it."""
+    """A record pointed at or focused from the keyboard brackets its paragraph; a paragraph pointed at or focused from
+    the keyboard underlines its records' headings; a quotation of a work is highlighted. Only a mouse links (touch has
+    no hover), and only a focus the keyboard gave. A paragraph holds no control of its own, so it is a tab stop for
+    this; a record holds its own controls and gets none: the paragraph is the one tab stop the page adds."""
     script = ask_script()
     assert re.search(r'held\(\w+, "bracket"\)', script)
     assert re.search(r'held\(\w+, "underline"\)', script)
     assert re.search(r'\bmark\(\w+, "highlight"\)', script)
     assert 'event.pointerType === "mouse"' in script
     assert 'matches(":focus-visible")' in script
-    assert "tabIndex" not in script and '"tabindex", "0"' not in script
+    assert 'el("p", { text: given.text, attrs: { tabindex: "0" } })' in script
+    assert sorted(re.findall(r'tabindex"?\s*[:,]\s*"(-?\d+)"', script)) == ["-1", "0"]
+    assert "tabIndex" not in script
 
 
 def test_a_record_shows_at_most_eight_readings_then_a_button_for_the_others():

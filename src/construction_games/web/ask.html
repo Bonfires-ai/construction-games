@@ -120,7 +120,8 @@ function held(node, style) {
 }
 
 /* while from is pointed at with a mouse, or holds a focus the keyboard gave it, the marks are shown; they go when it
-   is left. Touch has no hover: a tap links nothing, and loses nothing. No tab stop is added for this. */
+   is left. Touch has no hover: a tap links nothing, and loses nothing. A record holds controls of its own, which take
+   the focus; a paragraph holds none, so it is a tab stop for this (paragraph). */
 function linking(from, marks) {
   const on = (why) => { for (const one of marks) one.hold(why); };
   const off = (why) => { for (const one of marks) one.release(why); };
@@ -204,9 +205,10 @@ function records(answer, references) {
 
 /* a paragraph of the account, its quotations set apart under it, and its records: one row (the page's style lays it
    out by the width). A record pointed at, or holding the keyboard's focus, brackets its paragraph; the paragraph
-   pointed at underlines its records' headings. */
+   pointed at, or focused from the keyboard (it holds no control of its own, so it is a tab stop), underlines its
+   records' headings. */
 function paragraph(answer, given) {
-  const text = el("p", { text: given.text });
+  const text = el("p", { text: given.text, attrs: { tabindex: "0" } });
   const account = el("div", { className: "account" }, text,
     ...given.quotations.map((quoted) => quotation(quoted.text, quoted.work, quoted.passage)));
   const shelf = records(answer, given.references);
