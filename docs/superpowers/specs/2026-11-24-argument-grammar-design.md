@@ -1,6 +1,8 @@
 # A grammar of argument that a bonfire installs, and that learns its own order from picks
 
-Design, 2026-11-24. Status: written for the operator's approval. Nothing here is built. A throwaway spike and a
+Design, 2026-11-24. Status: approved by the operator on 2026-11-24 ("ok on the rest") except two points he raised,
+both answered below and awaiting his word: what teach must be able to change (part 3, rewritten to his definition),
+and whether the live grammar should be extended instead (see "The live grammar"). Nothing here is built. A throwaway spike and a
 follow-up probe sit behind it (`.superpowers/sdd/2026-11-18-qualitative-interview-grammar/spike-compose/report.md` and
 `report-entrenchment.md`); their code is not kept.
 
@@ -35,6 +37,8 @@ The operator's decisions, in his words:
 3. Order by entrenchment: "what about using entrenchment".
 4. "we can also have jev pick the read from the comprehend output", and "yes jev picks would be the main entrenchment
    engine".
+5. On teach, after reading this design: "the definition of the construction is the form, meaning, affordance the form
+   can have multiple fillers teach should be able to modify any part."
 
 The audience is the team, internally. The standing words hold: fluid and simple; functionally elegant; not a rabbit
 hole.
@@ -51,13 +55,14 @@ hole.
    hedges and inner relations. Where the grammar has more than one reading, Jev picks, and the picks entrench.
 5. **The reading is visible.** Cards on my view and on the group page show it, the group agent is given it, and the
    report says how often the grammar's first reading was the one picked.
-6. **Teach can make any unit.** A root, a part or a filler, taught as a singleton, starting at a neutral rank and
-   earning its place.
+6. **Teach can make and modify any part of a construction.** Its form, with as many fillers as it needs, its meaning
+   and its affordance; a root or a filler, taught as a singleton, starting at a neutral rank and earning its place.
 
 ## Not goals
 
-- **The interview's live grammar does not change.** The ten capture forms, the grown forms and the category phrasings
-  stay as they are. The argument grammar is a second grammar, read at analysis time only.
+- **The interview's live grammar does not change in this unit.** The ten capture forms, the grown forms and the
+  category phrasings stay as they are. The argument grammar is read at analysis time. Installing the same file into
+  the live grammar is the next unit: see "The live grammar".
 - **No change to the PropBank image**, and nothing read from it.
 - **Terms stay out.** The bibliography's vernacular (34 terms were mined in the spike) is not installed as
   constructions here, and the seed still holds no terms. Terms as fillers need one more kernel change and they
@@ -67,7 +72,7 @@ hole.
 - **No new button on my view.** A person judges a statement as they do now.
 - **No new HTTP route.** Install is a library call and a command; a running `mk serve` picks an installed grammar up
   on its next runtime load. Alternatives and recorded choices are library calls only. The one change to `mk serve` is
-  that its teach body accepts the unit a teach makes (part 3).
+  that its teach body accepts the new fields of a teach (part 3).
 - **Nothing is pushed or released.** The kernel work stays on a local branch until the operator releases it.
 
 ## What would make this a failure even if it works
@@ -172,7 +177,8 @@ A grammar file is JSON, `kernel-grammar/v1`:
 
 - A row is a construction as the kernel already stores it (id, unit, fills, form, meaning, answer shape), any unit,
   plus an optional `score`. The file does not state kind, status, standing or provenance: the door sets them. Installed
-  rows are live rows of kind `hand`, and their provenance names the grammar and the file's hash.
+  rows are live rows whose provenance names the grammar and the file's hash, and which teach may modify (part 3).
+  Whether that is a kind of their own or an existing one is the builder's.
 - An example is a text and the tool steps its first reading must give, in order, under the file's own scores. So an
   example is a sentence the grammar is meant to read right at first sight; a sentence that needs a pick is not an
   example. The expected steps may be recorded from the engine once and then reviewed by hand.
@@ -180,7 +186,8 @@ A grammar file is JSON, `kernel-grammar/v1`:
   - each row parses and compiles by the kernel's own compiler, with nothing lighter;
   - each tool a row's meaning names is in the bonfire's catalogue, with that many arguments;
   - ids are unique in the file, none is a base construction's, and none is held by a row that this grammar did not
-    install (a taught row, a mined row, another grammar's row);
+    install (a taught row, a mined row, another grammar's row). One case is not a clash: a row of this grammar that
+    teach has since modified. The taught row stays, the file's row for it is left out, and the result says so;
   - every example reads as stated, on the engine, with the store as it would be after the install and the file's own
     scores. At least one example is required.
 - Then one write: the file's rows are put, and rows this grammar installed before that the file no longer holds are
@@ -349,31 +356,71 @@ the outline beneath it. The shared card shows them on my view and on the group p
 - The interview page is unchanged: it shows the conversation, not the analysis.
 - The group agent is given each reading's marks and outline as text beside its words, and is told what they are.
 
-### Part 3. Kernel: teach makes any unit
+### Part 3. Kernel: teach makes and modifies any part of a construction
 
-- A teach request names the unit it makes: a root (as now, and the default), a part, or a filler of a slot kind. The
-  teach body of `mk serve` accepts that one more field.
-- **A part is what a part already is in the kernel:** a word or phrase with no slot that applies wherever it occurs,
-  binds nothing, and affords a frame, which tells the agent that a taught phrase or a tool may be meant. It never
-  executes, and no complete reading holds one (the base grammar's "teach" and "means" are parts; the kernel generates
-  one from each taught phrase's first verb). Teaching a part adds one more trigger for a frame that exists. It is read
-  back by checking that a turn holding the word, which no root reads, reports that frame.
-- A taught filler may hold slots. Its body can name a slot's head and, separately, that slot's whole text as written; a
-  filler with no slot named X refers to its own whole span.
-- A filler is read back before it is staged, as a root is, inside a live root that has a slot it can fill; when there
-  is none, teach refuses and says which slot kind has no root. The read passes when one of the
-  example's alternatives applies the draft: a draft at a neutral score need not be the first reading.
-- A duplicate of a live row of the same unit and skeleton is refused, as for roots. Competing with a different live
-  filler is not a refusal: that is what entrenchment settles.
-- A taught row has no stated score, so it starts at 0.5: below everything the argument grammar installs, and, loading
-  after the generated filler, still tried before leaving the clause whole. It earns its rank through choices, up to
-  0.7 at most, so it can pass an installed row only where that row started low or has been losing.
-- Roots teach exactly as they do today, with the same draft ids.
+The operator's definition: a construction is its form, its meaning and its affordance; a form can have several
+fillers; teach should be able to modify any part. In the kernel's terms:
+
+- **Form:** literals and slots. Each slot is filled by a filler, and a filler may hold slots of its own.
+- **Meaning:** the program its steps run.
+- **Affordance:** what the construction offers the agent before it reads completely: the frame it raises, and the
+  words that raise it. Today this cannot be said. The kernel derives one trigger from the form (its first verb, else
+  its first noun), and a form with neither has none.
+
+What teach gains:
+
+- **It makes a filler as well as a root.** A request says which slot kind the construction fills; none means a root,
+  as now. Roots teach exactly as they do today, with the same draft ids.
+- **A form holds as many slots as it needs,** each of any kind the compiler accepts. What the compiler refuses, teach
+  refuses with the compiler's reason.
+- **A filler's body can name a slot's head and, separately, that slot's whole text as written.** A filler with no slot
+  named X refers to its own whole span.
+- **The affordance can be stated:** the words that raise the construction's frame, any number of them, or none (it is
+  then reached by its full form only). It is kept on the row, and the kernel generates the frame's parts from it.
+  Unstated, it is derived as today, and such a row is stored byte for byte as today.
+- **It modifies.** A teach may name a live construction and give only the part that changes: its form, its meaning or
+  its affordance. The parts not given are kept as stored. The result is checked whole, as a new construction is, and
+  is a draft until its teacher confirms it; then it takes the old row's place, and every body that invokes the old row
+  follows it (the kernel's existing record of what replaced what).
+  - It keeps the old row's standing unless the form's skeleton changed.
+  - Taught, mined and installed rows may be modified. Base rows and catalogue cards may not, as today.
+  - A modified installed row is a taught row from then on (1a says what a later install does with it).
+- **A filler is read back before it is staged,** as a root is, inside a live root that has a slot it can fill; when
+  there is none, teach refuses and says which slot kind has no root. The read passes when one of the example's
+  alternatives applies the draft: a draft at a neutral score need not be the first reading.
+- **Duplicates and rivals.** A duplicate of a live row of the same unit and skeleton is refused, as for roots.
+  Competing with a different live filler is not a refusal: that is what entrenchment settles.
+- **Rank.** A taught row has no stated score, so it starts at 0.5: below everything the argument grammar installs, and,
+  loading after the generated filler, still tried before leaving the clause whole. It earns its rank through choices,
+  up to 0.7 at most, so it can pass an installed row only where that row started low or has been losing.
+- The teach body of `mk serve` accepts the new fields.
+
+### The live grammar
+
+The operator asked whether the live grammar should be extended instead of reading with a second grammar at analysis
+time. The recommendation: one grammar is the right end, reached in two steps, and this unit is the first.
+
+- **The analysis-time read is needed either way.** The live forms read about a third of what people say; the
+  interviewer's notes supply the rest, and a noted statement has no construction reading at all. Only a read of each
+  statement's own words reaches all of them.
+- **Extending the live grammar changes what it already records.** A capture form's clause slot would be filled by a
+  connective, so "because it only works if people run their own nodes" would record the reason "it only works" where
+  it records the whole clause today. Every form with a clause slot would have to be taught again to name the slot's
+  whole text, which needs part 3. The session fold would have to hang a nested relation under a reason. The growth
+  guard would refuse it as it stands ("changes an earlier reading"). And a member check is kept against exact words.
+- **It costs time in the turn.** A composed reading takes about a second a sentence, and near ten for a long one,
+  while a person waits.
+- **Its payoff is a different piece of work:** an interviewer that sees a hedge or a condition and asks about it. That
+  deserves its own design.
+
+What this unit does so that the second step is short: one file, one door, stable construction ids, and picks kept per
+construction. The same file installs into the live grammar later, and what the picks taught goes with it.
 
 ## Proof
 
 1. **Kernel suite.** The kernel's runtime tests pass on the new branch, with and without an engine, with new tests
-   for each of 1a to 1e and for part 3.
+   for each of 1a to 1e and for part 3: a filler made, and a live construction's form, meaning and affordance each
+   modified alone.
 2. **Nothing moved for others.** On the kernel's engine tests and on the demo's engine set, every reading has the same
    program and the same diagnostics as before part 1.
 3. **The file installs.** `argument/grammar.json` installs with every example passing; a file with one bad row or one
@@ -394,8 +441,8 @@ the outline beneath it. The shared card shows them on my view and on the group p
 
 - If filling the leftmost slot first changes any reading's program or diagnostics in the kernel's engine tests or the
   demo's engine set, stop and bring it to the operator. A changed order of applied constructions alone is expected.
-- If a taught part's frame cannot be reported without a change to the engine itself, stop: part 3 then covers roots
-  and fillers, and parts come back as a question.
+- If a stated affordance cannot be honoured by the kernel's existing frame parts without a change to the engine
+  itself, stop: part 3 then covers form and meaning, and affordance comes back as a question.
 - If the install's self-test cannot run without a second engine, stop.
 - If the real run's argument step would pass five minutes or $0.10, stop before running it whole.
 
@@ -405,7 +452,7 @@ the outline beneath it. The shared card shows them on my view and on the group p
 - How the store keeps the two new counters so that rows without them stay byte-identical, and what the compile cache
   keys on.
 - How the install's self-test loads the candidate rows and restores the engine on a refusal.
-- How a taught filler's body writes "this slot's whole text".
+- How a taught filler's body writes "this slot's whole text", and the names of a teach request's new fields.
 - Whether the argument grammar file is written by hand or generated from a short table by a script kept beside it.
 - How the snapshot carries a reading's argument so that my view can find its own lines' without the snapshot naming a
   person, and the snapshot's version step.
@@ -425,10 +472,11 @@ the outline beneath it. The shared card shows them on my view and on the group p
 
 ## Calls made in writing this up, for the operator to check
 
-1. **What "a part" is.** The operator said teach "should be able to teach any part of the cxn". This design reads
-   that as the kernel's three units. A taught filler is the piece that composes. A taught part is the kernel's narrow
-   thing: a trigger word that affords a frame and never executes. If something else was meant, part 3 changes.
-2. The argument grammar is a second grammar read at analysis time; the interview's live grammar is untouched.
+1. **Part 3, to the operator's definition.** Affordance is read as the kernel's frame: the words that raise a
+   construction's frame for the agent. Modifying means naming a live construction and giving only the part that
+   changes. Installed rows can be modified, and are taught rows afterwards.
+2. **The live grammar comes next, not instead.** This unit reads at analysis time; the same file goes live in the
+   next one.
 3. What is read is the words of each counted statement's standing reading, the same selection the codes use, not
    whole turns.
 4. The score formula: 0.5 as the neutral point, a slow step (0.04 for a first choice, 0.2 at most), scores fixed
@@ -437,7 +485,7 @@ the outline beneath it. The shared card shows them on my view and on the group p
    what was said in conversation, so that agreement builds standing.
 6. The member check outranks the picker by dropping what a rejected or corrected statement taught; no new button.
 7. Terms stay out of this unit.
-8. Installed rows are `hand` rows, and an install replaces only what its own grammar installed.
+8. An install replaces only what its own grammar installed, and leaves a row that teach has since modified.
 9. An install example pins the first reading; sentences that need a pick are test fixtures, not examples.
 10. The first alternative is always `plan`'s reading; "keep the statement whole" is always the menu's last option.
 11. Kernel 2.1.0 on a new local branch and worktree, unpushed.
