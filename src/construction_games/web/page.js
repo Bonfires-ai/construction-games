@@ -60,3 +60,132 @@ function quotation(text, work, passage) {
     el("blockquote", { text }),
     el("figcaption", { text: [work, passage].filter(Boolean).join(", ") }));
 }
+
+/* -- the look: one card, one mark, one way of arriving, one way of waiting (their styles are in page.css) -------- */
+
+/* the seven kinds of statement, in their order; each has a colour of its own (--<kind>, .kind-<kind> in page.css) */
+const KINDS = ["meaning", "position", "reason", "objection", "example", "condition", "link"];
+
+/* one card: a statement, its kind in words over the person's words in quotation marks, in its kind's tone. What it
+   was read from (said) and its sentiment are the caller's to show. A kind this page does not know is written as it
+   came, with no tone of its own; a card with no kind writes none. */
+function card(row) {
+  const kind = KINDS.includes(row.state) ? row.state : "";
+  const label = STATE_WORDS[row.state] || row.state || "";
+  return el("div", { className: kind ? "card kind-" + kind : "card" },
+    label ? el("span", { className: "state", text: label }) : null,
+    el("span", { className: "words", text: "“" + row.words + "”" }));
+}
+
+/* true when the person asked for less motion: then nothing moves or draws, everything is shown as it ends */
+function reducedMotion() {
+  try {
+    return Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  } catch (error) {
+    return false;
+  }
+}
+
+/* a time as page.css writes it ("700ms", ".2s") in milliseconds; NaN when it is not one */
+function millis(text) {
+  const found = /^(\d*\.?\d+)(ms|s)$/.exec(String(text).trim());
+  return found ? Number(found[1]) * (found[2] === "s" ? 1000 : 1) : NaN;
+}
+
+/* a time of page.css's (--t-draw, --t-arrive), or the given one when the page has none */
+function timeOf(name, otherwise) {
+  const found = millis(getComputedStyle(document.documentElement).getPropertyValue(name));
+  return Number.isNaN(found) ? otherwise : found;
+}
+
+/* a colour (as a custom property gives it: "#397c43", "rgb(57 124 67)", or a name) at the opacity alpha */
+function faded(colour, alpha) {
+  const text = String(colour).trim();
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(text);
+  let parts = null;
+  if (hex) {
+    const digits = hex[1].length === 3 ? hex[1].replace(/./g, "$&$&") : hex[1];
+    parts = [0, 2, 4].map((at) => parseInt(digits.slice(at, at + 2), 16));
+  } else {
+    const rgb = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/i.exec(text);
+    if (rgb) parts = rgb.slice(1, 4).map(Number);
+  }
+  if (parts) return "rgba(" + parts.join(", ") + ", " + alpha + ")";
+  return "color-mix(in srgb, " + text + " " + Math.round(alpha * 100) + "%, transparent)";
+}
+
+/* the hand-drawn mark (Rough Notation), which means "these words were picked up": each style is one of the library's
+   types; one stroke width; the ink is the node's tone (the accent when it has none), a highlight's faded so that the
+   words over it stay readable (HIGHLIGHT_ALPHA: the person's ink keeps 4.5:1 where two strokes overlap, in both
+   colour schemes) */
+const MARKS = { highlight: "highlight", underline: "underline", box: "box", crossed: "crossed-off", bracket: "bracket" };
+const STROKE = 2;
+const HIGHLIGHT_ALPHA = 0.25;
+
+/* a mark of the given style on node, to show() and remove(); drawn over --t-draw, already drawn under reduced motion.
+   When the library is absent, or throws, the mark is simply not there: the object does nothing and throws nothing. */
+function mark(node, style) {
+  const none = { show() {}, remove() {} };
+  try {
+    const library = window.RoughNotation;
+    if (!library || typeof library.annotate !== "function" || !Object.hasOwn(MARKS, style)) return none;
+    const seen = getComputedStyle(node);
+    const ink = seen.getPropertyValue("--tone").trim() || seen.getPropertyValue("--accent").trim() || "currentColor";
+    const drawn = library.annotate(node, {
+      type: MARKS[style],
+      color: style === "highlight" ? faded(ink, HIGHLIGHT_ALPHA) : ink,
+      strokeWidth: STROKE,
+      animationDuration: timeOf("--t-draw", 700),
+      animate: !reducedMotion(),
+      multiline: true,
+    });
+    return {
+      show() { try { drawn.show(); } catch (error) { /* the mark is not there */ } },
+      remove() { try { drawn.remove(); } catch (error) { /* it never was */ } },
+    };
+  } catch (error) {
+    return none;
+  }
+}
+
+/* the parents a page asked to settle (AutoAnimate) before the module scripts ran: AutoAnimate is one, and a module
+   script runs after the classic ones, just before DOMContentLoaded, so a page's first call finds no library yet. The
+   parents are remembered and settled then; after that a library that is still absent means nothing moves. */
+const ARRIVING = { asked: [], open: document.readyState === "loading", settled: new WeakSet() };
+
+function settle(parent) {
+  if (ARRIVING.settled.has(parent) || reducedMotion() || typeof window.autoAnimate !== "function") return;
+  try {
+    window.autoAnimate(parent, {
+      duration: timeOf("--t-arrive", 200),
+      easing: getComputedStyle(document.documentElement).getPropertyValue("--ease").trim() || "ease-out",
+    });
+    ARRIVING.settled.add(parent);
+  } catch (error) {
+    /* nothing moves */
+  }
+}
+
+/* children added to or moved in parent settle over --t-arrive; nothing moves under reduced motion, when the library
+   is absent or when it throws */
+function arrive(parent) {
+  try {
+    if (typeof window.autoAnimate === "function") settle(parent);
+    else if (ARRIVING.open) ARRIVING.asked.push(parent);
+  } catch (error) {
+    /* nothing moves */
+  }
+}
+
+if (ARRIVING.open) {
+  document.addEventListener("DOMContentLoaded", () => {
+    ARRIVING.open = false;
+    for (const parent of ARRIVING.asked.splice(0)) settle(parent);
+  });
+}
+
+/* the one way of waiting: three quiet dots where what is awaited will appear, its words for screen readers */
+function waiting(text) {
+  const dot = () => el("span", { className: "dot", attrs: { "aria-hidden": "true" } });
+  return el("span", { className: "wait" }, el("span", { className: "sr", text }), dot(), dot(), dot());
+}

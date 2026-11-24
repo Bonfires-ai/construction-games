@@ -75,6 +75,12 @@ mark.carried {
   </div>
 </main>
 <script>
+/*@vendor/rough-notation.js*/
+</script>
+<script type="module">
+/*@vendor/auto-animate.js*/
+</script>
+<script>
 /*@page.js*/
 </script>
 <script>
@@ -119,7 +125,7 @@ function render(view) {
   window.scrollTo(0, document.documentElement.scrollHeight);  // the newest turn in sight
 }
 
-function waiting(on) {
+function awaiting(on) {
   busy = on;
   for (const id of ["send", "done", "end-now", "keep"]) byId(id).disabled = on;
   const held = byId("thread").querySelector(".waiting");
@@ -130,9 +136,9 @@ function waiting(on) {
 /* a request that answers with the session; on any failure the page stays as it was, with a notice */
 async function send(method, url, body) {
   if (busy) return null;
-  waiting(true);
+  awaiting(true);
   const { status, data } = await call(method, url, body);
-  waiting(false);
+  awaiting(false);
   if (data && data.thread) render(data);
   else showNotice(status === 413 ? TOO_LONG : (data && data.notice) || TRY_AGAIN);
   return data;

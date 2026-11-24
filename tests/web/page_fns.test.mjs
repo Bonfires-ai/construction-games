@@ -1,0 +1,261 @@
+// The shared script's functions, run by node over a small stand-in for the page (run from test_pages.py).
+// page.js is a classic script with no exports: it is run in a context of its own and its functions are read off it;
+// its top-level const bindings are not properties of the context, so they are read by running an expression in it.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+
+const SOURCE = readFileSync(new URL("../../src/construction_games/web/page.js", import.meta.url), "utf8");
+
+/* an element: what el() and the helpers use of one */
+class Element {
+  constructor(tag) {
+    this.tagName = tag.toUpperCase();
+    this.childNodes = [];
+    this.attributes = {};
+    this.className = "";
+    this.own = "";
+    this.tone = "";
+  }
+  append(...children) {
+    for (const child of children) this.childNodes.push(typeof child === "string" ? { textContent: child } : child);
+  }
+  setAttribute(name, value) { this.attributes[name] = String(value); }
+  getAttribute(name) { return name in this.attributes ? this.attributes[name] : null; }
+  get children() { return this.childNodes.filter((child) => child instanceof Element); }
+  get textContent() { return this.own + this.childNodes.map((child) => child.textContent).join(""); }
+  set textContent(value) { this.own = String(value); this.childNodes = []; }
+}
+
+const classes = (node) => node.className.split(" ").filter(Boolean);
+
+/* page.js loaded in a page of its own: the libraries given (or absent), the motion preference, the document's state */
+function load({ rough, animate, reduce = false, ready = "complete", accent = "#2c6b5e" } = {}) {
+  const listeners = {};
+  const root = new Element("html");
+  const document = {
+    readyState: ready,
+    documentElement: root,
+    createElement: (tag) => new Element(tag),
+    addEventListener: (name, listener) => { (listeners[name] = listeners[name] || []).push(listener); },
+  };
+  const shared = { "--accent": " " + accent, "--t-draw": " 700ms", "--t-arrive": " 200ms", "--ease": " ease-out" };
+  const getComputedStyle = (node) => ({
+    getPropertyValue: (name) => (name === "--tone" ? node.tone : shared[name] || ""),
+  });
+  const matchMedia = (query) => ({ media: query, matches: reduce && query === "(prefers-reduced-motion: reduce)" });
+  const context = vm.createContext({
+    document,
+    getComputedStyle,
+    matchMedia,
+    location: { pathname: "/s/0123" },
+    fetch: async () => { throw new Error("a test asks no server"); },
+  });
+  context.window = context;
+  if (rough !== undefined) context.RoughNotation = rough;
+  if (animate !== undefined) context.autoAnimate = animate;
+  vm.runInContext(SOURCE, context);
+  return {
+    context,
+    document,
+    read: (expression) => vm.runInContext(expression, context),
+    fire: (name) => { for (const listener of listeners[name] || []) listener(); },
+  };
+}
+
+/* a Rough Notation stand-in that records what it was asked */
+function recording() {
+  const asked = [];
+  return {
+    asked,
+    annotate(node, config) {
+      const made = { node, config, shown: 0, removed: 0, show() { made.shown += 1; }, remove() { made.removed += 1; } };
+      asked.push(made);
+      return made;
+    },
+  };
+}
+
+test("the seven kinds, in their order", () => {
+  const { read } = load();
+  assert.deepEqual([...read("KINDS")], ["meaning", "position", "reason", "objection", "example", "condition", "link"]);
+});
+
+test("a card holds its kind in words and the words in quotation marks, in its kind's class", () => {
+  const { context } = load();
+  const made = context.card({ state: "reason", words: "x" });
+  assert.equal(made.tagName, "DIV");
+  assert.ok(classes(made).includes("card") && classes(made).includes("kind-reason"));
+  assert.ok(made.textContent.includes("Because"));
+  assert.ok(made.textContent.includes("“x”"));
+  assert.deepEqual(made.children.map((child) => child.className), ["state", "words"]);
+});
+
+test("a card does not show what it was read from nor the sentiment", () => {
+  const { context } = load();
+  const made = context.card({ state: "meaning", words: "a shared ledger", said: "the turn", sentiment: "positive" });
+  assert.equal(made.textContent, "What it means“a shared ledger”");
+});
+
+test("a card of a kind it does not know shows the kind as written, with no kind class; one with none shows no kind", () => {
+  const { context } = load();
+  const unknown = context.card({ state: "aside", words: "x" });
+  assert.deepEqual(classes(unknown), ["card"]);
+  assert.equal(unknown.textContent, "aside“x”");
+  const none = context.card({ words: "x" });
+  assert.deepEqual(classes(none), ["card"]);
+  assert.equal(none.textContent, "“x”");
+  assert.ok(!none.textContent.includes("undefined"));
+});
+
+test("a mark does nothing and throws nothing when the library is absent", () => {
+  const { context } = load();
+  const drawn = context.mark(new Element("span"), "highlight");
+  assert.equal(typeof drawn.show, "function");
+  assert.equal(typeof drawn.remove, "function");
+  drawn.show();
+  drawn.remove();
+});
+
+test("a mark does nothing and throws nothing when the library throws", () => {
+  const throwing = { annotate() { throw new Error("no"); } };
+  const { context } = load({ rough: throwing });
+  const drawn = context.mark(new Element("span"), "highlight");
+  assert.equal(typeof drawn.show, "function");
+  assert.equal(typeof drawn.remove, "function");
+  drawn.show();
+  drawn.remove();
+  const failing = { annotate: () => ({ show() { throw new Error("no"); }, remove() { throw new Error("no"); } }) };
+  const later = load({ rough: failing }).context.mark(new Element("span"), "box");
+  later.show();
+  later.remove();
+});
+
+test("a mark draws in the node's tone, with one stroke width and one drawing time", () => {
+  const rough = recording();
+  const { context } = load({ rough });
+  const node = new Element("div");
+  node.tone = " #397c43";
+  const drawn = context.mark(node, "underline");
+  const [made] = rough.asked;
+  assert.equal(made.node, node);
+  assert.equal(made.config.type, "underline");
+  assert.equal(made.config.color, "#397c43");
+  assert.equal(made.config.strokeWidth, 2);
+  assert.equal(made.config.animationDuration, 700);
+  assert.equal(made.config.animate, true);
+  drawn.show();
+  drawn.remove();
+  assert.deepEqual([made.shown, made.removed], [1, 1]);
+});
+
+test("a mark on a node with no tone is in the accent", () => {
+  const rough = recording();
+  load({ rough, accent: "#7fc2b0" }).context.mark(new Element("span"), "bracket");
+  assert.equal(rough.asked[0].config.color, "#7fc2b0");
+  assert.equal(rough.asked[0].config.type, "bracket");
+});
+
+test("each style of mark is one of the library's types; a style it does not know draws nothing", () => {
+  const rough = recording();
+  const { context } = load({ rough });
+  for (const style of ["highlight", "underline", "box", "crossed", "bracket"]) context.mark(new Element("span"), style);
+  assert.deepEqual(rough.asked.map((made) => made.config.type), ["highlight", "underline", "box", "crossed-off", "bracket"]);
+  const drawn = context.mark(new Element("span"), "circle");
+  assert.equal(rough.asked.length, 5);
+  drawn.show();
+});
+
+test("a highlight is the tone faded, so that the words stay readable", () => {
+  const rough = recording();
+  const { context, read } = load({ rough });
+  const node = new Element("span");
+  node.tone = "#397c43";
+  context.mark(node, "highlight");
+  const alpha = read("HIGHLIGHT_ALPHA");
+  assert.ok(alpha > 0 && alpha < 0.5);
+  assert.equal(rough.asked[0].config.color, "rgba(57, 124, 67, " + alpha + ")");
+});
+
+test("a colour is faded whatever way it is written", () => {
+  const { context } = load();
+  assert.equal(context.faded("#397c43", 0.25), "rgba(57, 124, 67, 0.25)");
+  assert.equal(context.faded(" #abc ", 0.25), "rgba(170, 187, 204, 0.25)");
+  assert.equal(context.faded("rgb(1, 2, 3)", 0.25), "rgba(1, 2, 3, 0.25)");
+  assert.equal(context.faded("rgb(1 2 3)", 0.25), "rgba(1, 2, 3, 0.25)");
+  assert.equal(context.faded("teal", 0.25), "color-mix(in srgb, teal 25%, transparent)");
+});
+
+test("a time is read with its unit", () => {
+  const { context } = load();
+  assert.equal(context.millis(" 700ms"), 700);
+  assert.equal(context.millis(".2s"), 200);
+  assert.ok(Number.isNaN(context.millis("")));
+});
+
+test("under reduced motion a mark is drawn already, and nothing arrives", () => {
+  const rough = recording();
+  const moved = [];
+  const { context } = load({ rough, reduce: true, animate: (parent) => moved.push(parent) });
+  assert.equal(context.reducedMotion(), true);
+  context.mark(new Element("span"), "box");
+  assert.equal(rough.asked[0].config.animate, false);
+  context.arrive(new Element("ol"));
+  assert.deepEqual(moved, []);
+});
+
+test("arriving does nothing and throws nothing when the library is absent or throws", () => {
+  load().context.arrive(new Element("ol"));
+  load({ animate: () => { throw new Error("no"); } }).context.arrive(new Element("ol"));
+});
+
+test("a parent settles over the arriving time, once however often it is asked", () => {
+  const moved = [];
+  const { context } = load({ animate: (parent, config) => moved.push([parent, config]) });
+  const thread = new Element("ol");
+  context.arrive(thread);
+  context.arrive(thread);
+  assert.equal(moved.length, 1);
+  assert.equal(moved[0][0], thread);
+  assert.equal(moved[0][1].duration, 200);
+  assert.equal(moved[0][1].easing, "ease-out");
+});
+
+test("a parent asked for before the library has run is settled once it has", () => {
+  const moved = [];
+  const page = load({ ready: "loading" });
+  const thread = new Element("ol");
+  page.context.arrive(thread);  // the page's classic script runs before the module script
+  assert.deepEqual(moved, []);
+  page.context.autoAnimate = (parent) => moved.push(parent);  // the module script has run
+  page.document.readyState = "interactive";
+  page.fire("DOMContentLoaded");
+  assert.deepEqual(moved, [thread]);
+  page.context.arrive(thread);
+  assert.deepEqual(moved, [thread]);
+});
+
+test("a parent asked for before a library that never came is simply still", () => {
+  const page = load({ ready: "loading" });
+  page.context.arrive(new Element("ol"));
+  page.fire("DOMContentLoaded");
+  page.context.arrive(new Element("ol"));
+});
+
+test("waiting is three dots with its words for screen readers", () => {
+  const { context } = load();
+  const shown = context.waiting("The interviewer is thinking");
+  assert.ok(classes(shown).includes("wait"));
+  assert.equal(shown.textContent, "The interviewer is thinking");
+  const [words, ...dots] = shown.children;
+  assert.equal(words.className, "sr");
+  assert.equal(dots.length, 3);
+  assert.ok(dots.every((dot) => dot.getAttribute("aria-hidden") === "true"));
+});
+
+test("reduced motion is read from the media query", () => {
+  assert.equal(load().context.reducedMotion(), false);
+  assert.equal(load({ reduce: true }).context.reducedMotion(), true);
+});

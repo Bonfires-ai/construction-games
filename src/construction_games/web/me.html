@@ -10,14 +10,14 @@
 /*@page.css*/
 </style>
 <style>
-.cards { display: grid; gap: 20px; }
-.card { background: var(--panel); border: 1px solid var(--edge); border-radius: var(--radius); padding: 14px; display: grid; gap: 14px; }
-.card h2 { margin: 0; }
-.card .tree { gap: 10px; }
-.card .tree > li { display: grid; grid-template-columns: 1fr auto; column-gap: 8px; align-items: start; }
-.card .tree > li > details { grid-column: 1; min-width: 0; }
-.card .tree > li > button.quiet { grid-column: 2; }
-.card .instead { grid-column: 1 / -1; display: grid; gap: 6px; margin-top: 6px; }
+.sessions { display: grid; gap: 20px; }
+.session { background: var(--panel); border: 1px solid var(--edge); border-radius: var(--radius); padding: 14px; display: grid; gap: 14px; }
+.session h2 { margin: 0; }
+.session .tree { gap: 10px; }
+.session .tree > li { display: grid; grid-template-columns: 1fr auto; column-gap: 8px; align-items: start; }
+.session .tree > li > details { grid-column: 1; min-width: 0; }
+.session .tree > li > button.quiet { grid-column: 2; }
+.session .instead { grid-column: 1 / -1; display: grid; gap: 6px; margin-top: 6px; }
 .tree details > summary { color: inherit; display: block; padding: 4px 0; }
 .tree details > summary::before { content: none; }
 .tree details[open] > summary .words { text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
@@ -33,9 +33,15 @@
     <p class="soft">In your own words. Tap a line to see what you said. If a line is not quite your view, say so, and what you would say instead.</p>
   </header>
   <p id="notice" class="notice" role="status" hidden></p>
-  <div id="sessions" class="cards"></div>
+  <div id="sessions" class="sessions"></div>
   <p id="nothing" class="soft" hidden>Nothing yet. Your view will be here once you have finished a conversation with the interviewer.</p>
 </main>
+<script>
+/*@vendor/rough-notation.js*/
+</script>
+<script type="module">
+/*@vendor/auto-animate.js*/
+</script>
 <script>
 /*@page.js*/
 </script>
@@ -49,12 +55,9 @@ function showNotice(text) {
   byId("notice").hidden = !text;
 }
 
-/* a line of the tree that opens on the words it was read from */
+/* a line of the tree, the shared card, that opens on the words it was read from */
 function line(row, ...more) {
-  const words = el("summary", {},
-    el("span", { className: "state", text: STATE_WORDS[row.state] || row.state }),
-    el("span", { className: "words", text: "“" + row.words + "”" }));
-  const shown = el("details", {}, words, el("p", { className: "behind", text: row.said }));
+  const shown = el("details", {}, el("summary", {}, card(row)), el("p", { className: "behind", text: row.said }));
   const depth = Math.max(0, Math.min(4, Number(row.depth) || 0));
   return el("li", { className: "d" + depth }, shown, ...more);
 }
@@ -89,7 +92,7 @@ function pending(rows) {
 
 const SAID = { kept: "You said this is your view.", corrected: "You sent corrections to this view." };
 
-/* what a card that takes no check says under its tree */
+/* what a session that takes no check says under its tree */
 function note(session) {
   if (!session.lines.length) {
     return session.checked ? "You said none of these lines was quite your view. Thank you: that is recorded."
@@ -99,15 +102,15 @@ function note(session) {
 }
 
 /* one finished session: a line while the analysis has not covered it; then its tree, which is the member check while
-   the view is open for one: one button for the whole card, sent once */
-function card(session) {
+   the view is open for one: one button for the whole session, sent once */
+function sessionPanel(session) {
   const head = el("h2", { text: capitalised(session.topic) });
   if (!session.ready) {
-    return el("section", { className: "card" }, head,
+    return el("section", { className: "session" }, head,
       el("p", { text: "Your view will be ready to look over once the material has been analysed." }));
   }
   if (!session.open) {
-    return el("section", { className: "card" }, head,
+    return el("section", { className: "session" }, head,
       el("ol", { className: "tree" }, ...session.lines.map((row) => line(row))),
       pending(session.pending),
       el("p", { className: "soft small", text: note(session) }));
@@ -126,7 +129,7 @@ function card(session) {
     const body = { topic: session.topic, nth: session.nth, shown: session.shown, not_quite: open() };
     const { status, data } = await call("POST", api + "/check", body);
     if (data && data.checked) {
-      // sent once: the card stays exactly as the person left it, and can no longer be changed
+      // sent once: the session stays exactly as the person left it, and can no longer be changed
       for (const control of tree.querySelectorAll("button")) control.disabled = true;
       for (const box of tree.querySelectorAll("textarea")) box.readOnly = true;
       send.hidden = true;
@@ -143,13 +146,13 @@ function card(session) {
   const again = session.checked
     ? el("p", { className: "soft small", text: "The analysis has read more since you last looked. Please look again." })
     : null;
-  return el("section", { className: "card" }, head, again, tree, pending(session.pending), el("div", {}, send), said);
+  return el("section", { className: "session" }, head, again, tree, pending(session.pending), el("div", {}, send), said);
 }
 
 (async () => {
   const { data } = await call("GET", api);
   if (!data || !data.sessions) return showNotice((data && data.notice) || TRY_AGAIN);
-  byId("sessions").replaceChildren(...data.sessions.map(card));
+  byId("sessions").replaceChildren(...data.sessions.map(sessionPanel));
   byId("nothing").hidden = data.sessions.length > 0;
 })();
 </script>

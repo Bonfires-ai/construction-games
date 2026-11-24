@@ -1,0 +1,121 @@
+"""The three pages and the shared layer they are built on, read as text: a page defines no colour and no movement of
+its own, the shared style defines each kind in both colour schemes and stops everything under reduced motion, every
+page holds the two libraries before its own script, and no page declares a name the shared script declares. The
+shared script's pure functions are tested by node (``page_fns.test.mjs``), run from here when node is on the path."""
+
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from construction_games.web import server
+
+PAGES = ("interview", "me", "ask")
+SHARED_ONLY = re.compile(
+    r"#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(|@keyframes|\banimation\s*:|\btransition\s*:"
+)
+#: a name declared at the top level of a classic script (no indentation)
+DECLARED = re.compile(
+    r"^(?:async\s+)?(?:const|let|var|function|class)\s+([A-Za-z_$][\w$]*)", re.M
+)
+HERE = Path(__file__).resolve().parent
+
+
+def own_styles(name: str) -> str:
+    html = (server.HERE / f"{name}.html").read_text(encoding="utf-8")
+    return "".join(
+        b
+        for b in re.findall(r"<style[^>]*>(.*?)</style>", html, re.S)
+        if "/*@page.css*/" not in b
+    )
+
+
+def scripts(name: str) -> list[tuple[str, str]]:
+    """The page's script elements as written, each as (its attributes, its text)."""
+    html = (server.HERE / f"{name}.html").read_text(encoding="utf-8")
+    return re.findall(r"<script([^>]*)>(.*?)</script>", html, re.S)
+
+
+@pytest.mark.parametrize("name", PAGES)
+def test_a_page_defines_no_colour_and_no_movement_of_its_own(name: str):
+    assert not SHARED_ONLY.search(own_styles(name))
+
+
+def test_the_shared_style_defines_each_kind_in_both_colour_schemes():
+    css = (server.HERE / "page.css").read_text(encoding="utf-8")
+    light, dark = css.split("@media (prefers-color-scheme: dark)", 1)
+    for kind in (
+        "meaning",
+        "position",
+        "reason",
+        "objection",
+        "example",
+        "condition",
+        "link",
+    ):
+        assert f"--{kind}:" in light and f"--{kind}:" in dark
+        assert f".kind-{kind}" in css
+
+
+def test_nothing_moves_under_reduced_motion():
+    css = (server.HERE / "page.css").read_text(encoding="utf-8")
+    block = css.split("@media (prefers-reduced-motion: reduce)", 1)[1]
+    assert (
+        "animation: none !important" in block and "transition: none !important" in block
+    )
+
+
+@pytest.mark.parametrize("name", PAGES)
+def test_a_page_holds_the_two_libraries_before_its_own_script(name: str):
+    """Rough Notation in a classic script, AutoAnimate alone in a module script, both before the page's own script
+    (the last one); the shared script before it too."""
+    held = scripts(name)
+    bodies = [body.strip() for _, body in held]
+    rough = bodies.index("/*@vendor/rough-notation.js*/")
+    animate = bodies.index("/*@vendor/auto-animate.js*/")
+    shared = bodies.index("/*@page.js*/")
+    assert 'type="module"' not in held[rough][0]
+    assert held[animate][0].strip() == 'type="module"'
+    assert max(rough, animate, shared) < len(held) - 1
+    assert "/*@" not in bodies[-1]
+
+
+@pytest.mark.parametrize("name", PAGES)
+def test_a_page_declares_no_name_the_shared_script_declares(name: str):
+    """Classic scripts share one global scope: a page's ``function card`` would replace the shared one, and a page's
+    ``const`` of a shared name stops the page's whole script."""
+    shared = set(
+        DECLARED.findall((server.HERE / "page.js").read_text(encoding="utf-8"))
+    )
+    own = {
+        found
+        for attributes, body in scripts(name)
+        if "/*@" not in body and "module" not in attributes
+        for found in DECLARED.findall(body)
+    }
+    assert {"KINDS", "card", "mark", "arrive", "waiting", "reducedMotion"} <= shared
+    assert not shared & own
+
+
+def test_a_line_of_my_view_is_built_with_the_shared_card():
+    page = (server.HERE / "me.html").read_text(encoding="utf-8")
+    assert "card(row)" in page
+    assert 'class="card' not in page and 'className: "card' not in page
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not on the path")
+def test_the_shared_scripts_functions_pass_their_node_tests():
+    node = shutil.which("node")
+    assert node is not None
+    ran = subprocess.run(
+        [node, "--test", str(HERE / "page_fns.test.mjs")],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert ran.returncode == 0, ran.stdout + ran.stderr

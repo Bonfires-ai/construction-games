@@ -9,6 +9,18 @@
   --accent: #2c6b5e;
   --accent-ink: #ffffff;
   --accent-soft: #e2eeea;
+  /* the seven kinds of statement, one colour each: text in a kind's colour reaches 4.5:1 on --panel and on --bg */
+  --meaning: #4a6fa5;
+  --position: #2c6b5e;
+  --reason: #397c43;
+  --objection: #b4493f;
+  --example: #7a5aa8;
+  --condition: #946617;
+  --link: #5d6b7a;
+  /* one time for arriving, one for drawing, one easing */
+  --t-arrive: 200ms;
+  --t-draw: 700ms;
+  --ease: ease-out;
   --gap: 16px;
   --radius: 14px;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -24,6 +36,13 @@
     --accent: #7fc2b0;
     --accent-ink: #0e1916;
     --accent-soft: #22312d;
+    --meaning: #8fb0df;
+    --position: #7fc2b0;
+    --reason: #86c98f;
+    --objection: #e58d84;
+    --example: #b79fe0;
+    --condition: #dcae5c;
+    --link: #a3b1c0;
   }
 }
 * { box-sizing: border-box; }
@@ -102,6 +121,58 @@ details > summary {
 details > summary::-webkit-details-marker { display: none; }
 details > summary::before { content: "▸"; color: var(--soft); flex: none; }
 details[open] > summary::before { content: "▾"; }
+
+/* a kind's tone, which its card, its line and its tag are drawn in (page.js: KINDS; a node with none is in --accent) */
+.kind-meaning { --tone: var(--meaning); }
+.kind-position { --tone: var(--position); }
+.kind-reason { --tone: var(--reason); }
+.kind-objection { --tone: var(--objection); }
+.kind-example { --tone: var(--example); }
+.kind-condition { --tone: var(--condition); }
+.kind-link { --tone: var(--link); }
+
+/* one card (page.js: card): a statement, its kind in small capitals over the person's words in quotation marks, the
+   kind's colour on its left edge; the same on my view and under a record of the group's account. Its edges reach 3:1
+   (--edge, and the tone on the left). */
+.card {
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-left: 4px solid var(--tone, var(--accent));
+  border-radius: 10px;
+  padding: 8px 10px;
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  text-align: left;
+}
+.card .state {
+  display: block; font-size: .72rem; letter-spacing: .05em; text-transform: uppercase; font-weight: 650;
+  color: var(--tone, var(--accent));
+}
+.card .words { overflow-wrap: anywhere; }
+.card .behind {
+  font-size: .85rem; color: var(--soft); border-top: 1px solid var(--line); padding-top: 6px; margin-top: 2px;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+
+/* a small written tag in a tone (a sentiment, a kind): the word is always there, the colour is never the only sign */
+.tag {
+  display: inline-block; font-size: .78rem; line-height: 1.5; padding: 0 8px; border-radius: 999px;
+  border: 1px solid var(--tone, var(--accent)); color: var(--tone, var(--accent));
+}
+
+/* one way of waiting (page.js: waiting): three quiet dots, the words for screen readers */
+.wait { display: inline-flex; align-items: center; gap: 5px; min-height: 1.5em; }
+.wait .dot {
+  width: 7px; height: 7px; border-radius: 50%; background: var(--soft);
+  animation: wait-dot 1.2s var(--ease) infinite;
+}
+.wait .dot:nth-child(3) { animation-delay: .15s; }
+.wait .dot:nth-child(4) { animation-delay: .3s; }
+@keyframes wait-dot {
+  0%, 80%, 100% { opacity: .3; }
+  40% { opacity: 1; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
