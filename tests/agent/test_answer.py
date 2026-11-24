@@ -42,6 +42,7 @@ from construction_games.agent.harness import (
     brief,
     ground_of,
     menu_of,
+    readings_of,
     render,
 )
 from construction_games.analysis import findings
@@ -274,11 +275,13 @@ def test_a_paragraph_quoting_four_words_of_a_person_is_kept_and_one_naming_a_pse
 
 
 def test_the_answer_carries_under_each_record_its_readings_with_no_pseudonym_or_id():
-    """The page shows, under a record, the readings it counts: the person's words and the sentiment, no pseudonym, no
-    row and no person id; the writer is given the same readings under each record, with the pseudonyms."""
+    """The page shows, under a record, the readings it counts: the kind of the reading's place (its state), the
+    person's words and the sentiment, no pseudonym, no row and no person id; the writer is given the same readings
+    under each record, with the pseudonyms. A record can rest on several places, so each reading carries its own."""
     counted = readings(
         SIX.sessions, by_words(SIX.found), lambda fill, topic: "critical"
     )
+    place = {r.words: r.state for r in counted}
     ground = replace(GROUND, readings=counted)
     said = Scripted(Draft("A paragraph.", ("r1",)))
     found = answer(DECENTRALIZATION_CONSENSUS, FOUND, grammar(), said, ground)
@@ -286,11 +289,29 @@ def test_the_answer_carries_under_each_record_its_readings_with_no_pseudonym_or_
     for offer, shown in zip(said.given[0].records, found.readings, strict=True):
         assert offer.readings
         assert shown == [
-            {"words": r.words, "sentiment": r.sentiment} for r in offer.readings
+            {"state": place[r.words], "words": r.words, "sentiment": r.sentiment}
+            for r in offer.readings
         ]
     out = json.dumps(asdict(found)["readings"])
     assert not re.search(r"\bP\d+\b", out)
     assert not any(_whole(row, out) for row in TABLE.rows)
+
+
+def test_each_reading_under_a_record_resting_on_several_places_carries_its_own():
+    """A record can rest on cells of several places (a viewpoint: a meaning and a position): each reading under it
+    carries the state of the place it was read at, not one kind for the whole record."""
+    counted = readings(SIX.sessions, by_words(SIX.found), lambda fill, topic: None)
+    ground = replace(GROUND, readings=counted)
+    record = next(f for f in FOUND if len({cell[1][1] for cell in f.cells}) > 1)
+    said = Scripted(Draft("A paragraph.", ("r1",)))
+    found = answer("anything", [record], grammar(), said, ground)
+    assert found.readings == [
+        [
+            {"state": r.state, "words": r.words, "sentiment": r.sentiment}
+            for r in readings_of(record, ground)
+        ]
+    ]
+    assert len({r["state"] for r in found.readings[0]}) > 1
 
 
 def test_the_writer_is_given_at_most_eight_readings_a_record_and_the_page_shows_them_all():

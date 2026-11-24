@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from construction_games.analysis.codes import SENTIMENTS
 from construction_games.web import server
 
 PAGES = ("interview", "me", "ask")
@@ -256,6 +257,123 @@ def test_the_interview_never_scrolls_smoothly_under_reduced_motion():
     script = interview_script()
     assert script.count('"smooth"') == 1
     assert 'reducedMotion() ? "auto" : "smooth"' in script
+
+
+def ask_script() -> str:
+    """The group page's own script (its last one)."""
+    return scripts("ask")[-1][1]
+
+
+def test_the_group_page_shows_a_reading_as_the_shared_card_with_its_sentiment_in_a_tag():
+    """A person's reading under a record is the shared card (the kind of its place, the words in quotation marks),
+    with its sentiment written in a tag; a reading with no sentiment coded has no tag, as before."""
+    script = ask_script()
+    assert "card({ state: reading.state, words: reading.words })" in script
+    assert 'className: "card' not in script
+    assert 'class="card' not in (server.HERE / "ask.html").read_text(encoding="utf-8")
+    tagged = (
+        r'if \(reading\.sentiment\) \w+\.append\(el\("span", \{ className: "tag sentiment-" \+ [^,]+, '
+        + r"text: reading\.sentiment \}\)\);"
+    )
+    assert re.search(tagged, script)
+
+
+def test_each_sentiment_has_a_tone_of_its_own_in_both_colour_schemes():
+    """The four sentiments the analysis codes, each a tone defined once in the shared style, in both schemes, which
+    its tag is drawn in (``.tag`` reads ``--tone``); the page names each sentiment's tone and defines no colour."""
+    css = (server.HERE / "page.css").read_text(encoding="utf-8")
+    light, dark = css.split("@media (prefers-color-scheme: dark)", 1)
+    script = ask_script()
+    for sentiment in SENTIMENTS:
+        tone = sentiment.replace(" ", "-")
+        assert f"--{tone}:" in light and f"--{tone}:" in dark
+        assert f".sentiment-{tone} {{ --tone: var(--{tone}); }}" in css
+        assert f'"{sentiment}": "{tone}"' in script
+
+
+def _luminance(colour: str) -> float:
+    channels = [int(colour[at : at + 2], 16) / 255 for at in (1, 3, 5)]
+    linear = [
+        c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels
+    ]
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+def _contrast(one: str, other: str) -> float:
+    high, low = sorted((_luminance(one), _luminance(other)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
+
+
+def test_each_sentiment_tone_reads_at_4_5_to_1_on_a_card_and_on_the_page_in_both_schemes():
+    css = (server.HERE / "page.css").read_text(encoding="utf-8")
+    for scheme in css.split("@media (prefers-color-scheme: dark)", 1):
+
+        def value(name: str, scheme: str = scheme) -> str:
+            found = re.search(rf"--{name}: (#[0-9a-f]{{6}});", scheme)
+            assert found is not None, name
+            return found.group(1)
+
+        for sentiment in SENTIMENTS:
+            tone = value(sentiment.replace(" ", "-"))
+            assert _contrast(tone, value("panel")) >= 4.5, sentiment
+            assert _contrast(tone, value("bg")) >= 4.5, sentiment
+
+
+def test_the_group_page_holds_one_width_query_at_1000px_its_margin_layout():
+    """At 1000 px and over a paragraph and its records are one row of two columns; the page's style and its script
+    hold the same one query, and no other width."""
+    page = (server.HERE / "ask.html").read_text(encoding="utf-8")
+    assert re.findall(r"@media\s*([^{]*?)\s*\{", own_styles("ask")) == [
+        "(min-width: 1000px)"
+    ]
+    assert re.findall(r"matchMedia\(\"([^\"]*)\"\)", page) == ["(min-width: 1000px)"]
+
+
+def test_at_1000px_the_records_stand_beside_their_paragraph_always_open():
+    """The wide page grows to hold the two columns; the records' control is not shown there and the records are open;
+    under it they are as the person left them (``WIDE.matches ||``)."""
+    wide = re.search(
+        r"@media \(min-width: 1000px\) \{(.*)\}\s*$", own_styles("ask"), re.S
+    )
+    assert wide is not None
+    assert re.search(r"\.page \{[^}]*max-width:", wide.group(1))
+    assert re.search(r"\.para \{[^}]*grid-template-columns:", wide.group(1))
+    assert re.search(r"\.records > summary \{[^}]*display: none", wide.group(1))
+    assert ".open = WIDE.matches || " in ask_script()
+
+
+def test_the_group_page_waits_with_the_shared_indicator_where_the_answer_will_appear():
+    """While a question is out the indicator stands in the answer's place; it is taken out whatever the reply, even
+    when showing it fails (``finally``)."""
+    script = ask_script()
+    assert script.count('waiting("The group\'s answer is being written")') == 1
+    assert re.search(r"finally \{[^}]*\bwait\.remove\(\);", script)
+
+
+def test_the_group_pages_answer_settles_as_it_arrives():
+    assert re.findall(r"\barrive\((.*?)\);", ask_script()) == ['byId("answer")']
+
+
+def test_a_paragraph_and_its_records_are_linked_with_the_shared_marks():
+    """A record pointed at or focused from the keyboard brackets its paragraph; a paragraph pointed at underlines its
+    records' headings; a quotation of a work is highlighted. Only a mouse links (touch has no hover), and only a focus
+    the keyboard gave; no tab stop is added for it."""
+    script = ask_script()
+    assert re.search(r'held\(\w+, "bracket"\)', script)
+    assert re.search(r'held\(\w+, "underline"\)', script)
+    assert re.search(r'\bmark\(\w+, "highlight"\)', script)
+    assert 'event.pointerType === "mouse"' in script
+    assert 'matches(":focus-visible")' in script
+    assert "tabIndex" not in script and '"tabindex", "0"' not in script
+
+
+def test_a_record_shows_at_most_eight_readings_then_a_button_for_the_others():
+    script = ask_script()
+    assert "const FIRST_READINGS = 8;" in script
+    assert re.search(
+        r'el\("button", \{ className: "[^"]*", text: "Show the other " \+ \w+\.length, attrs: \{ type: "button" \} \}\)',
+        script,
+    )
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not on the path")

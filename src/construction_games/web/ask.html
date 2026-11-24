@@ -12,15 +12,33 @@
 <style>
 .asking { display: flex; gap: 8px; align-items: flex-end; }
 .answer { display: grid; gap: 22px; }
-.para { display: grid; gap: 8px; }
-.para > p { font-size: 1.05rem; }
-.records { margin-top: 2px; }
+/* a paragraph of the account and its records, one row: the records beneath the paragraph, or at 1000 px and over
+   beside it in the margin. The parts a hand-drawn mark is drawn on are positioned: the mark is placed against them
+   and moves with them. */
+.para { display: grid; gap: 8px; position: relative; }
+.para > .account { display: grid; min-width: 0; position: relative; }
+.para > .account > p { font-size: 1.05rem; }
+.para > .records { min-width: 0; margin-top: 2px; }
+.para .quotation { position: relative; }
 .records ol { margin: 10px 0 0; padding-left: 20px; display: grid; gap: 10px; }
-.records li { padding-left: 2px; }
-.heard ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+.records li { padding-left: 2px; position: relative; }
+.heard ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; }
+.heard .card > .tag { justify-self: start; }
+.heard .more { margin-top: 6px; }
 .activation dl { margin: 6px 0 0; display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: .85rem; color: var(--soft); }
 .activation dd { margin: 0; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .counted { margin-top: 10px; }
+/* the margin layout (the script holds the same query): the page grows to hold two columns, the account at reading
+   width and its records beside it, always open, their control not shown */
+@media (min-width: 1000px) {
+  .page { max-width: 74rem; }
+  .page > header, .asking, #notice { max-width: 40rem; }
+  .para { grid-template-columns: minmax(0, 40rem) minmax(0, 1fr); column-gap: 40px; align-items: start; }
+  .para > .account { grid-column: 1; }
+  .para > .records { grid-column: 2; margin-top: 0; }
+  .records > summary { display: none; }
+  .records ol { margin-top: 0; }
+}
 </style>
 </head>
 <body>
@@ -50,33 +68,123 @@
 "use strict";
 const byId = (id) => document.getElementById(id);
 const question = byId("question");
+/* the margin layout: at 1000 px and over a paragraph's records stand beside it, always open (the page's style holds
+   the same query); under it they are beneath it, open or not as the person left them */
+const WIDE = window.matchMedia("(min-width: 1000px)");
+/* the most readings shown under a record at first; a button shows the others in place (the server sends them all) */
+const FIRST_READINGS = 8;
+/* the tone of each sentiment a reading is coded with (page.css: .sentiment-<tone>) */
+const SENTIMENT_TONES = { "in favour": "in-favour", "critical": "critical", "mixed": "mixed", "neutral": "neutral" };
 let busy = false;
+/* the answer shown: each paragraph's set of records with the person's own choice of open or not; its quotations'
+   highlights; the marks drawn while a paragraph or a record is pointed at or focused */
+let shelves = [];
+let highlights = [];
+let links = [];
+
+arrive(byId("answer"));  // the answer's paragraphs settle as they arrive (the library, a module, is attached once it has run)
 
 function showNotice(text) {
   byId("notice").textContent = text || "";
   byId("notice").hidden = !text;
 }
 
-/* one record: its exact sentence; on request what people said that it counts (each reading's words and sentiment, no
-   name); and on request how it was read (its activation) */
-function record(sentence, entry, grammar, heard) {
-  const readings = heard || [];
-  const said = readings.length ? el("details", { className: "heard" },
+/* a mark shown while something holds it (the pointer, the keyboard's focus) and taken away once nothing does. It is
+   made afresh each time it is shown: a mark taken away cannot be shown again. */
+function held(node, style) {
+  const holding = new Set();
+  let drawn = null;
+  const link = {
+    hold(why) {
+      holding.add(why);
+      if (!drawn) {
+        drawn = mark(node, style);
+        drawn.show();
+      }
+    },
+    release(why) {
+      holding.delete(why);
+      if (!holding.size && drawn) {
+        drawn.remove();
+        drawn = null;
+      }
+    },
+    drop() {
+      holding.clear();
+      if (drawn) drawn.remove();
+      drawn = null;
+    },
+  };
+  links.push(link);
+  return link;
+}
+
+/* while from is pointed at with a mouse, or holds a focus the keyboard gave it, the marks are shown; they go when it
+   is left. Touch has no hover: a tap links nothing, and loses nothing. No tab stop is added for this. */
+function linking(from, marks) {
+  const on = (why) => { for (const one of marks) one.hold(why); };
+  const off = (why) => { for (const one of marks) one.release(why); };
+  from.addEventListener("pointerenter", (event) => { if (event.pointerType === "mouse") on("pointer"); });
+  from.addEventListener("pointerleave", (event) => { if (event.pointerType === "mouse") off("pointer"); });
+  from.addEventListener("focusin", (event) => {
+    if (event.target.matches(":focus-visible")) on("focus");
+    else off("focus");
+  });
+  from.addEventListener("focusout", (event) => { if (!from.contains(event.relatedTarget)) off("focus"); });
+}
+
+/* a person's reading under a record: the shared card, in the kind of the place it was read at, the person's words in
+   quotation marks; its sentiment written in a tag of its tone (no tag when none was coded; one the page does not know
+   is in the neutral tone); no name */
+function spoken(reading) {
+  const shown = card({ state: reading.state, words: reading.words });
+  if (reading.sentiment) shown.append(el("span", { className: "tag sentiment-" + (SENTIMENT_TONES[reading.sentiment] || "neutral"), text: reading.sentiment }));
+  return el("li", {}, shown);
+}
+
+/* on request, what people said that a record counts: the first FIRST_READINGS readings, then a button that shows the
+   others in place and gives the focus to the first of them */
+function heard(readings) {
+  if (!readings.length) return null;
+  const list = el("ul", {}, ...readings.slice(0, FIRST_READINGS).map(spoken));
+  const others = readings.slice(FIRST_READINGS);
+  const rest = others.length ? el("button", { className: "quiet more", text: "Show the other " + others.length, attrs: { type: "button" } }) : null;
+  if (rest) {
+    rest.addEventListener("click", () => {
+      const added = others.map(spoken);
+      list.append(...added);
+      added[0].setAttribute("tabindex", "-1");
+      rest.remove();
+      added[0].focus();
+    });
+  }
+  return el("details", { className: "heard" },
     el("summary", { className: "small", text: "What people said (" + readings.length + (readings.length === 1 ? " reading)" : " readings)") }),
-    el("ul", {}, ...readings.map((reading) => el("li", {},
-      el("span", { text: reading.words }),
-      reading.sentiment ? el("span", { className: "soft small", text: " · " + reading.sentiment }) : null)))) : null;
+    list, rest);
+}
+
+/* one record: its exact sentence (its heading, which its paragraph underlines); on request what people said that it
+   counts (each reading's kind, words and sentiment, no name); and on request how it was read (its activation) */
+function record(sentence, entry, grammar, readings) {
   const read = el("details", { className: "activation" },
     el("summary", { className: "small", text: "How it was read" }),
     el("dl", {},
       el("dt", { text: "Constructions" }), el("dd", { text: (entry.constructions || []).join(" ") }),
       el("dt", { text: "Contributions" }), el("dd", { text: String(entry.contributions) }),
       el("dt", { text: "Grammar" }), el("dd", { text: grammar })));
-  return el("li", {}, el("p", { text: sentence }), said, read);
+  return el("li", {}, el("p", {}, el("span", { className: "heading", text: sentence })), heard(readings || []), read);
 }
 
-/* the records of some references, the fixed line of what the numbers count under them */
-function records(answer, references, opened) {
+/* a paragraph's set of records open as the width wants: always at 1000 px and over (its control is not shown there),
+   else as the person left it */
+function placed(shelf) {
+  shelf.shown.open = WIDE.matches || shelf.chosen;
+}
+WIDE.addEventListener("change", () => { for (const shelf of shelves) placed(shelf); });
+
+/* the records of some references, the fixed line of what the numbers count under them. What the person chose is
+   what they did while the control was shown (under 1000 px), so that crossing the width loses nothing. */
+function records(answer, references) {
   const entries = answer.activation.records || [];
   const items = references.map((reference) => {
     const at = answer.references.indexOf(reference);
@@ -87,18 +195,34 @@ function records(answer, references, opened) {
     el("summary", { className: "small", text: references.length === 1 ? "The record it rests on" : "The " + references.length + " records it rests on" }),
     el("ol", {}, ...items),
     el("p", { className: "counted soft small", text: answer.counted }));
-  shown.open = Boolean(opened);
+  const shelf = { shown, chosen: false };
+  shown.addEventListener("toggle", () => { if (!WIDE.matches) shelf.chosen = shown.open; });
+  shelves.push(shelf);
+  placed(shelf);
   return shown;
+}
+
+/* a paragraph of the account, its quotations set apart under it, and its records: one row (the page's style lays it
+   out by the width). A record pointed at, or holding the keyboard's focus, brackets its paragraph; the paragraph
+   pointed at underlines its records' headings. */
+function paragraph(answer, given) {
+  const text = el("p", { text: given.text });
+  const account = el("div", { className: "account" }, text,
+    ...given.quotations.map((quoted) => quotation(quoted.text, quoted.work, quoted.passage)));
+  const shelf = records(answer, given.references);
+  const items = [...shelf.querySelectorAll("ol > li")];
+  const bracket = held(text, "bracket");
+  for (const item of items) linking(item, [bracket]);
+  const headings = items.map((item) => item.querySelector(".heading"));
+  linking(account, headings.map((heading) => held(heading, "underline")));
+  return el("article", { className: "para" }, account, shelf);
 }
 
 function shown(answer) {
   if (answer.withheld) return [el("p", { className: "notice", text: answer.withheld })];
   if (!answer.sentences) return [];
   if (!answer.sentences.length) return [el("p", { className: "soft", text: "Nothing has been found yet to answer from." })];
-  return answer.account.map((paragraph) => el("article", { className: "para" },
-    el("p", { text: paragraph.text }),
-    ...paragraph.quotations.map((quoted) => quotation(quoted.text, quoted.work, quoted.passage)),
-    records(answer, paragraph.references, false)));
+  return answer.account.map((given) => paragraph(answer, given));
 }
 
 /* the answer, then the plain line of the analysis it comes from (when it was made, how many people it covers) */
@@ -106,19 +230,99 @@ function render(answer) {
   return [...shown(answer), el("p", { className: "soft small", text: answer.analysed })];
 }
 
+/* once node has come to rest: the animations that move it (its arrival) have run out; at the next frame when there
+   are none */
+async function atRest(node) {
+  await new Promise((next) => requestAnimationFrame(next));
+  for (let round = 0; round < 10 && node.getAnimations; round += 1) {
+    const moving = node.getAnimations();
+    if (!moving.length) break;
+    await Promise.all(moving.map((one) => one.finished.catch(() => null)));
+  }
+}
+
+/* a quotation of a work the account chose, highlighted with the shared mark: made at once, in the document (its ink
+   is the page's), and shown once its paragraph has come to rest, because Rough Notation measures the words when it
+   shows a mark and AutoAnimate brings a paragraph in scaled; drawn once */
+async function highlight(quote) {
+  const entry = { mark: mark(quote, "highlight"), shown: false };
+  highlights.push(entry);
+  await atRest(quote.closest(".para") || quote);
+  if (!quote.isConnected || !highlights.includes(entry)) return;
+  entry.mark.show();
+  entry.shown = true;
+}
+
+/* the highlights drawn again where their words now are, already drawn, when the answer's width changes or a font
+   arrives (a mark is measured only when it is shown; a mark shown a second time is drawn again at once, with no
+   stroke running; once a frame) */
+let across = byId("answer").clientWidth;
+let redrawing = false;
+function redraw() {
+  if (redrawing) return;
+  redrawing = true;
+  requestAnimationFrame(() => {
+    redrawing = false;
+    for (const entry of highlights) if (entry.shown) entry.mark.show();
+  });
+}
+if (typeof ResizeObserver === "function") {
+  new ResizeObserver(() => {
+    if (byId("answer").clientWidth === across) return;
+    across = byId("answer").clientWidth;
+    redraw();
+  }).observe(byId("answer"));
+} else {
+  window.addEventListener("resize", redraw);
+}
+if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener("loadingdone", redraw);
+
+/* the last answer taken away: its marks removed, and its parts hidden from screen readers as they go (AutoAnimate
+   puts back for a moment a part it fades out, inside the live region) */
+function cleared() {
+  for (const entry of highlights) entry.mark.remove();
+  for (const link of links) link.drop();
+  highlights = [];
+  links = [];
+  shelves = [];
+  for (const part of byId("answer").children) part.setAttribute("aria-hidden", "true");
+}
+
+/* the answer in place of the waiting indicator, then its quotations highlighted */
+function answered(data) {
+  byId("answer").replaceChildren(...render(data));
+  for (const quote of byId("answer").querySelectorAll(".quotation blockquote")) highlight(quote);
+}
+
+/* a question: the last answer is cleared and the waiting indicator stands where the answer will appear, its words for
+   screen readers, until the answer or a notice comes; it is taken out whatever the reply (hidden from screen readers
+   first: AutoAnimate puts it back for a moment as it fades out) */
 async function ask() {
   const text = question.value.trim();
   if (busy || !text) return;
   busy = true;
   byId("ask").disabled = true;
   showNotice("");
-  const { data } = await call("POST", "/api/ask", { question: text });
-  busy = false;
-  byId("ask").disabled = false;
-  if (data && data.analysed) byId("answer").replaceChildren(...render(data));
-  else {
+  cleared();
+  const wait = el("p", {}, waiting("The group's answer is being written"));
+  byId("answer").replaceChildren(wait);
+  try {
+    const { data } = await call("POST", "/api/ask", { question: text });
+    wait.setAttribute("aria-hidden", "true");
+    if (data && data.analysed) answered(data);
+    else {
+      byId("answer").replaceChildren();
+      showNotice((data && data.notice) || TRY_AGAIN);
+    }
+  } catch (error) {
+    cleared();
     byId("answer").replaceChildren();
-    showNotice((data && data.notice) || TRY_AGAIN);
+    showNotice(TRY_AGAIN);
+  } finally {
+    wait.setAttribute("aria-hidden", "true");
+    wait.remove();
+    busy = false;
+    byId("ask").disabled = false;
   }
 }
 

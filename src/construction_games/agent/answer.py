@@ -19,7 +19,8 @@ paragraphs on how the group understands the topics, each naming the records it r
    and a record with its activation entry.
 3. The records are the answer's ``sentences`` (``render``), each with its reference at the same place in
    ``references``: every record, whatever the answerer writes; and under each, at the same place in ``readings``, the
-   readings it counts (``harness.readings_of``), each the person's words and the sentiment, no pseudonym and no id.
+   readings it counts (``harness.readings_of``), each the kind of its place (``state``: a record can rest on several
+   places), the person's words and the sentiment, no pseudonym and no id.
 4. The answerer is given a ``Brief`` (``brief``: the question, each record's reference, kind, sentence and readings,
    each reading as its person's pseudonym, its sentiment and the person's words, at most ``BRIEF_READINGS`` of them
    and then how many more, so the brief stays bounded as the study grows; the seed categories the records name
@@ -171,7 +172,7 @@ class Answer:
     """An answer: every record's rendered sentence, how many paragraphs were dropped, the activation record, each
     sentence's opaque reference (same order), the account (the paragraphs kept), the fixed line of what every number
     counts (``COUNTED``), to show under the answer, and under each record (same order) the readings it counts, each
-    as the person's words and the sentiment (no pseudonym, no id)."""
+    as the kind of its place (``state``), the person's words and the sentiment (no pseudonym, no id)."""
 
     sentences: list[str]
     dropped: int
@@ -258,7 +259,7 @@ def answer(
         account=account,
         readings=[  # every reading a record counts, though the writer was given at most BRIEF_READINGS of them
             [
-                {"words": x.words, "sentiment": x.sentiment}
+                {"state": x.state, "words": x.words, "sentiment": x.sentiment}
                 for x in readings_of(r, ground)
             ]
             for r in records.values()

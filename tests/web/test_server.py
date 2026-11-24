@@ -1815,8 +1815,9 @@ def _two_people(site: Site) -> list[str]:
 def test_asking_the_group_gives_the_account_over_its_records_and_no_id_of_a_person(
     tmp_path: Path,
 ):
-    """The account, the records under it, and under each record the readings it counts: the person's words and the
-    sentiment (the operator's decision of 2026-11-20 replaces "no contributor's words in the answer"), with no
+    """The account, the records under it, and under each record the readings it counts: the kind of the reading's
+    place, the person's words and the sentiment (the operator's decision of 2026-11-20 replaces "no contributor's words
+    in the answer"; the kind was added on 2026-11-24, so that the page can show a reading as a card), with no
     pseudonym, person id, token or session id."""
     written = Draft("The meanings people gave are their own.", ("r1",))
     scripted = Scripted(written)
@@ -1845,12 +1846,12 @@ def test_asking_the_group_gives_the_account_over_its_records_and_no_id_of_a_pers
     assert len(scripted.given) == 1
     assert len(found["readings"]) == len(found["references"])
     under = [r for record in found["readings"] for r in record]
-    assert {r["words"] for r in under} == {
-        "nobody owns it",
-        "a shared ledger",
-        "too slow",
+    assert {(r["words"], r["state"]) for r in under} == {
+        ("nobody owns it", "meaning"),
+        ("a shared ledger", "meaning"),
+        ("too slow", "position"),
     }
-    assert all(set(r) == {"words", "sentiment"} for r in under)
+    assert all(set(r) == {"state", "words", "sentiment"} for r in under)
     given = [r.words for offer in scripted.given[0].records for r in offer.readings]
     assert sorted(given) == sorted(r["words"] for r in under)
     body = json.dumps(found)
@@ -1963,11 +1964,13 @@ def test_the_group_page_clears_the_last_answer_when_a_question_gets_a_notice(
 
 
 def test_the_group_page_shows_under_a_record_the_readings_it_counts_by_text(site: Site):
-    """On request, under each record: the person's words and the sentiment of each reading it counts, put in with
-    ``textContent`` (the shared ``el``); never a pseudonym (the API carries none either)."""
+    """On request, under each record: each reading it counts as the shared card (its kind, the person's words) with
+    its sentiment, put in with ``textContent`` (the shared ``card`` and ``el``); never a pseudonym (the API carries
+    none either)."""
     _, _, page = site.request("GET", "/ask")
     assert "answer.readings" in page
-    assert "text: reading.words" in page and "reading.sentiment" in page
+    assert "card({ state: reading.state, words: reading.words })" in page
+    assert "text: reading.sentiment" in page
     assert '" readings)"' in page  # the label counts readings, not people
     assert "innerHTML" not in page and ".person" not in page
 
