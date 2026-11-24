@@ -158,18 +158,17 @@ function keepingEnd(change, always) {
 }
 
 /* the words a turn carries, highlighted with the shared mark. The mark is made at once, in the document (its ink is
-   the page's); Rough Notation puts it just before the words, and it is hidden from screen readers (decoration, in a
-   thread that is read out as it grows). It is shown once the turn has come to rest, because Rough Notation measures
-   the words when it shows a mark: drawn then, or already drawn (a mark shown a second time is drawn again at once,
-   with no stroke running). A mark that did not draw is taken away, so the words keep the plain style that sets them
-   apart (page.css: .picked). */
+   the page's); Rough Notation puts it just before the words (the shared mark hides it from screen readers, as it does
+   every mark: decoration, in a thread that is read out as it grows). It is shown once the turn has come to rest,
+   because Rough Notation measures the words when it shows a mark: drawn then, or already drawn (a mark shown a second
+   time is drawn again at once, with no stroke running). A mark that did not draw is taken away, so the words keep the
+   plain style that sets them apart (page.css: .picked). */
 async function highlight(entry, drawing) {
   const words = entry.node.querySelector(".picked");
   if (!words) return;
   entry.mark = mark(words, "highlight");
   const drawn = words.previousElementSibling;
   const made = Boolean(drawn && drawn.matches("svg.rough-annotation"));
-  if (made) drawn.setAttribute("aria-hidden", "true");
   await atRest(entry.node);
   if (!entry.node.isConnected) return;
   entry.mark.show();

@@ -18,15 +18,33 @@ class Element {
     this.className = "";
     this.own = "";
     this.tone = "";
+    this.parentElement = null;
   }
   append(...children) {
-    for (const child of children) this.childNodes.push(typeof child === "string" ? { textContent: child } : child);
+    for (const child of children) this.insert(child, this.childNodes.length);
+  }
+  insert(child, at) {
+    const node = typeof child === "string" ? { textContent: child } : child;
+    if (node instanceof Element) node.parentElement = this;
+    this.childNodes.splice(at, 0, node);
   }
   setAttribute(name, value) { this.attributes[name] = String(value); }
   getAttribute(name) { return name in this.attributes ? this.attributes[name] : null; }
   get children() { return this.childNodes.filter((child) => child instanceof Element); }
   get textContent() { return this.own + this.childNodes.map((child) => child.textContent).join(""); }
   set textContent(value) { this.own = String(value); this.childNodes = []; }
+  sibling(step) {
+    const kin = this.parentElement ? this.parentElement.children : [];
+    const at = kin.indexOf(this);
+    return at < 0 ? null : kin[at + step] || null;
+  }
+  get previousElementSibling() { return this.sibling(-1); }
+  get nextElementSibling() { return this.sibling(1); }
+  /* a selector of the form tag.class (either part may be left out) */
+  matches(selector) {
+    const [tag, ...wanted] = selector.split(".");
+    return (!tag || this.tagName === tag.toUpperCase()) && wanted.every((name) => classes(this).includes(name));
+  }
 }
 
 const classes = (node) => node.className.split(" ").filter(Boolean);
@@ -65,13 +83,26 @@ function load({ rough, animate, reduce = false, ready = "complete", accent = "#2
   };
 }
 
-/* a Rough Notation stand-in that records what it was asked */
+/* a Rough Notation stand-in that records what it was asked. Like the library, it puts its svg beside the node when
+   the node is in a parent: just before it for a highlight, just after it for the other types; showing a mark empties
+   and redraws that same svg. */
 function recording() {
   const asked = [];
   return {
     asked,
     annotate(node, config) {
-      const made = { node, config, shown: 0, removed: 0, show() { made.shown += 1; }, remove() { made.removed += 1; } };
+      let svg = null;
+      if (node.parentElement) {
+        svg = new Element("svg");
+        svg.className = "rough-annotation";
+        const kin = node.parentElement.childNodes;
+        node.parentElement.insert(svg, kin.indexOf(node) + (config.type === "highlight" ? 0 : 1));
+      }
+      const made = {
+        node, config, svg, shown: 0, removed: 0,
+        show() { made.shown += 1; if (svg) svg.childNodes = [new Element("path")]; },
+        remove() { made.removed += 1; },
+      };
       asked.push(made);
       return made;
     },
@@ -166,6 +197,45 @@ test("each style of mark is one of the library's types; a style it does not know
   const drawn = context.mark(new Element("span"), "circle");
   assert.equal(rough.asked.length, 5);
   drawn.show();
+});
+
+test("a mark is hidden from screen readers, on whichever side of its node the library puts it", () => {
+  const rough = recording();
+  const { context } = load({ rough });
+  for (const style of ["highlight", "underline", "box", "crossed", "bracket"]) {
+    const parent = new Element("p");
+    const before = new Element("span");
+    const node = new Element("span");
+    const after = new Element("span");
+    parent.append(before, node, after);
+    context.mark(node, style);
+    const made = rough.asked[rough.asked.length - 1];
+    assert.ok(made.svg, style);
+    assert.equal(made.svg.getAttribute("aria-hidden"), "true", style);
+    assert.equal(before.getAttribute("aria-hidden"), null, style);  // its neighbours are left as they are
+    assert.equal(after.getAttribute("aria-hidden"), null, style);
+  }
+});
+
+test("a mark shown again stays hidden from screen readers", () => {
+  const rough = recording();
+  const { context } = load({ rough });
+  const parent = new Element("p");
+  const node = new Element("span");
+  parent.append(node);
+  const drawn = context.mark(node, "highlight");
+  drawn.show();
+  drawn.show();  // a second show redraws the mark in its same svg
+  assert.equal(rough.asked[0].shown, 2);
+  assert.equal(rough.asked[0].svg.getAttribute("aria-hidden"), "true");
+});
+
+test("a mark on a node with no parent (the library makes no svg) throws nothing", () => {
+  const rough = recording();
+  const drawn = load({ rough }).context.mark(new Element("span"), "bracket");
+  assert.equal(rough.asked[0].svg, null);
+  drawn.show();
+  drawn.remove();
 });
 
 test("a highlight is the tone faded, so that the words stay readable", () => {

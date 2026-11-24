@@ -238,10 +238,14 @@ def test_the_composer_leaves_an_empty_place_for_a_microphone_beside_send():
 
 
 def test_what_the_interview_adds_for_the_eye_alone_is_hidden_from_screen_readers():
-    """The thread is read out as it grows: the mark on the words (Rough Notation's svg, an unnamed image otherwise)
-    and the indicator as it fades out (AutoAnimate puts it back for a moment) are hidden from screen readers."""
+    """The thread is read out as it grows: the mark on the words (Rough Notation's svg, an unnamed image otherwise) is
+    hidden by the shared mark, as every mark on every page is (``page_fns.test.mjs``), so the page does not hide it a
+    second time; the indicator as it fades out (AutoAnimate puts it back for a moment) is hidden by the page."""
     script = interview_script()
-    assert 'drawn.setAttribute("aria-hidden", "true")' in script
+    shared = (server.HERE / "page.js").read_text(encoding="utf-8")
+    held = re.search(r"\nfunction mark\(.*?\n\}\n", shared, re.S)
+    assert held is not None and 'setAttribute("aria-hidden", "true")' in held.group(0)
+    assert "drawn.setAttribute" not in script
     assert re.search(
         r'thinking\.setAttribute\("aria-hidden", "true"\);\s*thinking\.remove\(\);',
         script,

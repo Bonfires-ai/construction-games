@@ -123,7 +123,11 @@ const STROKE = 2;
 const HIGHLIGHT_ALPHA = 0.25;
 
 /* a mark of the given style on node, to show() and remove(); drawn over --t-draw, already drawn under reduced motion.
-   When the library is absent, or throws, the mark is simply not there: the object does nothing and throws nothing. */
+   When the library is absent, or throws, the mark is simply not there: the object does nothing and throws nothing.
+   The mark is for the eye alone: its svg is hidden from screen readers (it would be an unnamed image), and stays
+   hidden when the mark is shown again. Rough Notation (0.5.1) makes that svg once, as the mark is made, and only for
+   a node that has a parent: just before the node for a highlight, just after it for the other types; showing the mark
+   again redraws it in the same svg. */
 function mark(node, style) {
   const none = { show() {}, remove() {} };
   try {
@@ -139,8 +143,17 @@ function mark(node, style) {
       animate: !reducedMotion(),
       multiline: true,
     });
+    const unseen = () => {
+      try {
+        const beside = style === "highlight" ? node.previousElementSibling : node.nextElementSibling;
+        if (beside && beside.matches("svg.rough-annotation")) beside.setAttribute("aria-hidden", "true");
+      } catch (error) {
+        /* the mark keeps working */
+      }
+    };
+    unseen();
     return {
-      show() { try { drawn.show(); } catch (error) { /* the mark is not there */ } },
+      show() { try { drawn.show(); unseen(); } catch (error) { /* the mark is not there */ } },
       remove() { try { drawn.remove(); } catch (error) { /* it never was */ } },
     };
   } catch (error) {
