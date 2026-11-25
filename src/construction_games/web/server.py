@@ -59,7 +59,8 @@ My view is how we have understood the person, and it comes after analysis. The s
 version logged. A finished one the analysis has not covered says only that the view will be ready (``ready`` false:
 no tree). One it has covered shows its tree as this grammar reads it (``_tree``): one line per statement (two readings
 of the same words in one place are one line), each with the words it was read from and the line it hangs from, and
-its argument where the analysis kept one (spec 2f: its marks and inner relations in the person's words, ``_kept``,
+its argument where the analysis kept one for that person's reading (spec 2f: its marks and inner relations in the
+person's words; ``_kept``, joined exactly on the person's row in the analysis, ``_rows``, the place and the words,
 ``_arguments``), and the corrections the person wrote that no reading holds yet, as their own words (``_pending``).
 The interview page is sent no argument. Its tree is the member check (``recap.member_check``) while the view is open
 for one (``open``: ``recap.due``, one check per showing that changed, against the analysis that covered it): the page
@@ -99,7 +100,7 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -121,11 +122,13 @@ from construction_games.analysis.snapshot import (
     line,
     load,
     places,
+    renamed,
     spoken,
 )
 from construction_games.analysis.table import Session
 from construction_games.argument.outline import Clause
 from construction_games.growth.replay import cached
+from construction_games.growth.replay import sessions as sessions_in
 from construction_games.growth.versions import Versions, build_version, root
 from construction_games.interview.agent import Agent, ModelAgent
 from construction_games.interview.chat import DATA_DIR as ENGINE_DATA
@@ -446,18 +449,18 @@ def _tree(
     return tree
 
 
-#: a counted statement as an analysis's readings name it: its topic, its state and its words as the person wrote them
-Worded = tuple[str, str, str]
+#: a counted statement as an analysis's readings name it: the person's row (``row-<n>``), the topic, the state and the
+#: words as the person wrote them
+Worded = tuple[str, str, str, str]
 
 
 def _kept(snapshot: Snapshot | None) -> dict[Worded, Clause]:
-    """The argument the latest analysis kept for each counted statement, by its topic, state and words as written
-    (``Snapshot.readings``, which name no session and no key). The outline is read from the words alone, so words read
-    alike are argued alike; where readings of the same words at one place were kept with different arguments (two
-    picks, or one with none), none is taken, rather than one person shown another's pick."""
+    """The argument the latest analysis kept for each counted statement, by its person's row, topic, state and words as
+    written (``Snapshot.readings``, which name no session and no key). Where one person has readings of the same words
+    at one place (two sessions on a topic) kept with different arguments, none is taken: which is whose is not known."""
     found: dict[Worded, Clause | None] = {}
     for reading in snapshot.readings if snapshot is not None else ():
-        at = (reading.topic, reading.state, reading.words)
+        at = (reading.row, reading.topic, reading.state, reading.words)
         found[at] = (
             reading.argument
             if found.get(at, reading.argument) == reading.argument
@@ -466,18 +469,50 @@ def _kept(snapshot: Snapshot | None) -> dict[Worded, Clause]:
     return {at: clause for at, clause in found.items() if clause is not None}
 
 
+def _rows(data_dir: Path, covered: Iterable[str]) -> dict[str, str]:
+    """The row each person of an analysis is named by in its readings, by person id: ``row-<n>``, n the place of the
+    person's id among the sorted ids of the sessions the analysis covered (``covered``), each session's person the one
+    its first event names (``analysis.snapshot.renamed`` over ``table.sessions_of``). Worked out as the analysis read
+    them, from every session logged under ``data_dir/logs`` (``study._sessions``), never from the tokens, which hold no
+    session begun outside them (``chat.py``): one such session would shift the numbering and join one person's lines to
+    another's readings. {} when a covered session is not logged there or a log does not read (the numbering cannot be
+    known, so no line is joined)."""
+    logged: dict[str, tuple[Event, ...]] = {}
+    try:
+        for path in sorted((data_dir / "logs").glob("*.jsonl")):
+            logged.update(sessions_in(InputLog(path)))
+    except (OSError, ValueError) as error:
+        _log.warning("my view joins no argument (a log does not read: %s)", type(error).__name__)  # fmt: skip
+        return {}
+    held = {sid: logged.get(sid, ()) for sid in covered}
+    if not all(held.values()):
+        return {}
+    named = renamed(
+        {
+            sid: Session(events[0].person, SessionState(), events=())
+            for sid, events in held.items()
+        }
+    )
+    return {held[sid][0].person: session.row for sid, session in named.items()}
+
+
 def _arguments(
-    state: SessionState, events: Sequence[Event], kept: Mapping[Worded, Clause]
+    state: SessionState,
+    events: Sequence[Event],
+    kept: Mapping[Worded, Clause],
+    row: str | None,
 ) -> dict[Line, dict[str, object]]:
     """The argument of each line of a session's view whose statement has one kept (``kept``, ``_kept``) that is not
-    bare, as a page is sent it (``agent.harness.argument_row``). A line's statement is found by its words as the
-    analysis kept them (``analysis.snapshot.spoken``: the span it stands on in its turn, as the person wrote it)."""
-    if not kept:
+    bare, as a page is sent it (``agent.harness.argument_row``). A line's statement is joined exactly: the session's
+    person by their row in the analysis (``row``, ``_rows``; None: not known, nothing is joined), its place, and its
+    words as the analysis kept them (``analysis.snapshot.spoken``: the span it stands on in its turn, as the person
+    wrote it). A line with no reading of that person's in the snapshot has none, whoever else said the same words."""
+    if row is None or not kept:
         return {}
-    alone = {"": Session("", state, events=tuple(events))}
+    alone = {"": Session(row, state, events=tuple(events))}
     out: dict[Line, dict[str, object]] = {}
     for _, _, (topic, kind), fill, words in spoken(alone):
-        shown = argument_row(kept.get((topic, kind, words)))
+        shown = argument_row(kept.get((row, topic, kind, words)))
         if shown is not None:
             out[line_of(fill)] = shown
     return out
@@ -704,6 +739,7 @@ class Site:
         snapshot = self.analysed()
         covered: Mapping[str, int] = snapshot.sessions if snapshot is not None else {}
         kept = _kept(snapshot)
+        rows = _rows(self.data_dir, covered) if kept else {}
         sessions: list[dict[str, object]] = []
         for topic, nth, session in self.tokens.sessions_of(entry.person):
             events = self._events(session)
@@ -719,7 +755,10 @@ class Site:
                     **row,
                     "ready": True,
                     "lines": _tree(
-                        state, listed, said, _arguments(state, events, kept)
+                        state,
+                        listed,
+                        said,
+                        _arguments(state, events, kept, rows.get(events[0].person)),
                     ),
                     "pending": _pending(events, state),
                     "shown": self._shown(since, listed),

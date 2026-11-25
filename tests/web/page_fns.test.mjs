@@ -258,6 +258,26 @@ test("a negation's tag is not, whatever word it was read from; a modal's and a h
   assert.equal(made.children.length, 2);  // no relation: no lines
 });
 
+test("a person's words and a mark's word holding markup go in as text: no element is made of them", () => {
+  const { context } = load();
+  const markup = "<img src=x onerror=alert(1)>";
+  const made = context.card({ state: "reason", words: markup + " and <b>bold</b>", argument: {
+    marks: [{ kind: "hedge", word: "<b>maybe</b>" }],
+    relations: [{ kind: "reason", word: "<i>as</i>", words: markup, marks: [{ kind: "modal", word: "<img src=y>" }],
+      relations: [] }],
+  } });
+  const every = everyElement(made);
+  // only the elements the card makes itself; none of an attribute or a property that would parse markup
+  assert.deepEqual([...new Set(every.map((node) => node.tagName))].sort(), ["DIV", "SPAN"]);
+  for (const node of every) {
+    for (const parsed of ["innerHTML", "outerHTML"]) assert.ok(!Object.hasOwn(node, parsed), parsed);
+    assert.deepEqual(Object.keys(node.attributes), []);
+  }
+  for (const text of ["“" + markup + " and <b>bold</b>”", "<b>maybe</b>", "“" + markup + "”", "<img src=y>"]) {
+    assert.ok(made.textContent.includes(text), text);
+  }
+});
+
 test("a highlight is one pass of the pen, the other marks two", () => {
   const rough = recording();
   const { context } = load({ rough });

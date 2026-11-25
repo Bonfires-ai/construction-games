@@ -16,7 +16,7 @@ import socket
 import tempfile
 import threading
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, cast
@@ -24,7 +24,13 @@ from typing import Any, cast
 import pytest
 
 from construction_games.agent.answer import COUNTED
-from construction_games.agent.harness import FAULT, Brief, Draft, RecheckFault
+from construction_games.agent.harness import (
+    FAULT,
+    Brief,
+    Draft,
+    RecheckFault,
+    argument_row,
+)
 from construction_games.analysis.categories import categorise, seed_categories
 from construction_games.analysis import snapshot as snapshots
 from construction_games.analysis.snapshot import NOT_ANALYSED, Snapshot, line, make
@@ -2164,27 +2170,66 @@ def test_the_group_page_shows_under_a_record_the_readings_it_counts_by_text(site
 # -- a statement's argument on the pages (spec 2f) --------------------------------------------------------------------
 
 
-def _argued(site: Site, *people: Clause | None) -> list[str]:
-    """One finished interview per argument given (the meaning, then ``ARGUED`` as the position), then an analysis of
-    them that kept each person's argument for ``ARGUED_WORDS`` (None: none kept), which the site is given; the tokens."""
-    tokens: list[str] = []
-    for _ in people:
-        token = begun(site)
-        for text in (MEANING, ARGUED):
-            _ = say(site, token, text)
-        assert site.post(f"/api/s/{token}/end", {})[0] == 200
-        tokens.append(token)
+#: each person's meaning in the argument tests, by what they said: their meaning's reading tells their readings apart
+#: in an analysis without its numbering
+MEANINGS = {
+    MEANING: "nobody owns it",
+    OWN_MEANING: "a shared ledger",
+    QUOTED_MEANING: "“no owner” at all",
+}
+#: three outlines of ``ARGUED_WORDS``, one per person where they must differ
+OUTLINES = (
+    ARGUED_CLAUSE,
+    replace(ARGUED_CLAUSE, relations=()),
+    Clause(ARGUED_WORDS, (Mark("modal", "would"),), ()),
+)
+
+
+def _interviewed_on(site: Site, meaning: str) -> str:
+    """A new participant's finished interview: ``meaning``, then ``ARGUED`` as the position; its token."""
+    token = begun(site)
+    for text in (meaning, ARGUED):
+        _ = say(site, token, text)
+    assert site.post(f"/api/s/{token}/end", {})[0] == 200
+    return token
+
+
+def _argue(
+    site: Site, kept: Mapping[str, Clause | None], dropped: Sequence[str] = ()
+) -> None:
+    """The site given an analysis of every logged session that kept, for ``ARGUED_WORDS``, the outline ``kept`` gives
+    the person who said that meaning (None: none kept), each person's row found by their meaning's reading and not by
+    any numbering; a person whose meaning is in ``dropped`` has no reading of ``ARGUED_WORDS`` in it (an analysis older
+    than their line)."""
     made = analysed(site)
-    rows = sorted({r.row for r in made.readings})
-    kept = dict(zip(rows, people, strict=True))
+    by_words = {r.words: r.row for r in made.readings if r.state == "meaning"}
+    whose = {by_words[MEANINGS[meaning]]: meaning for meaning in kept}
     site.analysed = replace(
         made,
         readings=tuple(
-            replace(r, argument=kept[r.row]) if r.words == ARGUED_WORDS else r
+            r if r.words != ARGUED_WORDS else replace(r, argument=kept[whose[r.row]])
             for r in made.readings
+            if r.words != ARGUED_WORDS or whose[r.row] not in dropped
         ),
     )
+
+
+def _argued(
+    site: Site, kept: Mapping[str, Clause | None], dropped: Sequence[str] = ()
+) -> dict[str, str]:
+    """One finished interview per meaning of ``kept`` (``_interviewed_on``), then the analysis ``_argue`` gives; the
+    tokens by meaning."""
+    tokens = {meaning: _interviewed_on(site, meaning) for meaning in kept}
+    _argue(site, kept, dropped)
     return tokens
+
+
+def _argument_of(site: Site, token: str) -> object:
+    """The argument my view sends with the person's position line (None: no field)."""
+    (row,) = mine(site, token)
+    [position] = [line for line in row["lines"] if line["state"] == "position"]
+    assert position["words"] == ARGUED_WORDS
+    return position.get("argument")
 
 
 def _no_id(site: Site, body: str) -> None:
@@ -2202,7 +2247,7 @@ def test_my_views_line_carries_its_statements_argument_in_the_persons_words_and_
     """A line whose statement the analysis kept an argument for carries it (``argument``: its marks, each the person's
     own word and ``not`` for a negation, negations first; its relations, each with the connective as written, its
     clause's words, marks and relations); a line with none is exactly as before. No key, id or construction."""
-    [token] = _argued(site, ARGUED_CLAUSE)
+    token = _argued(site, {MEANING: ARGUED_CLAUSE})[MEANING]
     status, view = site.get(f"/api/me/{token}")
     assert status == 200
     (row,) = view["sessions"]
@@ -2235,7 +2280,7 @@ def test_a_bare_argument_or_none_kept_leaves_my_views_line_as_it_was(tmp_path: P
     for at, kept in enumerate((bare(ARGUED_WORDS), None)):
         site = Site(tmp_path / f"data-{at}")
         try:
-            [token] = _argued(site, kept)
+            token = _argued(site, {MEANING: kept})[MEANING]
             (row,) = mine(site, token)
         finally:
             site.stop()
@@ -2246,30 +2291,78 @@ def test_a_bare_argument_or_none_kept_leaves_my_views_line_as_it_was(tmp_path: P
         ]
 
 
-def test_the_same_words_argued_alike_show_their_argument_and_argued_apart_show_none(
+def test_two_people_who_said_the_same_words_each_see_their_own_argument(
     tmp_path: Path,
 ):
-    """The snapshot's readings name no session, so a line finds its argument by its topic, state and words as
-    written. Two people who said the same words at one place, argued alike, both see it; argued apart (two picks),
-    neither does, rather than one seeing another's pick."""
-    for at, (kept, shown) in enumerate(
+    """My view joins a line to its argument exactly: the person's row in the analysis, the place and the words. Two
+    people who said the same words at one place, argued apart (two picks), each see their own; one with none kept sees
+    none, beside one who has one."""
+    for at, kept in enumerate(
         (
-            ((ARGUED_CLAUSE, ARGUED_CLAUSE), ARGUED_ROW),
-            ((ARGUED_CLAUSE, replace(ARGUED_CLAUSE, relations=())), None),
-            ((ARGUED_CLAUSE, None), None),
+            {MEANING: OUTLINES[0], OWN_MEANING: OUTLINES[1]},
+            {MEANING: OUTLINES[1], OWN_MEANING: OUTLINES[0]},
+            {MEANING: OUTLINES[0], OWN_MEANING: None},
         )
     ):
         site = Site(tmp_path / f"data-{at}")
         try:
-            tokens = _argued(site, *kept)
-            for token in tokens:
-                (row,) = mine(site, token)
-                [position] = [
-                    line for line in row["lines"] if line["state"] == "position"
-                ]
-                assert position.get("argument") == shown
+            tokens = _argued(site, kept)
+            for meaning, token in tokens.items():
+                assert _argument_of(site, token) == argument_row(kept[meaning])
         finally:
             site.stop()
+
+
+def test_a_line_with_no_reading_of_its_own_in_the_analysis_shows_no_argument(
+    site: Site,
+):
+    """A line for which the person has no reading in the snapshot (an analysis older than the line) shows none, even
+    when another person's identical words at the same place have one kept."""
+    tokens = _argued(
+        site, {MEANING: OUTLINES[0], OWN_MEANING: OUTLINES[0]}, dropped=(MEANING,)
+    )
+    assert site.analysed is not None
+    assert [r.argument for r in site.analysed.readings if r.words == ARGUED_WORDS] == [
+        OUTLINES[0]
+    ]
+    assert _argument_of(site, tokens[MEANING]) is None
+    assert _argument_of(site, tokens[OWN_MEANING]) == ARGUED_ROW
+
+
+def test_the_rows_are_numbered_from_the_sessions_logged_never_from_the_tokens(
+    tmp_path: Path,
+):
+    """An analysis numbers its people by every session it covered, whether or not a token names it (``chat.py``
+    begins sessions outside the tokens). A covered session of a person no token names, whose id sorts first, shifts
+    everyone else's row: each still sees their own argument."""
+    data = tmp_path / "data"
+    site = Site(data)
+    try:
+        tokens = {meaning: _interviewed_on(site, meaning) for meaning in MEANINGS}
+    finally:
+        site.stop()
+    held = tokens_of(data)
+    person = {meaning: held[token]["person"] for meaning, token in tokens.items()}
+    outside = min(person, key=person.__getitem__)
+    _ = (data / "tokens.json").write_text(
+        json.dumps({t: e for t, e in held.items() if e["person"] != person[outside]}),
+        encoding="utf-8",
+    )
+    kept = dict(zip(MEANINGS, OUTLINES, strict=True))
+    again = Site(data)
+    try:
+        _argue(again, kept)
+        assert (
+            again.analysed is not None
+            and len({r.row for r in again.analysed.readings}) == 3
+        )
+        for meaning, token in tokens.items():
+            if meaning != outside:
+                assert _argument_of(again, token) == argument_row(kept[meaning]), (
+                    meaning
+                )
+    finally:
+        again.stop()
 
 
 def test_the_group_page_is_sent_a_readings_argument_and_a_bare_reading_as_before(
@@ -2279,7 +2372,7 @@ def test_the_group_page_is_sent_a_readings_argument_and_a_bare_reading_as_before
     its kind, words and sentiment alone. No pseudonym, key, id or construction."""
     site = Site(tmp_path / "data")
     try:
-        _ = _argued(site, ARGUED_CLAUSE)
+        _ = _argued(site, {MEANING: ARGUED_CLAUSE})
         status, found = site.post("/api/ask", {"question": UNREAD_BY_CATEGORIES})
     finally:
         site.stop()

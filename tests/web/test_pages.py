@@ -119,6 +119,27 @@ def test_a_card_of_my_view_is_no_button_its_kind_and_words_are():
     )
 
 
+def test_an_argued_card_of_my_view_describes_its_opener_with_its_tags_and_lines():
+    """The opener's name is the kind and the words (its aria-label); the tags and relation lines the argument adds
+    inside it are its description, by the ids ``partId`` gives (a screen reader announces them after the name). A card
+    with no argument has neither part, so no description, as before."""
+    page = (server.HERE / "me.html").read_text(encoding="utf-8")
+    script = scripts("me")[-1][1]
+    told = re.search(
+        r'const (\w+) = \[shown\.querySelector\("\.head \.marks"\), shown\.querySelector\("\.relations"\)\]'
+        + r"\.filter\(Boolean\);\s*if \(\1\.length\) opener\.setAttribute\(\"aria-describedby\", \1\.map\(partId\)"
+        + r'\.join\(" "\)\);',
+        script,
+    )
+    assert told is not None
+    assert script.index("shown.append(opener);") < told.start()
+    assert page.count("aria-describedby") == 1
+    shared = (server.HERE / "page.js").read_text(encoding="utf-8")
+    assert 'el("span", { className: "marks" }' in shared
+    assert 'el("span", { className: "head" }' in shared
+    assert 'el("span", { className: "relations" }' in shared
+
+
 #: what the page says above the view, at 720 px and over (the graph) and under it (the list)
 INTRO_GRAPH = (
     "In your own words. Each card is something you said; a line joins it to what it is about. Open a card to see "
@@ -153,7 +174,16 @@ def test_my_view_holds_one_media_query_at_720px_and_no_other_width():
 
 @pytest.mark.parametrize("name", ("innerHTML", "outerHTML", "insertAdjacentHTML"))
 def test_my_view_puts_no_text_in_as_markup(name: str):
+    """Neither the page as written nor as it is served (the shared script, which builds the cards and their argument,
+    and the vendored libraries put inline), nor the group page as served, puts text in as markup."""
     assert name not in (server.HERE / "me.html").read_text(encoding="utf-8")
+    for page in ("me", "ask"):
+        served = server._page(page)[0].decode("utf-8")  # pyright: ignore[reportPrivateUsage]
+        assert (
+            "function card(row, words)" in served
+            and "function relationLines(" in served
+        )
+        assert name not in served, page
 
 
 def test_my_views_graph_and_list_are_built_from_one_reading_of_its_lines():

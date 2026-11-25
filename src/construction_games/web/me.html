@@ -115,6 +115,10 @@ function lineCard(row, place, view, changed) {
   const opener = el("button", { className: "opener", attrs: { type: "button", "aria-expanded": "false",
     "aria-label": (kind ? kind + ": " : "") + "“" + row.words + "”" } }, ...Array.from(shown.childNodes));
   shown.append(opener);
+  /* the opener's name is the kind and the words alone; what the argument adds inside it (the tags on the statement,
+     the lines of its relations) is its description. A card with no argument has neither, and no description. */
+  const told = [shown.querySelector(".head .marks"), shown.querySelector(".relations")].filter(Boolean);
+  if (told.length) opener.setAttribute("aria-describedby", told.map(partId).join(" "));
   const item = { place, node: null, opened: false, boxOpen: false, underline: null, boxed: null };
   const opens = [];
   const behind = row.said ? el("p", { className: "behind" }, el("b", { text: "You said: " }), row.said) : null;

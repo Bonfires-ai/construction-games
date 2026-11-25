@@ -8,11 +8,12 @@ import json
 import logging
 from collections.abc import Iterator, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from construction_games import argument
+from construction_games.agent.harness import argument_row
 from construction_games.argument import STATEMENT_ROOT, table
 from construction_games.argument.outline import (
     Clause,
@@ -741,6 +742,57 @@ def test_no_answer_or_an_index_outside_the_menu_is_left_unpicked(reader: Reader)
         kept = read_statement(reader, NESTING, picker, G)
         assert len(picker.calls) == 1
         assert kept == Kept(G, first, "first", 3, (), None, (), failed=True)
+
+
+def _clauses(clause: Clause) -> Iterator[Clause]:
+    """``clause`` and every clause under it, depth first."""
+    yield clause
+    for relation in clause.relations:
+        yield from _clauses(relation.clause)
+
+
+def _row_words(row: dict[str, object]) -> Iterator[str]:
+    """The ``words`` of every relation of a row a page is sent (``argument_row``), depth first."""
+    relations = cast(list[dict[str, object]], row["relations"])
+    for relation in relations:
+        words = relation["words"]
+        assert isinstance(words, str)
+        yield words
+        yield from _row_words(relation)
+
+
+#: made-up statements with capitals inside their clauses (names a lowercasing step would change)
+CASED = (
+    "I trust Ethereum because Vitalik wrote the first paper",
+    "I trust Ethereum because Vitalik wrote the first paper, but Solana Labs could change the rules",
+)
+
+
+@pytest.mark.parametrize("words", CASED)
+@pytest.mark.needs_fcg
+def test_the_persons_case_is_kept_in_every_clause_and_in_what_a_page_is_sent(
+    reader: Reader, words: str
+):
+    """Spec 2f quotes a relation's clause as the person's own words: every clause of every reading, the kept one, and
+    every clause of the row a page is sent keep the case the person wrote, word for word (a span of the statement as
+    written, never a lowercased one)."""
+    readings = reader.argument(words).readings
+    assert readings
+    for steps, _ in readings:
+        for clause in _clauses(outline(words, steps)):
+            assert clause.words in words, clause.words
+    kept = read_statement(reader, words, Scripted(0), G)
+    assert kept.outline.words == words
+    inner = [clause.words for clause in _clauses(kept.outline)][1:]
+    assert inner and all(clause in words for clause in inner), inner
+    assert any("Vitalik" in clause for clause in inner)
+    row = argument_row(kept.outline)
+    assert row is not None
+    shown = list(_row_words(row))
+    assert shown == inner
+    assert any("Vitalik wrote the first paper" in clause for clause in shown)
+    if "Solana" in words:
+        assert any("Solana Labs could change the rules" in clause for clause in shown)
 
 
 @pytest.mark.needs_fcg
