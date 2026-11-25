@@ -358,8 +358,13 @@ their tool:
   session, as it is today: it is in the interviewer's list of unread sentences, and the growth loop still sees it as
   a gap.
 
-So every reading, entry, receipt's grammar and member check comes out as it does now. A receipt may name the argument
-constructions that applied inside a form's slot.
+So every reading, entry, receipt's grammar and member check comes out as it does now. A receipt names the forms in
+`constructions`, as before, and the argument rows that applied inside a form's slot in a field of their own,
+`argument_constructions` (the operator's decision, 2026-11-25; the reader tells the two apart by the installed file's
+row ids). So the table's and the findings' construction names, the group page's activation record, a member check's
+grades and the growth guard's comparison see the forms alone, as before this unit. The table and the findings carry the
+argument rows beside them (an older snapshot reads with none), and the group page's "How it was read" shows them on a
+line of their own, "Argument", only when there are any.
 
 A long sentence is read in pieces (the operator, 2026-11-24: "can we split long sentences into statements?"). The
 grammar's search slows steeply with a sentence's length: a 70-word statement passed the engine's timeout in the probe
@@ -386,7 +391,7 @@ which the turn's one reading does not hold.
 
 A reading is read once per grammar file. An analysis with nothing new to read asks no model and reads nothing on the
 engine for this step. A reading left unpicked because the pick failed is tried again next time, as an uncoded reading
-is; one cut short by the deadline is not (it would be cut short again). A reading missing its argument counts as work,
+is; one cut short by the deadline is not (it would be cut short again), nor one that cannot be read (2d). A reading missing its argument counts as work,
 so the first analysis after this lands reads every statement.
 
 A grammar version's hash still covers its forms alone, so the versions already saved under a data directory stay
@@ -434,6 +439,33 @@ valid; the argument file is named beside it by its own hash (2e).
   the kept picks are folded, so picks already kept are folded the new way without asking again. Its cost: a
   construction can pass a rival that both readings use only by its own wins, so a taught one (0.5, at most 0.7)
   passes an installed one only where that one started at 0.65 or lower.
+- **Nor does one of a family the picked reading uses.** Amended 2026-11-25 by the final review. A family is a kind and
+  a word: the rows of one connective or one operator in each of their shapes and positions ("if" as `{h} if {d}`,
+  `if {d}, {h}` and `if {d}`; "can" in the middle of a clause, at its start, at its end). Where two readings use the
+  same word in two shapes, the pick says where it attaches, not that the word is wrong, so the other shape does not
+  lose either. As built: the picked side's families are the (kind, word) of every mark and relation of the kept
+  outline, at every depth (already on disk, so kept picks fold the new way with no question); a loser's family is read
+  from the installed file's own row (the constants its meaning binds the kind and the word to), not from the table
+  that writes the shipped file and not from its id, so any file works; both are compared lowercase. A loser that is no
+  row of the file (a taught row, the generated filler) is its own family: it is spared only when the picked reading's
+  path holds it. A pick of "keep the statement whole" holds no mark and no relation, and folds as recorded. The rule's
+  number is 3 (`argument.read.FOLD`: 1, every loser loses, as first built; 2, a loser on the picked path does not).
+  A snapshot folded by another rule makes the next analysis due only when the kept picks fold otherwise by the current
+  one; when they fold alike, the snapshot's rule number alone is brought up to date.
+- **The longest connective is one option.** Amended 2026-11-25 by the final review. "Only if it is open" is read as
+  `only if {d}` and as `{h} if {d}` with "only" as the head, whose outlines differ only in the connective's word. Two
+  outlines are one option when they differ only so: a relation of one kind in each, over the same clause, one's word
+  holding the other's as whole words ("only if" and "if"). The option shows the outline with the longer connective,
+  whichever the grammar read first, so no question is asked for the pair and no pair parts the two (the menu does it,
+  2c, before any pair is taken); a statement kept with no question, or left unpicked, keeps that option's outline, and
+  "now" compares the option the grammar's first reading is in.
+- **A statement that cannot be read gives nothing.** When the reader's search for a statement's readings raises
+  anything but an engine fault, or the reader leaves out the grammar's first reading, the statement is kept bare as a
+  cut-short read is: unpicked, no pair, never read again under the same file (it would fail again), and counted with
+  the cut-short ones in the report. The type of what was raised is logged, never its message (it can quote the
+  statement). An engine fault still ends the analysis, with what was read kept.
+- **One question per wording.** Two counted readings with the same words in one analysis (two people, or one person in
+  two sessions) are read and asked once; each keeps its own pick.
 - **Agreement counts too.** When the picked reading is the grammar's first, it still beats the others it was offered
   against. So a construction that usually wins builds up standing, and one stray pick does not sink it.
 - **A person outranks the picker.** Pairs are folded only from readings that still count. A statement the person
@@ -644,6 +676,11 @@ The last two are checked first, on the spike's patched copy of the kernel, befor
   common, the fix is in the kernel's search: a row says its nesting does not matter, and one nesting is built.
 - One pick is kept per statement. A statement read under a new argument file replaces what was kept under the old
   one, so going back to an earlier file reads those statements, and asks the picker, again.
+- A taught connective never comes first over an installed one that both readings use. On the shipped file every
+  connective starts at 0.70 or 0.75, and a taught one starts at 0.5 and stays below 0.7 however often it is picked: a
+  construction the picked reading itself uses does not lose (2d), so it passes such a rival by its own wins alone. It
+  can pass the operators (0.6) after three picks (two wins a pick: 0.5 + 0.2 × 6/10 = 0.62; two picks only tie at
+  0.6). Goal 7 and decision 3 hold in that sense only: the kept pick still shows the reading the picker chose.
 - A question is not read.
 - The test sentences' right answers are our own annotations.
 

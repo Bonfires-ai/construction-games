@@ -1,4 +1,4 @@
-"""Demo-side workarounds for the memory-kernel runtime (pinned at 2.0.2).
+"""Demo-side workarounds for the memory-kernel runtime: the 2.1 build (``mk-oss-2-1``, ``feat/2.1-grammar-install``).
 
 Every shim answers one row of ``docs/findings/07-kernel-ledger.md`` and has a ``*_still_needed`` test in
 ``tests/interview/test_kernel_shims.py`` that fails once the kernel no longer needs it; a shim is deleted in the commit
