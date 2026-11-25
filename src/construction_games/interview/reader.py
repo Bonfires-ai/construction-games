@@ -80,6 +80,11 @@ gate kept out. A reading the engine cut short (``reading["complete"]`` not True)
 step and a bare reply notice nothing. A notice is no effect: the fold never reads it, and nothing logs it (any replay
 computes the same notice from the turn).
 
+A statement's argument (spec 2b, at analysis). ``Reader.argument(words)`` reads one statement's words on their own,
+on the same fixed turn, through the statement root alone: every alternative reading ``Runtime.alternatives`` finds
+through that root, each walked as a plan is walked here, as its steps and its path (``Walked``). It is never part of
+``read``: a turn's reading is unchanged by it.
+
 A read never writes to a store: the reader turns the runtime's standing writes off. A read never loads another grammar
 into the engine (a runtime that was never started, over the store the engine holds, loads that same store on its first
 plan). A resume never touches the engine; with this project's forms (no memory ops) it runs no memory query, except
@@ -118,7 +123,7 @@ from memory_kernel.runtime.normalise import (
 )
 from memory_kernel.runtime.teach import TeachRequest, confirm, teach
 
-from construction_games.argument import ARGUMENT_TOOLS
+from construction_games.argument import ARGUMENT_TOOLS, STATEMENT_ROOT
 from construction_games.interview.kernel_shims import claim_engine, engine_held
 from construction_games.interview.schema import TOOL_STATE
 from construction_games.interview.state import Effect, Notice, Read, Receipt
@@ -377,17 +382,23 @@ class _Walk:
 
 async def _walk(runtime: Runtime, turn: Turn, steps: bool) -> _Walk:
     """Plan ``turn`` on the fixed window, then (when ``steps``) resume every pending step as committed with the value
-    None until the plan ends, a step is refused (``_call``) or ``MAX_RESUMES`` resumes are spent. Only a complete
-    reading that needs tools is resumed."""
+    None until the plan ends, a step is refused (``_call``) or ``MAX_RESUMES`` resumes are spent (``_resumed``). Only a
+    complete reading that needs tools is resumed."""
     first = await runtime.plan(turn, window=0)
-    plan = first
-    calls: list[_Call] = []
     if (
         not steps
         or first.status != "needs_tools"
         or first.reading.get("complete") is not True
     ):
         return _Walk(first, (), first)
+    return await _resumed(runtime, first)
+
+
+async def _resumed(runtime: Runtime, first: TurnPlan) -> _Walk:
+    """``first`` walked: every pending step resumed as committed with the value None until the plan ends, a step is
+    refused (``_call``) or ``MAX_RESUMES`` resumes are spent."""
+    plan = first
+    calls: list[_Call] = []
     for _ in range(MAX_RESUMES):
         pending = list(plan.tool_steps)
         if plan.status != "needs_tools" or not pending:
@@ -409,6 +420,35 @@ async def _walk(runtime: Runtime, turn: Turn, steps: bool) -> _Walk:
         ]
         plan = await runtime.resume(plan.plan_id, results)
     return _Walk(first, tuple(calls), plan)
+
+
+#: one alternative reading of a statement's argument (``Reader.argument``): the tool steps its walk recorded, in the
+#: order the kernel pended them, and its path, ``(slot address, construction spec id)`` from the root
+#: (``Alternative.path``)
+Walked = tuple[tuple[_Call, ...], tuple[tuple[str, str], ...]]
+
+
+async def _alternatives(
+    runtime: Runtime, turn: Turn
+) -> tuple[list[tuple[_Walk, tuple[tuple[str, str], ...]]], bool]:
+    """Every alternative of ``turn`` through the statement root (``Runtime.alternatives``), each walked
+    (``_resumed``), with its path, and whether the search was cut short. A walk that raises anything but the engine's
+    error is left out, with one WARNING naming the type."""
+    found = await runtime.alternatives(turn, through=STATEMENT_ROOT)
+    walks: list[tuple[_Walk, tuple[tuple[str, str], ...]]] = []
+    for alternative in found.found:
+        try:
+            walk = await _resumed(runtime, alternative.plan)
+        except RuntimeEngineError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - one reading left out, never half-kept
+            log.warning(
+                "reader: an alternative's walk raised %s; it is left out",
+                type(exc).__name__,
+            )
+            continue
+        walks.append((walk, alternative.path))
+    return walks, found.cut_short
 
 
 def _noticed(walk: _Walk) -> tuple[Notice, ...]:
@@ -537,6 +577,62 @@ class Reader:
                 self._plan(item, asked) if isinstance(item, _Job) else item
                 for item in items
             ]
+
+    def argument(self, words: str) -> tuple[list[Walked], bool]:
+        """Every reading of the argument in ``words`` (one statement's words, as the person wrote them) through the
+        statement root (``argument.STATEMENT_ROOT``), in the grammar's order, and whether the search was cut short
+        (spec 2b, at analysis). The readings are ``Runtime.alternatives`` through that root (at most its default
+        count; the first is the grammar's first reading through the root, also when a form reads the words first), on
+        the fixed turn ``read`` plans on, each walked as ``read`` walks a plan (``_resumed``); each is its walk's steps
+        and its path (``Walked``).
+
+        Fail closed: a reading whose walk does not end ``answered`` (a step refused, ``MAX_RESUMES`` spent), holds a
+        step of a tool outside ``argument.ARGUMENT_TOOLS``, or raised anything but the engine's error (one WARNING, its
+        type) is left out, never half-kept. A known limit: when the grammar's first reading is left out, the first
+        reading returned is not the grammar's first. Words of more than ``MAX_PLANNED`` characters, and words ``read``
+        never plans (a question, a kernel mark, marks alone), are not read: ``([], False)``, another known limit (the
+        caller keeps them bare).
+
+        It records no standing (the reader's runtime records none, an alternative's plan never does) and keeps no plan
+        of its own: a walk left out is left to the kernel, which expires it. Raises ``StaleGrammar`` when the engine
+        holds another grammar now, ``EngineUnavailable`` when the engine fails (as ``read``: no trace of the kernel's
+        error), and whatever else ``Runtime.alternatives`` raises (nothing is read then)."""
+        with engine_held(self._runtime):
+            if len(words) > MAX_PLANNED or _never_planned(words):
+                return [], False
+            turn = Turn(
+                text=words,
+                speaker=SPEAKER,
+                addressee=None,
+                participants=(SPEAKER,),
+                chat_id=CHAT,
+                message_id=None,
+            )
+            future = self._submit(_alternatives(self._runtime, turn))
+            result: tuple[list[tuple[_Walk, tuple[tuple[str, str], ...]]], bool] | str
+            try:
+                result = future.result()
+            except concurrent.futures.CancelledError:
+                raise  # the reader's own loop stopped under a read: plumbing, not a statement
+            except RuntimeEngineError as exc:
+                result = type(exc).__name__
+            # raised outside the except, so the kernel's error is neither cause nor context
+            if isinstance(result, str):
+                raise self._engine_failed(result)
+            walks, cut_short = result
+            if any(
+                str(d).startswith(ENGINE_FAILURE)
+                for walk, _ in walks
+                for d in walk.first.diagnostics
+            ):
+                raise self._engine_failed(RuntimeEngineError.__name__)
+            readings: list[Walked] = [
+                (walk.calls, path)
+                for walk, path in walks
+                if walk.last.status == "answered"
+                and all(tool in ARGUMENT_TOOLS for tool, _ in walk.calls)
+            ]
+            return readings, cut_short
 
     def close(self) -> None:
         """Stop the worker thread and close its event loop; a later ``read`` starts them again. Call it after the last
