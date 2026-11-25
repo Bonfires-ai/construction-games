@@ -599,7 +599,9 @@ The last two are checked first, on the spike's patched copy of the kernel, befor
 ## Known limits, accepted
 
 - An operator's scope is whatever piece the nesting gives it; it is not checked against a linguistic standard, and
-  "I don't think it is decentralized" marks the hedge and the negation without raising the negation.
+  "I don't think it is decentralized" marks the negation alone, without raising it: a hedge is a phrase as written
+  ("I think"), and that phrase is not in "I don't think" (corrected 2026-11-25 from "marks the hedge and the
+  negation", which the build showed the phrase rows do not do).
 - A statement whose right reading is a partial one ("I believe in it" is not a hedge) can only be answered "keep the
   statement whole", which drops its other marks.
 - A clause piece longer than 200 normalised characters is unread.
