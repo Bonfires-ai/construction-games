@@ -23,6 +23,7 @@ Routes (a token is 32 hex characters):
                                   "not_quite": [{"line": <place>, "instead": ...}, ...]}
     GET  /ask                    the group page
     POST /api/ask                a question: {"question": ...}
+    GET  /api/graph              the graph of the ideas the group holds (``analysis.graph``), from the latest analysis
     GET  /api/map                the map of what the group covered: per topic and state, how many people hold a
                                  reading there (counts only)
 
@@ -114,6 +115,7 @@ from memory_kernel.runtime.grammar import GrammarError
 from construction_games import roles
 from construction_games.agent.answer import AccountFailed, Answerer, answer
 from construction_games.agent.harness import FAULT, RecheckFault, argument_row
+from construction_games.analysis.graph import group_graph
 from construction_games.analysis.snapshot import (
     NOT_ANALYSED,
     OLDER,
@@ -206,6 +208,7 @@ ROUTES: tuple[tuple[str, str, re.Pattern[str]], ...] = tuple(
         ("GET", "/ask"),
         ("POST", "/api/ask"),
         ("GET", "/api/map"),
+        ("GET", "/api/graph"),
     )
 )
 #: the body of every 404: an unknown token says no more than an unknown route
@@ -657,6 +660,8 @@ class Site:
             return self.ask(body or {})
         if pattern == "/api/map":
             return self.places()
+        if pattern == "/api/graph":
+            return self.graph()
         with self.lock:
             entry = self.tokens.entry(token) if token is not None else None
             if token is not None and entry is None:
@@ -720,6 +725,16 @@ class Site:
             "people": places(snapshot),
             "thick": THICK,
         }
+
+    def graph(self) -> Reply:
+        """The graph of the ideas the group holds, from the latest analysis alone (``analysis.graph.group_graph``): its
+        nodes with their labels, holders and what was said, the edges between them, what was said with no category and
+        how many people spoke on each topic. No pseudonym, person id, row id, token, session id or category id is in
+        it. With no analysis, the notice the page says elsewhere (``NOT_ANALYSED``)."""
+        snapshot = self.analysed()
+        if snapshot is None:
+            return 200, {"notice": NOT_ANALYSED}
+        return 200, group_graph(snapshot)
 
     # -- my view -----------------------------------------------------------------------------------------------------
 

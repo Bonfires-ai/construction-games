@@ -164,6 +164,7 @@ __all__ = [
     "rechecks",
     "render",
     "seed_quotations",
+    "shown",
     "topics_named",
     "triggered",
 ]
@@ -837,6 +838,20 @@ def argument_text(clause: Clause | None) -> str:
     if clause is None or _bare(clause):
         return ""
     return outline.render(clause)
+
+
+def shown(reading: Reading) -> dict[str, object]:
+    """A reading as the page shows it under a record: the kind of its place, the person's words and the sentiment;
+    then its argument (``argument_row``; the group graph's ``said`` too), only when it has one that is not bare, so a bare reading is as it was."""
+    shown: dict[str, object] = {
+        "state": reading.state,
+        "words": reading.words,
+        "sentiment": reading.sentiment,
+    }
+    argued = argument_row(reading.argument)
+    if argued is not None:
+        shown["argument"] = argued
+    return shown
 
 
 def argument_row(clause: Clause | None) -> dict[str, object] | None:

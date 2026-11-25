@@ -2612,6 +2612,50 @@ def test_with_no_analysis_the_map_is_the_notice_the_page_says_elsewhere(site: Si
     assert site.get("/api/map") == (200, {"notice": NOT_ANALYSED})
 
 
+def test_the_graph_route_serves_the_snapshot_and_says_so_when_there_is_no_analysis(
+    site: Site,
+):
+    """``GET /api/graph`` (no token): the snapshot's graph (``analysis.graph.group_graph``) under the page's policy,
+    and with no analysis the notice ``/api/map`` gives."""
+    from construction_games.analysis.graph import group_graph
+    from tests.analysis.test_snapshot import made
+
+    site.analysed = made()
+    status, headers, text = site.request("GET", "/api/graph")
+    assert status == 200
+    assert headers["content-security-policy"].startswith("default-src 'none'")
+    assert json.loads(text) == json.loads(json.dumps(group_graph(site.analysed)))
+    assert json.loads(text)["nodes"]
+    site.analysed = None
+    assert site.get("/api/graph") == (200, {"notice": NOT_ANALYSED})
+
+
+def test_a_record_names_the_nodes_it_counts(tmp_path: Path):
+    """Under each record of an answer (same order as ``readings``) are the ids of the graph's nodes it counts, every
+    one an id of ``/api/graph``'s nodes; a record counts at least one."""
+    site = Site(tmp_path / "data", answerer=Scripted(Draft("Two meanings.", ("r1",))))
+    try:
+        from tests.analysis.test_snapshot import made
+
+        site.analysed = (
+            made()
+        )  # categories and findings: the two people's analysis has none
+        status, found = site.post(
+            "/api/ask", {"question": "where does the group split on ethereum"}
+        )
+        graph = site.get("/api/graph")[1]
+    finally:
+        site.stop()
+    assert status == 200
+    ids = {n["id"] for n in graph["nodes"]}
+    assert ids
+    assert len(found["nodes"]) == len(found["references"]) > 0
+    for under in found["nodes"]:
+        assert under == sorted(set(under))
+        assert set(under) <= ids
+    assert any(found["nodes"])
+
+
 def test_the_map_logs_one_line_its_route_and_status(
     site: Site, caplog: pytest.LogCaptureFixture
 ):

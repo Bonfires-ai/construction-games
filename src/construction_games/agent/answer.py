@@ -65,8 +65,6 @@ from construction_games.agent.harness import (
     Ground,
     MenuEntry,
     Quotation,
-    Reading,
-    argument_row,
     bounded,
     brief,
     check,
@@ -74,10 +72,12 @@ from construction_games.agent.harness import (
     readings_of,
     rechecks,
     render,
+    shown,
     topics_named,
     triggered,
 )
 from construction_games.analysis.finding import Finding
+from construction_games.analysis.graph import node_id
 from construction_games.seed.build import Grammar
 
 __all__ = [
@@ -180,7 +180,8 @@ class Answer:
     sentence's opaque reference (same order), the account (the paragraphs kept), the fixed line of what every number
     counts (``COUNTED``), to show under the answer, and under each record (same order) the readings it counts, each
     as the kind of its place (``state``), the person's words, the sentiment and its argument when it has one
-    (``_shown``; no pseudonym, no id)."""
+    (``harness.shown``; no pseudonym, no id), and under each record (same order) the sorted ids of the graph's nodes
+    (``analysis.graph.node_id``) it counts: the columns of its cells."""
 
     sentences: list[str]
     dropped: int
@@ -189,6 +190,7 @@ class Answer:
     account: list[Paragraph] = field(default_factory=list)
     counted: str = COUNTED
     readings: list[list[dict[str, object]]] = field(default_factory=list)
+    nodes: list[list[str]] = field(default_factory=list)
 
 
 def activation(grammar_hash: str, stated: Mapping[str, Finding]) -> dict[str, object]:
@@ -270,23 +272,12 @@ def answer(
         references=list(records),
         account=account,
         readings=[  # every reading a record counts, though the writer was given at most BRIEF_READINGS of them
-            [_shown(x) for x in readings_of(r, ground)] for r in records.values()
+            [shown(x) for x in readings_of(r, ground)] for r in records.values()
+        ],
+        nodes=[
+            sorted({node_id(column) for _, column in r.cells}) for r in records.values()
         ],
     )
-
-
-def _shown(reading: Reading) -> dict[str, object]:
-    """A reading as the page shows it under a record: the kind of its place, the person's words and the sentiment;
-    then its argument (``argument_row``), only when it has one that is not bare, so a bare reading is as it was."""
-    shown: dict[str, object] = {
-        "state": reading.state,
-        "words": reading.words,
-        "sentiment": reading.sentiment,
-    }
-    argued = argument_row(reading.argument)
-    if argued is not None:
-        shown["argument"] = argued
-    return shown
 
 
 def _chosen(
