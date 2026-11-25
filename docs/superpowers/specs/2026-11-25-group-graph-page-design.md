@@ -117,8 +117,14 @@ was made and how many people it covers (where the page has it). The links:
 
 - **The group** (`/ask`): always.
 - **Your view** and **Interview**: a person's own pages, which need their token. A page opened with a token shows
-  both, and remembers the token for this tab alone (`sessionStorage`: gone when the tab closes, never sent anywhere,
-  never logged). The group page shows them only when this tab remembers one; otherwise it shows "The group" alone.
+  both, and remembers the token for this tab alone (`sessionStorage`: this tab's, never sent anywhere, never logged;
+  a browser that restores a closed tab restores it too). The group page shows them only when this tab remembers one;
+  otherwise it shows "The group" alone. A remembered value that is not a token's shape (32 hex characters) is ignored.
+- **While an interview is open, its page does not offer "The group"**: reading what others said in the middle of
+  one's own interview could shape the answers. The link appears there once the interview has ended.
+
+Known limit: on a shared device, a tab that last opened one person's link shows that person's two links on the group
+page to whoever uses the tab next.
 
 The bar is a `nav` with a name; it wraps onto a second line on a narrow screen and never scrolls the page sideways.
 
@@ -126,7 +132,9 @@ The bar is a `nav` with a name; it wraps onto a second line on a narrow screen a
 
 One dark palette in the tokens the pages already share: near-black background, a soft phosphor ink for running text,
 a bright phosphor accent, the seven kinds and four sentiments remapped to colours that each reach 4.5:1 on the new
-background and panel. Everything is set in the system's monospace stack, corners are square, borders are one pixel. A
+background and panel. Everything is set in the system's monospace stack, corners are square, borders are one pixel
+(a rule that carries a kind's colour or sets a quotation apart keeps its width: a card's edge, a quotation's rule).
+A disabled control stays readable (4.5:1). A
 dot grid sits behind the graph and scanlines over the page, both plain CSS, both faint, both off under
 `prefers-contrast: more`. There is no light variant.
 
