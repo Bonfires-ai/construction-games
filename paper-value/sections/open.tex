@@ -5,16 +5,27 @@
   on every machine. This has not been measured. Where implementations differ, a dispute has no right answer; The
   Graph resolves such cases as a draw \citep{thegraph2026docs}.
   \item \emph{The shape of the reward.} Where the threshold $n_0$ sits and how credit rises above it. A low
-  threshold admits small groups; a steep rise favours what is already widely held.
-  \item \emph{The value of $p$.} Condition (\ref{eq:ring}) can be met only if the chance that one party posing as
-  several Bonfires is caught is known to within a margin, and stays there when few are looking.
+  threshold admits small groups; a steep rise favours what is already widely held. As one candidate, a funding rule
+  can pay each project the square of the sum of the square roots of its contributions, so that, for contributions of
+  fixed size, its funding grows with the square of the number of contributors \citep{buterin2019flexible}; with each
+  Bonfire that holds a construction counted as one such contribution, credit would rise with the square of breadth,
+  which is steep.
+  \item \emph{An epoch with no weight.} What becomes of $R$ in an epoch in which no Bonfire has weight, as before
+  any construction reaches the threshold $n_0$. Equation~(\ref{eq:weight}) is then undefined, since the weights sum
+  to zero.
+  \item \emph{The value of $p$.} The conditions of Section~\ref{sec:security} can be checked, and the bond sized,
+  only if the chance that one party posing as several Bonfires is caught is known to within a margin, and stays
+  there when few are looking.
   \item \emph{Deciding a judged challenge.} Who votes, what a challenger must post, and what a mistaken slash costs
   an honest party. The argument of Section~\ref{sec:security} assumes mistaken slashes are rare.
   \item \emph{Nodes behind a Bonfire at fault.} Whether, and in what part, a node loses its pledge when the Bonfire
   it serves is found at fault (Section~\ref{sec:bond}).
-  \item \emph{Parameters.} The ceiling rate $c$, the pledge $q$, the minimum bond $m$, the challenger's fraction
-  $\varphi$, the lineage share $\lambda$, the length of the lock, the rate of spot checks and what they are paid,
-  and whether the protocol bounds the share $s$.
+  \item \emph{Stake that follows return.} Whether a node's income should stay a share of the payment of the Bonfire
+  it is pledged to, since pledges that seek only the best return gather behind the Bonfires with the most credit
+  (Section~\ref{sec:bond}).
+  \item \emph{Parameters.} The pledge $q$, the minimum bond $m$ relative to the epoch budget, the challenger's
+  fraction $\varphi$, the lineage share $\lambda$, the length of the lock, the rate of spot checks and what they are
+  paid, and whether the protocol bounds the share $s$.
   \item \emph{Necessity and granularity.} A reading may survive the removal of either of two constructions and fail
   without both; the test then credits neither. Attribution rules of the Shapley kind would handle this but are
   vulnerable when a participant can appear under more than one name \citep{ohta2008anonymity}.
@@ -23,6 +34,13 @@
   \item \emph{Registration in bulk.} Priority belongs to the first to register, and constructions can be generated
   and registered in any number ahead of the communities that would have made them. What registration should cost
   is open.
+  \item \emph{Credit that one set of holders can confer.} Nothing in the rules on stake bounds the credit that a set
+  of Bonfires can confer, since the same holders can hold any number of one originator's constructions
+  (Section~\ref{sec:security}). The same holds where the holders are paid or are independent Bonfires that have
+  agreed, and then no fault is committed and no stake is at risk. Candidates are a limit on the credit one set of holders can confer on one
+  originator, a cost in stake for each construction registered or held, a limit on the credit that a Bonfire's
+  weight counts, and bonds sized to the epoch budget, which every honest Bonfire would also have to carry. The
+  second would also be one answer to what registration should cost, the question of \emph{Registration in bulk}.
   \item \emph{Declaring parents.} A construction that declares a parent gives up a share of its credit. A test of
   derivation that anyone can run is wanted.
   \item \emph{The base grammar.} It earns nothing, and whoever changes it can make any construction unnecessary.
@@ -30,12 +48,19 @@
   \item \emph{What a node costs.} A node is paid a share of issuance. Whether that covers the computation it
   supplies, and who pays where it does not, is open.
   \item \emph{Disclosure.} A challenge shows the turns of one encounter to the challenger.
-  \item \emph{Payment from use.} The protocol is funded by issuance alone. Whether payment from those who use the
-  work of agents further down the supply chain should stand behind it is open.
+  \item \emph{A Bonfire's own score.} Whether a Bonfire's receipts should feed a score at the level of the network,
+  in addition to the standing it keeps in its own inventory. Such a score would give a Bonfire with credit of its
+  own a reason to report the receipts that credit others, which it now gains a little by leaving out
+  (Section~\ref{sec:security}).
+  \item \emph{Payment from use.} The protocol is funded by issuance alone; whether payment from those who use the
+  work of agents further down the supply chain should stand behind it is open. One form it could take is a funder
+  that adds to the epoch budget for constructions that answer a named group of unanswered lookups
+  (Section~\ref{sec:adoption}); a funder of this kind would do for lookups what subsidized markets on chosen
+  questions do (Section~\ref{sec:prior}).
   \item \emph{Learning without teaching.} Constructions enter a grammar today by being taught. Deriving them from a
   group's discourse is a proposed experiment of the companion paper \citep{vera2026constructions}.
 \end{itemize}
 
-Most of these would be settled by simulation before deployment: a naming game among Bonfires that hold different
+Several of these would be settled by simulation before deployment: a naming game among Bonfires that hold different
 grammars, with lookups, adoptions and lineage recorded, and the same game with a party that poses as several
 Bonfires, a group that agrees to hold one another's constructions, and a party that borrows stake.

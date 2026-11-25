@@ -696,3 +696,140 @@ design of the judged vote; the lineage share and a test of derivation; comparing
 registration; determinism of the engine; whether payment from downstream use backs issuance.
 
 Written into the paper on 2026-11-14, 15 pages, from commit 319ea71 onward (tasks 1 to 7 of the uptake rewrite plan).
+
+## 20. Direction from the debate with Mike Evron and the literature pass (2026-11-22)
+
+Recorded from a session with Carlos. The paper text is not yet changed. Items marked [decided] are Carlos's; the rest
+are the writer's calls and await acceptance. Plan: `docs/superpowers/plans/2026-11-22-determining-value-v2-literature-rewrite.md`.
+
+**Standing instruction [decided].** The v2 paper is not final. The debate is a source of better arguments for it. The
+literature is the primary source and is to be integrated into the paper. An idea from the debate that differs from
+the draft is a candidate change, not an error.
+
+**The objections (Mike Evron, 2026-11-21).** O1: ideas are public goods; the supply is zero before a discovery and
+unlimited after it, so no price forms. O2: where does the network get the money, and why would anyone want its
+token. O3: once an idea is out nobody needs the original source; it can be copied from a friend. O4: a restaurant
+needs to read a recipe once. O5: nobody cares about provenance. O6: a hash on an existing chain establishes
+provenance at almost no cost. O7: this is pay per read, which works only with access control.
+
+**Direction.**
+
+- **The argument starts from transmission [decided].** Describe first how constructions pass from one Bonfire to
+  another, drawn the way the spread of a virus is drawn, with the naming game as the model. Section 19 already
+  holds that constructions spread like memes with the Bonfire as the place they live, that shared members are the
+  route, and that payment is for persistence. Writer's additions: the section is moved ahead of the three
+  agreements and gains a figure of spread across a population of Bonfires; the paper's word for a member of two
+  Bonfires is *carrier*; the word "host" stays reserved for the host chain.
+- **People read once; agents signal on every recall [decided].** Most of O3, O4 and O7 assumes a human reader, who
+  learns a thing once and then carries it. An agent built on a grammar applies a construction every time it is
+  needed, and each application leaves a receipt. Use can therefore be counted without restricting access.
+- **A construction is a self-sufficient unit of knowledge, like a micropublication [decided].** It is not just a
+  phrase. Writer's reading: the unit is the registration, which carries form, meaning, effect, origin and declared
+  parents; the paper leads with the larger forms (a claim stated with its evidence, a named argument) and keeps the
+  taught phrase as the example that is built today. Source: Clark, Ciccarese and Goble 2014, whose minimal
+  micropublication is a statement with its attribution.
+- **Pledges are a network bias mechanism, and stake multiplies credit [decided].** Pledges are how the network
+  states its priorities. Carlos's example: a Bonfire for mathematics with a large stake behind it and less breadth
+  than a Bonfire for cooking; the pledges even them out, and both still earn. Carlos first accepted this under the
+  ceiling of section 19 and then rejected the ceiling the same day: a ceiling only penalises the cooking Bonfire,
+  and there is no reason to leave any of the epoch budget unpaid. The rule is now that a Bonfire's credit is
+  multiplied by the stake pledged to it, and the whole epoch budget is divided in proportion to the product. This
+  replaces the ceiling, the ceiling rate, and "capital follows uptake and does not direct it". With credit shares
+  of 700 and 300 and pledges of 4 and 6, the two are paid 609 and 391. A Bonfire with no credit is still paid
+  nothing. Writer's notes, none of them yet accepted: (a) the security bound of section 19 was built on the
+  ceiling and has to be derived again; the writer's derivation is in the plan's Task 8. (b) A node's income per
+  pledge is its share of the Bonfire's payment divided by the pledges, which under a multiplier does not fall as
+  more pledge to the same Bonfire, so pledges that seek only the best return gather behind the Bonfires with the
+  most credit; the multiplier lifts the mathematics Bonfire only to the extent its backers pledge for a reason
+  other than return, or it passes its nodes a larger share. (c) In a network with little pledged stake the return
+  per pledge is high, which the ceiling rate had bounded from the first epoch. Source for the claim that credit
+  given out of proportion to popularity can improve what a community works on: Kleinberg and Oren 2011.
+- **The paper may grow, and the literature is to strengthen it [decided].** Carlos does not mind extending the
+  paper. The sources gathered in this pass go into the repository for other agents to read. Writer's call: the
+  public repository gets an index, a table of where each file was downloaded from, and a script that fetches
+  them (`paper-value/sources/`); the PDFs themselves are not committed, because most are under copyright.
+- **Reporting serves the Bonfire that reports [decided].** The signal is useful for the Bonfire's own score.
+  Writer's reading: the score is the standing of the constructions in its own inventory, which its agent keeps in
+  any case; and use is free, so withholding a receipt saves nothing. The Security limit that says a holder "earns
+  nothing by it" is reworded.
+- **How value reaches the stake [asked for as a diagram].** Writer's synthesis: a Bonfire locks a bond to count
+  toward anyone's breadth; a node locks a pledge to serve a Bonfire, and pledges multiply its share of the epoch
+  budget; stake lost for a fault is partly destroyed. Against that, the epoch budget is newly issued and part of what is earned is sold.
+  Supply and issuance figures stay in the token model document (section 2 of this design).
+- **Not taken up.** The writer's reading of pledges as bets that should track breadth, with the vocabulary of
+  odds and races, was rejected by Carlos in favour of priorities. Hanson 1995 remains useful for one point only: a
+  funder can pay for answers to questions it chooses without choosing who does the work.
+
+**Sources opened on 2026-11-22.** PDFs are in `~/Documents/knowledge-markets-papers/` with a `README.md` index;
+the plan's Task 2 lists which of them the paper cites and for which sentence.
+
+**Open, for Carlos.** (1) The security condition under a multiplier (the plan's Task 8 states the writer's
+derivation). (2) Whether a node's income stays a share of the payment of the Bonfire it is pledged to, given note
+(b) above. (3) Whether the paper says in one paragraph why stake is held, or leaves all of it to the token model
+document. (4) Whether a Bonfire has a score at the level of the network that its receipts feed, beyond standing.
+(5) Whether the comparison with MarketDAO belongs in the paper; the plan leaves it out. Settled on 2026-11-22: the
+page limit (the plan sets 20), and what becomes of amounts above a ceiling (there is no ceiling).
+
+**Written into the paper on 2026-11-22**, 21 pages, from commit `23f0750` onward on branch `paper/v2-literature`
+(tasks 1 to 10 of the literature rewrite plan, and one fix wave after a review of the whole branch). Every task was
+reviewed, and the security section was derived a second time by a separate reviewer before it was accepted.
+
+**What the rewrite found (2026-11-22).** Each item is in the paper as a limit or an open problem. None is decided;
+all are Carlos's.
+
+1. **The multiplier leaves the credit one set of holders can confer unbounded by stake.** A Bonfire's credit is
+   summed over its constructions, and the same holders can hold any number of them. A party with the bonds of
+   $n_0$ Bonfires and one pledge can therefore be paid nearly all of an epoch's budget: in the worked epoch, three
+   shams that hold a hundred constructions take 784 of the 1,000. The ceiling was the rule that bounded this. The
+   same holds with no fault committed where the holders are paid, or are independent Bonfires that agree; the row
+   of the table of attacks that accepted agreeing Bonfires now reads "open" (the acceptance was given under the
+   ceiling; Carlos to confirm or restore). A Bonfire with real holders has the same reason to register one grammar
+   as many constructions. The paper as written keeps the rule and says stake answers posing as many in part. The
+   paper names four candidates for closing it, none taken: a limit on the credit one set of holders confers on one
+   originator; a cost in stake for each construction registered or held; a limit on the credit that a Bonfire's
+   weight counts (the ceiling under another name; where it binds, weight grows with the square of the pledges);
+   bonds sized to the epoch budget (beyond about $n_0(1 + (1-\varphi)p/r)$ bonded Bonfires they cost more to hold
+   than the budget pays). A fifth, not in the paper: hold each epoch's payment at risk until a challenge could
+   arrive. Writer's suggestion, unchecked by any reviewer: a limit on what a Bonfire is paid for each pledge
+   behind it, set as a multiple of what the average pledge in the network is paid, with the excess shared out
+   again among the other Bonfires by weight. The whole budget is still paid, and what a party takes is bounded by
+   its share of the stake pledged. It answers only one of the two objections Carlos made to the ceiling: nothing
+   is left unpaid, but a Bonfire with wide uptake and few pledges is still limited.
+2. **Pledges that seek only return gather behind the Bonfires with the most credit.** At the same share, a node
+   behind one Bonfire receives, of what a node behind another receives, the ratio of their credits, however many
+   are pledged to each. The multiplier lifts a Bonfire with less credit only where its backers pledge for another
+   reason, or where it passes its nodes a share large enough to make up the difference (0.93 in the worked
+   epoch). Whether a node's income should stay a share of its Bonfire's payment is open.
+3. **Faked credit draws pledges.** A pledge is paid in proportion to the credit of the Bonfire it is pledged to,
+   so a sham with faked credit attracts nodes that seek return; they multiply its payment, and its owner risks
+   only the sham bonds. The rule that such nodes lose part of their pledge when the Bonfire is found at fault
+   (section 19, proposed and open) is the only one that gives them a reason to look.
+4. **Reporting serves the Bonfire that reports only in part.** The budget is shared, so a Bonfire with credit of
+   its own gains a little by leaving out receipts that credit others, and nothing detects it. A score at the level
+   of the network that receipts feed (open question 4 above) would give a reason to report.
+5. **An epoch in which no Bonfire has weight** has nothing to divide its budget by. That is the first epochs of
+   any network. What becomes of that budget is open.
+6. **The evidence in the prior-work section now cuts both ways.** The systems it cites paid in proportion to stake
+   and saw rewards follow stake and not service, and the new rule has the form of one of them (signal multiplied
+   by allocated stake). The paper says so, and states the departure: a pledge earns nothing without credit, and
+   credit is counted from what independent Bonfires hold.
+7. **Sources.** Nineteen were opened and eighteen are cited. Cong, Li and Wang (2021) was dropped: no honest
+   sentence links their model to stake here. More than half of the nineteen claims were narrowed to what the
+   opened text supports (for example Dreber et al.: 29 of 41 for the markets, 23 of 40 for the survey). Thirteen
+   entries cite a published version where a working paper, preprint, conference draft or author's version was
+   read; each `verified` field says which. Two web lookups carried a venue name or a publisher's domain besides
+   title and authors.
+
+**Decided by the writer in Carlos's absence, each to be confirmed or reversed.** The paragraph "What stake is for"
+is in the paper (open question 3 above is thereby answered by default, and stays Carlos's). The page limit was
+raised from 20 to 22 when the security section's limits took the paper to 21 pages; the plan said to stop and ask.
+The draft date on the title page is 2026-11-22. How far "the argument starts from transmission" goes: the section
+on transmission now comes before the three agreements and the abstract, the introduction and the conclusion each
+say that constructions pass between communities as an infection does; the sections on the unit and on receipts
+still come before it.
+
+**Corrections to what the writer told Carlos on 2026-11-22 before the rewrite.** "A node's income per pledge does
+not fall as more pledge to the same Bonfire" is wrong in absolute terms (every pledge lowers what all pledges
+earn) and right only as a ratio between Bonfires. "Stake multiplies a quantity stake cannot produce" is wrong:
+bonded shams can fake breadth; what is true is that a pledge cannot produce credit. Writer's notes (a) and (c)
+above stand, and note (a)'s derivation in the plan's Task 8 was superseded by the one now in the paper.

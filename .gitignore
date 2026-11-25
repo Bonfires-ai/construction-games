@@ -30,3 +30,6 @@ paper-value/*.synctex.gz
 data/interview/
 data/interview-chat/
 data/seed-proposals/
+
+# sources for the v2 whitepaper: the PDFs are fetched, not stored (paper-value/sources/fetch.sh)
+paper-value/sources/pdf/

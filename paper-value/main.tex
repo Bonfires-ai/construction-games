@@ -1,8 +1,9 @@
-% Determining Value in the Space of Ideas, version 2: a whitepaper (draft, 2026-11-13).
+% Determining Value in the Space of Ideas, version 2: a whitepaper (draft, 2026-11-22).
 %
 % Rules for this document (from docs/superpowers/specs/2026-11-13-determining-value-v2-design.md):
 %   * A whitepaper in the vein of the Bitcoin whitepaper: short, linear, each section one job. No experiment, no
-%     test plan section, no survey of related work.
+%     test plan section. Prior work is one paragraph per body of literature, each ending in what the paper takes
+%     or where it departs.
 %   * Every rule is stated in plain words before any formula. A formula appears only where it defines a rule.
 %   * Examples are thought experiments and are labelled so. No real community, customer or person is an example.
 %   * No marketing language, no product claims, no token sale, no supply figures, no issuance schedule. Issuance is
@@ -13,10 +14,12 @@
 %   * A source is cited only after its primary text has been opened (see refs.bib).
 %   * Fixed vocabulary: Bonfire, member, stakeholder, node, agent, host chain, construction, grammar, signal,
 %     inventory, encounter, receipt, gap, lookup, trial, adoption, uptake, breadth, lineage, standing, bond, pledge,
-%     originator, epoch, epoch budget.
+%     originator, epoch, epoch budget, recall, transmission, carrier, weight.
 %   * Fixed symbols: n breadth of a construction in an epoch; n_0 the breadth below which nothing is earned; g(n)
 %     credit as a function of breadth; m minimum bond for a Bonfire to count toward breadth; q the fixed pledge of
-%     one node to one Bonfire; k the number of nodes pledged to a Bonfire; c ceiling rate; s published share passed
+%     one node to one Bonfire; k the number of nodes pledged to a Bonfire; C_B a Bonfire's credit in an epoch after
+%     lineage transfers; w_B = C_B k_B its weight; R the epoch budget after the part set aside for spot checks;
+%     \rho = R / (q \sum_B C_B k_B) what an epoch pays per unit of pledged stake per unit of credit; s published share passed
 %     to nodes; lambda lineage share; r cost of capital per epoch; p probability per epoch that one party posing as
 %     several Bonfires is challenged and slashed; phi challenger's fraction.
 %
@@ -82,31 +85,39 @@ Carlos A. Vera, M.D.\par
 \vspace{1pt}
 {\small Bonfires.ai}\par
 \vspace{2pt}
-{\small Draft, 2026-11-13}\par}
+{\small Draft, 2026-11-22}\par}
 \vspace{6pt}
 
 \begin{abstract}
-\noindent Discourse seldom turns into anything of value to the people who took part in it. Paying for the
-structuring of knowledge needs a unit whose use can be verified without trusting anyone's judgement of it, and a
-measure of its worth that a small group cannot manufacture. Existing systems pay on votes, prices, scores or stake.
-These are opinions or proxies, and they cost less to manufacture than the knowledge they stand for. We propose the
-construction, a pairing of form, meaning and effect, as the unit. The protocol requires that applying a
-construction to a text be deterministic, so that a use is a computation any third party can repeat. A Bonfire is a
-community with a grammar; membership is free, and members whose contributions become constructions earn stake. A
-Bonfire that cannot read something looks it up in the grammars others have published, tries the constructions that
-read it, and adopts those that go on working. The measure of a construction's worth is its breadth: the number of
-independent Bonfires that have adopted it and still hold it. Issuance is paid to originators according to breadth,
-with nothing below a threshold, and passes in part to the parents a construction declares. Nodes supply
-computation, and the stake they pledge sets a ceiling that only breadth can fill. Whether several Bonfires are one
-party cannot be computed; it is answered by stake, and under stated assumptions posing as many does not pay so long as the
-ceiling rate stays below the cost of capital plus the expected loss from being caught.
+\noindent Discourse seldom turns into anything of value to the people who took part in it. Paying for the structuring
+of knowledge needs a unit whose use can be verified without trusting anyone's judgement of it, and a measure of its
+worth that a small group cannot manufacture. Existing systems pay on votes, prices, scores or stake. These are
+opinions or proxies, and they cost less to manufacture than the knowledge they stand for. We propose the construction,
+a pairing of form, meaning and effect registered with its origin, as the unit. The protocol requires that applying a
+construction to a text be deterministic, so that a use is a computation any third party can repeat. A person reads a
+thing once; an agent built on a grammar applies a construction on every recall, so the construction's use can be
+counted while access stays open. A Bonfire is a community with a grammar; membership is free, and members whose
+contributions become constructions earn stake. A construction passes from one Bonfire to another as an infection
+passes between people: a Bonfire that meets a form it cannot read looks it up in the grammars others have
+published, tries the constructions that read it, and adopts those that go on working. The measure of a
+construction's worth is its breadth: the number of independent Bonfires that have adopted it and still hold it.
+Issuance is paid to originators according to breadth, with nothing below a threshold, and passes in part to the
+parents a construction declares. Nodes supply computation and pledge stake to the Bonfire they serve; the credit
+that breadth has earned each Bonfire is multiplied by the stake pledged to it, so where the pledges sit is how the
+network states its priorities, and a Bonfire with no credit is paid nothing. Whether several Bonfires are one party
+cannot be computed. Stake answers it in part: under stated assumptions, a party that poses as every holder of its own
+constructions and supplies the nodes itself does not profit while a pledge behind the credit it fakes earns no more
+than the cost of capital plus the expected loss from being caught, nor where the bonds of as many Bonfires as the
+threshold requires cost an epoch's budget to hold and to risk for an epoch. No rule on stake limits the credit one set
+of holders can confer, whether they are one party, are paid or have agreed, so the first condition is the faking
+party's to break; what should limit that credit is open.
 \end{abstract}
 
 \input{sections/intro}
 \input{sections/constructions}
 \input{sections/encounters}
-\input{sections/agreements}
 \input{sections/adoption}
+\input{sections/agreements}
 \input{sections/lineage}
 \input{sections/reward}
 \input{sections/bond}
