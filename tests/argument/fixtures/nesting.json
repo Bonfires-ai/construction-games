@@ -1,0 +1,7 @@
+[
+ {"text": "It only works if people trust it because they run their own nodes.", "negated": false, "modal": null, "hedge": null, "relations": [["condition", "people trust it because they run their own nodes"], ["reason", "they run their own nodes"]], "first_sight": false},
+ {"text": "I support it because it only works if people run their own nodes.", "negated": false, "modal": null, "hedge": null, "relations": [["reason", "it only works if people run their own nodes"], ["condition", "people run their own nodes"]], "first_sight": true},
+ {"text": "I left because it was slow because nobody cared.", "negated": true, "modal": null, "hedge": null, "relations": [["reason", "it was slow because nobody cared"], ["reason", "nobody cared"]], "first_sight": false},
+ {"text": "It fails if fees rise, but it works if fees stay low.", "negated": false, "modal": null, "hedge": null, "relations": [["condition", "fees rise"], ["objection", "it works if fees stay low"], ["condition", "fees stay low"]], "first_sight": true},
+ {"text": "I trust it because the code is open, but the fees are too high.", "negated": false, "modal": null, "hedge": null, "relations": [["reason", "the code is open"], ["objection", "the fees are too high"]], "first_sight": true}
+]

@@ -225,6 +225,139 @@
       },
       "x-side-effect": true,
       "x-consent": "speaker_turn"
+    },
+    {
+      "name": "statement",
+      "description": "What the argument grammar read as a statement: its words as written. Changes no state.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "the statement as written"
+          }
+        },
+        "required": [
+          "text"
+        ]
+      },
+      "x-args": {
+        "text": {
+          "role": "attribute"
+        }
+      },
+      "x-side-effect": false,
+      "x-consent": "speaker_turn"
+    },
+    {
+      "name": "relation",
+      "description": "A connective the argument grammar read inside a statement: a reason, condition, objection or example. Changes no state.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "reason, condition, objection or example"
+          },
+          "word": {
+            "type": "string",
+            "description": "the person's connective word"
+          },
+          "whole": {
+            "type": "string",
+            "description": "the whole clause the connective spans, as written"
+          },
+          "head": {
+            "type": "string",
+            "description": "the clause it attaches to, as written, or - when there is none"
+          },
+          "text": {
+            "type": "string",
+            "description": "its dependent clause, as written"
+          }
+        },
+        "required": [
+          "kind",
+          "word",
+          "whole",
+          "head",
+          "text"
+        ]
+      },
+      "x-args": {
+        "kind": {
+          "role": "attribute"
+        },
+        "word": {
+          "role": "attribute"
+        },
+        "whole": {
+          "role": "attribute"
+        },
+        "head": {
+          "role": "attribute"
+        },
+        "text": {
+          "role": "attribute"
+        }
+      },
+      "x-side-effect": false,
+      "x-consent": "speaker_turn"
+    },
+    {
+      "name": "mark",
+      "description": "An operator the argument grammar read inside a statement: a negation, modal or hedge. Changes no state.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "negation, modal or hedge"
+          },
+          "word": {
+            "type": "string",
+            "description": "the person's word"
+          },
+          "clause": {
+            "type": "string",
+            "description": "the clause the operator is read in, as written"
+          },
+          "scope": {
+            "type": "string",
+            "description": "the part of the clause it applies to, as written"
+          },
+          "rest": {
+            "type": "string",
+            "description": "the part before it when it stands inside the clause, as written, or - when there is none"
+          }
+        },
+        "required": [
+          "kind",
+          "word",
+          "clause",
+          "scope",
+          "rest"
+        ]
+      },
+      "x-args": {
+        "kind": {
+          "role": "attribute"
+        },
+        "word": {
+          "role": "attribute"
+        },
+        "clause": {
+          "role": "attribute"
+        },
+        "scope": {
+          "role": "attribute"
+        },
+        "rest": {
+          "role": "attribute"
+        }
+      },
+      "x-side-effect": false,
+      "x-consent": "speaker_turn"
     }
   ]
 }

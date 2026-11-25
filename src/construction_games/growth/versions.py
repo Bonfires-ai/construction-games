@@ -65,7 +65,9 @@ from construction_games.interview.grade import (
     ready_counts,
 )
 from construction_games.seed.build import (
+    DEFAULT,
     KERNEL_RAISED,
+    ArgumentFile,
     Grammar,
     build_grammar,
     grammar_hash,
@@ -297,16 +299,25 @@ def standing_names(grammar: Grammar, standing: Standing) -> dict[str, tuple[str,
     }
 
 
-def build_version(seed: Seed, v: GrammarVersion, engine: RuntimeEngine) -> Grammar:
+def build_version(
+    seed: Seed,
+    v: GrammarVersion,
+    engine: RuntimeEngine,
+    *,
+    argument: ArgumentFile = DEFAULT,
+) -> Grammar:
     """The grammar of ``v`` on ``engine``: ``build_grammar`` with the live forms, then the trial forms, after the
-    seed's; its ``hash`` is ``v.hash`` and its ``trial`` the spec ids the trial forms were taught as. ``SeedError``,
-    before the engine is touched, when ``seed`` is not the seed ``v`` grows from, and when the build finds structural
-    problems (a version ``extend`` made never has them): then with the fixed sentence ``UNBUILDABLE``, carrying no
-    trace of the build's own message, which quotes forms."""
+    seed's, and the argument grammar file ``argument`` installed first (``build.DEFAULT``: the shipped one; None:
+    none); its ``hash`` is ``v.hash`` (which covers the forms alone) and its ``trial`` the spec ids the trial forms were
+    taught as. ``SeedError``, before the engine is touched, when ``seed`` is not the seed ``v`` grows from, and when the
+    build finds structural problems (a version ``extend`` made never has them): then with the fixed sentence
+    ``UNBUILDABLE``, carrying no trace of the build's own message, which quotes forms."""
     _check_seed(seed, v)
     built: Grammar | None = None
     try:
-        built = build_grammar(seed, engine, trial=(*v.live, *v.trial))
+        built = build_grammar(
+            seed, engine, trial=(*v.live, *v.trial), argument=argument
+        )
     except SeedError:
         pass  # raised below, outside this block, so the build's error is neither cause nor context
     if built is None:

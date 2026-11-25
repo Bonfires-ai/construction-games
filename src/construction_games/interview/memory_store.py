@@ -9,10 +9,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from memory_kernel.runtime.constructions import Standing
+
 
 class InProcessWriter:
     """A store writer (the kernel's ``NarrowWriter``) that keeps nothing: the store opens empty and its rows live in
-    this process's store only."""
+    this process's store only. Its counter calls (``add_uses``, ``add_choices``) store nothing and return no standing,
+    so the store adds the counts to its own rows in memory (a row with no choices keeps no ``won`` or ``lost``)."""
 
     def phrases(self) -> list[Any]:
         return []
@@ -21,6 +24,11 @@ class InProcessWriter:
         pass
 
     def add_uses(self, deltas: Mapping[str, tuple[int, int, int]]) -> dict[str, Any]:
+        return {}
+
+    def add_choices(self, deltas: Mapping[str, tuple[int, int]]) -> dict[str, Standing]:
+        """The writer protocol's choice counters (``ConstructionStore.record_choices``): nothing is stored, and the
+        empty answer leaves the counting to the store, as for ``add_uses``."""
         return {}
 
 

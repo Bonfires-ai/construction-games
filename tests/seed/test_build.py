@@ -9,21 +9,28 @@ from typing import Any
 
 import pytest
 
+from construction_games import argument
+from construction_games.argument import table
+from construction_games.growth.versions import root
 from construction_games.interview.kernel_shims import StaleGrammar
+from construction_games.interview.memory_store import InProcessWriter
 from construction_games.interview.reader import ASKED_ABOUT
 from construction_games.interview.schema import TOOL_STATE
 from construction_games.interview.state import Effect, Fill, Read, Receipt
 from construction_games.seed.build import Grammar, build_grammar, grammar_hash, terms_in
 from construction_games.seed.model import (
+    SEED_FILE,
     Category,
     Form,
     Seed,
     Source,
     Step,
     Term,
+    load_seed,
     structural_problems,
 )
 from construction_games.seed.texts import SeedError, squash
+from tests.argument.conftest import FIXTURES, Walked, walk
 
 
 def category(id: str, state: str, topic: str = "decentralization") -> Category:
@@ -580,7 +587,8 @@ def test_a_form_whose_teaching_raises_is_refused_and_the_build_goes_on(
     monkeypatch.setattr(build, "teach", teach)
     monkeypatch.setattr(build, "confirm", confirm)
     monkeypatch.setattr(build, "teach_answer_forms", teach_answers)
-    grammar = build_grammar(seed(SLOW, BECAUSE, MEANS, ANSWER), object())  # pyright: ignore[reportArgumentType]
+    # argument=None: a fake engine cannot read the argument file's examples; this test is about teach's faults
+    grammar = build_grammar(seed(SLOW, BECAUSE, MEANS, ANSWER), object(), argument=None)  # pyright: ignore[reportArgumentType]
     assert taught == [
         SLOW.text,
         MEANS.text,
@@ -627,7 +635,8 @@ def _build_with_an_orphan_answer_row(monkeypatch: pytest.MonkeyPatch) -> Grammar
     monkeypatch.setattr(build, "teach", teach)
     monkeypatch.setattr(build, "confirm", confirm)
     monkeypatch.setattr(build, "teach_answer_forms", teach_answers)
-    return build_grammar(seed(SLOW, ANSWER), object())  # pyright: ignore[reportArgumentType]
+    # argument=None: a fake engine cannot read the argument file's examples; this test is about teach's faults
+    return build_grammar(seed(SLOW, ANSWER), object(), argument=None)  # pyright: ignore[reportArgumentType]
 
 
 def test_a_row_an_answer_forms_teach_left_live_is_gated_though_the_form_was_refused(
@@ -657,3 +666,187 @@ def test_a_reading_through_an_orphan_answer_row_is_unread_unless_asked(
     assert [(e.tool, e.about, e.text) for e in found.effects] == [
         ("ground", "onboarding", "handoffs")
     ]
+
+
+# -- the argument grammar, installed at every build -------------------------------------------------------------------
+
+SHIPPED = load_seed(SEED_FILE)
+#: the shipped seed's grammar hash and its root version's hash before the argument grammar existed (commit 22727e5):
+#: neither depends on the argument file
+KNOWN_HASH = "cc12b03b472ad5893730eebbabebb223ab7575c84301332ddf57c241c30b44e1"
+ROOT_HASH = "862688d3b6803bb0259acd0c011a5d79844ba2fc021365e96ad1557c167c76c0"
+#: the connective rows of a "…because…, but…" statement
+BUT_ROW, BECAUSE_ROW = "cx.objection.mid.comma-but", "cx.reason.mid.because"
+
+
+def test_the_hashes_do_not_depend_on_the_argument_file():
+    assert grammar_hash(SHIPPED) == KNOWN_HASH
+    assert root(SHIPPED).hash == ROOT_HASH
+
+
+def test_build_version_passes_the_argument_file_through(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from construction_games.growth import versions
+    from construction_games.seed import build
+
+    given: list[object] = []
+
+    def built(
+        seed: Seed, engine: Any, trial: Any = (), *, argument: Any = build.DEFAULT
+    ) -> Grammar:
+        given.append(argument)
+        return grammar_citing({}, ())
+
+    monkeypatch.setattr(versions, "build_grammar", built)
+    v = root(SHIPPED)
+    flat = _flat()
+    for passed in ((), (None,), (flat,)):
+        kwargs = {"argument": passed[0]} if passed else {}
+        _ = versions.build_version(SHIPPED, v, object(), **kwargs)  # pyright: ignore[reportArgumentType]
+    assert given == [build.DEFAULT, None, flat]
+
+
+def test_choices_are_counted_in_a_store_that_lives_in_this_process():
+    """``InProcessWriter`` keeps nothing, so the store counts a choice in its own memory, as it counts a use."""
+    from memory_kernel.runtime.constructions import CxnSpec, entrenched
+    from memory_kernel.runtime.store import ConstructionStore
+
+    def row(id: str) -> CxnSpec:
+        return CxnSpec(
+            id=id,
+            kind="hand",
+            unit="filler",
+            fills="clause",
+            form=[id.rsplit(".", 1)[-1], {"slot": "d", "fills": "clause"}],
+            meaning=[["clause-span", "?x", "?l", "?r"]],
+            status="live",
+            score=0.65,
+        )
+
+    store = ConstructionStore(InProcessWriter())
+    store.update(puts=[row("cx.test.won"), row("cx.test.lost")])
+    assert InProcessWriter().add_choices({"cx.test.won": (1, 0)}) == {}
+    _ = store.record_choices([("cx.test.won", "cx.test.lost")] * 5)
+    won, lost = store.get("cx.test.won"), store.get("cx.test.lost")
+    assert won is not None and lost is not None
+    assert (won.standing.won, won.standing.lost) == (5, 0)
+    assert (lost.standing.won, lost.standing.lost) == (0, 5)
+    assert entrenched(won) > 0.65 > entrenched(lost)
+
+
+def _flat() -> Any:
+    from memory_kernel.runtime.grammar import parse_grammar
+
+    path = FIXTURES / "flat-grammar.json"
+    return parse_grammar(path.read_bytes(), path.name)
+
+
+@pytest.mark.needs_fcg
+def test_a_build_installs_the_argument_file_before_the_forms(
+    interview_engine: Any, monkeypatch: pytest.MonkeyPatch
+):
+    from construction_games.seed import build
+
+    rows_at_install: list[int] = []
+    door = build.install
+
+    def install(store: Any, engine: Any, grammar: Any, **kwargs: Any) -> Any:
+        rows_at_install.append(len(store.all()))
+        return door(store, engine, grammar, **kwargs)
+
+    monkeypatch.setattr(build, "install", install)
+    grammar = build_grammar(SHIPPED, interview_engine)
+    assert grammar.argument == argument.load().sha256 and grammar.refused == []
+    assert rows_at_install == [0]  # into the fresh store, before any form
+    installed = {
+        s.id
+        for s in grammar.runtime.store.all()
+        if s.provenance.get("grammar") == "argument"
+    }
+    assert installed == {row["id"] for row in table.rows()}
+    assert sorted(grammar.forms) == sorted(form.text for form in SHIPPED.forms)
+    bare = build_grammar(SHIPPED, interview_engine, argument=None)
+    assert bare.argument is None and bare.refused == []
+    assert rows_at_install == [0]
+    assert not any(s.provenance.get("grammar") for s in bare.runtime.store.all())
+    # the forms are taught as the same constructions either way
+    assert (bare.forms, bare.answer_specs) == (grammar.forms, grammar.answer_specs)
+
+
+#: answers whose clause holds a connective or an operator (made up), one or more per shipped form
+SAME_WORDS = (
+    "because it only works if people run their own nodes",
+    "because nobody owns it.",
+    "the reason is that nobody can audit it, but the code is open.",
+    "the problem is that people can't leave unless they sell everything.",
+    "only if the rules never change because one company wants it.",
+    "as long as nobody can switch it off, but that may change.",
+    "for example my neighbour could not pay because the network was down.",
+    "for example, nobody could pay when the network was down.",
+    "for instance people might share tools if the app is free.",
+    "for instance, it does not work unless everyone joins.",
+    "it means nobody can shut it down because the code runs on many machines.",
+)
+
+
+@pytest.mark.needs_fcg
+def test_a_slot_holds_the_same_words_whoever_fills_it(interview_engine: Any):
+    """Every argument filler refers to its own whole span, so a form's slot records the same words whether the
+    generated clause filler or an argument filler fills it: the plan's state-change steps are the same with the file
+    and without it, through the same root. Read on the plan itself, whatever the reader makes of argument steps."""
+    composed = build_grammar(SHIPPED, interview_engine)
+    with_file = {text: walk(composed.runtime, text) for text in SAME_WORDS}
+    plain = build_grammar(SHIPPED, interview_engine, argument=None)
+    without = {text: walk(plain.runtime, text) for text in SAME_WORDS}
+    for text in SAME_WORDS:
+        assert with_file[text].root == without[text].root, text
+        assert with_file[text].of(*TOOL_STATE) == without[text].of(*TOOL_STATE), text
+        assert without[text].of(*TOOL_STATE) and without[text].status == "answered"
+        assert with_file[text].of("relation", "mark"), (
+            text
+        )  # an argument filler filled the slot
+
+
+def outermost(walked: Walked) -> str:
+    """The kind of the relation that spans the whole statement."""
+    [(_, statement)] = walked.of("statement")
+    [kind] = [
+        args["kind"]
+        for _, args in walked.of("relation")
+        if args["whole"] == statement["text"]
+    ]
+    return kind
+
+
+#: "…because…, but…" statements (made up): read right, the objection holds the whole statement
+BUT_SENTENCES = (
+    "I trust it because the code is open, but the fees are too high.",
+    "People use it because it is cheap, but the wallets are confusing.",
+)
+
+
+@pytest.mark.needs_fcg
+def test_entrench_moves_a_first_reading(interview_engine: Any):
+    """With every connective at one score (``flat-grammar.json``) "because" is read outermost; after five choices of
+    the comma-led "but" over it, "but" is, in both statements. Nothing is taught or installed again."""
+    flat = _flat()
+    grammar = build_grammar(SHIPPED, interview_engine, argument=flat)
+    assert grammar.argument == flat.sha256 and grammar.refused == []
+    rows = {s.id for s in grammar.runtime.store.all()}
+    assert [outermost(walk(grammar.runtime, t)) for t in BUT_SENTENCES] == [
+        "reason",
+        "reason",
+    ]
+    grammar.entrench([(BUT_ROW, BECAUSE_ROW)] * 5)
+    but, because = (
+        grammar.runtime.store.get(BUT_ROW),
+        grammar.runtime.store.get(BECAUSE_ROW),
+    )
+    assert but is not None and because is not None
+    assert (but.standing.won, because.standing.lost) == (5, 5)
+    assert [outermost(walk(grammar.runtime, t)) for t in BUT_SENTENCES] == [
+        "objection",
+        "objection",
+    ]
+    assert {s.id for s in grammar.runtime.store.all()} == rows

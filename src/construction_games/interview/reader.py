@@ -44,18 +44,27 @@ as that answer (about the asked key), where the main form alone would read it as
 A sentence is read the kernel's own way, one tool step at a time: when its plan needs tools and its reading is
 complete, the reader records the pending step's tool and arguments and resumes it (``Runtime.resume``) as committed
 with the value None, until the plan ends. It is read when the plan ends ``answered``; a plan that ends in any other
-status, or still waits after ``MAX_RESUMES`` resumes, leaves it unread. Every argument of every step must be a
-non-blank string, every step must have an ``about`` and a ``text``, and none of its ``about``, ``text`` and ``to`` may
-be punctuation and whitespace alone (K3b's residual: kernel 2.0.2 keeps the sentence's final marks out of every slot,
-but a slot away from them can still hold marks alone, "— is too slow"): a step the
-reader refuses (an argument the kernel left None because it is an earlier tool's result, which the reader never has, a
-blank one, or one of marks alone) leaves the sentence unread, and nothing after it is resumed. The effects are the
-steps, in the order the kernel pended them. A read never writes to a store: the reader turns the runtime's standing
-writes off. A read never loads another grammar into the engine (a runtime that was never started, over the store the
-engine holds, loads that same store on its first plan). A resume never touches the engine; with this project's forms
-(no memory ops) it runs no memory query, except that a resume that ends the plan in a repair for an empty or
-unresolved result reads the memory reader once (the kernel's fallback ``recall``): a read, never a write, and the
-sentence is then unread.
+status, or still waits after ``MAX_RESUMES`` resumes, leaves it unread.
+
+The reader sorts a plan's steps by their tool (spec 2b). One grammar holds the forms and the argument grammar
+(``construction_games.argument``, installed at every build): a form's steps call the seven state-change tools, and the
+argument rows inside its slots, or the statement root that reads a sentence no form reads, call ``statement``,
+``relation`` and ``mark`` (``argument.ARGUMENT_TOOLS``), which change no state. A state-change step's every argument
+must be a non-blank string, it must have an ``about`` and a ``text``, and none of its ``about``, ``text`` and ``to``
+may be punctuation and whitespace alone (K3b's residual: kernel 2.0.2 keeps the sentence's final marks out of every
+slot, but a slot away from them can still hold marks alone, "— is too slow"). An argument step needs string arguments
+only: it has no ``about`` or ``text``, and a missing piece is the literal ``-``. A step the reader refuses (an argument
+the kernel left None because it is an earlier tool's result, which the reader never has, a blank one, or one of marks
+alone) leaves the sentence unread, and nothing after it is resumed. The effects are the state-change steps, in the
+order the kernel pended them; the argument steps are none of them, and an answer form's gate (above) looks at the
+effects alone. So a sentence whose reading has argument steps only (the statement root read it, no form did) is
+unread, as it was before the argument grammar existed.
+
+A read never writes to a store: the reader turns the runtime's standing writes off. A read never loads another grammar
+into the engine (a runtime that was never started, over the store the engine holds, loads that same store on its first
+plan). A resume never touches the engine; with this project's forms (no memory ops) it runs no memory query, except
+that a resume that ends the plan in a repair for an empty or unresolved result reads the memory reader once (the
+kernel's fallback ``recall``): a read, never a write, and the sentence is then unread.
 
 Failures. An exception from splitting, normalising, planning or resuming one sentence makes that sentence unread,
 logged at WARNING with the exception type and no text from the turn. An engine failure is not a reading: a plan whose
@@ -89,6 +98,7 @@ from memory_kernel.runtime.normalise import (
 )
 from memory_kernel.runtime.teach import TeachRequest, confirm, teach
 
+from construction_games.argument import ARGUMENT_TOOLS
 from construction_games.interview.kernel_shims import claim_engine, engine_held
 from construction_games.interview.schema import TOOL_STATE
 from construction_games.interview.state import Effect, Read, Receipt
@@ -129,8 +139,9 @@ UNKNOWN_SLOT_KIND = "a slot is written {Name}, {Name:np} or {Name:clause}"
 NOTHING_ON_TRIAL: frozenset[str] = frozenset()
 #: a reader's default ``answer_specs``: the grammar has no answer form
 NO_ANSWER_FORMS: frozenset[str] = frozenset()
-#: the most resumes one sentence's plan gets (a form of this project has at most 3 steps)
-MAX_RESUMES = 8
+#: the most resumes one sentence's plan gets (a form of this project has at most 3 steps; the argument grammar's
+#: statement, relations and marks inside a sentence add one step each)
+MAX_RESUMES = 32
 
 
 class EngineUnavailable(RuntimeError):
@@ -249,12 +260,21 @@ def _marks_only(value: str) -> bool:
 
 
 def _call(step: Mapping[str, object]) -> _Call | None:
-    """A pending tool step's tool and arguments, or None when the reader refuses the step: a tool that is not a string,
-    arguments that are not a mapping of names to non-blank strings, no ``about`` or ``text`` among them, or an
-    ``about``, ``text`` or ``to`` of marks alone (``_marks_only``)."""
+    """A pending tool step's tool and arguments, or None when the reader refuses the step: a tool that is not a string
+    or arguments that are not a mapping. A step of one of the argument grammar's tools (``argument.ARGUMENT_TOOLS``)
+    needs string arguments only (a missing piece is the literal ``-``, marks alone). Any other step is a state change
+    and is refused for arguments that are not non-blank strings, no ``about`` or ``text`` among them, or an ``about``,
+    ``text`` or ``to`` of marks alone (``_marks_only``)."""
     tool, args = step.get("tool"), step.get("args")
     if not isinstance(tool, str) or not isinstance(args, Mapping):
         return None
+    if tool in ARGUMENT_TOOLS:
+        strings: dict[str, str] = {}
+        for name, value in args.items():  # pyright: ignore[reportUnknownVariableType]
+            if not isinstance(name, str) or not isinstance(value, str):
+                return None
+            strings[name] = value
+        return tool, strings
     given: dict[str, str] = {}
     for name, value in args.items():  # pyright: ignore[reportUnknownVariableType]
         if not isinstance(name, str) or not isinstance(value, str) or not value.strip():
@@ -567,13 +587,14 @@ class Reader:
     # -- effects ------------------------------------------------------------------------------------------------------
 
     def _effects(self, walk: _Walk, receipt: Receipt) -> tuple[Effect, ...]:
-        """The walk's steps as effects, in the order the kernel pended them; () when the sentence is not read (see the
-        module docstring)."""
-        if walk.last.status != "answered" or not walk.calls:
+        """The walk's state-change steps as effects, in the order the kernel pended them (an argument step is no
+        effect); () when the sentence is not read (see the module docstring)."""
+        if walk.last.status != "answered":
             return ()
         return tuple(
             Effect(tool, args["about"], args["text"], args.get("to"), receipt)
             for tool, args in walk.calls
+            if tool not in ARGUMENT_TOOLS
         )
 
     # -- the private event loop ---------------------------------------------------------------------------------------

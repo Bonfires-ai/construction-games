@@ -737,13 +737,14 @@ def test_an_engine_fault_while_teaching_a_trial_form_withdraws_nothing(
     monkeypatch.setattr(build, "teach", teach)
     monkeypatch.setattr(build, "confirm", confirm)
     v = grown(root(SEED), [A, D])
-    faulty = build_version(SEED, v, object())  # pyright: ignore[reportArgumentType]
+    # argument=None: a fake engine cannot read the argument file's examples; this test is about teach's faults
+    faulty = build_version(SEED, v, object(), argument=None)  # pyright: ignore[reportArgumentType]
     assert faulty.refused == [(D.text, f"{KERNEL_RAISED}TimeoutError")]
     assert D.text not in faulty.forms
     with pytest.raises(SeedError, match="build again"):
         _ = drop_refused(v, faulty)
     assert v.trial == (A, D) and v.withdrawn == ()
-    clean = build_version(SEED, v, object())  # pyright: ignore[reportArgumentType]
+    clean = build_version(SEED, v, object(), argument=None)  # pyright: ignore[reportArgumentType]
     assert clean.refused == [] and D.text in clean.forms
     assert drop_refused(v, clean) is v
 

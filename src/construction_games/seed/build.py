@@ -2,8 +2,10 @@
 
 ``build_grammar(seed, engine, trial)`` builds one runtime on ``engine`` over the project catalogue and an in-memory
 store (``interview.memory_store``: nothing is written to disk), inside one ``kernel_shims.claim_engine`` block: first
-each form without ``answers`` (the seed's, then the trial's, in the order given) taught and confirmed with the kernel's
-``teach`` and ``confirm``, its steps in order as a structured body; then each answer form, taught by
+the argument grammar (``argument``, spec 2a) installed into the fresh store through the kernel's door
+(``memory_kernel.runtime.grammar.install``, which reads the file's examples on the engine and writes all of it or
+nothing), then each form without ``answers`` (the seed's, then the trial's, in the order given) taught and confirmed
+with the kernel's ``teach`` and ``confirm``, its steps in order as a structured body; then each answer form, taught by
 ``reader.teach_answer_forms``, one form per call. ``Grammar.answer_specs`` holds the answer forms' spec ids, which the
 reader gates on: every row the store gained across an answer form's teach, also when the kernel raised after writing
 it live and the form is refused (fail closed: such a row is gated like any answer form). A main form whose teach
@@ -34,24 +36,37 @@ Versions. ``Grammar.forms`` maps each taught form's text to its spec ids; they a
 derives a spec id from the form and the teach request, never from the store). ``Grammar.trial`` holds the spec ids of
 the forms on trial, empty here: ``growth.versions.build_version`` sets it, and the reader marks every receipt that rests
 on one of them.
+
+The argument grammar. ``build_grammar``'s ``argument`` is the file installed: by default (``DEFAULT``) the shipped
+``argument.load()``, any other ``GrammarFile`` as given, and None for none (the catalogue's three argument tools are then
+registered and unused, and the build is the one before the argument grammar existed). A file the door refuses raises its
+``GrammarError`` (the shipped file installs: ``tests/argument``). The file is installed before any form, so its
+examples are checked against the file alone and what the forms are never decides whether it installs.
+``Grammar.argument`` is the installed file's sha256 (None for none); ``grammar_hash`` covers the forms alone, so a
+grammar's hash does not depend on the argument file. ``Grammar.entrench(pairs)`` counts (winner, loser) choices in the
+grammar's store (``ConstructionStore.record_choices``) and loads the engine with the store again, so the grammar reads
+with the scores the choices moved; nothing is taught or installed again.
 """
 
 from __future__ import annotations
 
+import enum
 import hashlib
 import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import Any, Final
 
 from memory_kernel.runtime.api import Runtime, default_registry
 from memory_kernel.runtime.constructions import spec_id
 from memory_kernel.runtime.engine import RuntimeEngine
+from memory_kernel.runtime.grammar import GrammarFile, install
 from memory_kernel.runtime.lexicon import Lexicon, QuestionMap
-from memory_kernel.runtime.store import ConstructionStore
+from memory_kernel.runtime.store import ConstructionStore, load_store
 from memory_kernel.runtime.teach import TeachRequest, confirm, teach
 
+from construction_games import argument as argument_grammar
 from construction_games.interview.kernel_shims import check_engine, claim_engine
 from construction_games.interview.memory_store import InProcessWriter, NoGraph
 from construction_games.interview.reader import (
@@ -61,7 +76,7 @@ from construction_games.interview.reader import (
     Reader,
     teach_answer_forms,
 )
-from construction_games.interview.schema import load_catalogue
+from construction_games.interview.schema import load_runtime_catalogue
 from construction_games.interview.state import Fill, Receipt
 from construction_games.seed.model import (
     Category,
@@ -79,6 +94,16 @@ TEACHER = ANSWER_TEACHER
 #: how a refusal begins when the kernel raised an error while teaching or confirming a form (not a problem it reported):
 #: the error's type follows; its message is not kept
 KERNEL_RAISED = "the kernel raised "
+
+
+class _Shipped(enum.Enum):
+    FILE = "the shipped argument grammar"
+
+
+#: ``build_grammar``'s default ``argument``: the shipped argument grammar (``argument.load()``)
+DEFAULT: Final = _Shipped.FILE
+#: what ``build_grammar``'s ``argument`` takes: a grammar file, None for none, or ``DEFAULT``
+ArgumentFile = GrammarFile | None | _Shipped
 
 
 def _raised(exc: Exception) -> str:
@@ -110,9 +135,9 @@ class Grammar:
     the kernel refused as ``(form text, reason)``, the seed's terms, the seed's categories by id (what a term's
     categories are resolved against), each taught form's spec ids by its text (``forms``: a main form's as ``confirm``
     returned them, an answer form's as the rows the store gained; a refused form is not there), the spec ids of the
-    forms on trial (``trial``: empty here, set by ``growth.versions.build_version``), and the spec ids of the answer
+    forms on trial (``trial``: empty here, set by ``growth.versions.build_version``), the spec ids of the answer
     forms (``answer_specs``: the reader gates on them; it holds every row an answer form's teach left in the store,
-    a refused form's included)."""
+    a refused form's included), and the sha256 of the argument grammar file installed (``argument``: None for none)."""
 
     hash: str
     runtime: Runtime
@@ -123,6 +148,7 @@ class Grammar:
     forms: dict[str, tuple[str, ...]] = field(default_factory=dict)
     trial: frozenset[str] = frozenset()
     answer_specs: frozenset[str] = frozenset()
+    argument: str | None = None
 
     def categories_for(self, receipt: Receipt) -> tuple[Category, ...]:
         """The categories the form constructions named by ``receipt`` carry (each name mapped to its spec id with the
@@ -156,6 +182,18 @@ class Grammar:
             self.runtime, self.hash, answer_specs=self.answer_specs, trial=self.trial
         )
 
+    def entrench(self, pairs: Iterable[tuple[str, str]]) -> None:
+        """Count ``pairs`` of (winner, loser) construction names as choices in this grammar's store, in one write
+        (``ConstructionStore.record_choices``: a side with no stored row is skipped, as is a pair naming one
+        construction twice), then load the engine with the store again, inside ``claim_engine``, so it reads with the
+        scores the choices moved. Nothing is taught or installed again. The engine holds this grammar afterwards: a
+        grammar built on it since is stale from then on."""
+        _ = self.runtime.store.record_choices(list(pairs))
+        with claim_engine(self.runtime):
+            # the claim loads the store; loaded once more here, because a claim made inside a block this thread
+            # already holds for this grammar loads nothing
+            _ = load_store(self.runtime.store, self.runtime.engine)
+
 
 def _canonical(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
@@ -184,8 +222,10 @@ def grammar_hash(seed: Seed, trial: Iterable[Form] = ()) -> str:
 
 
 def _runtime(engine: RuntimeEngine) -> Runtime:
-    """A runtime on ``engine`` over the project catalogue and an empty in-memory store (not started)."""
-    catalogue = load_catalogue()
+    """A runtime on ``engine`` over the whole project catalogue (the seven state-change tools and the argument
+    grammar's three) and an empty in-memory store (not started). It reads the primary analysis alone
+    (``analyses=1``): the reader uses the primary's reading and the primary's reply frame only."""
+    catalogue = load_runtime_catalogue()
     return Runtime(
         BONFIRE,
         engine,
@@ -194,6 +234,7 @@ def _runtime(engine: RuntimeEngine) -> Runtime:
         store=ConstructionStore(InProcessWriter()),
         lexicon=Lexicon([], QuestionMap.load()),
         cards=catalogue.cards,
+        analyses=1,
     )
 
 
@@ -286,15 +327,22 @@ def _teach_answers(
 
 
 def build_grammar(
-    seed: Seed, engine: RuntimeEngine, trial: Iterable[Form] = ()
+    seed: Seed,
+    engine: RuntimeEngine,
+    trial: Iterable[Form] = (),
+    *,
+    argument: ArgumentFile = DEFAULT,
 ) -> Grammar:
-    """Build the grammar of ``seed`` and the ``trial`` forms on ``engine`` (see the module docstring). ``SeedError``
-    for a seed or trial form with structural problems, raised before the engine is touched."""
+    """Build the grammar of ``seed`` and the ``trial`` forms on ``engine``, with the argument grammar file ``argument``
+    installed first (``DEFAULT``: the shipped one; None: none), see the module docstring. ``SeedError`` for a seed or
+    trial form with structural problems, raised before the engine is touched; the kernel's ``GrammarError`` for an
+    argument file its door refuses."""
     trial = tuple(trial)
     whole = replace(seed, forms=(*seed.forms, *trial))
     problems = structural_problems(whole)
     if problems:
         raise SeedError(f"the seed cannot be built: {'; '.join(problems)}")
+    installed = argument_grammar.load() if isinstance(argument, _Shipped) else argument
     known = {category.id: category for category in seed.categories}
     cited: dict[str, tuple[Category, ...]] = {}
     refused: list[tuple[str, str]] = []
@@ -304,6 +352,14 @@ def build_grammar(
     answer_forms = [f for f in whole.forms if f.answers is not None]
     answer_rows: set[str] = set()
     with claim_engine(runtime):
+        if installed is not None:
+            _ = install(
+                runtime.store,
+                runtime.engine,
+                installed,
+                registry=runtime.registry,
+                cards=runtime.cards,
+            )
         _teach_forms(runtime, main_forms, known, cited, refused, taught)
         _teach_answers(
             runtime, answer_forms, known, cited, refused, taught, answer_rows
@@ -318,4 +374,5 @@ def build_grammar(
         known,
         forms=taught,
         answer_specs=answer_specs,
+        argument=None if installed is None else installed.sha256,
     )

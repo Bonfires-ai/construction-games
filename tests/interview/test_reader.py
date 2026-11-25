@@ -40,6 +40,7 @@ from construction_games.interview.kernel_shims import (
 )
 from construction_games.interview.reader import (
     ASKED_ABOUT,
+    MAX_RESUMES,
     AnswerForm,
     EngineUnavailable,
     Reader,
@@ -665,13 +666,99 @@ def test_the_reader_walks_the_plan_one_step_at_a_time():
     assert [e.tool for e in read.effects] == ["ground", "hold"]
 
 
-def test_a_plan_still_waiting_after_eight_resumes_is_unread():
-    nine = StubRuntime(walk=Walk(*[HOLD_STEP] * 9))
-    assert read_with(nine, TWO_STEPS) == [Read(TWO_STEPS, (), None, True)]
-    assert len(nine.resumes) == 8
-    eight = StubRuntime(walk=Walk(*[HOLD_STEP] * 8))
-    [read] = read_with(eight, TWO_STEPS)
-    assert (len(read.effects), len(eight.resumes)) == (8, 8)
+def test_a_plan_still_waiting_after_max_resumes_is_unread():
+    """``MAX_RESUMES`` is 32: a form's steps and the argument steps read inside its slots (one per statement,
+    relation and mark)."""
+    assert MAX_RESUMES == 32
+    over = StubRuntime(walk=Walk(*[HOLD_STEP] * (MAX_RESUMES + 1)))
+    assert read_with(over, TWO_STEPS) == [Read(TWO_STEPS, (), None, True)]
+    assert len(over.resumes) == MAX_RESUMES
+    at = StubRuntime(walk=Walk(*[HOLD_STEP] * MAX_RESUMES))
+    [read] = read_with(at, TWO_STEPS)
+    assert (len(read.effects), len(at.resumes)) == (MAX_RESUMES, MAX_RESUMES)
+
+
+#: the argument grammar's steps as the kernel pends them (``argument.ARGUMENT_TOOLS``): no ``about``, no ``text`` for a
+#: relation or a mark, and ``-`` for a missing piece
+STATEMENT_STEP = (
+    "statement",
+    {"text": "onboarding is not too slow because of the docs"},
+)
+MARK_STEP = (
+    "mark",
+    {
+        "kind": "negation",
+        "word": "not",
+        "clause": "onboarding is not too slow",
+        "scope": "too slow",
+        "rest": "-",
+    },
+)
+RELATION_STEP = (
+    "relation",
+    {
+        "kind": "reason",
+        "word": "because",
+        "whole": "it is open because anyone can read it",
+        "head": "-",
+        "text": "anyone can read it",
+    },
+)
+
+
+def test_argument_steps_are_walked_and_are_no_effects():
+    """A step of an argument tool is resumed like any other, with string arguments only; the effects are the
+    state-change steps alone, in the order the kernel pended them."""
+    runtime = StubRuntime(
+        walk=Walk(STATEMENT_STEP, HOLD_STEP, MARK_STEP, RELATION_STEP, GROUND_STEP)
+    )
+    [read] = read_with(runtime, TWO_STEPS)
+    assert [(e.tool, e.about, e.text) for e in read.effects] == [
+        ("hold", "onboarding", "too slow"),
+        ("ground", "onboarding", "docs"),
+    ]
+    assert (read.reply, read.unread) == (None, False)
+    assert [results[0]["tool"] for _, results in runtime.resumes] == [
+        "statement",
+        "hold",
+        "mark",
+        "relation",
+        "ground",
+    ]
+
+
+def test_a_reading_with_argument_steps_only_is_unread():
+    """The statement root read the sentence and no form did: no effect, so unread."""
+    runtime = StubRuntime(walk=Walk(STATEMENT_STEP, MARK_STEP, RELATION_STEP))
+    assert read_with(runtime, TWO_STEPS) == [Read(TWO_STEPS, (), None, True)]
+    assert len(runtime.resumes) == 3
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        ("mark", {**MARK_STEP[1], "word": None}),
+        ("relation", {**RELATION_STEP[1], "text": ["anyone"]}),
+        ("statement", {"text": 1}),
+    ],
+)
+def test_an_argument_step_with_an_argument_that_is_not_a_string_ends_the_walk(
+    step: StepAndArgs,
+):
+    runtime = StubRuntime(walk=Walk(HOLD_STEP, step, GROUND_STEP))
+    assert read_with(runtime, TWO_STEPS) == [Read(TWO_STEPS, (), None, True)]
+    assert len(runtime.resumes) == 1
+
+
+def test_an_argument_step_needs_neither_about_nor_text_and_may_hold_marks_alone():
+    """``-`` (a missing piece) and a blank argument are what an argument step may hold; a state-change step may not."""
+    blank = ("mark", {**MARK_STEP[1], "rest": "-", "scope": " "})
+    runtime = StubRuntime(walk=Walk(blank, ("relation", RELATION_STEP[1]), HOLD_STEP))
+    [read] = read_with(runtime, TWO_STEPS)
+    assert [e.tool for e in read.effects] == ["hold"]
+    assert read_with(
+        StubRuntime(walk=Walk(("hold", {"about": "-", "text": "too slow"}))), TWO_STEPS
+    ) == [Read(TWO_STEPS, (), None, True)]
 
 
 def test_a_step_the_reader_refuses_ends_the_walk():
@@ -864,6 +951,22 @@ def test_an_answer_counts_only_when_every_effect_answers_the_asked_state():
     assert [(e.tool, e.about, e.text) for e in read.effects] == [
         ("ground", "onboarding", "handoffs"),
         ("ground", "onboarding", "slow"),
+    ]
+
+
+def test_the_answer_gate_reads_the_effects_alone():
+    """An argument step inside an answer form's slot answers no state, and the gate never looks at it: the answer
+    counts when every state-change step answers the asked state, and stays unread when one does not."""
+    inside = answering(RELATION_STEP, GROUND_ASKED, MARK_STEP)
+    [read] = read_asked(inside, SHORT, ("reason", "onboarding"))
+    assert [(e.tool, e.about, e.text) for e in read.effects] == [
+        ("ground", "onboarding", "handoffs")
+    ]
+    for asked in (None, ("objection", "onboarding")):
+        assert read_asked(inside, SHORT, asked) == [Read(SHORT, (), None, True)]
+    mixed = answering(MARK_STEP, GROUND_ASKED, HOLD_ASKED)
+    assert read_asked(mixed, SHORT, ("reason", "onboarding")) == [
+        Read(SHORT, (), None, True)
     ]
 
 
