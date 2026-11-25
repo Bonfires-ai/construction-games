@@ -38,8 +38,9 @@ single-file libraries put inline by the server and allowed by hash; `pytest` and
 1. A node whose label or a reading whose words hold markup (`<img src=x onerror=…>`, `</script>`): shown as text,
    through the decode effect too.
 2. No analysis yet, or an analysis with no category at all: the page says so and still takes a question; no error.
-3. A category held under two positions, or a child whose parent has no category: appears once per parent it has
-   edges to, or at the topic's own level when it has none; never lost, never drawn twice under one parent.
+3. A category held under two positions, or a child whose parent has no category: drawn once (under the parent
+   most people hold it under, with a secondary edge from each other parent), or at the topic's own level when it has
+   no parent; never lost, never drawn twice.
 4. One person only (holders 1 of 1), and a place with only uncategorised statements: drawn, counts written out.
 5. A tab with no remembered token on `/ask`, and a remembered token that no longer exists: the header shows "The
    group" alone in the first case and links that lead to the server's ordinary "not found" page in the second; no
@@ -150,10 +151,13 @@ single-file libraries put inline by the server and allowed by hash; `pytest` and
   sentiment); the vendored `GlitchedWriter` global (a classic script: add its marker to `ask.html`).
 - Produces, in `page.js` (pure, tested under `node --test`):
   - `function forest(graph)` → the nodes in drawing order, each `{id, parent, depth, kind, label, holders, of,
-    said, other}`: a topic at depth 0 (`of` = `graph.spoke[topic]`); under it each node of the topic that is no
-    edge's child, in the graph's order; under a node each child its edges name, in the graph's order; a node that
-    is a child under two parents appears under each; then one `other` entry per place that has one. A parent always
-    comes before its children (what `tidy` needs).
+    said, other, also}`. The data is not a tree (a reason can sit under two positions; a position can sit under a
+    meaning), so: a topic is at depth 0 (`of` = `graph.spoke[topic]`); a node is drawn ONCE, under the parent whose
+    edge to it has the most holders (ties: the earlier edge in the graph's order), or under its topic when no edge
+    names it as a child; `also` lists the ids of its other parents (a secondary edge each: a dashed curve in the
+    graph, and in the list a line "also under <label>" that selects the node). Depth follows the data. Each `other`
+    entry of the graph is a muted node under its topic (`other: true`, its `id` the entry's own). A parent always
+    comes before its children (what `tidy` needs); children keep the graph's order.
   - `function marks(holders, of)` → the string of filled and empty marks for a count (`"●●○"` for 2 of 3; at most
     12 marks, then the number alone carries it).
   - `function lit(nodes)` → the set of node ids an answer's `nodes` lists name.
@@ -173,7 +177,7 @@ single-file libraries put inline by the server and allowed by hash; `pytest` and
 - The grid of counts and its code (`covered`, `place`, the `.map` styles) go.
 
 - [ ] **Step 1: Failing tests.** `page_fns.test.mjs`: `forest` (the five shapes of Review Focus 3 and 4: a child
-  under two parents, a child with no categorised parent, a topic with only uncategorised statements, one person,
+  under two parents is drawn once with the other in `also`, a child with no categorised parent, a topic with only uncategorised statements, one person,
   no node at all), `marks`, `lit`, `decode` with a fake library and with none (a string of markup ends as text;
   reduced motion writes at once; an element with a child is written at once). `test_pages.py`: the group page as
   served holds the graph frame, the panel and a `nav`; holds no `.map`; names `glitched-writer.js`'s marker; and
