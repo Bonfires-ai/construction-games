@@ -1,6 +1,6 @@
 # The group page as a graph — design
 
-Status: awaiting the operator's approval (2026-11-25). Branch `feat/group-graph-page`, from `main` at `3f1126c`.
+Status: approved by the operator on 2026-11-25 ("ok, also add a header for some navigation"), the libraries with it. Branch `feat/group-graph-page`, from `main` at `3f1126c`.
 
 ## Why
 
@@ -23,6 +23,7 @@ asked for a more cypherpunk feel, using libraries from the list at `webdev.tekni
 5. **A cypherpunk look**, for the demo's three pages so they stay one thing: a dark terminal, monospace, a phosphor
    accent, square edges, quiet scanlines. Effects only where text arrives.
 6. **A phone still works**: under 1000 px the graph is an indented list, as a person's own view already is.
+7. **A header to move between the pages** (added by the operator at approval): the same bar on all three.
 
 ## Not goals
 
@@ -108,6 +109,19 @@ At 1000 px and over, two columns:
 - **Under 1000 px**: the question box, then the graph as an indented list of the same buttons, then the panel's
   content, which is brought into view when a node is pressed or an answer arrives.
 
+### The header (all three pages)
+
+One bar at the top of every page, the same on each: the study's name at the left, then the pages a reader can go to,
+the one they are on marked as current (`aria-current="page"`), and at the right the line that says when the analysis
+was made and how many people it covers (where the page has it). The links:
+
+- **The group** (`/ask`): always.
+- **Your view** and **Interview**: a person's own pages, which need their token. A page opened with a token shows
+  both, and remembers the token for this tab alone (`sessionStorage`: gone when the tab closes, never sent anywhere,
+  never logged). The group page shows them only when this tab remembers one; otherwise it shows "The group" alone.
+
+The bar is a `nav` with a name; it wraps onto a second line on a narrow screen and never scrolls the page sideways.
+
 ### The look (`page.css`, all three pages)
 
 One dark palette in the tokens the pages already share: near-black background, a soft phosphor ink for running text,
@@ -125,9 +139,17 @@ not load), all plain JavaScript or CSS under the MIT licence:
 |---|---|---|
 | Glitched Writer | 2.0.29 | text that decodes as it arrives: the account, and a node's label the first time the graph is drawn |
 | cli-spinners | 3.4.0 | the frames of one terminal spinner, shown while the agent writes (only those frames are vendored) |
-| the-monospace-web | 0.1.5 | the character grid everything snaps to. Taken only if it loads under the page's policy and does not fight the page's own layout; otherwise the same grid is written in the page's own tokens |
 
-Written in plain CSS, with no library: the scanlines, the glow, the dot grid, the box borders.
+Written in plain CSS, with no library: the scanlines, the glow, the dot grid, the box borders, and the character
+grid (`the-monospace-web` 0.1.5 was the third pick, taken "only if it loads cleanly": it is not published on the npm
+registry and is a whole document stylesheet, so its grid is written in the page's own tokens instead).
+
+Fetched 2026-11-25, integrity checked against the registry: `glitched-writer` 2.0.29 (`lib/index.min.js`, a plain
+script that defines the global `GlitchedWriter`; no `eval`, no style of its own) and `cli-spinners` 3.4.0 (data: the
+frames of one spinner are copied into `page.js`). Glitched Writer can write text as markup when its `html` or
+`letterize` option is on: the pages use it with both off, and only on an element that holds plain text and no child
+element (a label, a heading, a notice), never on the account's paragraphs, which hold quotations. A test holds that
+a string of markup given to the effect ends up as text.
 
 Looked at and not taken: `crt-terminal` (needs React), PowerGlitch (a glitch on a card someone is reading),
 `glyphcss`, `textmode.js` and the Matrix rain (decoration on a canvas, some of it WebGL), `tsParticles`.
@@ -156,3 +178,5 @@ The palette's exact values within the contrast rule; a node's size; which spinne
 4. A node's readings travel in the one graph request, so pressing a node costs nothing and waits for nothing.
 5. Node ids are opaque hashes, as construction ids already are on this page.
 6. The builder check was done by the author reading the design as a builder, not by a second agent.
+7. The header's links to a person's own pages rest on the tab remembering their token; the group page has no other
+   way to know who is looking, and must not.
