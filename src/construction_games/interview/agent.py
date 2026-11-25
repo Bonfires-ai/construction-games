@@ -453,6 +453,16 @@ _NOTICED = {
 }
 
 
+#: the curly double quotes a quoted sentence's own are written as (``_quoted``)
+_STRAIGHT = str.maketrans({"“": '"', "”": '"'})
+
+
+def _quoted(sentence: str) -> str:
+    """``sentence`` as the asking block quotes it: its curly double quotes (“ ”) written straight, so the person's
+    words cannot end the quotation the block puts them in. Apostrophes (’) stay."""
+    return sentence.translate(_STRAIGHT)
+
+
 def asking_block(
     topic: str,
     gone: Mapping[str, Coverage],
@@ -465,7 +475,8 @@ def asking_block(
     there on this topic, as label and claim, in the seed's order. Seed data, never a quotation and never the person's
     words; nothing the person said is categorised to make it. When ``noticed`` (``TurnContext.noticed``) is not
     empty, a last section tells what the grammar noticed in the person's last turn, with the person's own writing of
-    each word. It says nothing of the tool: this request has none."""
+    each word, each sentence quoted with its own curly double quotes written straight (``_quoted``), so it cannot end
+    its quotation. It says nothing of the tool: this request has none."""
     lines = [
         f"You are the interviewer in a qualitative interview about {topic}. You explore how the person understands "
         + "it: what it means to them, where they stand, why, on what conditions, and what they link it to. You do "
@@ -494,7 +505,7 @@ def asking_block(
                 f"{_NOTICED.get(n.kind, n.kind)} (“{shown_word(sentence, n.word)}”)"
                 for n in notices
             )
-            lines.append(f"- “{sentence}”: {said}")
+            lines.append(f"- “{_quoted(sentence)}”: {said}")
         lines.append(
             "You may ask about a hedge or a condition noticed here when that serves the interview."
         )

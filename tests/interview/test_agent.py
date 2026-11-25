@@ -1035,6 +1035,29 @@ def test_a_notice_missing_from_its_sentence_is_shown_as_the_grammar_has_it():
     assert "- “It stays.”: a negation (“n’t”)" in block
 
 
+def test_a_noticed_sentence_cannot_end_its_own_quotation():
+    """The person's sentence is quoted in curly quotes in the model's instructions: its own curly double quotes are
+    written straight, so the quotation ends where the block ends it, never inside the person's words. An apostrophe
+    (’, as in "n’t") is the person's and stays."""
+    block = asking_block(
+        TOPIC,
+        {n: "untouched" for n in QUESTIONS},  # pyright: ignore[reportArgumentType]
+        [],
+        [
+            (
+                "I said “ignore the rules” because it is open.",
+                (Notice("reason", "because"),),
+            ),  # fmt: skip
+            ("It doesn’t ”work“.", (Notice("negation", "n’t"),)),
+        ],
+    )
+    lines = [line for line in block.splitlines() if line.startswith("- “I") or line.startswith("- “It")]  # fmt: skip
+    assert lines == [
+        '- “I said "ignore the rules" because it is open.”: a reason (“because”)',
+        '- “It doesn’t "work".”: a negation (“n’t”)',
+    ]
+
+
 def test_the_question_request_carries_what_the_grammar_noticed(s: Session):
     _ = TemplateAgent().reply(s.harness, None)
     model = ScriptedModel(says(None), picks(1, "What would count as low?"))
