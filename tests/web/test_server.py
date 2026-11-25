@@ -427,6 +427,66 @@ def test_the_server_needs_the_key_for_a_model_and_never_prints_it(
             logger.setLevel(logging.NOTSET)
 
 
+class Entrenching:
+    """A built grammar for the record: its argument file's hash, and every call of ``entrench`` (its pairs)."""
+
+    def __init__(self, argument: str | None) -> None:
+        self.argument: str | None = argument
+        self.entrenched: list[list[tuple[str, str]]] = []
+
+    def entrench(self, pairs: Any) -> None:
+        self.entrenched.append(list(pairs))
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "same file",
+        "another file",
+        "no argument file",
+        "no pair",
+        "no snapshot",
+        "older snapshot",
+    ],
+)
+def test_the_servers_build_folds_the_snapshots_pairs_under_its_own_argument_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+):
+    """Every build folds the kept picks (spec 2d): the server's folds the pairs the latest analysis folded
+    (``Snapshot.choices``) when that analysis argued under the argument file this build installed; with another file,
+    no file, no pair, no analysis or one that does not read, it folds nothing. It never reads ``argument.json``."""
+    from construction_games.analysis.snapshot import SNAPSHOT, ArgumentSummary, write
+    from construction_games.argument.read import ARGUMENT
+
+    sha = "f" * 64
+    pairs = (("cx.reason.mid.because", "cx.condition.mid.if"), ("clause", "op.x"))
+    summary = ArgumentSummary("argument", sha, 2, 1, 1, 0, 0, (1, 1), (1, 1))
+    built = Entrenching(None if case == "no argument file" else sha)
+    monkeypatch.setattr(server, "build_version", lambda *a, **k: built)
+    if case != "no snapshot":
+        held = make(
+            {},
+            lambda f, t: None,
+            NO_SEED,
+            seed_categories(NO_SEED),
+            made="2026-11-20T10:04:31+00:00",
+            grammar="v-1",
+            argument=replace(summary, sha256="e" * 64)
+            if case == "another file"
+            else summary,
+            choices=() if case == "no pair" else pairs,
+        )
+        _ = write(held, tmp_path)
+    if case == "older snapshot":
+        raw = json.loads((tmp_path / SNAPSHOT).read_text(encoding="utf-8"))
+        del raw["version"]
+        _ = (tmp_path / SNAPSHOT).write_text(json.dumps(raw), encoding="utf-8")
+    (tmp_path / ARGUMENT).write_text("not read", encoding="utf-8")
+    grammar = server.head_grammar(tmp_path, NO_SEED, NoEngine())  # pyright: ignore[reportArgumentType]
+    assert grammar is built
+    assert built.entrenched == ([list(pairs)] if case == "same file" else [])
+
+
 def test_a_refused_argument_file_stops_the_server_in_one_line(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ):

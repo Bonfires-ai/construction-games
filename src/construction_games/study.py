@@ -14,7 +14,9 @@ covers the finished ones:
    read: a member check, most often) and the last snapshot left no reading uncoded, it says so and leaves the snapshot
    as it is. When no session has finished, it writes a snapshot that covers none, and says so. Otherwise it runs at
    least one pass: the operator's running the command is what makes an analysis due, and a member check the last
-   analysis has not read is something new, and so are readings left uncoded. A snapshot of an older shape (one that does not read) stands for nothing read: replaced.
+   analysis has not read is something new, and so are readings left uncoded, readings with no argument kept (or one
+   left unpicked: ``Snapshot.unargued``) and readings whose argument was kept under another argument file than the one
+   a build installs now. A snapshot of an older shape (one that does not read) stands for nothing read: replaced.
 2. Passes of the batch (``growth.batch.run_batch``) over one log of the covered sessions (a scratch file under the data
    directory, removed after), each grown from the head of the saved versions (``versions/``: the seed's root saved
    first when there is none) and of the category store (``categories/``), each child saved, the version first, then
@@ -39,6 +41,16 @@ covers the finished ones:
    key with an ``about``) and logged on the session's own log as an ``agent_fill`` that names the correction's turn
    (``turn``), so the fold reads it against that turn whatever came after. The record of the member check is not
    moved: a correction only the analyst reads keeps its grade (``rejection``).
+   Then, on that grammar while the engine holds it, each counted reading's argument (``_argue``, spec 2b at analysis,
+   2d, 2e): every pair kept for the grammar's argument file whose reading still counts is folded into the grammar
+   (``Grammar.entrench``); each counted reading with no argument kept under that file, or one left unpicked, is read
+   through the statement root and kept (``argument.read.read_statement``: a question to the ``--picker`` only when the
+   grammar has two readings to offer), every one under the same scores; ``argument.json`` is saved (also when an engine
+   failure or the cost limit stops the step: what was read is not read again); then, when a new pick was kept or the
+   picks that count or the folded pairs changed since the last analysis, the new pairs are folded and each pick's
+   statement is read once more, with no model call, for the figure "now" (else it is carried over). A kept argument
+   whose reading no longer counts stays in the file and is in no figure and no pair. Two lines say how many statements
+   it reads and what they got (counts only).
 4. Every reading the table tallies gets its sentiment picked (``analysis.codes``, by the ``--picker``), and a reading
    the passes never met (an analyst's note) that no category reads gets its category pick too. Each pick is made once
    per reading and kept in ``codes.json`` (saved whatever stops the analysis). It says what it coded, the passes'
@@ -74,12 +86,13 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Protocol, cast
+from typing import Any, NamedTuple, Protocol, cast
 
 from memory_kernel.pipeline.llm import JevSender
 from memory_kernel.runtime.engine import RuntimeEngine, RuntimeEngineError
 from memory_kernel.runtime.grammar import GrammarError
 
+from construction_games import argument as argument_grammar
 from construction_games import roles
 from construction_games.analysis.categories import (
     Categories,
@@ -111,11 +124,13 @@ from construction_games.analysis.snapshot import (
     OLDER,
     SNAPSHOT,
     THICK,
+    ArgumentSummary,
     Snapshot,
     VersionRead,
     load,
     make,
     places,
+    spoken,
     write,
 )
 from construction_games.analysis.table import (
@@ -124,6 +139,8 @@ from construction_games.analysis.table import (
     cell_entries,
     sessions_of,
 )
+from construction_games.argument import read as argument_read
+from construction_games.argument.outline import Clause, bare, outline
 from construction_games.growth.batch import (
     BatchError,
     BatchReport,
@@ -145,7 +162,7 @@ from construction_games.interview.chat import PORT as ENGINE_PORT
 from construction_games.interview.harness import REPLY_WORDS
 from construction_games.interview.kernel_shims import ENGINE_TIMEOUT_S
 from construction_games.interview.log import Event, InputLog
-from construction_games.interview.reader import EngineUnavailable
+from construction_games.interview.reader import EngineUnavailable, Reader
 from construction_games.interview.recap import corrections, identity_of, showings
 from construction_games.interview.schema import TOPICS
 from construction_games.interview.state import (
@@ -276,7 +293,10 @@ def analyse(
         for sid, (_, events) in finished.items()
         if sid not in read_before or events[-1].seq > read_before[sid]
     ]
-    if not new and not (previous is not None and previous.uncoded):
+    if not new and not (
+        previous is not None
+        and (previous.uncoded or previous.unargued or _argument_changed(previous))
+    ):
         return replace(counted, standing=previous)
     codes = load_codes(data_dir)
     coder = _Coder(codes, picker, seed, say)
@@ -297,6 +317,9 @@ def analyse(
         )
         grammar = build_version(seed, head, engine)
         replays, notes = _read(finished, grammar, noter, model)
+        argued = _argue(
+            _spoken(replays), grammar, picker, data_dir, previous, say, tally
+        )
         categories = category_base(store, seed)
         say("Categorising every reading with the category grammars: this takes a few minutes.")  # fmt: skip
         spent = tally.total()
@@ -323,9 +346,22 @@ def analyse(
         ),
         sentiment=felt,
         uncoded=made_codes.failed,
+        argue=argued.outline,
+        argument=argued.summary,
+        unargued=argued.unargued,
+        choices=argued.choices,
     )
     _ = write(snapshot, data_dir)
     return replace(counted, passes=tuple(reports), corrections=notes, snapshot=snapshot)
+
+
+def _argument_changed(previous: Snapshot) -> bool:
+    """Whether ``previous``'s readings were argued under another argument file than the one a build installs now (the
+    shipped one): each of its readings then lacks its argument. Never for a snapshot with no reading."""
+    if not previous.readings:
+        return False
+    held = previous.argument.sha256 if previous.argument is not None else None
+    return held != argument_grammar.load().sha256
 
 
 def _close_left_open(
@@ -640,6 +676,139 @@ def _readers(replays: Mapping[str, Replayed]) -> tuple[int, int, int]:
     return forms, notes, unread
 
 
+class Argued(NamedTuple):
+    """What ``_argue`` kept and measured: every argument kept (``argument.json``, entries whose reading no longer
+    counts included), the summary over the readings that count (None with no argument file), how many of those have
+    no argument kept under the file or one left unpicked, and the pairs folded for the file (the kept picks that count,
+    this run's new ones included)."""
+
+    kept: dict[str, argument_read.Kept]
+    summary: ArgumentSummary | None
+    unargued: int
+    choices: tuple[tuple[str, str], ...]
+
+    def outline(self, at: str) -> Clause | None:
+        """The outline kept for the reading whose codes key is ``at`` under the summary's file, or None."""
+        held = self.kept.get(at)
+        if self.summary is None or held is None or held.grammar != self.summary.sha256:
+            return None
+        return held.outline
+
+
+def _spoken(replays: Mapping[str, Replayed]) -> dict[str, str]:
+    """Each counted reading of ``replays`` (``snapshot.spoken``: the selection the codes use), by its codes key
+    (``codes.key``): its words, as the person wrote them."""
+    return {
+        key(sid, fill): words for sid, _, _, fill, words in spoken(sessions_of(replays))
+    }
+
+
+def _argue(
+    statements: Mapping[str, str],
+    grammar: Grammar,
+    picker: Picker,
+    data_dir: Path,
+    previous: Snapshot | None = None,
+    say: Callable[[str], None] = _silent,
+    tally: Tally | None = None,
+) -> Argued:
+    """The argument of each counted reading (``statements``: its codes key -> its words), on ``grammar`` (the engine
+    holds it), under its argument file (``Grammar.argument``; none: nothing is done, nothing is read) — see step 3 of
+    the module docstring. Read again: a reading with no argument kept under the file, or one left unpicked
+    (``Kept.failed``, cut short or not); never one cut short and kept. The scores do not move while the statements are
+    read: the kept pairs are folded before, the new ones after. "Now" compares the grammar's first reading's outline
+    with the kept outline (never the paths); a statement whose first reading the reader left out, or whose read again
+    is cut short with no reading, is not first now. Raises what the reader raises (``EngineUnavailable``), what
+    ``Grammar.entrench`` raises and what the picker lets out (``usage.CostLimit``), ``argument.json`` saved first.
+    ``say``: counts only; ``tally``: what the picks used, said after."""
+    sha = grammar.argument
+    if sha is None:
+        return Argued({}, None, 0, ())
+    tally = tally if tally is not None else Tally()
+    kept = argument_read.load(data_dir)
+    counting = frozenset(statements)
+    grammar.entrench(argument_read.choices(kept, counting, sha))
+    todo = [
+        at
+        for at in statements
+        if (held := kept.get(at)) is None or held.grammar != sha or held.failed
+    ]
+    if todo:
+        say(f"Reading the argument of {_plural(len(todo), 'statement', 'statements')}.")  # fmt: skip
+    spent = tally.total()
+    new: list[argument_read.Kept] = []
+    reader = grammar.reader()
+    try:
+        try:
+            for at in todo:
+                kept[at] = argument_read.read_statement(
+                    reader, statements[at], picker, sha
+                )
+                new.append(kept[at])
+        finally:
+            if todo:
+                argument_read.save(data_dir, kept)
+        held = {at: kept[at] for at in statements if at in kept and kept[at].grammar == sha}  # fmt: skip
+        picks = {at: k for at, k in held.items() if k.how == "picked"}
+        folded = tuple(argument_read.choices(kept, counting, sha))
+        fresh = [k for k in new if k.how == "picked"]
+        when = (sum(1 for k in picks.values() if k.first), len(picks))
+        last = previous.argument if previous is not None else None
+        carried = (
+            not fresh
+            and previous is not None
+            and last is not None
+            and last.sha256 == sha
+            and previous.choices == folded
+            and last.first_when_read == when
+            and last.first_now[1] == len(picks)
+        )
+        again = 0
+        if carried and last is not None:
+            now = last.first_now[0]
+        else:
+            grammar.entrench(pair for k in fresh for pair in k.pairs)
+            now = sum(
+                1
+                for at, k in picks.items()
+                if _first_now(reader, statements[at], k.outline)
+            )
+            again = len(picks)
+    finally:
+        reader.close()
+    summary = ArgumentSummary(
+        name=grammar.argument_name or "",
+        sha256=sha,
+        read=len(held),
+        plural=sum(1 for k in held.values() if k.offered > 0),
+        picked=len(picks),
+        unpicked=sum(1 for k in held.values() if k.failed),
+        cut_short=sum(1 for k in held.values() if k.cut_short),
+        first_when_read=when,
+        first_now=(now, len(picks)),
+    )
+    if todo or again:
+        say(
+            f"Arguments read: {len(todo)}; {len(fresh)} picked, {sum(1 for k in new if k.failed)} left unpicked, "
+            f"{sum(1 for k in new if k.cut_short)} cut short; {again} picks read again for the figure now; this used "
+            f"{figures(tally.total().minus(spent))}."
+        )
+    unargued = len(counting) - len(held) + summary.unpicked
+    return Argued(kept, summary, unargued, folded)
+
+
+def _first_now(reader: Reader, words: str, kept: Clause) -> bool:
+    """Whether the grammar's first reading of ``words`` now (read again, the kept pairs folded) has the outline
+    ``kept``: no reading (not cut short) is the bare statement; a first reading left out, or a read cut short with no
+    reading, is not."""
+    found = reader.argument(words)
+    if found.first_left_out:
+        return False
+    if found.readings:
+        return outline(words, found.readings[0][0]) == kept
+    return not found.cut_short and bare(words) == kept
+
+
 def _categorised(
     replays: Mapping[str, Replayed],
     grammar: Grammar,
@@ -931,9 +1100,12 @@ def report(data_dir: Path) -> list[str]:
       page's map serves): thick (``THICK`` or more), thin (one) or empty;
     * per topic, the readings' sentiments and how many sit in seed categories, grown ones and none
       (``Snapshot.readings``);
-    * how many categories the group's readings touched (the table's columns), of the seed's and of the grown.
+    * how many categories the group's readings touched (the table's columns), of the seed's and of the grown;
+    * the argument grammar (``Snapshot.argument``, when the analysis had one): how many statements have an argument,
+      how many had more than one reading, how many were picked; of the picks, how many times the grammar's first reading
+      was the one picked when they were read and is now; and, when not zero, how many were left unpicked or cut short.
 
-    The last five come from the latest analysis (``analysis.snapshot``): computing them from the saved versions alone
+    The last six come from the latest analysis (``analysis.snapshot``): computing them from the saved versions alone
     would need the engine, so the analysis measures them and keeps them."""
     held = _sessions(data_dir)
     older = {
@@ -1030,6 +1202,23 @@ def report(data_dir: Path) -> list[str]:
         f"Categories the group's readings touched: {len(touched & seeded)} of the {len(seeded)} from the seed, "
         f"{len(touched & grown)} of the {len(grown)} grown."
     )
+    return [*out, *_argument_lines(snapshot.argument)]
+
+
+def _argument_lines(summary: ArgumentSummary | None) -> list[str]:
+    """The report's lines on the argument grammar (``Snapshot.argument``): none without a summary; the third only when
+    a statement was left unpicked or cut short."""
+    if summary is None:
+        return []
+    (when, of), (now, now_of) = summary.first_when_read, summary.first_now
+    out = [
+        f"Argument: {_plural(summary.read, 'statement', 'statements')} read, {summary.plural} with more than one "
+        f"reading, {summary.picked} picked.",
+        f"The grammar's first reading was the one picked for {when} of {of} when they were read; now, for {now} of "
+        f"{now_of}.",
+    ]
+    if summary.unpicked or summary.cut_short:
+        out.append(f"{summary.unpicked} left unpicked, {summary.cut_short} cut short.")
     return out
 
 

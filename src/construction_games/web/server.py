@@ -7,7 +7,8 @@
 printed) is required to serve, with one plain line without it: the interviewer is the model's (``ModelAgent``: it
 notes through the harness the readings the forms missed, to know where the conversation is) and so is the group's
 agent (``roles.ModelAnswerer``: it chooses what to read, then writes the account; ``roles_for``). New sessions are read with the head of the saved grammar
-versions, as the latest analysis left it (``head_grammar``; the seed's root when none was saved).
+versions, as the latest analysis left it (``head_grammar``; the seed's root when none was saved), with the pairs that
+analysis folded for the argument file (``Snapshot.choices``) folded again.
 
 Routes (a token is 32 hex characters):
 
@@ -1093,9 +1094,26 @@ def roles_for(model: str, key: str, seed: Seed) -> tuple[Agent, Answerer, Billed
 
 def head_grammar(data_dir: Path, seed: Seed, engine: RuntimeEngine) -> Grammar:
     """The grammar new sessions are read with: the head of the saved versions (``data_dir/versions``, as the latest
-    analysis left it), or the seed's root when none was saved, built on ``engine``."""
+    analysis left it), or the seed's root when none was saved, built on ``engine``, with the latest analysis's pairs
+    folded into it (``Snapshot.choices``, ``Grammar.entrench``: spec 2d, every build folds the kept picks) when that
+    analysis argued under the argument file the build installed (``Snapshot.argument``'s hash is the grammar's). No
+    analysis, one of an older version, one under another file or with no pair: nothing is folded. ``argument.json`` is
+    not read. Raises what ``build_version`` and ``Grammar.entrench`` raise."""
     head = Versions(data_dir / "versions").head() or root(seed)
-    return build_version(seed, head, engine)
+    grammar = build_version(seed, head, engine)
+    try:
+        analysed = load(data_dir)
+    except ValueError:  # an older version's: nothing to fold
+        analysed = None
+    if (
+        analysed is not None
+        and analysed.argument is not None
+        and grammar.argument is not None
+        and analysed.argument.sha256 == grammar.argument
+        and analysed.choices
+    ):
+        grammar.entrench(analysed.choices)
+    return grammar
 
 
 def _terminate(signum: int, frame: object) -> None:

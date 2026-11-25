@@ -113,6 +113,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from construction_games.analysis.categories import CategorySet
+from construction_games.argument.outline import Clause
 from construction_games.analysis.finding import Finding, Slots
 from construction_games.analysis.findings import recheck
 from construction_games.analysis.literature import literature
@@ -353,8 +354,9 @@ def seed_quotations(seed: Seed, categories: CategorySet) -> Quotations:
 class Reading:
     """One counted reading as an analysis keeps it (``analysis.snapshot``): its row (the table's ``row-<n>``, which a
     record's cells name), a pseudonym for its person stable inside the snapshot only (``person``: ``P1``, ``P2``, … in
-    order of first appearance), its place, its category (None: none), its sentiment (None: not coded) and its words,
-    the span it stands on as the person wrote it."""
+    order of first appearance), its place, its category (None: none), its sentiment (None: not coded), its words,
+    the span it stands on as the person wrote it, and its argument (spec 2f: the outline kept for those words under the
+    analysis's argument file, ``argument.read.Kept``; None: none kept)."""
 
     row: str
     person: str
@@ -363,6 +365,7 @@ class Reading:
     category: str | None
     sentiment: str | None
     words: str
+    argument: Clause | None = None
 
 
 @dataclass(frozen=True)

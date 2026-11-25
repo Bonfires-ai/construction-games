@@ -24,8 +24,16 @@ the grammar it ended with, and a categorise callable; ``load`` reads it back, fi
 * ``readings``: each counted reading (``readings``: the reading that stands for each counted statement, the table's
   own selection), as ``agent.harness.Reading``: its row, a pseudonym for its person (``P1``, ``P2``, … in order of
   first appearance, stable inside this snapshot only), its topic and state, its category (or none), its sentiment (or
-  none: not coded, ``analysis.codes``) and its words, the span it stands on as the person wrote it; ``uncoded``: how
-  many readings have no code (a failed pick), which makes the next analysis due.
+  none: not coded, ``analysis.codes``), its words, the span it stands on as the person wrote it, and its argument (the
+  outline kept for those words, ``argument.read``; or none); ``uncoded``: how many readings have no code (a failed
+  pick), which makes the next analysis due;
+* the argument grammar (spec 2e; None when the grammar had no argument file): ``argument`` (``ArgumentSummary``: the
+  file's name and hash and the figures over the readings that count), ``unargued`` (how many readings have no argument
+  kept under that file, or one left unpicked: work for the next analysis) and ``choices``, every (winner, loser) pair
+  folded for that file as of this analysis (construction ids only), which the server's build folds again.
+
+``VERSION`` is the file's shape: a file of another version (or of none, an older one) does not read (``load``), and an
+analysis then stands for nothing read.
 
 So ``Snapshot.ground`` needs nothing beyond the snapshot. What it does not hold. No person id: a row is a pseudonym
 given in this snapshot (``row-<n>``, ``n`` the place of the row among the sorted person ids: ``renamed``), so the
@@ -40,8 +48,8 @@ which the form's version file holds too.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
-from dataclasses import asdict, dataclass, replace
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import asdict, dataclass, fields, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
@@ -53,20 +61,24 @@ from construction_games.agent.harness import (
     seed_quotations,
 )
 from construction_games.analysis.categories import Category, CategorySet
+from construction_games.analysis.codes import key
 from construction_games.analysis.finding import Finding
 from construction_games.analysis.findings import all_findings
 from construction_games.analysis.statements import spans
 from construction_games.analysis.table import (
     Categorise,
     Edge,
+    Place,
     Session,
     Shape,
     Table,
     build_table,
     cell_entries,
 )
+from construction_games.argument.outline import Clause, from_json, to_json
 from construction_games.growth.versions import write_atomically
 from construction_games.interview.schema import STATES, TOPICS
+from construction_games.interview.state import Fill
 from construction_games.seed.model import Category as SeedCategory
 from construction_games.seed.model import Seed, Source
 
@@ -75,6 +87,8 @@ __all__ = [
     "OLDER",
     "SNAPSHOT",
     "THICK",
+    "VERSION",
+    "ArgumentSummary",
     "Snapshot",
     "VersionRead",
     "line",
@@ -83,6 +97,7 @@ __all__ = [
     "places",
     "readings",
     "renamed",
+    "spoken",
     "write",
 ]
 
@@ -95,6 +110,8 @@ NOT_ANALYSED = "The material has not been analysed yet."
 OLDER = "The saved analysis is from an older version: run `study analyse`."
 #: the people a place needs to be thick (thin: one; empty: none), in ``study report`` and on the group page's map
 THICK = 2
+#: the snapshot file's shape (2: the argument grammar's fields; a file without a version is older)
+VERSION = 2
 
 
 @dataclass(frozen=True)
@@ -118,6 +135,25 @@ class VersionRead:
 
 
 @dataclass(frozen=True)
+class ArgumentSummary:
+    """The argument grammar of one analysis (spec 2e), over the readings that count: the file's name and hash; how many
+    have an argument kept under it (``read``: unpicked ones included), how many were offered more than one reading
+    (``plural``), picked (``picked``), left unpicked (``unpicked``: to be read again) and cut short; and of the picks,
+    ``(how many, of how many)`` whose picked reading was the grammar's first when it was read (``first_when_read``)
+    and is now, with every kept pair folded (``first_now``)."""
+
+    name: str
+    sha256: str
+    read: int
+    plural: int
+    picked: int
+    unpicked: int
+    cut_short: int
+    first_when_read: tuple[int, int]
+    first_now: tuple[int, int]
+
+
+@dataclass(frozen=True)
 class Snapshot:
     """One analysis (see the module docstring)."""
 
@@ -136,6 +172,9 @@ class Snapshot:
     literal: frozenset[tuple[str, str, str]] = frozenset()
     readings: tuple[Reading, ...] = ()
     uncoded: int = 0
+    argument: ArgumentSummary | None = None
+    unargued: int = 0
+    choices: tuple[tuple[str, str], ...] = ()
 
     def ground(self) -> Ground:
         """What ``agent.answer.answer`` checks against, from the snapshot alone: the table, the seed's categories (their
@@ -174,11 +213,17 @@ def make(
     read: tuple[VersionRead, ...] = (),
     sentiment: Categorise = lambda fill, topic: None,
     uncoded: int = 0,
+    argue: Callable[[str], Clause | None] = lambda key: None,
+    argument: ArgumentSummary | None = None,
+    unargued: int = 0,
+    choices: Sequence[tuple[str, str]] = (),
 ) -> Snapshot:
     """The snapshot of ``sessions`` (those the analysis covered, replayed under ``grammar``): rows renamed
     (``renamed``), the table built with ``categorise``, its findings against ``seed`` and ``categories``, the ground's
-    facts, and each counted reading (``readings``) with its category and its sentiment (``sentiment``, a lookup like
-    ``categorise``); ``covered`` gives each session's last ``seq`` read, ``uncoded`` how many readings have no code."""
+    facts, and each counted reading (``readings``) with its category, its sentiment (``sentiment``, a lookup like
+    ``categorise``) and its argument (``argue``, by the reading's codes key, ``codes.key``); ``covered`` gives each
+    session's last ``seq`` read, ``uncoded`` how many readings have no code; ``argument``, ``unargued`` and ``choices``
+    are the argument grammar's (the module docstring)."""
     rows = renamed(sessions)
     table = build_table(rows, categorise)
     ground = ground_of(rows, table, seed, categories)
@@ -200,41 +245,57 @@ def make(
         read=read,
         topics=ground.topics,
         literal=ground.literal,
-        readings=readings(rows, categorise, sentiment),
+        readings=readings(rows, categorise, sentiment, argue),
         uncoded=uncoded,
+        argument=argument,
+        unargued=unargued,
+        choices=tuple((winner, loser) for winner, loser in choices),
     )
 
 
-def readings(
-    rows: Mapping[str, Session], categorise: Categorise, sentiment: Categorise
-) -> tuple[Reading, ...]:
-    """Each counted reading of ``rows`` (the sessions, rows renamed): the reading that stands for each counted statement
-    (``table.cell_entries``), session by session, each with its row, a pseudonym for its person (``P<n>``, in order of
-    first appearance), its place, its category, its sentiment and its words: the first span it stands on in its turn
-    (``statements.spans``), as the person wrote it, or its own words when the turn's text is not known or the span is
-    the whole turn."""
-    people: dict[str, str] = {}
-    out: list[Reading] = []
-    for sid, session in rows.items():
+def spoken(
+    sessions: Mapping[str, Session],
+) -> Iterator[tuple[str, Session, Place, Fill, str]]:
+    """Each counted reading of ``sessions``: the reading that stands for each counted statement
+    (``table.cell_entries``, the selection the codes use), session by session, as ``(session id, session, place,
+    fill, words)``, its words the first span it stands on in its turn (``statements.spans``), as the person wrote it,
+    or its own words when the turn's text is not known or the span is the whole turn. What ``readings`` keeps, and what
+    the analysis reads each statement's argument from."""
+    for sid, session in sessions.items():
         turns = {e.seq: e.text for e in session.events if e.kind == "said" and e.text}
         where = spans(session.state, session.events)
-        for (topic, state), fills in cell_entries({sid: session}).items():
+        for place, fills in cell_entries({sid: session}).items():
             for fill in fills:
-                person = people.setdefault(session.row, f"P{len(people) + 1}")
                 text = turns.get(fill.turn, "")
                 start, end = where[fill][0]
-                said = text[start:end] if end <= len(text) else fill.text
-                out.append(
-                    Reading(
-                        session.row,
-                        person,
-                        topic,
-                        state,
-                        categorise(fill, topic),
-                        sentiment(fill, topic),
-                        said,
-                    )
-                )
+                yield sid, session, place, fill, (text[start:end] if end <= len(text) else fill.text)  # fmt: skip
+
+
+def readings(
+    rows: Mapping[str, Session],
+    categorise: Categorise,
+    sentiment: Categorise,
+    argue: Callable[[str], Clause | None] = lambda key: None,
+) -> tuple[Reading, ...]:
+    """Each counted reading of ``rows`` (the sessions, rows renamed; ``spoken``), session by session, each with its
+    row, a pseudonym for its person (``P<n>``, in order of first appearance), its place, its category, its sentiment,
+    its words and its argument (``argue`` of its codes key)."""
+    people: dict[str, str] = {}
+    out: list[Reading] = []
+    for sid, session, (topic, state), fill, said in spoken(rows):
+        person = people.setdefault(session.row, f"P{len(people) + 1}")
+        out.append(
+            Reading(
+                session.row,
+                person,
+                topic,
+                state,
+                categorise(fill, topic),
+                sentiment(fill, topic),
+                said,
+                argue(key(sid, fill)),
+            )
+        )
     return tuple(out)
 
 
@@ -292,6 +353,7 @@ def load(data_dir: Path) -> Snapshot | None:
 def _dump(s: Snapshot) -> dict[str, object]:
     t = s.table
     return {
+        "version": VERSION,
         "made": s.made,
         "grammar": s.grammar,
         "sessions": dict(s.sessions),
@@ -335,9 +397,42 @@ def _dump(s: Snapshot) -> dict[str, object]:
         ],
         "topics": sorted(list(x) for x in s.topics),
         "literal": sorted(list(x) for x in s.literal),
-        "readings": [asdict(r) for r in s.readings],
+        "readings": [_reading(r) for r in s.readings],
         "uncoded": s.uncoded,
+        "argument": asdict(s.argument) if s.argument is not None else None,
+        "unargued": s.unargued,
+        "choices": [list(pair) for pair in s.choices],
     }
+
+
+def _reading(r: Reading) -> dict[str, object]:
+    held: dict[str, object] = {f.name: getattr(r, f.name) for f in fields(r)}
+    held["argument"] = to_json(r.argument) if r.argument is not None else None
+    return held
+
+
+def _parse_reading(raw: dict[str, Any]) -> Reading:
+    argued = raw["argument"]
+    return Reading(
+        **{**raw, "argument": from_json(argued) if argued is not None else None}
+    )
+
+
+def _summary(raw: dict[str, Any] | None) -> ArgumentSummary | None:
+    if raw is None:
+        return None
+    when, now = raw["first_when_read"], raw["first_now"]
+    return ArgumentSummary(
+        name=str(raw["name"]),
+        sha256=str(raw["sha256"]),
+        read=int(raw["read"]),
+        plural=int(raw["plural"]),
+        picked=int(raw["picked"]),
+        unpicked=int(raw["unpicked"]),
+        cut_short=int(raw["cut_short"]),
+        first_when_read=(int(when[0]), int(when[1])),
+        first_now=(int(now[0]), int(now[1])),
+    )
 
 
 def _column(value: list[str]) -> tuple[str, str, str]:
@@ -346,6 +441,8 @@ def _column(value: list[str]) -> tuple[str, str, str]:
 
 
 def _parse(raw: dict[str, Any]) -> Snapshot:
+    if raw.get("version") != VERSION:
+        raise ValueError("a snapshot of another version")
     t = raw["table"]
     table = Table(
         rows=[str(row) for row in t["rows"]],
@@ -424,6 +521,9 @@ def _parse(raw: dict[str, Any]) -> Snapshot:
         read=tuple(VersionRead(**r) for r in raw["read"]),
         topics=frozenset((row, topic) for row, topic in raw["topics"]),
         literal=frozenset((row, topic, state) for row, topic, state in raw["literal"]),
-        readings=tuple(Reading(**r) for r in raw["readings"]),
+        readings=tuple(_parse_reading(r) for r in raw["readings"]),
         uncoded=int(raw["uncoded"]),
+        argument=_summary(raw["argument"]),
+        unargued=int(raw["unargued"]),
+        choices=tuple((str(w), str(lo)) for w, lo in raw["choices"]),
     )

@@ -8,12 +8,15 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
+
 from construction_games.agent.harness import bounded, ground_of, rechecks
 from construction_games.analysis import snapshot
 from construction_games.analysis.findings import all_findings
 from construction_games.analysis.snapshot import (
     NOT_ANALYSED,
     SNAPSHOT,
+    ArgumentSummary,
     Snapshot,
     VersionRead,
     line,
@@ -22,6 +25,7 @@ from construction_games.analysis.snapshot import (
     write,
 )
 from construction_games.analysis.table import build_table
+from construction_games.argument.outline import Clause, Mark, Relation
 from construction_games.interview.schema import STATES, TOPICS
 from tests.analysis.test_findings import CATEGORIES, SEED, SIX
 from tests.analysis.test_table import by_words
@@ -100,7 +104,17 @@ def test_a_snapshot_holds_no_person_id_and_its_readings_no_session_id(tmp_path: 
         assert f'"{session.row}"' not in text
         assert sid not in json.dumps(readings)
     assert all(
-        set(r) == {"row", "person", "topic", "state", "category", "sentiment", "words"}
+        set(r)
+        == {
+            "row",
+            "person",
+            "topic",
+            "state",
+            "category",
+            "sentiment",
+            "words",
+            "argument",
+        }
         for r in readings
     )
     people = list(dict.fromkeys(r.person for r in kept.readings))
@@ -186,3 +200,86 @@ def test_an_empty_snapshot_is_written_and_read_back(tmp_path: Path):
     _ = write(empty, tmp_path)
     assert load(tmp_path) == empty
     assert json.loads((tmp_path / SNAPSHOT).read_text())["sessions"] == {}
+
+
+#: a kept argument with a mark and a nested relation (``argument.outline``)
+ARGUED = Clause(
+    "I would not trust it if one company could change the rules",
+    (Mark("modal", "would"), Mark("negation", "not")),
+    (
+        Relation(
+            "condition",
+            "if",
+            Clause("one company could change the rules", (Mark("modal", "could"),), ()),
+        ),
+    ),
+)
+SUMMARY = ArgumentSummary(
+    name="argument",
+    sha256="a" * 64,
+    read=9,
+    plural=4,
+    picked=3,
+    unpicked=1,
+    cut_short=1,
+    first_when_read=(2, 3),
+    first_now=(3, 3),
+)
+
+
+def test_a_snapshot_with_arguments_reads_back_as_it_was_written(tmp_path: Path):
+    """Each reading's argument (by its codes key: here every other reading has one), the summary, how many readings
+    lack one and the pairs folded: written and read back equal; a reading keeps no key."""
+    argued: list[str] = []
+
+    def argue(at: str) -> Clause | None:
+        argued.append(at)
+        return ARGUED if len(argued) % 2 else None
+
+    kept = make(
+        SIX.sessions,
+        by_words(SIX.found),
+        SEED,
+        CATEGORIES,
+        made=MADE,
+        grammar="v-1",
+        covered=COVERED,
+        argue=argue,
+        argument=SUMMARY,
+        unargued=2,
+        choices=[("cx.reason.mid.because", "cx.condition.mid.if"), ("clause", "op.x")],
+    )
+    assert argued and len(argued) == len(kept.readings)
+    assert [r.argument for r in kept.readings][:2] == [ARGUED, None]
+    assert all(
+        "|" in at for at in argued
+    )  # the codes key, given to argue and kept nowhere
+    _ = write(kept, tmp_path)
+    text = (tmp_path / SNAPSHOT).read_text(encoding="utf-8")
+    assert not any(at in text for at in argued)
+    assert json.loads(text)["version"] == snapshot.VERSION
+    loaded = load(tmp_path)
+    assert loaded == kept
+    assert loaded is not None and loaded.argument == SUMMARY and loaded.unargued == 2
+    assert loaded.choices == (
+        ("cx.reason.mid.because", "cx.condition.mid.if"),
+        ("clause", "op.x"),
+    )
+    # a snapshot made with no argument file says so
+    plain = made()
+    assert (plain.argument, plain.unargued, plain.choices) == (None, 0, ())
+    assert {r.argument for r in plain.readings} == {None}
+
+
+def test_a_snapshot_of_another_version_does_not_read(tmp_path: Path):
+    """The version is stepped with the argument fields: a file without one (an older version's) or of another version
+    is refused with the fixed sentence, so the analysis stands for nothing read and reads everything again."""
+    _ = write(made(), tmp_path)
+    raw = json.loads((tmp_path / SNAPSHOT).read_text(encoding="utf-8"))
+    for version in (None, snapshot.VERSION - 1, snapshot.VERSION + 1):
+        older = {k: v for k, v in raw.items() if k != "version"}
+        if version is not None:
+            older["version"] = version
+        _ = (tmp_path / SNAPSHOT).write_text(json.dumps(older), encoding="utf-8")
+        with pytest.raises(ValueError, match="does not read as one"):
+            _ = load(tmp_path)

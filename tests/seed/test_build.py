@@ -736,6 +736,181 @@ def test_choices_are_counted_in_a_store_that_lives_in_this_process():
     assert entrenched(won) > 0.65 > entrenched(lost)
 
 
+# -- entrench, without the engine: one claim, one load, and a failed load spoils the grammar ----------------------
+
+
+WON, LOST = "cx.test.won", "cx.test.lost"
+
+
+def _entrenching() -> tuple[Grammar, Any]:
+    """A grammar over a stub runtime (``tests/interview/test_reader.py``: a fake engine that counts its loads) whose
+    store lives in this process and holds two rows, its store claimed for its engine once."""
+    from memory_kernel.runtime.constructions import CxnSpec
+    from memory_kernel.runtime.store import ConstructionStore
+
+    from construction_games.interview.kernel_shims import claim_engine
+    from tests.interview.test_reader import StubRuntime
+
+    def row(
+        id: str,
+    ) -> (
+        CxnSpec
+    ):  # a one-word filler that compiles (``tests/interview/conftest.term_filler``)
+        return CxnSpec(
+            id=id,
+            kind="mined",
+            unit="filler",
+            fills="np",
+            form=[id.rsplit(".", 1)[-1]],
+            meaning=[["name-span", "?x", "?l", "?r"]],
+            status="live",
+        )
+
+    stub = StubRuntime()
+    stub.store = ConstructionStore(InProcessWriter())
+    stub.store.update(puts=[row(WON), row(LOST)])
+    with claim_engine(stub):  # pyright: ignore[reportArgumentType]
+        pass
+    grammar = Grammar("v-test", stub, {}, [], (), {})  # pyright: ignore[reportArgumentType]
+    return grammar, stub
+
+
+def _won(stub: Any) -> int:
+    held = stub.store.get(WON)
+    assert held is not None
+    return held.standing.won
+
+
+def test_entrench_counts_under_the_engines_lock_and_loads_once():
+    """Outside any block: one claim of the engine, the choices counted while its lock is held (no other thread can
+    claim or read between the count and the load), one load; the grammar reads afterwards."""
+    import threading
+
+    from construction_games.interview import kernel_shims
+
+    grammar, stub = _entrenching()
+    assert stub.engine.loads == 1  # the claim that made it
+    taken: list[bool] = []
+    record = stub.store.record_choices
+
+    def counting(pairs: Any) -> Any:
+        lock = kernel_shims._engine_lock(stub.engine)  # pyright: ignore[reportPrivateUsage]
+        found: list[bool] = []
+        probe = threading.Thread(
+            target=lambda: found.append(lock.acquire(timeout=0.05))
+        )
+        probe.start()
+        probe.join()
+        taken.append(not found[0])
+        return record(pairs)
+
+    stub.store.record_choices = counting
+    grammar.entrench([(WON, LOST)] * 3)
+    assert taken == [True] and stub.engine.loads == 2 and _won(stub) == 3
+    grammar.reader().close()  # the engine holds the grammar
+
+
+def test_entrench_inside_a_block_this_thread_holds_loads_once():
+    from construction_games.interview.kernel_shims import claim_engine, engine_held
+
+    grammar, stub = _entrenching()
+    with claim_engine(stub):  # pyright: ignore[reportArgumentType]
+        before = stub.engine.loads
+        grammar.entrench([(WON, LOST)])
+        assert stub.engine.loads == before + 1
+        with engine_held(stub):  # pyright: ignore[reportArgumentType]
+            pass
+    assert _won(stub) == 1
+
+
+def test_entrench_with_no_pairs_counts_nothing_and_touches_no_engine():
+    grammar, stub = _entrenching()
+
+    def never(pairs: Any) -> Any:
+        raise AssertionError("counted")
+
+    stub.store.record_choices = never
+    grammar.entrench([])
+    grammar.entrench(pair for pair in ())
+    assert stub.engine.loads == 1
+
+
+def test_a_count_that_raises_leaves_the_engine_and_the_grammar_as_they_were():
+    """The store's write is all or nothing: a count that raises counted nothing, so the engine still holds the grammar
+    and entrenching again is safe."""
+    grammar, stub = _entrenching()
+
+    def refused(pairs: Any) -> Any:
+        raise ValueError("refused")
+
+    real = stub.store.record_choices
+    stub.store.record_choices = refused
+    with pytest.raises(ValueError, match="refused"):
+        grammar.entrench([(WON, LOST)])
+    assert stub.engine.loads == 1
+    grammar.reader().close()
+    stub.store.record_choices = real
+    grammar.entrench([(WON, LOST)])
+    assert _won(stub) == 1
+
+
+@pytest.mark.parametrize("inside", [False, True])
+def test_a_load_that_fails_after_the_count_spoils_the_grammar(inside: bool):
+    """The kernel cannot take a choice back: after a load that fails, the engine is nobody's (a read raises, also
+    inside a block this thread holds for the store; a claim there loads again) and the grammar is spoiled: entrenching
+    again would count the choices twice, so it raises, and so does ``reader``. A retry is a build from the file and
+    the kept picks."""
+    from memory_kernel.runtime.engine import RuntimeEngineError
+
+    from construction_games.interview.kernel_shims import (
+        check_engine,
+        claim_engine,
+        engine_held,
+    )
+    from construction_games.seed.build import SPOILED
+
+    grammar, stub = _entrenching()
+    if inside:
+        with claim_engine(stub):  # pyright: ignore[reportArgumentType]
+            stub.engine.error = RuntimeEngineError("runtime engine is not running")
+            with pytest.raises(RuntimeEngineError):
+                grammar.entrench([(WON, LOST)])
+            with pytest.raises(StaleGrammar):
+                with engine_held(stub):  # pyright: ignore[reportArgumentType]
+                    pass
+            stub.engine.error = None
+            with claim_engine(stub):  # pyright: ignore[reportArgumentType]
+                pass  # loads again: the engine holds the store's grammar once more
+            with engine_held(stub):  # pyright: ignore[reportArgumentType]
+                pass
+    else:
+        stub.engine.error = RuntimeEngineError("runtime engine is not running")
+        with pytest.raises(RuntimeEngineError):
+            grammar.entrench([(WON, LOST)])
+        with pytest.raises(StaleGrammar):
+            check_engine(stub)  # pyright: ignore[reportArgumentType]
+        stub.engine.error = None
+    assert _won(stub) == 1  # counted once
+    with pytest.raises(StaleGrammar, match=SPOILED):
+        grammar.entrench([(WON, LOST)])
+    with pytest.raises(StaleGrammar, match=SPOILED):
+        _ = grammar.reader()
+    assert _won(stub) == 1
+
+
+def test_a_reload_inside_a_block_for_another_store_changes_nothing():
+    from construction_games.interview.kernel_shims import claim_engine
+    from tests.interview.test_reader import StubRuntime
+
+    grammar, stub = _entrenching()
+    other = StubRuntime()
+    other.engine = stub.engine
+    with claim_engine(other):  # pyright: ignore[reportArgumentType]
+        with pytest.raises(RuntimeError, match="another grammar"):
+            grammar.entrench([(WON, LOST)])
+    assert _won(stub) == 0
+
+
 def _flat() -> Any:
     from memory_kernel.runtime.grammar import parse_grammar
 

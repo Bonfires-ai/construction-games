@@ -20,11 +20,11 @@ hold the engine's lock (one per engine object, process-wide) for their whole blo
 thread, comes between a check and the read it guards. The record is keyed on the store, which is what a load puts in
 the engine: two runtimes over one store read alike.
 
-The contract: the holder knows only the loads made through ``claim_engine``. Any other load on the engine (a kernel
-``teach``, ``confirm``, ``load_store`` or ``Runtime.start`` of another store outside a claim) is invisible to it, and a
-grammar it holds would then read against that other grammar. So every load in this project goes through
-``claim_engine`` (the build, ``teach_answer_forms``, the test fixture that makes a runtime) and every read through
-``engine_held``.
+The contract: the holder knows only the loads made through ``claim_engine`` and ``reload_engine``. Any other load on
+the engine (a kernel ``teach``, ``confirm``, ``load_store`` or ``Runtime.start`` of another store outside a claim) is
+invisible to it, and a grammar it holds would then read against that other grammar. So every load in this project goes
+through ``claim_engine`` (the build, ``teach_answer_forms``, the test fixture that makes a runtime) or ``reload_engine``
+(a change to a built grammar's store: ``seed.build.Grammar.entrench``), and every read through ``engine_held``.
 
 The engine's timeout (no shim, no ledger row: a setting). ``ENGINE_TIMEOUT_S`` is the ``request_timeout`` every engine
 product code starts is given (``study``, ``web.server``, ``interview.chat``; not ``seed.propose``, which never reads a
@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import threading
 import weakref
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
@@ -95,29 +95,48 @@ def _holds(engine: object, store: object) -> bool:
     return holder is not None and holder() is store
 
 
-@contextmanager
-def _block(runtime: Runtime, claim: bool) -> Iterator[None]:
-    engine, store, held = runtime.engine, runtime.store, _held()
-    inside = held.get(id(engine))
-    if inside is store:
-        yield  # already inside a block for this store: the engine holds it
-        return
-    if inside is not None:
+_STALE = "the engine holds another grammar now: a grammar is valid until another one is built on its engine"
+
+
+def _another(engine: object, store: object) -> None:
+    """``RuntimeError`` when this thread is inside a block for ``engine`` that is for another store than ``store``."""
+    inside = _held().get(id(engine))
+    if inside is not None and inside is not store:
         raise RuntimeError(
             "this thread holds the engine for another grammar; a block for this one inside it would replace or misread it"
         )
+
+
+def _load(runtime: Runtime) -> None:
+    """Load ``runtime``'s store into its engine and record it as the engine's (the engine's lock held by the caller):
+    the engine is nobody's from the start of the load until it completes, so a load that fails leaves it nobody's."""
+    engine, store = runtime.engine, runtime.store
+    with _GUARD:
+        _ = _HOLDERS.pop(engine, None)
+    runtime.start()
+    _ = load_store(store, engine)
+    with _GUARD:
+        _HOLDERS[engine] = weakref.ref(store)
+
+
+@contextmanager
+def _block(runtime: Runtime, claim: bool) -> Iterator[None]:
+    engine, store, held = runtime.engine, runtime.store, _held()
+    _another(engine, store)
+    if held.get(id(engine)) is store:
+        # already inside a block for this store: the engine holds it, unless a reload inside it failed
+        # (``reload_engine``): then a claim loads it again and a held block is stale
+        if not _holds(engine, store):
+            if not claim:
+                raise StaleGrammar(_STALE)
+            _load(runtime)
+        yield
+        return
     with _engine_lock(engine):
         if claim:
-            with _GUARD:
-                _ = _HOLDERS.pop(engine, None)  # nobody's until the load completes
-            runtime.start()
-            _ = load_store(store, engine)
-            with _GUARD:
-                _HOLDERS[engine] = weakref.ref(store)
+            _load(runtime)
         elif not _holds(engine, store):
-            raise StaleGrammar(
-                "the engine holds another grammar now: a grammar is valid until another one is built on its engine"
-            )
+            raise StaleGrammar(_STALE)
         held[id(engine)] = store
         try:
             yield
@@ -133,9 +152,9 @@ def claim_engine(runtime: Runtime) -> Iterator[None]:
     engine, ``engine_held`` lets ``runtime`` (and any runtime over that store) read. A claim whose load fails leaves the
     engine nobody's and raises the kernel's ``RuntimeEngineError``.
 
-    Re-entering a block for the same store in the same thread is allowed and loads nothing. A claim for another store
-    inside a block this thread holds for the same engine raises ``RuntimeError``: it would replace the outer block's
-    grammar."""
+    Re-entering a block for the same store in the same thread is allowed and loads nothing (unless a ``reload_engine``
+    inside the outer block failed: then it loads again). A claim for another store inside a block this thread holds for
+    the same engine raises ``RuntimeError``: it would replace the outer block's grammar."""
     with _block(runtime, claim=True):
         yield
 
@@ -153,3 +172,23 @@ def check_engine(runtime: Runtime) -> None:
     """``StaleGrammar`` unless the engine holds ``runtime``'s grammar now (``engine_held`` for an empty block)."""
     with engine_held(runtime):
         pass
+
+
+def reload_engine(runtime: Runtime, change: Callable[[], object]) -> None:
+    """K5: ``change`` (a write to ``runtime``'s store), then that store loaded into the engine once and recorded as
+    the engine's, all under the engine's lock: a claim whose one load comes after the change, so no read of any thread
+    comes between the write and the load. Inside a block this thread holds for the same store it is allowed (the lock
+    is re-entrant); inside one for another store on the engine it raises ``RuntimeError`` and changes nothing.
+
+    A ``change`` that raises loads nothing and leaves the record as it was (the engine still holds what it held). From
+    the moment ``change`` returns the engine is nobody's until the load completes, as in a claim: a load that fails (the
+    kernel's ``RuntimeEngineError``) leaves it nobody's, also inside a block this thread holds for the store, so the
+    next read of any runtime on the engine raises ``StaleGrammar`` and the next claim loads. ``runtime`` is started
+    first when it is not (``Runtime.start``, which loads the store itself: a built grammar's runtime always is, its
+    build's claim started it, so it loads once)."""
+    engine, store = runtime.engine, runtime.store
+    _another(engine, store)
+    with _engine_lock(engine):
+        runtime.start()
+        _ = change()
+        _load(runtime)
