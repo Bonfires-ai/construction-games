@@ -613,6 +613,12 @@ The last two are checked first, on the spike's patched copy of the kernel, befor
 - A statement whose right reading is a partial one ("I believe in it" is not a hedge) can only be answered "keep the
   statement whole", which drops its other marks.
 - A clause piece longer than 200 normalised characters is unread.
+- A statement with many marks and connectives is read bare. Every operator is a two-slot filler, so several in one
+  clause nest in every bracketing, and the search runs out of its nodes before it finishes one: on made-up statements
+  of 30 words with six to eight such words the first reading has no mark and no relation (about 3 s at the turn,
+  about 13 s at analysis, where it is kept as cut short). On the present data no counted statement passes 20 words:
+  50 statements took 10 s in all, one was cut short (measured 2026-11-25, counts only). If longer statements become
+  common, the fix is in the kernel's search: a row says its nesting does not matter, and one nesting is built.
 - A question is not read.
 - The test sentences' right answers are our own annotations.
 
