@@ -2030,6 +2030,13 @@ def test_asking_the_group_gives_the_account_over_its_records_and_no_id_of_a_pers
         "references"
     ]
     assert found["activation"]["grammar"] == "g-fake"
+    # each record names its forms and, apart, the argument rows read inside them (none in this grammar)
+    assert all(
+        set(r)
+        == {"reference", "constructions", "argument_constructions", "contributions"}
+        and r["argument_constructions"] == []
+        for r in found["activation"]["records"]
+    )
     assert found["counted"] == COUNTED
     assert "forms" not in found and "note" not in found
     assert found["analysed"] == (
@@ -2143,6 +2150,21 @@ def test_a_writer_that_gives_nothing_usable_is_try_again_with_no_records():
             finally:
                 site.stop()
         assert (status, found) == (503, {"notice": TRY_AGAIN})
+
+
+def test_the_group_page_shows_how_a_record_was_read_with_the_shared_list(site: Site):
+    """ "How it was read" is the shared ``readAs`` (``page.js``, tested by node: "Constructions" as before, then
+    "Argument" only when a record has argument rows), given the record's entry and the grammar."""
+    from construction_games.web import server as web
+
+    _, _, page = site.request("GET", "/ask")
+    assert (
+        "readAs(entry, grammar)" in page and "function readAs(entry, grammar)" in page
+    )
+    own = (web.HERE / "ask.html").read_text(
+        encoding="utf-8"
+    )  # the page's own script lists nothing of its own
+    assert "readAs(entry, grammar)" in own and '"Constructions"' not in own
 
 
 def test_the_group_page_clears_the_last_answer_when_a_question_gets_a_notice(
@@ -2312,6 +2334,7 @@ def test_two_people_who_said_the_same_words_each_see_their_own_argument(
             tokens = _argued(site, kept)
             for meaning, token in tokens.items():
                 assert _argument_of(site, token) == argument_row(kept[meaning])
+                _no_id(site, json.dumps(site.get(f"/api/me/{token}")[1]))
         finally:
             site.stop()
 
@@ -2364,8 +2387,65 @@ def test_the_rows_are_numbered_from_the_sessions_logged_never_from_the_tokens(
                 assert _argument_of(again, token) == argument_row(kept[meaning]), (
                     meaning
                 )
+                _no_id(again, json.dumps(again.get(f"/api/me/{token}")[1]))
     finally:
         again.stop()
+
+
+def _logged_sessions(data: Path, *sessions: tuple[str, str]) -> None:
+    """One finished session per ``(session id, person id)``, each on its own log (made-up ids)."""
+    for sid, person in sessions:
+        log = InputLog(data / "logs" / f"{sid}.jsonl")
+        log.append(Event("asked", sid, person, TOPICS[0], 1, state="meaning", about=TOPICS[0]))  # fmt: skip
+        log.append(Event("closed", sid, person, TOPICS[0], 2))
+
+
+def test_the_rows_are_numbered_by_the_sessions_the_analysis_covered_alone(
+    tmp_path: Path,
+):
+    """``_rows`` numbers a person by the sorted ids of the people of the sessions the snapshot covers, as the analysis
+    numbered them: a session logged since (a person whose id sorts first) shifts no one, and a covered session is
+    found in whichever log holds it."""
+    _logged_sessions(tmp_path, ("s-a", "p-a"), ("s-b", "p-b"), ("s-c", "p-c"))
+    assert server._rows(tmp_path, ["s-b", "s-c"]) == {"p-b": "row-1", "p-c": "row-2"}  # pyright: ignore[reportPrivateUsage]
+    assert server._rows(tmp_path, ["s-c", "s-a", "s-b"]) == {
+        "p-a": "row-1",
+        "p-b": "row-2",
+        "p-c": "row-3",
+    }  # pyright: ignore[reportPrivateUsage]
+    assert server._rows(tmp_path, []) == {}  # pyright: ignore[reportPrivateUsage]
+
+
+def test_a_covered_session_whose_log_is_missing_joins_no_one_and_says_so_in_counts(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+):
+    """A covered session whose log is gone leaves the numbering unknown: ``_rows`` joins no one (never another
+    person's row), and one WARNING says so in counts alone. On my view every line is then bare: nobody's outline."""
+    _logged_sessions(tmp_path, ("s-b", "p-b"), ("s-c", "p-c"))
+    with caplog.at_level(logging.WARNING, logger="construction_games.web.server"):
+        assert server._rows(tmp_path, ["s-a", "s-b", "s-c"]) == {}  # pyright: ignore[reportPrivateUsage]
+    [record] = caplog.records
+    assert (
+        record.getMessage()
+        == "my view joins no argument (1 covered session is not logged)"
+    )
+    site = Site(tmp_path / "data")
+    try:
+        tokens = _argued(site, {MEANING: OUTLINES[0], OWN_MEANING: OUTLINES[1]})
+        assert all(
+            _argument_of(site, t) is not None for t in tokens.values()
+        )  # the control
+        [gone] = tokens_of(site.data)[tokens[MEANING]]["sessions"]
+        (site.data / "logs" / f"{gone}.jsonl").unlink()
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="construction_games.web.server"):
+            assert _argument_of(site, tokens[OWN_MEANING]) is None
+        assert [r.getMessage() for r in caplog.records] == [
+            "my view joins no argument (1 covered session is not logged)"
+        ]
+        _no_id(site, json.dumps(site.get(f"/api/me/{tokens[OWN_MEANING]}")[1]))
+    finally:
+        site.stop()
 
 
 def test_the_group_page_is_sent_a_readings_argument_and_a_bare_reading_as_before(

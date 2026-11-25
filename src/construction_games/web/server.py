@@ -477,7 +477,7 @@ def _rows(data_dir: Path, covered: Iterable[str]) -> dict[str, str]:
     them, from every session logged under ``data_dir/logs`` (``study._sessions``), never from the tokens, which hold no
     session begun outside them (``chat.py``): one such session would shift the numbering and join one person's lines to
     another's readings. {} when a covered session is not logged there or a log does not read (the numbering cannot be
-    known, so no line is joined)."""
+    known, so no line is joined; one WARNING says why, in counts and types only)."""
     logged: dict[str, tuple[Event, ...]] = {}
     try:
         for path in sorted((data_dir / "logs").glob("*.jsonl")):
@@ -486,7 +486,13 @@ def _rows(data_dir: Path, covered: Iterable[str]) -> dict[str, str]:
         _log.warning("my view joins no argument (a log does not read: %s)", type(error).__name__)  # fmt: skip
         return {}
     held = {sid: logged.get(sid, ()) for sid in covered}
-    if not all(held.values()):
+    missing = sum(1 for events in held.values() if not events)
+    if missing:
+        _log.warning(
+            "my view joins no argument (%d covered %s not logged)",
+            missing,
+            "session is" if missing == 1 else "sessions are",
+        )
         return {}
     named = renamed(
         {
