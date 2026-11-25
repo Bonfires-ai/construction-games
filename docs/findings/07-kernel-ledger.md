@@ -51,8 +51,9 @@ measured.
 ## The kernel worktree
 
 The kernel work goes in a local worktree of the kernel repository: `/home/at0x/Vaults/Bonfires/mk-oss-2-1`, branch
-`feat/2.1-grammar-install` (2.1.0, unreleased), created from `fix/2.0.2-interview-runtime`. Nothing is pushed. Its
-runtime tests run with
+`feat/2.1-grammar-install`, created from `fix/2.0.2-interview-runtime`. It was released as 2.1.0 on 2026-11-25
+(public tag `v2.1.0`); this repository pins that tag and its environment installs the kernel from it, so the worktree
+is where kernel work is done, not what the demo runs. Its runtime tests run with
 
     cd /home/at0x/Vaults/Bonfires/mk-oss-2-1 && PYTHONPATH=src /home/at0x/Vaults/Bonfires/mk-oss/.venv/bin/python -m pytest tests/unit/runtime -q
 

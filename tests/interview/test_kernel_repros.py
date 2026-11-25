@@ -1,4 +1,4 @@
-"""Kernel behaviour the interview's grammar depends on, pinned as it is on the pinned kernel (2.0.2); each test's
+"""Kernel behaviour the interview's grammar depends on, pinned as it is on the pinned kernel (2.1.0); each test's
 docstring states the finding (``docs/findings/07-kernel-ledger.md``).
 
 K2, the clause slot. On 2.0.1 a clause slot never completed: the kernel shipped no filler of the clause kind, and a slot
