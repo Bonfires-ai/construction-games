@@ -411,7 +411,10 @@ valid; the argument file is named beside it by its own hash (2e).
   construction each has there. Read literally, "the first slot that differs" can never hold one construction on both
   sides, and on a connective used twice it would set the connective against the generated filler; this reading gives
   nothing there, as intended. Two readings that differ in two separate branches under one shared construction give
-  nothing either.
+  nothing either. An offered option stands for every reading merged into its outline (readings that differ only in
+  how operators nest). So against each other offered option, the pair is taken from the two readings, one of each
+  option, that part ways deepest; a tie goes to the grammar's order. Otherwise a pick of "but" over "because" in a
+  sentence that opens with a hedge could credit the hedge, an order the picker never chose between.
 - **Agreement counts too.** When the picked reading is the grammar's first, it still beats the others it was offered
   against. So a construction that usually wins builds up standing, and one stray pick does not sink it.
 - **A person outranks the picker.** Pairs are folded only from readings that still count. A statement the person
