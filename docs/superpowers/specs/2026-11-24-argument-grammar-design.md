@@ -229,6 +229,14 @@ A grammar file is JSON, `kernel-grammar/v1`:
 - The door is a library function over a store and an engine, and a command `mk grammar install BONFIRE_ID FILE` beside
   `mk catalogue install`, with the same refusals.
 
+Amended 2026-11-25, with teach's modify (Part 3): the examples are read on the grammar as it will be after the
+install. An example whose reading went through a row of this grammar that someone has since taught over is not judged
+against its stated steps; the result lists it (`through_taught`) and the install goes on. Any other failing example
+still refuses the file. So one local change to an installed row never makes its grammar file impossible to install
+again, and the door never certifies a reading the live grammar will not give. A row that replaces a grammar's row, by
+modify or by replace, keeps the grammar in its provenance and the record of what it replaced; a choice recorded
+against a replaced id counts on the live row its chain leads to.
+
 **1b. A score on a row, moved by choices.**
 
 - A row may state `score`, a number from 0.2 to 0.8. Absent, it is 0.5, as now, and such a row is stored byte for
