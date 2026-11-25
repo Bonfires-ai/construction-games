@@ -196,9 +196,13 @@ def _failed_context() -> TurnContext:
 
 def shown_word(sentence: str, word: str) -> str:
     """The person's own writing of a notice's ``word`` (the grammar's, lowercase): the slice of ``sentence`` that
-    matches it ignoring case, else ``word`` as it is."""
-    found = re.search(re.escape(word), sentence, re.IGNORECASE)
-    return sentence[found.start() : found.end()] if found else word
+    matches it as a whole word ignoring case, else any slice that matches it ignoring case, else ``word`` as it is."""
+    escaped = re.escape(word)
+    for pattern in (rf"(?<!\w){escaped}(?!\w)", escaped):
+        found = re.search(pattern, sentence, re.IGNORECASE)
+        if found:
+            return found.group()
+    return word
 
 
 def _next_seq(events: list[Event]) -> int:

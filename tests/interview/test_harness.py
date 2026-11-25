@@ -36,9 +36,9 @@ from construction_games.interview.reader import EngineUnavailable
 from construction_games.interview.recap import lines, member_check
 from construction_games.interview.schema import STATES
 from construction_games.interview.state import (
-    Notice,
     Effect,
     Fill,
+    Notice,
     Read,
     Receipt,
     Refused,
@@ -435,6 +435,8 @@ def test_a_notice_is_shown_in_the_persons_own_writing():
     assert shown_word("It would work, I guess.", "i think") == "i think"
     assert shown_word("She doesn’t agree.", "n’t") == "n’t"
     assert shown_word("IF fees stay low.", "if") == "IF"
+    assert shown_word("life is fine if it works", "if") == "if"
+    assert shown_word("Life is fine IF it works", "if") == "IF"
 
 
 # -- a log that cannot be read, and failures in a row ----------------------------------------------------------------
