@@ -422,7 +422,11 @@ valid; the argument file is named beside it by its own hash (2e).
 - **Reproducible.** Every build of the grammar, the server's as well as an analysis's, starts from the file's scores
   and folds every kept pair for this grammar file. So the scores are a function of the file and the kept picks, and
   the interview reads with what the picks have taught. Scores do not move during a run: every new reading in one
-  analysis is read under the same scores, and that run's pairs count from the next build.
+  analysis is read under the same scores, and that run's pairs count from the next build. As built (2026-11-25): an
+  analysis replays the sessions on the file's scores, because which statements count is known only after the replay,
+  and folds the kept pairs before it reads arguments; the server folds the pairs the last analysis's snapshot
+  carries. What the interview records cannot differ between the two (no pair names a root, and a slot holds the same
+  words whoever fills it); the construction names in a receipt and the notices can.
 - **Remembered.** A kept pick is what is shown for its statement from then on, whatever the scores become. That is what
   handles the sentences no single order can.
 
@@ -619,6 +623,8 @@ The last two are checked first, on the spike's patched copy of the kernel, befor
   about 13 s at analysis, where it is kept as cut short). On the present data no counted statement passes 20 words:
   50 statements took 10 s in all, one was cut short (measured 2026-11-25, counts only). If longer statements become
   common, the fix is in the kernel's search: a row says its nesting does not matter, and one nesting is built.
+- One pick is kept per statement. A statement read under a new argument file replaces what was kept under the old
+  one, so going back to an earlier file reads those statements, and asks the picker, again.
 - A question is not read.
 - The test sentences' right answers are our own annotations.
 
