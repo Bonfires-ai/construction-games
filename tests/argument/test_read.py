@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Iterator, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -939,6 +940,58 @@ def test_an_argument_file_written_before_the_family_rule_loads_and_folds_by_it(
     )
     assert folded(front, fam, 2) == front.pairs  # the rule before: the bare "if" lost
     assert choices(kept, set(kept), G, fam) == list(folded(front, fam))
+
+
+def test_a_pick_kept_before_the_menu_merged_only_if_and_if_debits_neither():
+    """Spec 2d (A2, completed after the re-review): a loser whose family has the kind of a mark or relation of the
+    picked outline, one word holding the other as whole words, is spared too. So a pick kept before the menu merged
+    "only if" and "if" folds with no debit of the shorter connective's row ("only if" picked over "if"), nor of the
+    longer one's ("if" picked over "only if"), with the shipped file's families."""
+    fam = families(argument.load().rows)
+    words = "It works only if it is open"
+    only_if, plain_if = "cx.condition.mid.only-if", "cx.condition.mid.if"
+    longer = Kept(
+        G,
+        Clause(words, (), (Relation("condition", "only if", bare("it is open")),)),
+        "picked",
+        3,
+        ((only_if, plain_if), (only_if, "clause")),
+        True,
+        (("", R), ("s", only_if), ("s/h", "clause"), ("s/d", "clause")),
+    )
+    assert folded(longer, fam) == ((only_if, "clause"), (only_if, "clause"))
+    shorter = Kept(
+        G,
+        Clause(words, (), (Relation("condition", "if", bare("it is open")),)),
+        "picked",
+        3,
+        ((plain_if, only_if), (plain_if, "clause")),
+        False,
+        (("", R), ("s", plain_if), ("s/h", "clause"), ("s/d", "clause")),
+    )
+    assert folded(shorter, fam) == ((plain_if, "clause"), (plain_if, "clause"))
+    # a connective of the same kind held in neither word still loses, and so does a hedge the outline does not hold
+    other = replace(longer, pairs=((only_if, "cx.condition.mid.unless"), (only_if, "op.hedge.maybe.initial")))  # fmt: skip
+    assert folded(other, fam) == other.pairs
+    assert folded(longer, fam, 2) == longer.pairs  # rule 2 debited the "if" row
+
+
+def test_a_pick_over_the_merged_option_leaves_the_shorter_connective_undebited():
+    """A pick of a third outline over the option that merged "only if" and "if" takes its pair from that option's
+    earliest member, here the "if" reading: the raw pair names "if" as the loser (the record keeps it), and the fold
+    spares it, since the picked outline holds "only if" of the same kind. A pick of the merged option still debits the
+    hedge the picked outline does not hold."""
+    fam = {
+        "cx.if": ("condition", "if"),
+        "cx.only-if": ("condition", "only if"),
+        "op.maybe": ("hedge", "maybe"),
+    }
+    readings = [IF_READ, MAYBE_ONLY_IF, ONLY_IF_READ]
+    kept, _ = kept_by(readings, ONLY_IF, 1)
+    assert kept.pairs == (("op.maybe", "cx.if"), ("op.maybe", "clause"))
+    assert folded(kept, fam) == (("op.maybe", "clause"), ("op.maybe", "clause"))
+    kept, _ = kept_by(readings, ONLY_IF, 0)
+    assert folded(kept, fam) == (("cx.if", "op.maybe"), ("cx.if", "clause"))
 
 
 def test_a_torn_file_stands_for_nothing_kept(

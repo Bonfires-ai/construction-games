@@ -13,7 +13,7 @@ from collections import Counter
 from collections.abc import Iterator, Sequence
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -335,19 +335,20 @@ def test_readings_argued_under_another_argument_file_or_none_make_the_analysis_d
         _ = offline(tmp_path)
 
 
-def test_pairs_folded_by_another_rule_make_the_analysis_due_only_when_the_kept_picks_fold_otherwise(
+def test_pairs_folded_by_another_rule_make_the_analysis_due_unless_the_kept_picks_explain_them_and_fold_alike(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    """The fold's rule changed (``argument.read.FOLD``). A standing snapshot folded by an earlier rule is due only when
-    a pick kept for the file folds otherwise by the current rule than by the snapshot's (here "if" up front picked over
-    the bare "if": rule 3 spares the bare "if", rules 1 and 2 debit it), or its rule is none; the analysis then folds
-    them again. When every kept pick folds alike, it stands, and the snapshot is written again with the current rule's
-    number and nothing else changed (so the server folds its pairs). One folded by the current rule, or with no pair
-    folded, stands as written."""
+    """The fold's rule changed (``argument.read.FOLD``). A standing snapshot folded by an earlier rule stands, written
+    again with the current rule's number and nothing else changed (so the server folds its pairs), only when the picks
+    kept for the file explain its pairs (each is a pair of some kept pick's by the snapshot's rule, as a multiset: the
+    picks that count are a subset of those kept) and every kept pick folds alike by the current rule. It is due when a
+    kept pick folds otherwise (here "if" up front picked over the bare "if": rule 3 spares the bare "if", rules 1 and 2
+    debit it), when its rule is none, and when its pairs are not explained: a pair no kept pick gives, argument.json
+    missing or torn, or no pick kept under this file. One folded by the current rule, or with no pair, stands."""
     from construction_games import argument
     from construction_games.analysis.snapshot import ArgumentSummary
     from construction_games.argument.outline import Relation
-    from construction_games.argument.read import FOLD, save as save_arguments
+    from construction_games.argument.read import ARGUMENT, FOLD, save as save_arguments
 
     logged(tmp_path, *finished("s-1", "p-1"))
     sha = argument.load().sha256
@@ -357,29 +358,49 @@ def test_pairs_folded_by_another_rule_make_the_analysis_due_only_when_the_kept_p
     shape = Clause(words, (), (Relation("condition", "if", bare("it is open")),))
     path = (("", "arg.statement"), ("s", front), ("s/d", "clause"), ("s/h", "clause"))
     sibling = Kept(sha, shape, "picked", 3, ((front, plain), (front, "clause")), True, path)  # fmt: skip
-    alike = replace(sibling, pairs=((front, "clause"),))  # folds alike by every rule
     pairs = ((front, plain), (front, "clause"))
+    alike = replace(sibling, pairs=((front, "clause"),))  # folds alike by every rule
+    when = replace(alike, pairs=(("cx.condition.front.when", "clause"),))
+    elsewhere = replace(alike, grammar="b" * 64)
 
     def grown(*args: object) -> object:
         raise Ran
 
     monkeypatch.setattr(study, "_grow", grown)
-    for picks, fold, choices, due in (
-        ({"k": sibling}, FOLD, pairs, False),
-        ({"k": sibling}, FOLD - 1, (), False),
-        ({"k": sibling}, FOLD - 1, pairs, True),
+    rows: tuple[tuple[object, int, tuple[tuple[str, str], ...], bool], ...] = (
+        ({"k": sibling}, FOLD, pairs, False),  # the current rule: stands as written
+        ({"k": sibling}, FOLD - 1, (), False),  # no pair
+        ({"k": sibling}, FOLD - 1, pairs, True),  # explained, and folds otherwise now
         ({"k": sibling}, 1, pairs, True),
-        ({"k": alike}, FOLD - 1, pairs, False),
-        ({"k": alike}, 1, pairs, False),
-        ({"k": alike}, 99, pairs, True),  # no rule of that number
+        ({"k": alike}, FOLD - 1, alike.pairs, False),  # explained, and folds alike
+        ({"k": alike}, 1, alike.pairs, False),
         (
-            {"k": replace(sibling, grammar="b" * 64)},
+            {"k": alike, "k2": when},
             FOLD - 1,
-            pairs,
+            alike.pairs,
             False,
-        ),  # a pick under another file
-    ):
-        save_arguments(tmp_path, picks)
+        ),  # k2's reading no longer counts
+        ({"k": alike}, FOLD - 1, pairs, True),  # a pair no kept pick gives
+        (
+            {"k": alike},
+            FOLD - 1,
+            alike.pairs * 2,
+            True,
+        ),  # one pick's pair counted twice
+        ({"k": alike}, 99, alike.pairs, True),  # no rule of that number
+        ({"k": elsewhere}, FOLD - 1, alike.pairs, True),  # no pick kept under this file
+        (None, FOLD - 1, alike.pairs, True),  # argument.json missing
+        ("torn", FOLD - 1, alike.pairs, True),  # argument.json torn
+        (None, FOLD - 1, (), False),  # missing, but no pair to explain
+    )
+    for picks, fold, choices, due in rows:
+        held = tmp_path / ARGUMENT
+        if picks is None:
+            held.unlink(missing_ok=True)
+        elif picks == "torn":
+            _ = held.write_text('{"k": {"grammar"', encoding="utf-8")
+        else:
+            save_arguments(tmp_path, cast(dict[str, Kept], picks))
         written = standing_with(argument=summary, choices=choices, fold=fold)
         _ = write(written, tmp_path)
         if due:

@@ -34,8 +34,9 @@ the grammar it ended with, and a categorise callable; ``load`` reads it back, fi
   kept under that file, or one left unpicked: work for the next analysis), ``choices``, every (winner, loser) pair
   folded for that file as of this analysis (construction ids only), which the server's build folds again, and
   ``fold``, the rule they were folded by (``argument.read.FOLD``; a file of version 2 written without it, by rule 1):
-  pairs folded by another rule than the current one make the next analysis due when the kept picks fold otherwise now
-  (``study._argument_changed``; else only ``fold`` is written again), and the server folds none of them meanwhile.
+  pairs folded by another rule than the current one make the next analysis due unless the kept picks explain them and
+  fold alike now (``study._argument_changed``; then only ``fold`` is written again), and the server folds none of them
+  meanwhile.
 
 ``VERSION`` is the file's shape, written in every file (2). A file of version 1 (one with no version: written before
 the argument grammar's fields) still reads, with those fields at what an analysis with no argument kept would give:

@@ -52,7 +52,9 @@ gains one and nobody loses (the store skips the generated filler's side, as it d
 over keeping the statement whole), when it is on the picked reading's path (one of the construction ids of
 ``Kept.path``), or when it is a row of the installed file (``families``: its id -> its kind and word, read from the
 file's own rows, ``argument.families``) whose family is a mark's or a relation's of the kept outline, at any depth,
-compared lowercase. Any other loser loses one; a loser that is no row of the file (a taught row) is its own family, so
+compared lowercase, or has the kind of one of them and a word that holds its word or is held by it as whole words (the
+shorter connective a longer one is read around, "if" in "only if", either way: the menu merges such outlines, and an
+option's pairs are taken from its earliest member, which may be the shorter one). Any other loser loses one; a loser that is no row of the file (a taught row) is its own family, so
 only the path spares it. The pick then says where that construction goes, not that it is wrong: "because" outermost
 with "can" inside its clause, picked over "can" over the whole, must not debit "can", or it sinks under the generated
 filler and the search leaves its clause whole; "if" up front, picked over the bare "if" that reads the whole rest as
@@ -354,19 +356,30 @@ def folded(
     installed file's rows' families being ``families`` (``argument.families``): each of its recorded pairs, in order,
     but one whose loser the picked reading uses, which is folded as ``(winner, GENERATED)``: the winner gains one and
     nothing loses. Uses: by rule 3, a construction id of the picked reading's path, or a row of ``families`` whose
-    family is a mark's or a relation's of the kept outline (lowercase); by rule 2, the path alone; by rule 1, nothing
-    (the recorded pairs). A pick of "keep the statement whole" folds its pairs as recorded. ``ValueError`` for a rule
-    outside ``FOLDS``."""
+    family has the kind of a mark's or a relation's of the kept outline and a word that holds that one's, or is held
+    by it, as whole words (``_whole_words``, lowercase: the same word, or "if" and "only if" either way, as the menu
+    merges them); by rule 2, the path alone; by rule 1, nothing (the recorded pairs). A pick of "keep the statement
+    whole" folds its pairs as recorded. ``ValueError`` for a rule outside ``FOLDS``."""
     if rule not in FOLDS:
         raise ValueError("no fold rule of that number")
     if rule == 1:
         return kept.pairs
     used = {cxn for _, cxn in kept.path}
     kinds = _families(kept.outline) if rule >= 3 else set[Family]()
+
+    def spared(loser: str) -> bool:
+        found = families.get(loser)
+        return loser in used or (
+            found is not None
+            and any(
+                kind == found[0]
+                and (_whole_words(word, found[1]) or _whole_words(found[1], word))
+                for kind, word in kinds
+            )
+        )
+
     return tuple(
-        (winner, GENERATED)
-        if loser in used or families.get(loser) in kinds
-        else (winner, loser)
+        (winner, GENERATED) if spared(loser) else (winner, loser)
         for winner, loser in kept.pairs
     )
 
