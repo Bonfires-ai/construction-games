@@ -32,8 +32,11 @@ the grammar it ended with, and a categorise callable; ``load`` reads it back, fi
   kept under that file, or one left unpicked: work for the next analysis) and ``choices``, every (winner, loser) pair
   folded for that file as of this analysis (construction ids only), which the server's build folds again.
 
-``VERSION`` is the file's shape: a file of another version (or of none, an older one) does not read (``load``), and an
-analysis then stands for nothing read.
+``VERSION`` is the file's shape, written in every file (2). A file of version 1 (one with no version: written before
+the argument grammar's fields) still reads, with those fields at what an analysis with no argument kept would give:
+no summary, no pairs, no reading's argument, and every reading counted as lacking one (``unargued``), so the next
+analysis is due while the history it holds (``read``) is kept, and the server serves it and folds nothing from it. A
+file of any other version does not read (``load``), and an analysis then stands for nothing read.
 
 So ``Snapshot.ground`` needs nothing beyond the snapshot. What it does not hold. No person id: a row is a pseudonym
 given in this snapshot (``row-<n>``, ``n`` the place of the row among the sorted person ids: ``renamed``), so the
@@ -110,8 +113,10 @@ NOT_ANALYSED = "The material has not been analysed yet."
 OLDER = "The saved analysis is from an older version: run `study analyse`."
 #: the people a place needs to be thick (thin: one; empty: none), in ``study report`` and on the group page's map
 THICK = 2
-#: the snapshot file's shape (2: the argument grammar's fields; a file without a version is older)
+#: the snapshot file's shape (2: the argument grammar's fields; a file without one is of version 1, which still reads)
 VERSION = 2
+#: the versions ``load`` reads
+_READ_VERSIONS = (1, VERSION)
 
 
 @dataclass(frozen=True)
@@ -411,11 +416,30 @@ def _reading(r: Reading) -> dict[str, object]:
     return held
 
 
-def _parse_reading(raw: dict[str, Any]) -> Reading:
-    argued = raw["argument"]
+def _parse_reading(raw: dict[str, Any], version: int) -> Reading:
+    argued = raw["argument"] if version >= 2 else None
     return Reading(
-        **{**raw, "argument": from_json(argued) if argued is not None else None}
+        row=_text(raw["row"]),
+        person=_text(raw["person"]),
+        topic=_text(raw["topic"]),
+        state=_text(raw["state"]),
+        category=_maybe(raw["category"]),
+        sentiment=_maybe(raw["sentiment"]),
+        words=_text(raw["words"]),
+        argument=from_json(cast(dict[str, Any], argued))
+        if argued is not None
+        else None,
     )
+
+
+def _text(value: object) -> str:
+    if not isinstance(value, str):
+        raise ValueError("a text was expected")
+    return value
+
+
+def _maybe(value: object) -> str | None:
+    return None if value is None else _text(value)
 
 
 def _summary(raw: dict[str, Any] | None) -> ArgumentSummary | None:
@@ -441,7 +465,8 @@ def _column(value: list[str]) -> tuple[str, str, str]:
 
 
 def _parse(raw: dict[str, Any]) -> Snapshot:
-    if raw.get("version") != VERSION:
+    version = raw.get("version", 1)
+    if isinstance(version, bool) or version not in _READ_VERSIONS:
         raise ValueError("a snapshot of another version")
     t = raw["table"]
     table = Table(
@@ -507,6 +532,7 @@ def _parse(raw: dict[str, Any]) -> Snapshot:
         for f in raw["findings"]
     )
     added = raw["added"]
+    readings = tuple(_parse_reading(r, version) for r in raw["readings"])
     return Snapshot(
         made=raw["made"],
         grammar=raw["grammar"],
@@ -521,9 +547,12 @@ def _parse(raw: dict[str, Any]) -> Snapshot:
         read=tuple(VersionRead(**r) for r in raw["read"]),
         topics=frozenset((row, topic) for row, topic in raw["topics"]),
         literal=frozenset((row, topic, state) for row, topic, state in raw["literal"]),
-        readings=tuple(_parse_reading(r) for r in raw["readings"]),
+        readings=readings,
         uncoded=int(raw["uncoded"]),
-        argument=_summary(raw["argument"]),
-        unargued=int(raw["unargued"]),
-        choices=tuple((str(w), str(lo)) for w, lo in raw["choices"]),
+        # version 1: argued under no file, so every reading lacks its argument (the next analysis is due)
+        argument=_summary(raw["argument"]) if version >= 2 else None,
+        unargued=int(raw["unargued"]) if version >= 2 else len(readings),
+        choices=tuple((str(w), str(lo)) for w, lo in raw["choices"])
+        if version >= 2
+        else (),
     )

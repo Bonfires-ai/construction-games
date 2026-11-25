@@ -271,15 +271,43 @@ def test_a_snapshot_with_arguments_reads_back_as_it_was_written(tmp_path: Path):
     assert {r.argument for r in plain.readings} == {None}
 
 
-def test_a_snapshot_of_another_version_does_not_read(tmp_path: Path):
-    """The version is stepped with the argument fields: a file without one (an older version's) or of another version
-    is refused with the fixed sentence, so the analysis stands for nothing read and reads everything again."""
+def version_1(snapshot_file: Path) -> None:
+    """Rewrite the snapshot at ``snapshot_file`` as version 1 wrote it: no version, no argument fields."""
+    raw = json.loads(snapshot_file.read_text(encoding="utf-8"))
+    for name in ("version", "argument", "unargued", "choices"):
+        del raw[name]
+    for reading in raw["readings"]:
+        del reading["argument"]
+    _ = snapshot_file.write_text(json.dumps(raw), encoding="utf-8")
+
+
+def test_a_snapshot_of_version_1_reads_with_its_history_and_every_reading_lacking_its_argument(
+    tmp_path: Path,
+):
+    """A file written before the argument fields (no version) still reads: the history of what each version read and
+    everything else as written, with no summary, no pairs, no reading's argument, and every reading counted as lacking
+    one, so the next analysis is due. A file that says version 1 reads the same."""
+    kept = made()
+    _ = write(kept, tmp_path)
+    version_1(tmp_path / SNAPSHOT)
+    loaded = load(tmp_path)
+    assert loaded is not None
+    assert loaded.read == READ and loaded.findings == kept.findings
+    assert loaded.readings == kept.readings and loaded.readings
+    assert (loaded.argument, loaded.choices) == (None, ())
+    assert loaded.unargued == len(loaded.readings)
+    assert replace(loaded, unargued=0) == kept
+    raw = json.loads((tmp_path / SNAPSHOT).read_text(encoding="utf-8"))
+    _ = (tmp_path / SNAPSHOT).write_text(json.dumps({**raw, "version": 1}), encoding="utf-8")  # fmt: skip
+    assert load(tmp_path) == loaded
+
+
+def test_a_snapshot_of_an_unknown_version_does_not_read(tmp_path: Path):
+    """Versions 1 and 2 read; a file of any other version is refused with the fixed sentence, so the analysis stands
+    for nothing read and reads everything again."""
     _ = write(made(), tmp_path)
     raw = json.loads((tmp_path / SNAPSHOT).read_text(encoding="utf-8"))
-    for version in (None, snapshot.VERSION - 1, snapshot.VERSION + 1):
-        older = {k: v for k, v in raw.items() if k != "version"}
-        if version is not None:
-            older["version"] = version
-        _ = (tmp_path / SNAPSHOT).write_text(json.dumps(older), encoding="utf-8")
+    for version in (0, snapshot.VERSION + 1, "2", True):
+        _ = (tmp_path / SNAPSHOT).write_text(json.dumps({**raw, "version": version}), encoding="utf-8")  # fmt: skip
         with pytest.raises(ValueError, match="does not read as one"):
             _ = load(tmp_path)

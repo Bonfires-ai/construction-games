@@ -790,7 +790,7 @@ def _argue(
     if todo or again:
         say(
             f"Arguments read: {len(todo)}; {len(fresh)} picked, {sum(1 for k in new if k.failed)} left unpicked, "
-            f"{sum(1 for k in new if k.cut_short)} cut short; {again} picks read again for the figure now; this used "
+            f"{sum(1 for k in new if k.cut_short)} cut short; {_plural(again, 'pick', 'picks')} read again for the figure now; this used "
             f"{figures(tally.total().minus(spent))}."
         )
     unargued = len(counting) - len(held) + summary.unpicked
@@ -1402,8 +1402,8 @@ def main(
     except CostLimit as limit:
         print(
             f"The analysis stopped: the cost limit of ${limit.limit:.4f} was reached ({figures(limit.spent)}). "
-            + "The pass in hand was not saved; the passes before it and the codes made so far are, and no snapshot "
-            + "was written.",
+            + "The pass in hand was not saved; the passes before it, the codes made so far and the arguments read so "
+            + "far are, and no snapshot was written.",
             file=sys.stderr,
         )
         return 1

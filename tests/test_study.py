@@ -294,6 +294,47 @@ def test_readings_left_uncoded_run_the_analysis_and_an_older_snapshot_is_replace
         _ = offline(tmp_path)
 
 
+def standing_with(**fields: Any) -> Snapshot:
+    """The snapshot of an analysis that covered ``finished("s-1", "p-1")`` and holds one counted reading, coded,
+    with ``fields`` replaced."""
+    from construction_games.agent.harness import Reading
+
+    base = make({}, lambda f, t: None, SEED, seed_categories(SEED), made=MADE, grammar="v-1", covered={"s-1": 3})  # fmt: skip
+    one = Reading("row-1", "P1", TOPIC, "meaning", None, "neutral", "nobody owns it")
+    return replace(base, readings=(one,), **fields)
+
+
+def test_readings_argued_under_another_argument_file_or_none_make_the_analysis_due(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Nothing new to read, no reading uncoded, none unargued: the snapshot stands while its readings were argued under
+    the argument file a build installs now; argued under another file, or written by version 1 (no argument fields:
+    every reading lacks its argument), the analysis is due."""
+    from construction_games import argument
+    from construction_games.analysis.snapshot import ArgumentSummary
+    from tests.analysis.test_snapshot import version_1
+
+    logged(tmp_path, *finished("s-1", "p-1"))
+    summary = ArgumentSummary("argument", argument.load().sha256, 1, 0, 0, 0, 0, (0, 0), (0, 0))  # fmt: skip
+
+    def grown(*args: object) -> object:
+        raise Ran
+
+    monkeypatch.setattr(study, "_grow", grown)
+    _ = write(standing_with(argument=summary), tmp_path)
+    made = offline(tmp_path)  # the control: the same file, nothing to do
+    assert made.snapshot is None and made.standing == standing_with(argument=summary)
+    _ = write(standing_with(argument=replace(summary, sha256="b" * 64)), tmp_path)
+    with pytest.raises(Ran):
+        _ = offline(tmp_path)
+    _ = write(standing_with(argument=summary), tmp_path)
+    version_1(tmp_path / SNAPSHOT)
+    held = load(tmp_path)
+    assert held is not None and held.unargued == 1 and held.argument is None
+    with pytest.raises(Ran):
+        _ = offline(tmp_path)
+
+
 def report(new_forms: int, new_categories: int) -> BatchReport:
     return BatchReport(root(SEED).hash, 0.0, 0.0, 0.0, new_forms, new_categories, [])
 
@@ -798,8 +839,8 @@ def test_main_makes_sigterm_stop_the_analysis_as_ctrl_c_does(
             CostLimit(Used(2, 200, 40, 1.2), 1.0),
             1,
             "The analysis stopped: the cost limit of $1.0000 was reached (2 requests, 200 tokens in, 40 tokens out, "
-            "$1.2000). The pass in hand was not saved; the passes before it and the codes made so far are, and no "
-            "snapshot was written.",
+            "$1.2000). The pass in hand was not saved; the passes before it, the codes made so far and the arguments "
+            "read so far are, and no snapshot was written.",
         ),
     ],
     ids=["ctrl-c or sigterm", "cost limit"],
@@ -813,7 +854,8 @@ def test_a_stopped_analysis_says_so_in_one_plain_line(
     said: str,
 ):
     """Ctrl-C, or SIGTERM (which ``main`` turns into it), during ``study analyse`` prints one plain line, no
-    traceback, and returns 130; the cost limit's line says the codes made so far were kept."""
+    traceback, and returns 130; the cost limit's line says the codes made so far and the arguments read so far were
+    kept (the argument step saves ``argument.json`` whatever stops it)."""
     logged(tmp_path, *finished("s-1", "p-1"))
 
     def stopped(*args: object, **kwargs: object) -> object:
@@ -1686,9 +1728,9 @@ def arguing(monkeypatch: pytest.MonkeyPatch) -> Any:
 
 
 def _argue(grammar: Arguing, statements: dict[str, str], data: Path, previous: Snapshot | None = None, say: Any = None) -> Any:  # fmt: skip
-    return study._argue(
-        statements, grammar, NoPicks(), data, previous, say or (lambda _: None)
-    )  # pyright: ignore[reportPrivateUsage, reportArgumentType]
+    told = say or (lambda _: None)
+    run = study._argue  # pyright: ignore[reportPrivateUsage]
+    return run(statements, grammar, NoPicks(), data, previous, told)  # pyright: ignore[reportArgumentType]
 
 
 def test_the_argument_step_reads_what_has_no_argument_and_what_was_left_unpicked_under_one_set_of_scores(
@@ -1828,10 +1870,13 @@ def test_now_is_carried_while_nothing_it_rests_on_changed(tmp_path: Path, arguin
             f"now {w}" for w in words.values()
         ]
     grammar.events.clear()
-    fewer = _argue(
-        grammar, {"k-1": words["k-1"]}, tmp_path, previous
-    )  # k-2 no longer counts
+    lines: list[str] = []
+    fewer = _argue(grammar, {"k-1": words["k-1"]}, tmp_path, previous, lines.append)  # k-2 no longer counts  # fmt: skip
     assert fewer.summary is not None and fewer.summary.first_now == (1, 1)
+    assert lines == [
+        "Arguments read: 0; 0 picked, 0 left unpicked, 0 cut short; 1 pick read again for the figure now; this used "
+        "0 requests, 0 tokens in, 0 tokens out, $0.0000."
+    ]
     assert grammar.events == ["entrench", f"now {words['k-1']}"]
 
 
@@ -2002,10 +2047,12 @@ def test_the_first_analysis_reads_every_counted_statement_and_the_second_reads_n
         "now re-reads",
         [round(t, 2) for t in reads.took[6:]],
     )
-    asked_before, read_before = len(picker.argued), len(reads.words)
-    again = argued_analysis(tmp_path, study_engine, picker)
+    asked_before, read_before, coded_before = len(picker.argued), len(reads.words), picker.others  # fmt: skip
+    again = argued_analysis(
+        tmp_path, UntouchableEngine(), picker
+    )  # any use of the engine fails the test
     assert again.snapshot is None and again.standing == snap
-    assert (len(picker.argued), len(reads.words)) == (asked_before, read_before)
+    assert (len(picker.argued), len(reads.words), picker.others) == (asked_before, read_before, coded_before)  # fmt: skip
     # the report says it in two lines, and no third with nothing left unpicked or cut short
     printed = study.report(tmp_path)
     print("\n".join(["-- study report, its last two lines --", *printed[-2:]]))

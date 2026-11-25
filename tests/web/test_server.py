@@ -433,6 +433,7 @@ class Entrenching:
     def __init__(self, argument: str | None) -> None:
         self.argument: str | None = argument
         self.entrenched: list[list[tuple[str, str]]] = []
+        self.refused: list[tuple[str, str]] = []
 
     def entrench(self, pairs: Any) -> None:
         self.entrenched.append(list(pairs))
@@ -446,7 +447,7 @@ class Entrenching:
         "no argument file",
         "no pair",
         "no snapshot",
-        "older snapshot",
+        "version 1 snapshot",
     ],
 )
 def test_the_servers_build_folds_the_snapshots_pairs_under_its_own_argument_file(
@@ -454,9 +455,11 @@ def test_the_servers_build_folds_the_snapshots_pairs_under_its_own_argument_file
 ):
     """Every build folds the kept picks (spec 2d): the server's folds the pairs the latest analysis folded
     (``Snapshot.choices``) when that analysis argued under the argument file this build installed; with another file,
-    no file, no pair, no analysis or one that does not read, it folds nothing. It never reads ``argument.json``."""
+    no file, no pair, no analysis or one of version 1 (argued under no file), it folds nothing. It never reads
+    ``argument.json``."""
     from construction_games.analysis.snapshot import SNAPSHOT, ArgumentSummary, write
     from construction_games.argument.read import ARGUMENT
+    from tests.analysis.test_snapshot import version_1
 
     sha = "f" * 64
     pairs = (("cx.reason.mid.because", "cx.condition.mid.if"), ("clause", "op.x"))
@@ -477,14 +480,68 @@ def test_the_servers_build_folds_the_snapshots_pairs_under_its_own_argument_file
             choices=() if case == "no pair" else pairs,
         )
         _ = write(held, tmp_path)
-    if case == "older snapshot":
-        raw = json.loads((tmp_path / SNAPSHOT).read_text(encoding="utf-8"))
-        del raw["version"]
-        _ = (tmp_path / SNAPSHOT).write_text(json.dumps(raw), encoding="utf-8")
+    if case == "version 1 snapshot":
+        version_1(tmp_path / SNAPSHOT)
     (tmp_path / ARGUMENT).write_text("not read", encoding="utf-8")
     grammar = server.head_grammar(tmp_path, NO_SEED, NoEngine())  # pyright: ignore[reportArgumentType]
     assert grammar is built
     assert built.entrenched == ([list(pairs)] if case == "same file" else [])
+
+
+def test_the_server_serves_a_snapshot_of_version_1_and_folds_nothing_from_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+):
+    """An analysis saved before the argument fields (version 1) is served as it is until the next analysis: no line
+    that it is older, the group's questions answered from it; it argued under no file, so the build folds nothing."""
+    from construction_games.analysis.snapshot import (
+        OLDER,
+        SNAPSHOT,
+        ArgumentSummary,
+        write,
+    )
+    from tests.analysis.test_snapshot import version_1
+
+    sha = "f" * 64
+    summary = ArgumentSummary("argument", sha, 2, 1, 1, 0, 0, (1, 1), (1, 1))
+    held = make({}, lambda f, t: None, NO_SEED, seed_categories(NO_SEED), made=MADE, grammar="v-1", argument=summary, choices=(("cx.a", "cx.b"),))  # fmt: skip
+    _ = write(held, tmp_path)
+    version_1(tmp_path / SNAPSHOT)
+    built = Entrenching(sha)
+    given: dict[str, Any] = {}
+
+    class Serving:
+        def serve_forever(self) -> None:
+            raise KeyboardInterrupt
+
+        def server_close(self) -> None:
+            return None
+
+    def made(*args: Any, **kwargs: Any) -> Serving:
+        given.update(kwargs)
+        return Serving()
+
+    monkeypatch.setattr(server, "RuntimeEngine", lambda *a, **k: NoEngine())
+    monkeypatch.setattr(server, "build_version", lambda *a, **k: built)
+    monkeypatch.setattr(server, "make_server", made)
+    monkeypatch.setenv("OPENROUTER_API_KEY", KEY)
+    shown = [
+        logging.getLogger(f"construction_games.{n}")
+        for n in ("web.server", "agent.answer")
+    ]
+    try:
+        assert main(["--model", "vendor/m"], data_dir=tmp_path) == 0
+    finally:
+        for logger in shown:
+            logger.setLevel(logging.NOTSET)
+    served = given["analysed"]()
+    assert (
+        isinstance(served, Snapshot)
+        and served.argument is None
+        and served.choices == ()
+    )
+    assert served.unargued == len(served.readings)
+    assert built.entrenched == []
+    assert OLDER not in capfd.readouterr().err
 
 
 def test_a_refused_argument_file_stops_the_server_in_one_line(

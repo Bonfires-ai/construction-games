@@ -796,11 +796,19 @@ def test_entrench_counts_under_the_engines_lock_and_loads_once():
     def counting(pairs: Any) -> Any:
         lock = kernel_shims._engine_lock(stub.engine)  # pyright: ignore[reportPrivateUsage]
         found: list[bool] = []
-        probe = threading.Thread(
-            target=lambda: found.append(lock.acquire(timeout=0.05))
-        )
-        probe.start()
-        probe.join()
+
+        def probe() -> (
+            None
+        ):  # from another thread: is the engine's lock free while the choices are counted?
+            got = lock.acquire(timeout=0.05)
+            if got:  # free: the count is outside the lock (a regression); give it back, so the test fails, not hangs
+                lock.release()
+            found.append(got)
+
+        prober = threading.Thread(target=probe)
+        prober.start()
+        prober.join(timeout=5)
+        assert not prober.is_alive() and len(found) == 1
         taken.append(not found[0])
         return record(pairs)
 
