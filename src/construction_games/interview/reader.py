@@ -110,7 +110,7 @@ import threading
 import unicodedata
 from collections.abc import Coroutine, Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from memory_kernel.runtime.constructions import spec_id
 from memory_kernel.runtime.engine import RuntimeEngineError
@@ -428,15 +428,29 @@ async def _resumed(runtime: Runtime, first: TurnPlan) -> _Walk:
 Walked = tuple[tuple[_Call, ...], tuple[tuple[str, str], ...]]
 
 
-async def _alternatives(
-    runtime: Runtime, turn: Turn
-) -> tuple[list[tuple[_Walk, tuple[tuple[str, str], ...]]], bool]:
-    """Every alternative of ``turn`` through the statement root (``Runtime.alternatives``), each walked
-    (``_resumed``), with its path, and whether the search was cut short. A walk that raises anything but the engine's
-    error is left out, with one WARNING naming the type."""
+class ArgumentReadings(NamedTuple):
+    """What ``Reader.argument`` read of one statement's words: the readings kept, in the grammar's order; whether the
+    search was cut short; and whether the grammar's first alternative was left out (``first_left_out``: then
+    ``readings[0]``, when there is one, is not the grammar's first reading, and an empty ``readings`` does not mean the
+    kernel found none)."""
+
+    readings: list[Walked]
+    cut_short: bool
+    first_left_out: bool
+
+
+#: one alternative as ``_alternatives`` gives it: its plan, its walk (None when the walk raised) and its path
+_Tried = tuple["TurnPlan", "_Walk | None", tuple[tuple[str, str], ...]]
+
+
+async def _alternatives(runtime: Runtime, turn: Turn) -> tuple[list[_Tried], bool]:
+    """Every alternative of ``turn`` through the statement root (``Runtime.alternatives``), in its order, each with its
+    plan, its walk (``_resumed``) and its path, and whether the search was cut short. A walk that raises anything but
+    the engine's error has no walk (None), with one WARNING naming the type."""
     found = await runtime.alternatives(turn, through=STATEMENT_ROOT)
-    walks: list[tuple[_Walk, tuple[tuple[str, str], ...]]] = []
+    tried: list[_Tried] = []
     for alternative in found.found:
+        walk: _Walk | None
         try:
             walk = await _resumed(runtime, alternative.plan)
         except RuntimeEngineError:
@@ -446,9 +460,9 @@ async def _alternatives(
                 "reader: an alternative's walk raised %s; it is left out",
                 type(exc).__name__,
             )
-            continue
-        walks.append((walk, alternative.path))
-    return walks, found.cut_short
+            walk = None
+        tried.append((alternative.plan, walk, alternative.path))
+    return tried, found.cut_short
 
 
 def _noticed(walk: _Walk) -> tuple[Notice, ...]:
@@ -578,28 +592,29 @@ class Reader:
                 for item in items
             ]
 
-    def argument(self, words: str) -> tuple[list[Walked], bool]:
+    def argument(self, words: str) -> ArgumentReadings:
         """Every reading of the argument in ``words`` (one statement's words, as the person wrote them) through the
-        statement root (``argument.STATEMENT_ROOT``), in the grammar's order, and whether the search was cut short
-        (spec 2b, at analysis). The readings are ``Runtime.alternatives`` through that root (at most its default
-        count; the first is the grammar's first reading through the root, also when a form reads the words first), on
-        the fixed turn ``read`` plans on, each walked as ``read`` walks a plan (``_resumed``); each is its walk's steps
-        and its path (``Walked``).
+        statement root (``argument.STATEMENT_ROOT``), in the grammar's order, whether the search was cut short, and
+        whether the grammar's first alternative was left out (``ArgumentReadings``; spec 2b, at analysis). The readings
+        are ``Runtime.alternatives`` through that root (at most its default count; the first is the grammar's first
+        reading through the root, also when a form reads the words first), on the fixed turn ``read`` plans on, each
+        walked as ``read`` walks a plan (``_resumed``); each is its walk's steps and its path (``Walked``).
 
         Fail closed: a reading whose walk does not end ``answered`` (a step refused, ``MAX_RESUMES`` spent), holds a
         step of a tool outside ``argument.ARGUMENT_TOOLS``, or raised anything but the engine's error (one WARNING, its
-        type) is left out, never half-kept. A known limit: when the grammar's first reading is left out, the first
-        reading returned is not the grammar's first. Words of more than ``MAX_PLANNED`` characters, and words ``read``
-        never plans (a question, a kernel mark, marks alone), are not read: ``([], False)``, another known limit (the
-        caller keeps them bare).
+        type) is left out, never half-kept. When that reading is the grammar's first, ``first_left_out`` says so (also
+        when every reading was left out), so the caller does not take ``readings[0]`` for the grammar's first. Words of
+        more than ``MAX_PLANNED`` characters, and words ``read`` never plans (a question, a kernel mark, marks alone),
+        are not read: no reading, not cut short, nothing left out (a known limit: the caller keeps them bare).
 
         It records no standing (the reader's runtime records none, an alternative's plan never does) and keeps no plan
         of its own: a walk left out is left to the kernel, which expires it. Raises ``StaleGrammar`` when the engine
-        holds another grammar now, ``EngineUnavailable`` when the engine fails (as ``read``: no trace of the kernel's
-        error), and whatever else ``Runtime.alternatives`` raises (nothing is read then)."""
+        holds another grammar now, ``EngineUnavailable`` when the engine fails (an engine error out of the search or a
+        resume, or an engine-failure diagnostic on an alternative's plan; as ``read``: no trace of the kernel's error),
+        and whatever else ``Runtime.alternatives`` raises (nothing is read then)."""
         with engine_held(self._runtime):
             if len(words) > MAX_PLANNED or _never_planned(words):
-                return [], False
+                return ArgumentReadings([], False, False)
             turn = Turn(
                 text=words,
                 speaker=SPEAKER,
@@ -609,7 +624,7 @@ class Reader:
                 message_id=None,
             )
             future = self._submit(_alternatives(self._runtime, turn))
-            result: tuple[list[tuple[_Walk, tuple[tuple[str, str], ...]]], bool] | str
+            result: tuple[list[_Tried], bool] | str
             try:
                 result = future.result()
             except concurrent.futures.CancelledError:
@@ -619,20 +634,24 @@ class Reader:
             # raised outside the except, so the kernel's error is neither cause nor context
             if isinstance(result, str):
                 raise self._engine_failed(result)
-            walks, cut_short = result
+            tried, cut_short = result
             if any(
                 str(d).startswith(ENGINE_FAILURE)
-                for walk, _ in walks
-                for d in walk.first.diagnostics
+                for plan, _, _ in tried
+                for d in plan.diagnostics
             ):
                 raise self._engine_failed(RuntimeEngineError.__name__)
-            readings: list[Walked] = [
-                (walk.calls, path)
-                for walk, path in walks
-                if walk.last.status == "answered"
+            kept = [
+                (index, (walk.calls, path))
+                for index, (_, walk, path) in enumerate(tried)
+                if walk is not None
+                and walk.last.status == "answered"
                 and all(tool in ARGUMENT_TOOLS for tool, _ in walk.calls)
             ]
-            return readings, cut_short
+            first_left_out = bool(tried) and (not kept or kept[0][0] != 0)
+            return ArgumentReadings(
+                [reading for _, reading in kept], cut_short, first_left_out
+            )
 
     def close(self) -> None:
         """Stop the worker thread and close its event loop; a later ``read`` starts them again. Call it after the last

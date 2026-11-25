@@ -4,6 +4,9 @@
 (``Reader.argument``: every reading, in the grammar's order), turns each into an outline (``outline.outline``) and keeps
 one (``Kept``):
 
+* the grammar's first alternative left out by the reader (``ArgumentReadings.first_left_out``: its walk refused, cut
+  short or raised, also when every reading was): nothing is asked and the statement is kept bare, unpicked
+  (``"first"``, ``failed``), so the next analysis reads it again; never ``"only"``;
 * no reading, or one outline besides the bare one that is also the first reading's: that outline, kept with no
   question (``how`` ``"only"``; ``"first"`` when the search was cut short, since there may be readings it did not
   reach). Words the reader does not read (longer than ``reader.MAX_PLANNED``, a question, marks alone) have no
@@ -11,27 +14,35 @@ one (``Kept``):
 * otherwise one question to the picker (``codes.Picker``, so ``--picker`` chooses Jev or the chat model as for the
   codes): the statement's words, ``QUESTION``, and the menu (``menu``) as options, each outline as ``outline.render``
   gives it and the last ``WHOLE``. A pick keeps that option's outline (``"picked"``), whether the grammar's first
-  reading was the one picked (``first``), the picked reading's path and the (winner, loser) pairs of 2d (``pairs``). No
-  answer, or an index outside the menu, keeps the first reading's outline unpicked (``"first"``, ``failed``): no pair,
-  and the next analysis asks again. Nothing else is put to the picker: no construction id, no score, no person.
+  reading was the one picked (``first``), the path of the earliest reading merged into the picked option, and the
+  (winner, loser) pairs of 2d (``option_pairs``). No answer, or an index outside the menu, keeps the first reading's
+  outline unpicked (``"first"``, ``failed``): no pair, and the next analysis asks again. Nothing else is put to the
+  picker: no construction id, no score, no person.
 
-``pairs``: the picked reading beats each reading it was offered against at the place where the two part ways, the
-deepest slot that holds every difference between their paths: the picked reading's construction there wins one, the
-other's loses one, and the same construction there gives nothing. Where the two paths first differ in one slot (a
-different connective outermost, a clause one reads and the other leaves whole), that slot is the place, and the pair
-is what each holds there. Where they differ in two slots under one construction, they part ways at that construction:
-one connective used twice and nested two ways ("I left because it was slow because nobody cared") gives nothing, as no
-score can split it (which is why the pick itself is kept). A picked "keep the statement whole" has the path
-``WHOLE_PATH``, so each other reading's outermost construction loses to the generated clause filler (``GENERATED``,
-which keeps no standing: nothing wins).
+``pairs``: a path beats each other path at the place where the two part ways, the deepest slot that holds every
+difference between them: the picked path's construction there wins one, the other's loses one, and the same
+construction there gives nothing. Where the two paths first differ in one slot (a different connective outermost, a
+clause one reads and the other leaves whole), that slot is the place, and the pair is what each holds there. Where
+they differ in two slots under one construction, they part ways at that construction: one connective used twice and
+nested two ways ("I left because it was slow because nobody cared") gives nothing, as no score can split it (which is
+why the pick itself is kept).
+
+``option_pairs``: an option stands for every reading merged into it (``menu``'s members). The picked option beats each
+other option offered once: of one member of each, the two paths that part ways deepest (the parting slot with the most
+names; of equals, the earliest picked member, then the earliest other member, in the grammar's order) give the pair,
+by ``pairs``'s rule. So a pick teaches the most specific place the two outlines disagree, never an operator order
+inside one of them that the outlines do not show. An option capped away from the menu was not offered and loses
+nothing. "Keep the statement whole" stands for the bare reading when there is one, else ``WHOLE_PATH``; picked, each
+other option's outermost construction loses to the generated clause filler (``GENERATED``, which keeps no standing:
+nothing wins).
 
 ``choices(kept, counting, grammar)`` are the pairs every build folds (``Grammar.entrench``, Task 10): those of each
 pick under the argument file's hash ``grammar`` whose key still counts.
 
 Where a statement's argument lives: ``argument.json`` (``ARGUMENT``) under the private data directory the caller
 passes, keyed by the caller's key (the reading's codes key), written whole and atomically (``save``). It holds people's
-words, so nothing of it is logged: ``load`` gives ``{}`` for a missing, torn or unparseable file, with one WARNING
-naming the error's type and nothing else.
+words, so nothing of it is logged: ``load`` gives ``{}`` for a missing file (a first run), and ``{}`` with one WARNING
+naming the error's type and nothing else for a torn or unparseable one.
 """
 
 from __future__ import annotations
@@ -69,9 +80,12 @@ __all__ = [
     "WHOLE_PATH",
     "How",
     "Kept",
+    "Option",
+    "SlotPath",
     "choices",
     "load",
     "menu",
+    "option_pairs",
     "pairs",
     "read_statement",
     "save",
@@ -89,8 +103,13 @@ WHOLE = "keep the statement whole"
 MENU = 6
 #: the statement root's one slot
 ROOT_SLOT = "s"
+#: a reading's path: (slot address, construction spec id), the root first (``Alternative.path``)
+SlotPath = tuple[tuple[str, str], ...]
 #: the path of a picked "keep the statement whole": the statement root, its slot left to the generated filler
-WHOLE_PATH: tuple[tuple[str, str], ...] = (("", STATEMENT_ROOT), (ROOT_SLOT, GENERATED))
+WHOLE_PATH: SlotPath = (("", STATEMENT_ROOT), (ROOT_SLOT, GENERATED))
+#: one option of a menu: its outline and its members, the indices into the readings of every reading merged into it,
+#: in the grammar's order (the first stands for it; none for "keep the statement whole" when no reading is bare)
+Option = tuple[Clause, tuple[int, ...]]
 
 #: how a kept argument was chosen: the only reading; picked; the first, because unpicked or cut short
 How = Literal["only", "picked", "first"]
@@ -101,8 +120,10 @@ _HOWS: tuple[How, ...] = ("only", "picked", "first")
 class Kept:
     """One statement's argument as kept under one argument file (``grammar``, its sha256): the outline chosen, how
     (``How``), how many options were shown (0 when nothing was asked), the (winner, loser) pairs of 2d, and for a pick
-    whether the grammar's first reading was the picked one when it was read (``first``) and the picked reading's path;
-    whether the search was cut short; and whether a pick got no answer (``failed``: asked again next time)."""
+    whether the grammar's first reading was the picked one when it was read (``first``) and the path of the earliest
+    reading merged into the picked option (``WHOLE_PATH`` for "keep the statement whole" with no bare reading); whether
+    the search was cut short; and whether the statement is to be read again next time (``failed``: a pick that got no
+    answer, or the grammar's first alternative left out by the reader)."""
 
     grammar: str
     outline: Clause
@@ -115,20 +136,26 @@ class Kept:
     failed: bool = False
 
 
-def menu(readings: Sequence[Walked], words: str) -> list[tuple[Clause, int | None]]:
-    """The options for the statement ``words`` read as ``readings``, each ``(outline, index into readings)``: the
-    outlines in the grammar's order, equal ones merged (the earliest stands), at most ``MENU`` in all, the last always
-    ``bare(words)``, listed once, with the index of the first reading that is bare when there is one, else None."""
+def menu(readings: Sequence[Walked], words: str) -> list[Option]:
+    """The options for the statement ``words`` read as ``readings``, each ``(outline, members)`` (``Option``): the
+    outlines in the grammar's order, equal ones merged into one option whose members are every reading that gives it
+    (the earliest first, and it stands for the option; a reading past the cap that gives a shown outline is a member
+    too), at most ``MENU`` options in all, the last always ``bare(words)``, listed once, whose members are the bare
+    readings (none when no reading is bare)."""
     whole = bare(words)
-    shown: list[tuple[Clause, int | None]] = []
-    whole_at: int | None = None
+    shown: list[tuple[Clause, list[int]]] = []
+    whole_at: list[int] = []
     for index, (steps, _path) in enumerate(readings):
         found = outline(words, steps)
         if found == whole:
-            whole_at = index if whole_at is None else whole_at
-        elif len(shown) < MENU - 1 and all(found != held for held, _ in shown):
-            shown.append((found, index))
-    return [*shown, (whole, whole_at)]
+            whole_at.append(index)
+            continue
+        held = next((members for o, members in shown if o == found), None)
+        if held is not None:
+            held.append(index)
+        elif len(shown) < MENU - 1:
+            shown.append((found, [index]))
+    return [(o, tuple(members)) for o, members in (*shown, (whole, whole_at))]
 
 
 def pairs(
@@ -137,18 +164,44 @@ def pairs(
     """The (winner, loser) pairs of the path ``picked`` against each of ``others``, in their order: where the two part
     ways, the deepest slot address that holds every address at which they differ, the construction each holds there;
     nothing for a path that holds the same construction there, or no difference (see the module docstring)."""
-    mine = dict(picked)
+    return option_pairs([picked], ([other] for other in others))
+
+
+def option_pairs(
+    picked: Sequence[Sequence[tuple[str, str]]],
+    others: Iterable[Sequence[Sequence[tuple[str, str]]]],
+) -> tuple[tuple[str, str], ...]:
+    """The (winner, loser) pairs of the option whose members' paths are ``picked`` against each other option's members'
+    paths in ``others``, in their order, at most one per other option: of one member path of each, the two that part
+    ways deepest (the parting address with the most names; of equals, the earliest picked member, then the earliest
+    other member) give the pair, by ``pairs``'s rule (see the module docstring)."""
     found: list[tuple[str, str]] = []
     for other in others:
-        theirs = dict(other)
-        differ = [a for a in {*mine, *theirs} if mine.get(a) != theirs.get(a)]
-        if not differ:
+        best: tuple[int, str, dict[str, str], dict[str, str]] | None = None
+        for mine in map(dict, picked):
+            for theirs in map(dict, other):
+                at = _parting(mine, theirs)
+                if at is not None and (best is None or _depth(at) > best[0]):
+                    best = (_depth(at), at, mine, theirs)
+        if best is None:
             continue
-        at = _common(differ)
+        _, at, mine, theirs = best
         winner, loser = mine.get(at), theirs.get(at)
         if winner is not None and loser is not None and winner != loser:
             found.append((winner, loser))
     return tuple(found)
+
+
+def _parting(mine: Mapping[str, str], theirs: Mapping[str, str]) -> str | None:
+    """Where two paths (address -> construction) part ways: the deepest address that is, or holds, every address at
+    which they differ; None when they do not differ."""
+    differ = [a for a in {*mine, *theirs} if mine.get(a) != theirs.get(a)]
+    return _common(differ) if differ else None
+
+
+def _depth(address: str) -> int:
+    """How many slot names ``address`` holds (the root's ``""``: none)."""
+    return address.count("/") + 1 if address else 0
 
 
 def _common(addresses: Iterable[str]) -> str:
@@ -166,13 +219,25 @@ def read_statement(reader: Reader, words: str, picker: Picker, grammar: str) -> 
     """The argument kept for the statement ``words`` under the argument file ``grammar`` (its sha256), read on
     ``reader`` and picked by ``picker`` when the grammar has two readings to offer (see the module docstring). Raises
     what ``Reader.argument`` raises (``StaleGrammar``, ``EngineUnavailable``) and what the picker lets out."""
-    readings, cut_short = reader.argument(words)
+    readings, cut_short, first_left_out = reader.argument(words)
+    if first_left_out:
+        return Kept(
+            grammar,
+            bare(words),
+            "first",
+            0,
+            (),
+            None,
+            (),
+            cut_short=cut_short,
+            failed=True,
+        )
     unasked: How = "first" if cut_short else "only"
     if not readings:
         return Kept(grammar, bare(words), unasked, 0, (), None, (), cut_short=cut_short)
     first = outline(words, readings[0][0])
     shown = menu(readings, words)
-    if len(shown) == 1 or (len(shown) == 2 and shown[0][1] == 0):
+    if len(shown) == 1 or (len(shown) == 2 and shown[0][1][:1] == (0,)):
         return Kept(grammar, first, unasked, 0, (), None, (), cut_short=cut_short)
     options = [*(render(found) for found, _ in shown[:-1]), WHOLE]
     at = picker.pick(words, QUESTION, options)
@@ -189,20 +254,20 @@ def read_statement(reader: Reader, words: str, picker: Picker, grammar: str) -> 
             failed=True,
         )
 
-    def path_of(index: int | None) -> tuple[tuple[str, str], ...]:
-        return WHOLE_PATH if index is None else tuple(readings[index][1])
+    def paths(members: Sequence[int]) -> list[SlotPath]:
+        return [tuple(readings[m][1]) for m in members] or [WHOLE_PATH]
 
-    chosen, index = shown[at]
-    path = path_of(index)
-    others = [path_of(i) for k, (_, i) in enumerate(shown) if k != at]
+    chosen, members = shown[at]
+    mine = paths(members)
+    others = [paths(held) for k, (_, held) in enumerate(shown) if k != at]
     return Kept(
         grammar,
         chosen,
         "picked",
         len(shown),
-        pairs(path, others),
-        index == 0,
-        path,
+        option_pairs(mine, others),
+        members[:1] == (0,),
+        mine[0],
         cut_short=cut_short,
     )
 
@@ -223,11 +288,20 @@ def choices(
 
 
 def load(data_dir: Path) -> dict[str, Kept]:
-    """The arguments kept under ``data_dir``: ``{}`` for a missing, torn or unparseable ``ARGUMENT``, with one WARNING
-    naming the error's type (never the file's content)."""
+    """The arguments kept under ``data_dir``: ``{}`` for a missing ``ARGUMENT`` (a first run), and ``{}`` with one
+    WARNING naming the error's type (never the file's content) for a torn or unparseable one."""
     path = Path(data_dir) / ARGUMENT
     try:
-        raw: object = json.loads(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        log.warning(
+            "argument: %s stands for nothing kept (%s)", ARGUMENT, type(exc).__name__
+        )
+        return {}
+    try:
+        raw: object = json.loads(text)
         if not isinstance(raw, dict):
             raise ValueError("the file holds no object")
         return {_key(key): _kept(value) for key, value in raw.items()}  # pyright: ignore[reportUnknownVariableType]

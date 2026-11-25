@@ -20,6 +20,7 @@ from construction_games.argument.outline import (
     Relation,
     bare,
     outline,
+    render,
 )
 from construction_games.argument.read import (
     ARGUMENT,
@@ -31,12 +32,18 @@ from construction_games.argument.read import (
     choices,
     load,
     menu,
+    option_pairs,
     pairs,
     read_statement,
     save,
 )
 from construction_games.interview.kernel_shims import claim_engine
-from construction_games.interview.reader import MAX_PLANNED, Reader
+from construction_games.interview.reader import (
+    MAX_PLANNED,
+    ArgumentReadings,
+    Reader,
+    Walked,
+)
 from construction_games.seed.build import Grammar, build_grammar
 from construction_games.seed.model import SEED_FILE, load_seed
 
@@ -57,6 +64,39 @@ class Scripted:
     def pick(self, text: str, question: str, options: Sequence[str]) -> int | None:
         self.calls.append((text, question, list(options)))
         return self.answer
+
+
+class FakeReader:
+    """A reader whose ``argument`` gives scripted readings, and records the words it was given."""
+
+    def __init__(
+        self,
+        readings: Sequence[Walked],
+        cut_short: bool = False,
+        first_left_out: bool = False,
+    ) -> None:
+        self.found: ArgumentReadings = ArgumentReadings(
+            list(readings), cut_short, first_left_out
+        )
+        self.calls: list[str] = []
+
+    def argument(self, words: str) -> ArgumentReadings:
+        self.calls.append(words)
+        return self.found
+
+
+def kept_by(
+    readings: Sequence[Walked],
+    words: str,
+    answer: int | None,
+    cut_short: bool = False,
+    first_left_out: bool = False,
+) -> tuple[Kept, Scripted]:
+    """``read_statement`` of ``words`` on a ``FakeReader`` of ``readings``, picked by ``Scripted(answer)``."""
+    picker = Scripted(answer)
+    reader = FakeReader(readings, cut_short, first_left_out)
+    kept = read_statement(reader, words, picker, G)  # pyright: ignore[reportArgumentType]
+    return kept, picker
 
 
 # -- without the engine -------------------------------------------------------------------------------------------
@@ -174,26 +214,363 @@ def test_the_menu_ends_with_the_whole_statement_and_holds_at_most_six():
         _reading(words, "perhaps"),
         _reading(words),  # the bare one
         *(_reading(words, f"w{i}") for i in range(6)),
+        _reading(
+            words, "perhaps"
+        ),  # past the cap, but its outline is shown: a member of that option
     ]
     shown = menu(readings, words)
     assert len(shown) == MENU
-    assert [index for _, index in shown] == [0, 2, 4, 5, 6, 3]
-    assert shown[-1] == (bare(words), 3)
+    assert [members for _, members in shown] == [
+        (0, 1),
+        (2, 10),
+        (4,),
+        (5,),
+        (6,),
+        (3,),
+    ]
+    assert shown[-1] == (bare(words), (3,))
     assert [o.marks for o, _ in shown[:2]] == [
         (Mark("hedge", "maybe"),),
         (Mark("hedge", "perhaps"),),
     ]
-    # no bare reading: the whole statement is still last, with no index
+    # no bare reading: the whole statement is still last, with no member
     assert menu(readings[:3], words) == [
-        (outline(words, readings[0][0]), 0),
-        (outline(words, readings[2][0]), 2),
-        (bare(words), None),
+        (outline(words, readings[0][0]), (0, 1)),
+        (outline(words, readings[2][0]), (2,)),
+        (bare(words), ()),
     ]
     # the bare reading first: listed once, last
     assert menu([readings[3], readings[0]], words) == [
-        (outline(words, readings[0][0]), 1),
-        (bare(words), 0),
+        (outline(words, readings[0][0]), (1,)),
+        (bare(words), (0,)),
     ]
+
+
+def _hedge(clause: str, scope: str) -> tuple[str, dict[str, str]]:
+    return (
+        "mark",
+        {
+            "kind": "hedge",
+            "word": "i think",
+            "clause": clause,
+            "scope": scope,
+            "rest": "-",
+        },
+    )
+
+
+def _relation(
+    kind: str, word: str, whole: str, head: str, text: str
+) -> tuple[str, dict[str, str]]:
+    return (
+        "relation",
+        {"kind": kind, "word": word, "whole": whole, "head": head, "text": text},
+    )
+
+
+HEDGED = "I think it works because it is open, but it is slow"
+_AFTER = "it works because it is open, but it is slow"
+#: "but" outermost, the hedge in its head (one member of the but-outermost option)
+BUT_OUT: Walked = (
+    (
+        ("statement", {"text": HEDGED}),
+        _relation(
+            "objection",
+            "but",
+            HEDGED,
+            "I think it works because it is open",
+            "it is slow",
+        ),
+        _hedge("I think it works because it is open", "it works because it is open"),
+        _relation(
+            "reason", "because", "it works because it is open", "it works", "it is open"
+        ),
+    ),
+    (
+        ("", R),
+        ("s", "cx.but"),
+        ("s/h", "op.think"),
+        ("s/h/b", "cx.because"),
+        ("s/h/b/h", "clause"),
+        ("s/h/b/d", "clause"),
+        ("s/d", "clause"),
+    ),
+)
+#: the hedge outermost, then "but", "because" in its head (the other member of the but-outermost option)
+THINK_BUT: Walked = (
+    (
+        ("statement", {"text": HEDGED}),
+        _hedge(HEDGED, _AFTER),
+        _relation(
+            "objection", "but", _AFTER, "it works because it is open", "it is slow"
+        ),
+        _relation(
+            "reason", "because", "it works because it is open", "it works", "it is open"
+        ),
+    ),
+    (
+        ("", R),
+        ("s", "op.think"),
+        ("s/b", "cx.but"),
+        ("s/b/h", "cx.because"),
+        ("s/b/h/h", "clause"),
+        ("s/b/h/d", "clause"),
+        ("s/b/d", "clause"),
+    ),
+)
+#: the hedge outermost, then "because", "but" in its dependent (one member of the because-outermost option)
+THINK_BECAUSE: Walked = (
+    (
+        ("statement", {"text": HEDGED}),
+        _hedge(HEDGED, _AFTER),
+        _relation(
+            "reason", "because", _AFTER, "it works", "it is open, but it is slow"
+        ),
+        _relation(
+            "objection",
+            "but",
+            "it is open, but it is slow",
+            "it is open",
+            "it is slow",
+        ),
+    ),
+    (
+        ("", R),
+        ("s", "op.think"),
+        ("s/b", "cx.because"),
+        ("s/b/h", "clause"),
+        ("s/b/d", "cx.but"),
+        ("s/b/d/h", "clause"),
+        ("s/b/d/d", "clause"),
+    ),
+)
+#: "because" outermost, the hedge in its head, "but" in its dependent (the other member of that option)
+BECAUSE_OUT: Walked = (
+    (
+        ("statement", {"text": HEDGED}),
+        _relation(
+            "reason",
+            "because",
+            HEDGED,
+            "I think it works",
+            "it is open, but it is slow",
+        ),
+        _hedge("I think it works", "it works"),
+        _relation(
+            "objection",
+            "but",
+            "it is open, but it is slow",
+            "it is open",
+            "it is slow",
+        ),
+    ),
+    (
+        ("", R),
+        ("s", "cx.because"),
+        ("s/h", "op.think"),
+        ("s/h/b", "clause"),
+        ("s/d", "cx.but"),
+        ("s/d/h", "clause"),
+        ("s/d/d", "clause"),
+    ),
+)
+
+
+def test_two_options_part_ways_where_their_members_part_deepest():
+    # the earliest member of each option holds the hedge or "but" outermost
+    readings = [BUT_OUT, THINK_BECAUSE, THINK_BUT, BECAUSE_OUT]
+    shown = menu(readings, HEDGED)
+    assert [members for _, members in shown] == [(0, 2), (1, 3), ()]
+    # the two that stand for the options would set "but" against the hedge, which both outlines hold the same
+    assert pairs(BUT_OUT[1], [THINK_BECAUSE[1]]) == (("cx.but", "op.think"),)
+    # an option stands for all its members: the pair is where two of them part deepest, the hedge in both
+    kept, picker = kept_by(readings, HEDGED, 0)
+    assert len(picker.calls) == 1
+    assert kept.pairs == (("cx.but", "cx.because"), ("cx.but", "clause"))
+    assert (kept.path, kept.first) == (BUT_OUT[1], True)
+    assert option_pairs(
+        [BUT_OUT[1], THINK_BUT[1]], [[THINK_BECAUSE[1], BECAUSE_OUT[1]]]
+    ) == (("cx.but", "cx.because"),)
+    # the other option picked: the same place, the other way round; against keep-whole every member parts at the
+    # statement's slot, so the earliest member's outermost construction wins
+    kept, _ = kept_by(readings, HEDGED, 1)
+    assert kept.pairs == (("cx.because", "cx.but"), ("op.think", "clause"))
+    assert (kept.path, kept.first) == (THINK_BECAUSE[1], False)
+    # keep the statement whole: each other option's earliest member's outermost construction loses
+    kept, _ = kept_by(readings, HEDGED, 2)
+    assert kept.pairs == (("clause", "cx.but"), ("clause", "op.think"))
+
+
+NOT_BECAUSE = "I didn't leave because it might be slow"
+#: n't outermost over "because"
+NOT_OUT: Walked = (
+    (
+        ("statement", {"text": NOT_BECAUSE}),
+        (
+            "mark",
+            {
+                "kind": "negation",
+                "word": "n't",
+                "clause": NOT_BECAUSE,
+                "scope": "leave because it might be slow",
+                "rest": "I did",
+            },
+        ),
+        _relation(
+            "reason",
+            "because",
+            "leave because it might be slow",
+            "leave",
+            "it might be slow",
+        ),
+    ),
+    (
+        ("", R),
+        ("s", "op.nt"),
+        ("s/a", "clause"),
+        ("s/b", "cx.because"),
+        ("s/b/h", "clause"),
+        ("s/b/d", "clause"),
+    ),
+)
+_NT_IN_HEAD = (
+    "mark",
+    {
+        "kind": "negation",
+        "word": "n't",
+        "clause": "I didn't leave",
+        "scope": "leave",
+        "rest": "I did",
+    },
+)
+_BECAUSE_OUT = _relation(
+    "reason", "because", NOT_BECAUSE, "I didn't leave", "it might be slow"
+)
+#: "because" outermost, n't in its head: one outline with ``NOT_OUT``
+BECAUSE_OVER_NOT: Walked = (
+    (("statement", {"text": NOT_BECAUSE}), _BECAUSE_OUT, _NT_IN_HEAD),
+    (
+        ("", R),
+        ("s", "cx.because"),
+        ("s/h", "op.nt"),
+        ("s/h/a", "clause"),
+        ("s/h/b", "clause"),
+        ("s/d", "clause"),
+    ),
+)
+#: the same, and "might" read in the dependent
+WITH_MIGHT: Walked = (
+    (
+        ("statement", {"text": NOT_BECAUSE}),
+        _BECAUSE_OUT,
+        _NT_IN_HEAD,
+        (
+            "mark",
+            {
+                "kind": "modal",
+                "word": "might",
+                "clause": "it might be slow",
+                "scope": "be slow",
+                "rest": "it",
+            },
+        ),
+    ),
+    (
+        ("", R),
+        ("s", "cx.because"),
+        ("s/h", "op.nt"),
+        ("s/h/a", "clause"),
+        ("s/h/b", "clause"),
+        ("s/d", "op.might"),
+        ("s/d/a", "clause"),
+        ("s/d/b", "clause"),
+    ),
+)
+
+
+def test_a_pick_credits_what_the_outlines_differ_in_whichever_member_comes_first():
+    seen: list[tuple[list[str], tuple[tuple[str, str], ...]]] = []
+    for readings in (
+        [NOT_OUT, BECAUSE_OVER_NOT, WITH_MIGHT],
+        [BECAUSE_OVER_NOT, NOT_OUT, WITH_MIGHT],
+    ):
+        kept, picker = kept_by(readings, NOT_BECAUSE, 1)
+        [(_, _, options)] = picker.calls
+        seen.append((options, kept.pairs))
+        assert kept.path == WITH_MIGHT[1]
+    assert seen[0] == seen[1]
+    assert seen[0][1] == (("op.might", "clause"), ("cx.because", "clause"))
+
+
+def test_the_cap_boundary_maps_the_picked_option_to_its_reading():
+    words = "it works"
+    readings = [_reading(words, f"w{i}") for i in range(8)] + [_reading(words, "w1")]
+    for at in range(MENU - 1):
+        kept, picker = kept_by(readings, words, at)
+        [(_, _, options)] = picker.calls
+        assert len(options) == MENU and options[at] == render(kept.outline)
+        assert kept.path == readings[at][1]
+        assert kept.outline.marks == (Mark("hedge", f"w{at}"),)
+        assert kept.first is (at == 0)
+        # one pair per other option offered; what the cap left out loses nothing
+        assert len(kept.pairs) == MENU - 1
+        assert not {f"op.w{i}" for i in (5, 6, 7)} & {loser for _, loser in kept.pairs}
+    kept, _ = kept_by(readings, words, MENU - 1)
+    assert (kept.outline, kept.path) == (bare(words), WHOLE_PATH)
+    assert kept.pairs == tuple(("clause", f"op.w{i}") for i in range(MENU - 1))
+
+
+def test_a_reading_merged_away_is_never_a_loser():
+    words = "it works"
+    maybe = _reading(words, "maybe")
+    merged: Walked = (maybe[0], (("", R), ("s", "op.maybe.final")))
+    perhaps = _reading(words, "perhaps")
+    kept, _ = kept_by([maybe, merged, perhaps], words, 1)
+    assert kept.pairs == (("op.perhaps", "op.maybe"), ("op.perhaps", "clause"))
+    kept, _ = kept_by([maybe, merged, perhaps], words, 0)
+    assert kept.pairs == (("op.maybe", "op.perhaps"), ("op.maybe", "clause"))
+    assert kept.path == maybe[1]
+
+
+def test_a_bare_first_reading_and_one_other_option_is_asked():
+    words = "it works"
+    readings = [_reading(words), _reading(words, "maybe")]
+    kept, picker = kept_by(readings, words, 1)
+    [(_, _, options)] = picker.calls
+    assert options == [render(outline(words, readings[1][0])), WHOLE]
+    # keeping it whole agrees with the grammar's first reading, the bare one
+    assert (kept.how, kept.outline, kept.first) == ("picked", bare(words), True)
+    assert kept.path == readings[0][1] and kept.pairs == (("clause", "op.maybe"),)
+    kept, _ = kept_by(readings, words, 0)
+    assert (kept.first, kept.pairs) == (False, (("op.maybe", "clause"),))
+
+
+def test_cut_short_and_no_answer_is_left_unpicked():
+    words = "it works"
+    readings = [_reading(words, "maybe"), _reading(words, "perhaps")]
+    kept, picker = kept_by(readings, words, None, cut_short=True)
+    assert len(picker.calls) == 1
+    assert kept == Kept(
+        G,
+        outline(words, readings[0][0]),
+        "first",
+        3,
+        (),
+        None,
+        (),
+        cut_short=True,
+        failed=True,
+    )
+
+
+def test_a_first_reading_the_reader_left_out_is_read_again():
+    words = "it works"
+    for readings in ([_reading(words, "maybe"), _reading(words, "perhaps")], []):
+        kept, picker = kept_by(readings, words, 0, first_left_out=True)
+        assert picker.calls == []
+        assert kept == Kept(G, bare(words), "first", 0, (), None, (), failed=True)
+    kept, _ = kept_by([], words, 0, cut_short=True, first_left_out=True)
+    assert (kept.how, kept.cut_short, kept.failed) == ("first", True, True)
 
 
 def _kept(grammar: str, how: str, *pairs_: tuple[str, str]) -> Kept:
@@ -247,13 +624,13 @@ def test_a_torn_file_stands_for_nothing_kept(
         [record] = caplog.records
         assert record.levelno == logging.WARNING
         assert "trust" not in record.getMessage() and "k1" not in record.getMessage()
+        assert record.getMessage().startswith(f"argument: {ARGUMENT} stands for")
+    # a missing file is a first run: nothing kept, nothing logged
     path.unlink()
     caplog.clear()
-    with caplog.at_level(logging.WARNING, logger="construction_games.argument.read"):
+    with caplog.at_level(logging.DEBUG, logger="construction_games.argument.read"):
         assert load(tmp_path) == {}
-    assert [r.getMessage() for r in caplog.records] == [
-        f"argument: {ARGUMENT} stands for nothing kept (FileNotFoundError)"
-    ]
+    assert caplog.records == []
 
 
 # -- on the engine: the built seed grammar, the argument file installed --------------------------------------------
@@ -291,7 +668,7 @@ def test_one_reading_is_kept_without_a_question(reader: Reader, picker: Scripted
     kept = read_statement(reader, "it is open", picker, G)
     assert kept == Kept(G, bare("it is open"), "only", 0, (), None, ())
     # many readings, one outline: the operators' orders are one option, so nothing is asked either
-    readings, _ = reader.argument("it would not scale")
+    readings = reader.argument("it would not scale").readings
     assert len(readings) > 1
     kept = read_statement(reader, "it would not scale", picker, G)
     assert (kept.how, kept.offered, kept.pairs) == ("only", 0, ())
@@ -357,7 +734,7 @@ def test_a_statement_a_form_also_reads_goes_through_the_statement_root(
 
 @pytest.mark.needs_fcg
 def test_no_answer_or_an_index_outside_the_menu_is_left_unpicked(reader: Reader):
-    readings, _ = reader.argument(NESTING)
+    readings = reader.argument(NESTING).readings
     first = outline(NESTING, readings[0][0])
     for answer in (None, 3, 99, -1):
         picker = Scripted(answer)
@@ -373,7 +750,7 @@ def test_marks_alone_and_a_question_have_a_bare_outline(
     long = "it works for me, " * 15 + "and that is all"
     assert len(long) > MAX_PLANNED
     for words in ("?!", "is it open?", long):
-        assert reader.argument(words) == ([], False)
+        assert reader.argument(words) == ArgumentReadings([], False, False)
         kept = read_statement(reader, words, picker, G)
         assert kept == Kept(G, bare(words), "only", 0, (), None, ()), words
     assert picker.calls == []

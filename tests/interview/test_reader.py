@@ -23,7 +23,13 @@ from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import pytest
-from memory_kernel.runtime.api import Runtime, TurnPlan, unread_plan
+from memory_kernel.runtime.api import (
+    Alternative,
+    Alternatives,
+    Runtime,
+    TurnPlan,
+    unread_plan,
+)
 from memory_kernel.runtime.api import default_registry
 from memory_kernel.runtime.catalogue import parse_catalogue
 from memory_kernel.runtime.constructions import spec_id
@@ -35,6 +41,7 @@ from memory_kernel.runtime.store import ConstructionStore
 from memory_kernel.runtime.teach import TeachRequest, confirm, teach
 
 from construction_games import guards
+from construction_games.argument import STATEMENT_ROOT
 from construction_games.interview.kernel_shims import (
     StaleGrammar,
     claim_engine,
@@ -45,6 +52,7 @@ from construction_games.interview.reader import (
     MAX_PLANNED,
     MAX_RESUMES,
     AnswerForm,
+    ArgumentReadings,
     EngineUnavailable,
     Reader,
     split_long,
@@ -99,7 +107,8 @@ StepAndArgs = tuple[str, Mapping[str, object]]
 class Walk:
     """What the stub's kernel makes of a sentence that needs tools: a reading (``applied``; ``complete``) whose plan
     pends ``steps[0]``, a ``(tool, args)``; each resume of that plan pends the next step, and after the last one the
-    plan's status is ``last``. One walk serves any number of plans, each by its id."""
+    plan's status is ``last``. One walk serves any number of plans, each by its id. A resume raises ``error`` when one
+    is given; every plan carries ``diagnostics``."""
 
     def __init__(
         self,
@@ -107,15 +116,19 @@ class Walk:
         last: str = "answered",
         complete: bool = True,
         applied: tuple[str, ...] = ("taught.t0", "np-bare"),
+        error: Exception | None = None,
+        diagnostics: tuple[str, ...] = (),
     ) -> None:
         self.steps: tuple[StepAndArgs, ...] = steps
         self.last: str = last
         self.complete: bool = complete
         self.applied: tuple[str, ...] = applied
+        self.error: Exception | None = error
+        self.diagnostics: tuple[str, ...] = diagnostics
         self._open: dict[str, tuple[TurnPlan, int]] = {}
 
     def plan(self, turn: Turn) -> TurnPlan:
-        base = unread_plan("stub", turn, [])
+        base = unread_plan("stub", turn, list(self.diagnostics))
         reading = {
             **base.reading,
             "applied": list(self.applied),
@@ -125,6 +138,8 @@ class Walk:
         return self._at(replace(base, reading=reading), 0)
 
     def resume(self, plan_id: str) -> TurnPlan:
+        if self.error is not None:
+            raise self.error
         base, index = self._open[plan_id]
         return self._at(base, index + 1)
 
@@ -181,8 +196,10 @@ class StubRuntime:
     """A runtime whose ``plan`` records each call and answers a bare reply its base rows read, with the reply frame a
     kernel plan carries (``replying``: the rows as written, 2.0.1's reading; ``BASE_REPLIES``) unless ``replies`` is
     False; any other text with ``walk`` when one
-    is given, else with ``answer(turn)``, unread by default, or it raises ``error``. Its ``resume`` records each call
-    and moves the walk on, or raises ``resume_error``. Its store is real and empty; its engine is a ``FakeEngine``."""
+    is given, else with ``answer(turn)``, unread by default, or it raises ``error``. Its ``alternatives`` records each
+    call and gives one alternative per ``(walk, path)`` of ``alternatives`` (cut short when ``cut_short``), or raises
+    ``alternatives_error``. Its ``resume`` records each call and moves the walk on (an alternative's own walk for its
+    plan), or raises ``resume_error``. Its store is real and empty; its engine is a ``FakeEngine``."""
 
     def __init__(
         self,
@@ -202,9 +219,27 @@ class StubRuntime:
         self.resume_error: Exception | None = None
         self.calls: list[tuple[Turn, int]] = []
         self.resumes: list[tuple[str, list[dict[str, object]]]] = []
+        self.alternatives_found: list[tuple[Walk, tuple[tuple[str, str], ...]]] = []
+        self.alternatives_error: Exception | None = None
+        self.cut_short: bool = False
+        self.searched: list[tuple[Turn, str | None]] = []
+        self._routes: dict[str, Walk] = {}
 
     def start(self) -> None:
         pass
+
+    async def alternatives(
+        self, turn: Turn, *, through: str | None = None, **_: object
+    ) -> Alternatives:
+        self.searched.append((turn, through))
+        if self.alternatives_error is not None:
+            raise self.alternatives_error
+        found: list[Alternative] = []
+        for walk, path in self.alternatives_found:
+            plan = walk.plan(turn)
+            self._routes[plan.plan_id] = walk
+            found.append(Alternative(plan=plan, path=path))
+        return Alternatives(found=tuple(found), cut_short=self.cut_short)
 
     async def plan(self, turn: Turn, *, window: int = 5, **_: object) -> TurnPlan:
         self.calls.append((turn, window))
@@ -223,9 +258,10 @@ class StubRuntime:
         self.resumes.append((plan_id, [dict(result) for result in results]))
         if self.resume_error is not None:
             raise self.resume_error
-        if self.walk is None:
+        walk = self._routes.get(plan_id, self.walk)
+        if walk is None:
             raise AssertionError("the stub never pended a step")
-        return self.walk.resume(plan_id)
+        return walk.resume(plan_id)
 
 
 @pytest.fixture
@@ -742,6 +778,177 @@ def test_an_engine_error_out_of_plan_raises_engine_unavailable():
         _ = read_with(runtime, "the secret words are too slow")
     assert "secret" not in str(raised.value)
     assert (raised.value.__cause__, raised.value.__context__) == (None, None)
+
+
+# -- a statement's argument (``Reader.argument``) on the stub ------------------------------------------------------
+
+#: the statement every stub alternative reads (its words must never reach a message or a log record)
+SECRET = "the secret words are open"
+NOT_STEP: StepAndArgs = (
+    "mark",
+    {"kind": "negation", "word": "not", "clause": SECRET, "scope": "open", "rest": "-"},
+)
+
+
+def _path(cxn: str) -> tuple[tuple[str, str], ...]:
+    """A made-up path through the statement root (the stub does not check a path against its steps)."""
+    return (("", STATEMENT_ROOT), ("s", cxn))
+
+
+def _statement(*more: StepAndArgs, **options: Any) -> Walk:
+    """A walk of ``SECRET`` through the statement root: its statement step, then ``more``."""
+    return Walk(("statement", {"text": SECRET}), *more, **options)
+
+
+def argued(runtime: StubRuntime, words: str = SECRET) -> ArgumentReadings:
+    reader = reader_of(runtime)
+    try:
+        return reader.argument(words)
+    finally:
+        reader.close()
+
+
+def test_argument_reads_every_alternative_through_the_statement_root():
+    runtime = StubRuntime()
+    runtime.alternatives_found = [
+        (_statement(), _path("clause")),
+        (_statement(NOT_STEP), _path("op.not")),
+    ]
+    runtime.cut_short = True
+    statement = ("statement", {"text": SECRET})
+    assert argued(runtime) == ArgumentReadings(
+        [
+            ((statement,), _path("clause")),
+            ((statement, (NOT_STEP[0], dict(NOT_STEP[1]))), _path("op.not")),
+        ],
+        True,
+        False,
+    )
+    [(turn, through)] = runtime.searched
+    assert through == STATEMENT_ROOT
+    assert (turn.text, turn.speaker, turn.chat_id) == (SECRET, "person", "interview")
+    assert runtime.calls == []  # nothing was planned: the turn's read is not used
+    assert runtime.record_standing is False
+
+
+def test_argument_leaves_out_a_refused_a_spent_and_a_foreign_reading():
+    runtime = StubRuntime()
+    runtime.alternatives_found = [
+        (_statement(NOT_STEP), _path("op.not")),
+        # an argument the kernel left None (an earlier tool's result): the step is refused
+        (_statement(("mark", {"kind": "negation", "clause": None})), _path("r1")),
+        # a tool the reader does not know: refused
+        (_statement(("delete", {"text": "x"})), _path("r2")),
+        # still waiting after MAX_RESUMES resumes
+        (_statement(*[NOT_STEP] * MAX_RESUMES), _path("r3")),
+        # a state-change step walks to its end, but is no argument step
+        (_statement(("hold", {"about": "it", "text": "open"})), _path("r4")),
+        # the control: one step fewer is walked to its end
+        (_statement(*[NOT_STEP] * (MAX_RESUMES - 1)), _path("op.many")),
+        (_statement(), _path("clause")),
+    ]
+    found = argued(runtime)
+    assert [path for _, path in found.readings] == [
+        _path("op.not"),
+        _path("op.many"),
+        _path("clause"),
+    ]
+    assert len(found.readings[1][0]) == MAX_RESUMES
+    assert (found.cut_short, found.first_left_out) == (False, False)
+
+
+def test_argument_leaves_out_a_walk_that_raises_and_names_only_its_type(
+    caplog: pytest.LogCaptureFixture,
+):
+    runtime = StubRuntime()
+    runtime.alternatives_found = [
+        (_statement(NOT_STEP), _path("op.not")),
+        (_statement(NOT_STEP, error=ValueError(f"answered {SECRET!r}")), _path("r1")),
+        (_statement(), _path("clause")),
+    ]
+    with caplog.at_level(logging.WARNING):
+        found = argued(runtime)
+    assert [path for _, path in found.readings] == [_path("op.not"), _path("clause")]
+    assert found.first_left_out is False
+    [record] = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert "ValueError" in record.getMessage()
+    assert "secret" not in record.getMessage()
+    assert record.exc_info is None
+
+
+def test_argument_says_when_the_grammars_first_reading_was_left_out():
+    runtime = StubRuntime()
+    refused = _statement(("mark", {"kind": "negation", "clause": None}))
+    runtime.alternatives_found = [
+        (refused, _path("r0")),
+        (_statement(NOT_STEP), _path("op.not")),
+    ]
+    found = argued(runtime)
+    assert [path for _, path in found.readings] == [_path("op.not")]
+    assert found.first_left_out is True
+    # every reading left out, while the kernel found some
+    runtime.alternatives_found = [
+        (refused, _path("r0")),
+        (_statement(NOT_STEP, error=ValueError("x")), _path("r1")),
+    ]
+    assert argued(runtime) == ArgumentReadings([], False, True)
+    # the kernel found none
+    runtime.alternatives_found = []
+    assert argued(runtime) == ArgumentReadings([], False, False)
+
+
+def test_argument_an_engine_failure_diagnostic_raises_engine_unavailable(
+    caplog: pytest.LogCaptureFixture,
+):
+    runtime = StubRuntime()
+    runtime.alternatives_found = [
+        (_statement(), _path("clause")),
+        (
+            _statement(diagnostics=(f"runtime engine: answered {SECRET!r}",)),
+            _path("op.not"),
+        ),
+    ]
+    with caplog.at_level(logging.WARNING), pytest.raises(EngineUnavailable) as raised:
+        _ = argued(runtime)
+    assert "RuntimeEngineError" in str(raised.value)
+    assert "secret" not in str(raised.value)
+    [record] = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert "RuntimeEngineError" in record.getMessage()
+    assert "secret" not in record.getMessage()
+    assert (raised.value.__cause__, raised.value.__context__) == (None, None)
+
+
+def test_argument_an_engine_error_raises_engine_unavailable_with_no_trace():
+    # out of the search
+    runtime = StubRuntime()
+    runtime.alternatives_error = RuntimeEngineError(f"answered {SECRET!r}")
+    with pytest.raises(EngineUnavailable, match="RuntimeEngineError") as raised:
+        _ = argued(runtime)
+    assert "secret" not in str(raised.value)
+    assert (raised.value.__cause__, raised.value.__context__) == (None, None)
+    # out of a resume of one alternative: not a reading left out, the engine failed
+    runtime = StubRuntime()
+    runtime.alternatives_found = [
+        (_statement(), _path("clause")),
+        (
+            _statement(NOT_STEP, error=RuntimeEngineError(f"answered {SECRET!r}")),
+            _path("op.not"),
+        ),
+    ]
+    with pytest.raises(EngineUnavailable, match="RuntimeEngineError") as raised:
+        _ = argued(runtime)
+    assert "secret" not in str(raised.value)
+    assert (raised.value.__cause__, raised.value.__context__) == (None, None)
+
+
+def test_argument_of_words_the_reader_never_plans_searches_nothing():
+    runtime = StubRuntime()
+    runtime.alternatives_found = [(_statement(), _path("clause"))]
+    long = "it works for me, " * 15 + "and that is all"
+    assert len(long) > MAX_PLANNED
+    for words in ("is it open?", "?!", "", long):
+        assert argued(runtime, words) == ArgumentReadings([], False, False), words
+    assert runtime.searched == []
 
 
 def test_a_failure_of_the_readers_own_loop_raises(
