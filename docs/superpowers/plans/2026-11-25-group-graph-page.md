@@ -79,8 +79,8 @@ single-file libraries put inline by the server and allowed by hash; `pytest` and
     - `"thick"`: `THICK`.
   - `GET /api/graph` → `200` and `group_graph(snapshot)`; with no analysis `200` and `{"notice": NOT_ANALYSED}`
     (as `/api/map` does today).
-  - `POST /api/ask`: each record of the reply gains `"nodes"`: the sorted distinct `node_id` of the columns of its
-    finding's `cells`.
+  - `POST /api/ask`: the reply gains `"nodes"`, a list parallel to its `references`, `sentences` and `readings`
+    (as built in Task 1): `nodes[i]` is the sorted distinct `node_id` of the columns of record i's finding's `cells`.
   - `/api/map` and `snapshot.places` stay in this task (Task 3 removes the page's use of the route).
 
 - [ ] **Step 1: Write the failing tests** in `tests/analysis/test_graph.py`, on a table built by the helpers the
@@ -145,7 +145,7 @@ single-file libraries put inline by the server and allowed by hash; `pytest` and
   `study report` prints), `tests/web/test_pages.py`, `tests/web/test_server.py`, `tests/web/page_fns.test.mjs`
 
 **Interfaces:**
-- Consumes: Task 1's `/api/graph` and records' `nodes`; Task 2's tokens and `header`; `page.js`'s `tidy` and the
+- Consumes: Task 1's `/api/graph` and the ask reply's `nodes` (parallel to `references`: `nodes[i]` for record i); Task 2's tokens and `header`; `page.js`'s `tidy` and the
   curve drawing of a person's view; `card(row, words)` for a reading's card (kind, words, mark tags, relation lines,
   sentiment); the vendored `GlitchedWriter` global (a classic script: add its marker to `ask.html`).
 - Produces, in `page.js` (pure, tested under `node --test`):
@@ -156,7 +156,7 @@ single-file libraries put inline by the server and allowed by hash; `pytest` and
     comes before its children (what `tidy` needs).
   - `function marks(holders, of)` → the string of filled and empty marks for a count (`"●●○"` for 2 of 3; at most
     12 marks, then the number alone carries it).
-  - `function lit(records)` → the set of node ids the records of an answer name.
+  - `function lit(nodes)` → the set of node ids an answer's `nodes` lists name.
   - `const SPINNER`: the interval and frames of one spinner of cli-spinners 3.4.0, with the comment the vendor
     README asks for.
   - `function decode(node, text)`: writes `text` into `node` with Glitched Writer (`html: false`,
@@ -166,7 +166,7 @@ single-file libraries put inline by the server and allowed by hash; `pytest` and
   and the panel, staying in view, at the right, the question box at the panel's top; under 1000 px the question
   box, the graph as an indented list of the same buttons, then the panel's content. A node is a `button`
   (`aria-pressed` for the selected one, its accessible name its kind, label and "n of m people"). Pressing it shows
-  its readings in the panel. An answer shows its account and records in the panel, marks the nodes of `lit(records)`
+  its readings in the panel. An answer shows its account and records in the panel, marks the nodes of `lit(answer.nodes)`
   (a class and a visually hidden word, not colour alone), marks a paragraph's or record's nodes while it is pointed
   at or focused, and a pressed lit node brings its record into view. While the agent writes, the spinner turns
   beside "The group's agent is writing" (a live region says it once; the frames are `aria-hidden`).
