@@ -265,10 +265,14 @@ def ask_script() -> str:
 
 
 def test_the_group_page_shows_a_reading_as_the_shared_card_with_its_sentiment_in_a_tag():
-    """A person's reading under a record is the shared card (the kind of its place, the words in quotation marks),
-    with its sentiment written in a tag; a reading with no sentiment coded has no tag, as before."""
+    """A person's reading under a record is the shared card (the kind of its place, the words in quotation marks, and
+    the argument the analysis kept for them, which the card shows), with its sentiment written in a tag; a reading
+    with no sentiment coded has no tag, as before."""
     script = ask_script()
-    assert "card({ state: reading.state, words: reading.words }, GROUP_WORDS)" in script
+    assert (
+        "card({ state: reading.state, words: reading.words, argument: reading.argument }, GROUP_WORDS)"
+        in script
+    )
     assert 'className: "card' not in script
     assert 'class="card' not in (server.HERE / "ask.html").read_text(encoding="utf-8")
     tagged = (
@@ -276,6 +280,35 @@ def test_the_group_page_shows_a_reading_as_the_shared_card_with_its_sentiment_in
         + r"text: reading\.sentiment \}\)\);"
     )
     assert re.search(tagged, script)
+
+
+def test_a_statements_argument_on_its_card_adds_no_colour_and_no_width():
+    """The argument's styles (spec 2f) name no colour of their own: the tags are the shared ``.tag`` in the soft tone
+    (a mark is no kind of statement), a relation's lead words are in its kind's tone (``.kind-<kind>`` on its line,
+    from the seven kinds), and nothing sets a width; a line's clause wraps (``overflow-wrap``)."""
+    css = (server.HERE / "page.css").read_text(encoding="utf-8")
+    block = css[
+        css.index("/* a statement's argument on its card") : css.index(
+            ".card .relation .lead"
+        )
+    ]
+    block += re.search(r"\.card \.relation \.lead \{[^}]*\}", css).group(0)  # pyright: ignore[reportOptionalMemberAccess]
+    assert not re.search(r"#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(", block)
+    assert set(re.findall(r"var\((--[\w-]+)\)", block)) == {"--soft", "--tone"}
+    assert not re.search(
+        r"(?<![-\w])(?:min-)?width\s*:\s*[1-9]", block
+    )  # min-width: 0 lets a part shrink
+    assert re.search(r"\.card \.marks \{ --tone: var\(--soft\);", block)
+    assert re.search(r"\.card \.relation \{[^}]*overflow-wrap: anywhere;", block)
+    assert re.search(r"\.card \.head \{[^}]*flex-wrap: wrap;", block)
+    shared = (server.HERE / "page.js").read_text(encoding="utf-8")
+    assert 'className: "tag"' in shared
+
+
+def test_the_interview_page_shows_no_card_and_so_no_argument():
+    """The interview page is the conversation, not the analysis: it builds no card and reads no argument."""
+    script = interview_script()
+    assert "card(" not in script and "argument" not in script
 
 
 def test_each_sentiment_has_a_tone_of_its_own_in_both_colour_schemes():

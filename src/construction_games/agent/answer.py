@@ -20,9 +20,11 @@ paragraphs on how the group understands the topics, each naming the records it r
 3. The records are the answer's ``sentences`` (``render``), each with its reference at the same place in
    ``references``: every record, whatever the answerer writes; and under each, at the same place in ``readings``, the
    readings it counts (``harness.readings_of``), each the kind of its place (``state``: a record can rest on several
-   places), the person's words and the sentiment, no pseudonym and no id.
+   places), the person's words and the sentiment, and its argument when one was kept that is not bare
+   (``harness.argument_row``, spec 2f; no field otherwise), no pseudonym and no id.
 4. The answerer is given a ``Brief`` (``brief``: the question, each record's reference, kind, sentence and readings,
-   each reading as its person's pseudonym, its sentiment and the person's words, at most ``BRIEF_READINGS`` of them
+   each reading as its person's pseudonym, its sentiment, the person's words and their argument as text
+   (``harness.argument_text``), at most ``BRIEF_READINGS`` of them
    and then how many more, so the brief stays bounded as the study grows; the seed categories the records name
    with label and claim, their quotations each with its number, and ``COUNTED``) and returns ``Draft``s: paragraphs,
    each a text, the references it rests on, and the numbers of the quotations it chooses. The real answerer is a model
@@ -62,6 +64,8 @@ from construction_games.agent.harness import (
     Ground,
     MenuEntry,
     Quotation,
+    Reading,
+    argument_row,
     bounded,
     brief,
     check,
@@ -123,7 +127,9 @@ and each claim says what its label holds; a label with no claim came from what t
 
 The readings are the people's own words: describe what they think and how each reasons from them. You may quote a \
 person's words exactly, in double quotation marks, attributed only as "one person" or "another", never by the \
-pseudonym. Do not invent words for anyone.
+pseudonym. Do not invent words for anyone. Where a reading carries an argument, the indented lines under its quotation \
+are the grammar's reading of it, as are the marks after the quotation: the negations, modals and hedges it found, and \
+the reasons, conditions, objections and examples inside it.
 
 Rest every paragraph on records and name them: put the references of the records it rests on in its reference field, \
 never in its text. Use numbers only as the records give them, keep the words up to wherever a record has them, and \
@@ -172,7 +178,8 @@ class Answer:
     """An answer: every record's rendered sentence, how many paragraphs were dropped, the activation record, each
     sentence's opaque reference (same order), the account (the paragraphs kept), the fixed line of what every number
     counts (``COUNTED``), to show under the answer, and under each record (same order) the readings it counts, each
-    as the kind of its place (``state``), the person's words and the sentiment (no pseudonym, no id)."""
+    as the kind of its place (``state``), the person's words, the sentiment and its argument when it has one
+    (``_shown``; no pseudonym, no id)."""
 
     sentences: list[str]
     dropped: int
@@ -180,7 +187,7 @@ class Answer:
     references: list[str] = field(default_factory=list)
     account: list[Paragraph] = field(default_factory=list)
     counted: str = COUNTED
-    readings: list[list[dict[str, str | None]]] = field(default_factory=list)
+    readings: list[list[dict[str, object]]] = field(default_factory=list)
 
 
 def activation(grammar_hash: str, stated: Mapping[str, Finding]) -> dict[str, object]:
@@ -258,13 +265,23 @@ def answer(
         references=list(records),
         account=account,
         readings=[  # every reading a record counts, though the writer was given at most BRIEF_READINGS of them
-            [
-                {"state": x.state, "words": x.words, "sentiment": x.sentiment}
-                for x in readings_of(r, ground)
-            ]
-            for r in records.values()
+            [_shown(x) for x in readings_of(r, ground)] for r in records.values()
         ],
     )
+
+
+def _shown(reading: Reading) -> dict[str, object]:
+    """A reading as the page shows it under a record: the kind of its place, the person's words and the sentiment;
+    then its argument (``argument_row``), only when it has one that is not bare, so a bare reading is as it was."""
+    shown: dict[str, object] = {
+        "state": reading.state,
+        "words": reading.words,
+        "sentiment": reading.sentiment,
+    }
+    argued = argument_row(reading.argument)
+    if argued is not None:
+        shown["argument"] = argued
+    return shown
 
 
 def _chosen(

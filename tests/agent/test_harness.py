@@ -25,6 +25,7 @@ from construction_games.agent.harness import (
     Quotation,
     Reading,
     Said,
+    argument_row,
     bounded,
     brief,
     check,
@@ -40,6 +41,8 @@ from construction_games.analysis.findings import KINDS, Finding, all_findings
 from construction_games.analysis.snapshot import readings
 from construction_games.analysis.table import Session, build_table
 from construction_games.analysis.words import words
+from construction_games.argument.outline import Clause, Mark, Relation, bare
+from construction_games.argument.outline import render as render_outline
 from construction_games.interview.log import Event
 from construction_games.interview.schema import Status
 from construction_games.interview.state import squash
@@ -895,6 +898,134 @@ def test_the_brief_carries_under_each_record_the_readings_it_counts():
     assert brief("q", {"r1": found}, alone, "c").records[0].readings == (
         Said("P1", "neutral", "it is cheap to run"),
     )
+
+
+#: the spec's example (2f), invented: "not" and "would" on the statement, a condition inside it with its own "could"
+TRUST = "I would not trust it if one company could change the rules"
+TRUSTED = Clause(
+    TRUST,
+    (Mark("modal", "would"), Mark("negation", "not")),
+    (
+        Relation(
+            "condition",
+            "if",
+            Clause("one company could change the rules", (Mark("modal", "could"),), ()),
+        ),
+    ),
+)
+
+
+def test_a_reading_with_an_argument_is_given_with_its_lines_and_a_bare_one_with_none():
+    """Beside a reading's words the answerer is given its argument as ``outline.render`` writes it (the words in
+    quotation marks with the statement's marks, then an indented line per inner relation): its lines, and no id, no
+    score, no construction. A reading with no argument kept, or a bare one, is given none (``""``)."""
+    record_ = record(PLAIN)
+    row, (topic, state, category) = record_.cells[0]
+    argued = Reading(row, "P1", topic, state, category, "neutral", TRUST, TRUSTED)
+    plain = Reading(row, "P2", topic, state, category, None, "it is plain")
+    whole = Reading(
+        row, "P3", topic, state, category, None, "kept whole", bare("kept whole")
+    )
+    ground = replace(GROUND, readings=(argued, plain, whole))
+    [offer] = brief("a question", {"r1": record_}, ground, "what is counted").records
+    assert offer.readings == (
+        Said("P1", "neutral", TRUST, render_outline(TRUSTED)),
+        Said("P2", None, "it is plain"),
+        Said("P3", None, "kept whole"),
+    )
+    assert offer.readings[0].argument.split("\n") == [
+        f"“{TRUST}” · would (modal) · not (negation)",
+        "  if (condition): “one company could change the rules” · could (modal)",
+    ]
+    assert offer.readings[1].argument == offer.readings[2].argument == ""
+    assert "cx" not in repr(offer) and row not in repr(offer)
+
+
+def test_the_brief_stays_bounded_when_its_readings_carry_arguments():
+    """The bound on what the answerer is given holds with arguments: at most ``BRIEF_READINGS`` readings under a
+    record, each with its own argument, then how many more."""
+    record_ = record(PLAIN)
+    row, (topic, state, category) = record_.cells[0]
+    many = tuple(
+        Reading(row, f"P{n}", topic, state, category, None, TRUST, TRUSTED)
+        for n in range(1, 12)
+    )
+    [offer] = brief("q", {"r1": record_}, replace(GROUND, readings=many), "c").records
+    assert len(offer.readings) == harness.BRIEF_READINGS == 8
+    assert offer.more == 3
+    assert all(said.argument == render_outline(TRUSTED) for said in offer.readings)
+
+
+def test_a_page_is_sent_an_argument_in_the_persons_own_words_and_nothing_for_a_bare_one():
+    """What a page is sent of a reading's argument (``argument_row``): its marks, each its kind and the person's own
+    writing of its word (``not`` for any negation), negations first, then modals, then hedges; its relations, each its
+    kind, the connective as the person wrote it, its clause's words, marks and relations. No id, no score, no key, no
+    construction, no slot. None when no argument was kept or it is bare."""
+    assert argument_row(None) is None
+    assert argument_row(bare(TRUST)) is None
+    assert argument_row(TRUSTED) == {
+        "marks": [
+            {"kind": "negation", "word": "not"},
+            {"kind": "modal", "word": "would"},
+        ],
+        "relations": [
+            {
+                "kind": "condition",
+                "word": "if",
+                "words": "one company could change the rules",
+                "marks": [{"kind": "modal", "word": "could"}],
+                "relations": [],
+            }
+        ],
+    }
+    said = "I think it Won’t last, Because nobody Could check it, For instance the fees"
+    reason = "nobody Could check it, For instance the fees"
+    nested = Clause(
+        said,
+        (Mark("hedge", "i think"), Mark("negation", "n’t")),
+        (
+            Relation(
+                "reason",
+                "because",
+                Clause(
+                    reason,
+                    (Mark("modal", "could"), Mark("negation", "nobody")),
+                    (Relation("example", "for instance", Clause("the fees", (), ())),),
+                ),
+            ),
+        ),
+    )
+    shown = argument_row(nested)
+    assert shown == {
+        "marks": [
+            {"kind": "negation", "word": "not"},
+            {"kind": "hedge", "word": "I think"},
+        ],
+        "relations": [
+            {
+                "kind": "reason",
+                "word": "Because",
+                "words": reason,
+                "marks": [
+                    {"kind": "negation", "word": "not"},
+                    {"kind": "modal", "word": "Could"},
+                ],
+                "relations": [
+                    {
+                        "kind": "example",
+                        "word": "For instance",
+                        "words": "the fees",
+                        "marks": [],
+                        "relations": [],
+                    }
+                ],
+            }
+        ],
+    }
+    assert argument_row(Clause("only a mark", (Mark("modal", "may"),), ())) == {
+        "marks": [{"kind": "modal", "word": "may"}],
+        "relations": [],
+    }
 
 
 def test_a_record_that_no_longer_rechecks_does_not_stand():

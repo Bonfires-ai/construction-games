@@ -149,10 +149,10 @@ function linking(from, marks) {
 }
 
 /* a person's reading under a record: the shared card, in the kind of the place it was read at, the person's words in
-   quotation marks; its sentiment written in a tag of its tone (no tag when none was coded; one the page does not know
-   is in the neutral tone); no name */
+   quotation marks, with their argument where the analysis kept one (the card shows it); its sentiment written in a
+   tag of its tone (no tag when none was coded; one the page does not know is in the neutral tone); no name */
 function spoken(reading) {
-  const shown = card({ state: reading.state, words: reading.words }, GROUP_WORDS);
+  const shown = card({ state: reading.state, words: reading.words, argument: reading.argument }, GROUP_WORDS);
   if (reading.sentiment) shown.append(el("span", { className: "tag sentiment-" + (SENTIMENT_TONES[reading.sentiment] || "neutral"), text: reading.sentiment }));
   return el("li", {}, shown);
 }

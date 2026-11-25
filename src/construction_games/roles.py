@@ -405,7 +405,8 @@ class ModelAnswerer:
 
 
 def _record(offer: Offer) -> dict[str, object]:
-    """One record as the writer is sent it: its reference, kind, sentence and readings, then, when the brief cut its
+    """One record as the writer is sent it: its reference, kind, sentence and readings (each its pseudonym, sentiment
+    and words, then its argument's lines when it has any: ``agent.harness.argument_text``), then, when the brief cut its
     readings, one line saying how many more it counts (a count)."""
     sent: dict[str, object] = {
         "reference": offer.reference,
@@ -413,6 +414,7 @@ def _record(offer: Offer) -> dict[str, object]:
         "sentence": offer.sentence,
         "readings": [
             {"person": r.person, "sentiment": r.sentiment, "words": r.words}
+            | ({"argument": r.argument} if r.argument else {})
             for r in offer.readings
         ],
     }

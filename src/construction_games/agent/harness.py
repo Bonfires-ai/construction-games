@@ -60,17 +60,26 @@ category ids to quotations, each with its work and passage), today ``seed_quotat
 **What the answerer is given** (``Brief``, built by ``brief``): the question; per record (``Offer``) its opaque
 reference, its kind, the sentence the harness renders for it, and the readings it counts (``readings_of``: those of
 its cells, or for readings no category reads the uncategorised ones of its place), each as its person's pseudonym
-(``P<n>``, stable inside the snapshot only), its sentiment and the person's words (``Said``); the seed categories the
-records name (``Claim``), each once in the order the records name them, with its label and its claim; the quotations of
-those records, each once, in one list, each sent with its number from 0 (``Numbered``) and the label it is for, its
-work and its passage; and the fixed line of what a count covers. A batch category has no claim and cites no work: its
-label is in the sentences, and nothing more of it is given. People's words are given (an operator's decision of
-2026-11-20: the agent reads what people said, without ids, and may paraphrase and quote it). No finding id (a
-viewpoint's is its members' row ids; the others hold seed category ids), no row id, no person id, no session id, no
-category id and no slot leave the module. A record is offered only when it rechecks against the table (``rechecks``,
-over ``analysis.findings.recheck``); one that does not is neither offered nor shown. A recheck that raises is a fault,
-not a mismatch: ``RecheckFault`` with the fixed message ``FAULT``, raised outside the handler and from None, so the
-kind's own exception travels neither as cause nor as context, and the answer fails.
+(``P<n>``, stable inside the snapshot only), its sentiment, the person's words and their argument (``Said``:
+``argument_text``); the seed categories the records name (``Claim``), each once in the order the records name them,
+with its label and its claim; the quotations of those records, each once, in one list, each sent with its number from 0
+(``Numbered``) and the label it is for, its work and its passage; and the fixed line of what a count covers. A batch
+category has no claim and cites no work: its label is in the sentences, and nothing more of it is given. People's words
+are given (an operator's decision of 2026-11-20: the agent reads what people said, without ids, and may paraphrase and
+quote it). No finding id (a viewpoint's is its members' row ids; the others hold seed category ids), no row id, no
+person id, no session id, no category id and no slot leave the module. A record is offered only when it rechecks
+against the table (``rechecks``, over ``analysis.findings.recheck``); one that does not is neither offered nor shown. A
+recheck that raises is a fault, not a mismatch: ``RecheckFault`` with the fixed message ``FAULT``, raised outside the
+handler and from None, so the kind's own exception travels neither as cause nor as context, and the answer fails.
+
+**A reading's argument** (spec 2f: the outline an analysis kept for its words, ``Reading.argument``), two ways. To the
+answerer, beside its words (``argument_text``): ``outline.render``'s short indented text, the words in quotation marks
+with the statement's marks, then a line per inner relation, each mark and connective by its word and its kind. To a
+page (``argument_row``: my view's lines, the group page's readings): its marks, each ``{kind, word}``, the word as the
+person wrote it in its clause (``interview.harness.shown_word``) and ``not`` for any negation, negations first, then
+modals, then hedges; its relations, each ``{kind, word, words, marks, relations}``, the connective as the person wrote
+it in the clause it hangs under. A reading with no argument kept, or a bare one (no mark, no relation), has none: ``""``
+and None. Neither holds an id, a score, a key, a construction or a slot.
 
 **The account's check** (``check``). The answerer writes paragraphs (``Draft``: a text, the references of the records
 it rests on, and the numbers of the quotations it chooses). Each is dropped with a fixed reason at the first rule it
@@ -113,12 +122,14 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from construction_games.analysis.categories import CategorySet
-from construction_games.argument.outline import Clause
+from construction_games.argument import MARKS, outline
+from construction_games.argument.outline import Clause, Mark, Relation
 from construction_games.analysis.finding import Finding, Slots
 from construction_games.analysis.findings import recheck
 from construction_games.analysis.literature import literature
 from construction_games.analysis.statements import counts
 from construction_games.analysis.table import Session, Table
+from construction_games.interview.harness import shown_word
 from construction_games.interview.schema import TOPICS
 from construction_games.seed.build import Grammar, terms_in
 from construction_games.seed.model import Seed, lookup_key
@@ -141,6 +152,8 @@ __all__ = [
     "Reading",
     "RecheckFault",
     "Said",
+    "argument_row",
+    "argument_text",
     "bounded",
     "brief",
     "check",
@@ -804,12 +817,66 @@ def render(record: Finding) -> str:
 
 @dataclass(frozen=True)
 class Said:
-    """A reading as the answerer is given it under a record: its person's pseudonym, its sentiment and the person's
-    words. No row, no id."""
+    """A reading as the answerer is given it under a record: its person's pseudonym, its sentiment, the person's words
+    and their argument (``argument_text``; ``""``: none, or bare). No row, no id."""
 
     person: str
     sentiment: str | None
     words: str
+    argument: str = ""
+
+
+def _bare(clause: Clause) -> bool:
+    """Whether ``clause`` says nothing beyond its words: no mark and no relation."""
+    return not (clause.marks or clause.relations)
+
+
+def argument_text(clause: Clause | None) -> str:
+    """A reading's argument as the answerer is given it beside its words (the module docstring): ``outline.render``'s
+    lines; ``""`` for none or a bare one."""
+    if clause is None or _bare(clause):
+        return ""
+    return outline.render(clause)
+
+
+def argument_row(clause: Clause | None) -> dict[str, object] | None:
+    """A reading's argument as a page is sent it (the module docstring): ``{marks, relations}`` in the person's own
+    words; None for none or a bare one."""
+    if clause is None or _bare(clause):
+        return None
+    return {
+        "marks": _marks_shown(clause.marks, clause.words),
+        "relations": [_relation_shown(r, clause.words) for r in clause.relations],
+    }
+
+
+def _marks_shown(marks: Sequence[Mark], words: str) -> list[dict[str, object]]:
+    """Each mark of a clause whose words are ``words``: negations first, then modals, then hedges (a kind of no other
+    order last), each kind's in the outline's order; a negation's word is ``not``, any other the person's writing of it
+    in ``words``."""
+    ordered = sorted(
+        marks, key=lambda m: MARKS.index(m.kind) if m.kind in MARKS else len(MARKS)
+    )
+    return [
+        {
+            "kind": m.kind,
+            "word": "not" if m.kind == "negation" else shown_word(words, m.word),
+        }
+        for m in ordered
+    ]
+
+
+def _relation_shown(relation: Relation, around: str) -> dict[str, object]:
+    """``relation`` under a clause whose words are ``around``: its kind, its connective as the person wrote it there,
+    its clause's words, marks and relations."""
+    inner = relation.clause
+    return {
+        "kind": relation.kind,
+        "word": shown_word(around, relation.word),
+        "words": inner.words,
+        "marks": _marks_shown(inner.marks, inner.words),
+        "relations": [_relation_shown(r, inner.words) for r in inner.relations],
+    }
 
 
 #: the most readings the answerer is given under one record (the page shows them all)
@@ -887,7 +954,7 @@ def brief(
                 r.kind,
                 render(r),
                 tuple(
-                    Said(x.person, x.sentiment, x.words)
+                    Said(x.person, x.sentiment, x.words, argument_text(x.argument))
                     for x in counted_by[ref][:BRIEF_READINGS]
                 ),
                 max(0, len(counted_by[ref]) - BRIEF_READINGS),

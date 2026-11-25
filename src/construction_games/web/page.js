@@ -73,13 +73,74 @@ const KINDS = ["meaning", "position", "reason", "objection", "example", "conditi
 /* one card: a statement, its kind in words over the person's words in quotation marks, in its kind's tone. What it
    was read from (said) and its sentiment are the caller's to show. A kind this page does not know is written as it
    came, with no tone of its own; a card with no kind writes none. The kind's words are those of my view unless the
-   page gives its own (the group page: GROUP_WORDS). */
+   page gives its own (the group page: GROUP_WORDS).
+   A statement whose argument the analysis kept (row.argument, spec 2f) shows it too: a tag per mark on the statement
+   itself beside its kind (the head), and under the words one line per inner relation (relationLines). A statement
+   with no mark and no relation is the card it always was, element for element. */
 function card(row, words) {
   const kind = KINDS.includes(row.state) ? row.state : "";
   const label = (words || STATE_WORDS)[row.state] || row.state || "";
-  return el("div", { className: kind ? "card kind-" + kind : "card" },
-    label ? el("span", { className: "state", text: label }) : null,
-    el("span", { className: "words", text: "“" + row.words + "”" }));
+  const state = label ? el("span", { className: "state", text: label }) : null;
+  const said = el("span", { className: "words", text: "“" + row.words + "”" });
+  const className = kind ? "card kind-" + kind : "card";
+  const argued = argumentOf(row.argument);
+  if (!argued) return el("div", { className }, state, said);
+  const tags = tagsOf(argued.marks);
+  const lines = relationLines(argued.relations, 1, []);
+  return el("div", { className },
+    tags ? el("span", { className: "head" }, state, tags) : state,
+    said,
+    lines.length ? el("span", { className: "relations" }, ...lines) : null);
+}
+
+/* the words a relation of a statement's argument is shown under, one per kind (spec 2f): the kind's own, never the
+   person's connective, in the kind's tone (a relation's kinds are kinds of statement: KINDS) */
+const RELATION_WORDS = { reason: "because", condition: "on condition that", objection: "but", example: "for example" };
+
+/* a statement's argument as the server sends it ({marks: [{kind, word}], relations: [{kind, word, words, marks,
+   relations}]}), as plain lists: a mark with no word and a relation with no words are left out, and so is anything
+   that is not a list or an object. Null when nothing is left: no mark and no relation. */
+function argumentOf(given) {
+  const listed = (value) => (Array.isArray(value) ? value : []).filter((one) => one && typeof one === "object");
+  const text = (value) => (typeof value === "string" ? value : "");
+  const marks = (value) => listed(value).filter((one) => text(one.word))
+    .map((one) => ({ kind: text(one.kind), word: one.word }));
+  const relations = (value) => listed(value).filter((one) => text(one.words))
+    .map((one) => ({ kind: text(one.kind), word: text(one.word), words: one.words, marks: marks(one.marks),
+      relations: relations(one.relations) }));
+  if (!given || typeof given !== "object") return null;
+  const found = { marks: marks(given.marks), relations: relations(given.relations) };
+  return found.marks.length || found.relations.length ? found : null;
+}
+
+/* a tag per mark (the shared .tag), in the order given: "not" for a negation, the person's own word for any other;
+   null for none. A mark is no kind of statement, so its tags are not in the card's tone (page.css: .marks). */
+function tagsOf(marks) {
+  if (!marks.length) return null;
+  const tags = [];
+  marks.forEach((one, at) => {
+    if (at) tags.push(" ");
+    tags.push(el("span", { className: "tag", text: one.kind === "negation" ? "not" : one.word }));
+  });
+  return el("span", { className: "marks" }, ...tags);
+}
+
+/* one line per relation, each followed by the lines of the relations inside it, one level further in (d1 under the
+   statement's words, then d2, d3 at most): its kind's words in its kind's tone (a kind the page does not know: the
+   person's connective, in no tone), its clause in quotation marks, then that clause's own tags */
+function relationLines(relations, depth, lines) {
+  for (const one of relations) {
+    const known = Object.hasOwn(RELATION_WORDS, one.kind);
+    const tags = tagsOf(one.marks);
+    lines.push(el("span", { className: "relation d" + Math.min(depth, 3) + (known ? " kind-" + one.kind : "") },
+      el("span", { className: "lead", text: known ? RELATION_WORDS[one.kind] : one.word || one.kind }),
+      " ",
+      el("span", { className: "clause", text: "“" + one.words + "”" }),
+      tags ? " " : null,
+      tags));
+    relationLines(one.relations, depth + 1, lines);
+  }
+  return lines;
 }
 
 /* true when the person asked for less motion: then nothing moves or draws, everything is shown as it ends */

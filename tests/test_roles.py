@@ -179,6 +179,30 @@ def test_a_record_with_more_readings_than_the_brief_carries_says_how_many_more()
     assert list(sent) == ["reference", "kind", "sentence", "readings", "more"]
 
 
+def test_a_reading_with_an_argument_is_sent_with_its_lines_beside_its_words():
+    """A reading's argument (``Said.argument``: ``outline.render``'s lines) is sent after its words; a reading with
+    none (``""``) is sent as before, with no field for it."""
+    argued = Said(
+        "P2",
+        None,
+        "it would not hold if fees rose",
+        "“it would not hold if fees rose” · would (modal) · not (negation)\n  if (condition): “fees rose”",
+    )
+    record = replace(BRIEF.records[0], readings=(*BRIEF.records[0].readings, argued))
+    model = Scripted(says(json.dumps(WRITTEN)))
+    _ = ModelAnswerer(MODEL, model.client()).write(replace(BRIEF, records=(record,)))
+    [sent] = json.loads(model.bodies[0]["messages"][1]["content"])["records"]
+    assert sent["readings"] == [
+        {"person": "P1", "sentiment": "critical", "words": "it costs too much to run"},
+        {
+            "person": "P2",
+            "sentiment": None,
+            "words": "it would not hold if fees rose",
+            "argument": argued.argument,
+        },
+    ]
+
+
 @pytest.mark.parametrize("reply", shapes([2, 1]))
 def test_the_choice_reads_a_list_of_numbers_in_the_three_shapes(reply: str):
     model = Scripted(says(reply))

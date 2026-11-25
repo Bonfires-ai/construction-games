@@ -39,12 +39,14 @@ from construction_games.agent.harness import (
     Quotation,
     Reading,
     RecheckFault,
+    argument_row,
     brief,
     ground_of,
     menu_of,
     readings_of,
     render,
 )
+from construction_games.argument.outline import bare
 from construction_games.analysis import findings
 from construction_games.analysis.categories import CategorySet
 from construction_games.analysis.findings import (
@@ -60,6 +62,8 @@ from tests.agent.test_harness import (
     RAISED,
     RENDERED,
     SPLIT,
+    TRUST,
+    TRUSTED,
     fill_texts,
     grammar,
 )
@@ -295,6 +299,37 @@ def test_the_answer_carries_under_each_record_its_readings_with_no_pseudonym_or_
     out = json.dumps(asdict(found)["readings"])
     assert not re.search(r"\bP\d+\b", out)
     assert not any(_whole(row, out) for row in TABLE.rows)
+
+
+def test_a_reading_under_a_record_carries_its_argument_for_the_page_and_a_bare_one_carries_none():
+    """A reading whose argument was kept is shown with it (``argument_row``: its marks and its relations, in the
+    person's own words, no id, no score, no key); one with none kept, or a bare one, is exactly as before."""
+    record = next(f for f in FOUND if f.cells)
+    row, (topic, state, category) = record.cells[0]
+    argued = Reading(row, "P1", topic, state, category, "neutral", TRUST, TRUSTED)
+    plain = Reading(row, "P2", topic, state, category, None, "it is plain")
+    whole = Reading(
+        row, "P3", topic, state, category, None, "kept whole", bare("kept whole")
+    )
+    ground = replace(GROUND, readings=(argued, plain, whole))
+    said = Scripted(Draft("A paragraph.", ("r1",)))
+    found = answer("anything", [record], grammar(), said, ground)
+    assert found.readings == [
+        [
+            {
+                "state": state,
+                "words": TRUST,
+                "sentiment": "neutral",
+                "argument": argument_row(TRUSTED),
+            },  # fmt: skip
+            {"state": state, "words": "it is plain", "sentiment": None},
+            {"state": state, "words": "kept whole", "sentiment": None},
+        ]
+    ]
+    out = json.dumps(asdict(found)["readings"])
+    assert not re.search(r"\bP\d+\b", out) and row not in out and "cx" not in out
+    # the writer is given the same reading with its argument as text
+    assert said.given[0].records[0].readings[0].argument.startswith(f"“{TRUST}”")
 
 
 def test_each_reading_under_a_record_resting_on_several_places_carries_its_own():
@@ -718,6 +753,10 @@ def test_a_recheck_fault_fails_the_whole_answer(monkeypatch: pytest.MonkeyPatch)
         "You may quote a person's words exactly, in double quotation marks",
         'attributed only as "one person" or "another", never by the pseudonym',
         "Do not invent words for anyone",
+        # a reading's argument (spec 2f): what the indented lines under a quotation are
+        "the indented lines under its quotation are the grammar's reading of it",
+        "negations, modals and hedges",
+        "the reasons, conditions, objections and examples inside it",
         "Put no quotation marks around a label",
         # the shape of the reply
         "Return an ordered list of paragraphs",

@@ -136,6 +136,128 @@ test("a card on the group page names a kind for a group: only where a person sta
   assert.equal(context.card({ state: "position", words: "x" }).textContent, "Where you stand“x”");
 });
 
+// a statement's argument on its card (spec 2f). Every statement is invented.
+
+/* the spec's example: "not" and "would" on the statement, a condition inside it with its own "could" */
+const EXAMPLE = {
+  state: "position",
+  words: "I would not trust it if one company could change the rules",
+  argument: {
+    marks: [{ kind: "negation", word: "not" }, { kind: "modal", word: "would" }],
+    relations: [{ kind: "condition", word: "if", words: "one company could change the rules",
+      marks: [{ kind: "modal", word: "could" }], relations: [] }],
+  },
+};
+
+/* the words of the tags directly under node */
+const tagWords = (node) => node.children.filter((child) => classes(child).includes("tag")).map((tag) => tag.textContent);
+
+/* every element under node, node first */
+const everyElement = (node) => [node, ...node.children.flatMap(everyElement)];
+
+/* the shape of a tree of elements: each one's tag, classes, attributes and text, its children's in order */
+const shape = (node) => ({
+  tag: node.tagName, className: node.className, attributes: { ...node.attributes }, text: node.textContent,
+  children: node.children.map(shape),
+});
+
+test("a card of a statement with no mark and no relation is the card it was before, whatever argument it was sent", () => {
+  const { context } = load();
+  const before = shape(context.card({ state: "position", words: "it is too slow" }));
+  for (const argument of [undefined, null, {}, { marks: [], relations: [] }, "not", { marks: "not", relations: 3 },
+    { marks: [{ kind: "negation" }], relations: [{ kind: "reason", word: "because" }] }]) {
+    const made = context.card({ state: "position", words: "it is too slow", argument });
+    assert.deepEqual(shape(made), before, JSON.stringify(argument));
+  }
+  assert.deepEqual(before.children.map((child) => child.className), ["state", "words"]);
+});
+
+test("the spec's example: two tags on the statement, one relation line on condition, the clause's own tag", () => {
+  const { context } = load();
+  const made = context.card(EXAMPLE);
+  assert.ok(classes(made).includes("card") && classes(made).includes("kind-position"));
+  const [head, words, relations] = made.children;
+  assert.equal(made.children.length, 3);
+  // the tags stand beside the kind, at the top of the card
+  assert.deepEqual(classes(head), ["head"]);
+  const [state, tags] = head.children;
+  assert.equal(state.className, "state");
+  assert.equal(state.textContent, "Where you stand");
+  assert.deepEqual(classes(tags), ["marks"]);
+  assert.deepEqual(tagWords(tags).sort(), ["not", "would"]);
+  assert.equal(words.className, "words");
+  assert.equal(words.textContent, "“I would not trust it if one company could change the rules”");
+  // under the words, one line per relation, in the kind's tone and words
+  assert.deepEqual(classes(relations), ["relations"]);
+  assert.equal(relations.children.length, 1);
+  const [line] = relations.children;
+  assert.ok(classes(line).includes("relation") && classes(line).includes("kind-condition") && classes(line).includes("d1"));
+  assert.ok(line.textContent.includes("on condition that"));
+  assert.ok(line.textContent.includes("“one company could change the rules”"));
+  const [lead, clause, own] = line.children;
+  assert.deepEqual([lead.className, clause.className, own.className], ["lead", "clause", "marks"]);
+  assert.equal(lead.textContent, "on condition that");
+  assert.deepEqual(tagWords(own), ["could"]);
+  assert.equal(line.textContent, "on condition that “one company could change the rules” could");
+});
+
+test("nothing on an argued card holds a construction's name, a score or any number", () => {
+  const { context } = load();
+  const made = context.card(EXAMPLE);
+  for (const node of everyElement(made)) {
+    const said = [node.className, node.textContent, ...Object.entries(node.attributes).flat()].join(" ");
+    assert.ok(!said.includes("cx."), said);
+    assert.ok(!/\d/.test(said.replace(/\bd[1-3]\b/g, "")), said);  // a line's depth class alone (d1, d2, d3)
+  }
+});
+
+test("a nested relation is a line one level further in, after the line of the clause it hangs under", () => {
+  const { context } = load();
+  const nested = { kind: "reason", word: "because", words: "nobody would check them", marks: [{ kind: "modal", word: "would" }],
+    relations: [] };
+  const row = { state: "position", words: "x", argument: { marks: [], relations: [
+    { kind: "objection", word: "but", words: "the rules can change because nobody would check them", marks: [],
+      relations: [nested] },
+    { kind: "example", word: "for instance", words: "a fee doubled overnight", marks: [], relations: [] },
+  ] } };
+  const made = context.card(row);
+  // no mark on the statement itself: no tags, the kind where it always is
+  assert.deepEqual(made.children.map((child) => child.className), ["state", "words", "relations"]);
+  const lines = made.children[2].children;
+  assert.deepEqual(lines.map((line) => classes(line).find((name) => /^d\d$/.test(name))), ["d1", "d2", "d1"]);
+  assert.deepEqual(lines.map((line) => classes(line).find((name) => name.startsWith("kind-"))),
+    ["kind-objection", "kind-reason", "kind-example"]);
+  assert.deepEqual(lines.map((line) => line.children[0].textContent), ["but", "because", "for example"]);
+  assert.deepEqual(tagWords(lines[1].children[2]), ["would"]);
+  assert.equal(lines[2].children.length, 2);  // a clause with no mark has no tags
+});
+
+test("a relation's lead words are its kind's own, never the person's connective", () => {
+  const { context } = load();
+  const lead = (kind, word) => {
+    const made = context.card({ state: "position", words: "x", argument: { marks: [], relations: [
+      { kind, word, words: "y", marks: [], relations: [] }] } });
+    const [line] = made.children[made.children.length - 1].children;
+    return [line.children[0].textContent, classes(line).filter((name) => name.startsWith("kind-"))];
+  };
+  assert.deepEqual(lead("reason", "since"), ["because", ["kind-reason"]]);
+  assert.deepEqual(lead("condition", "unless"), ["on condition that", ["kind-condition"]]);
+  assert.deepEqual(lead("objection", "although"), ["but", ["kind-objection"]]);
+  assert.deepEqual(lead("example", "for instance"), ["for example", ["kind-example"]]);
+  // a kind the page does not know: the person's connective, in no kind's tone
+  assert.deepEqual(lead("aside", "by the way"), ["by the way", []]);
+});
+
+test("a negation's tag is not, whatever word it was read from; a modal's and a hedge's are the word as sent", () => {
+  const { context } = load();
+  const made = context.card({ state: "reason", words: "I think it won’t last", argument: { marks: [
+    { kind: "negation", word: "n’t" }, { kind: "hedge", word: "I think" }, { kind: "modal", word: "Could" }],
+  relations: [] } });
+  const [head] = made.children;
+  assert.deepEqual(tagWords(head.children[1]), ["not", "I think", "Could"]);
+  assert.equal(made.children.length, 2);  // no relation: no lines
+});
+
 test("a highlight is one pass of the pen, the other marks two", () => {
   const rough = recording();
   const { context } = load({ rough });

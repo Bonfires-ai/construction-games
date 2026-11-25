@@ -29,6 +29,7 @@ from construction_games.analysis.categories import categorise, seed_categories
 from construction_games.analysis import snapshot as snapshots
 from construction_games.analysis.snapshot import NOT_ANALYSED, Snapshot, line, make
 from construction_games.analysis.table import sessions_of
+from construction_games.argument.outline import Clause, Mark, Relation, bare
 from construction_games.growth.batch import _ungraded  # pyright: ignore[reportPrivateUsage]
 from construction_games.growth.replay import replay, sessions
 from construction_games.interview.agent import Agent, TemplateAgent
@@ -87,6 +88,41 @@ EXTRA: dict[str, list[Read]] = {
         )
     ],
     COSTLY: [read_of(COSTLY, effect("hold", "decentralization", "too costly", COSTLY))],
+}
+#: a position whose argument an analysis kept (spec 2f): a hedge, a modal and a negation on it, a condition inside it
+#: with a modal of its own; the grammar's words are lowercase, the person's are as written
+ARGUED_WORDS = "I think it would not hold if one company could change the rules"
+ARGUED = ARGUED_WORDS + "."
+EXTRA[ARGUED] = [
+    read_of(ARGUED, effect("hold", "decentralization", ARGUED_WORDS, ARGUED))
+]
+ARGUED_CLAUSE = Clause(
+    ARGUED_WORDS,
+    (Mark("hedge", "i think"), Mark("modal", "would"), Mark("negation", "not")),
+    (
+        Relation(
+            "condition",
+            "if",
+            Clause("one company could change the rules", (Mark("modal", "could"),), ()),
+        ),
+    ),
+)
+#: what a page is sent of it: the person's own words, "not" for the negation, negations first; no id, no score
+ARGUED_ROW = {
+    "marks": [
+        {"kind": "negation", "word": "not"},
+        {"kind": "modal", "word": "would"},
+        {"kind": "hedge", "word": "I think"},
+    ],
+    "relations": [
+        {
+            "kind": "condition",
+            "word": "if",
+            "words": "one company could change the rules",
+            "marks": [{"kind": "modal", "word": "could"}],
+            "relations": [],
+        }
+    ],
 }
 
 
@@ -2116,10 +2152,146 @@ def test_the_group_page_shows_under_a_record_the_readings_it_counts_by_text(site
     none either)."""
     _, _, page = site.request("GET", "/ask")
     assert "answer.readings" in page
-    assert "card({ state: reading.state, words: reading.words }, GROUP_WORDS)" in page
+    assert (
+        "card({ state: reading.state, words: reading.words, argument: reading.argument }, GROUP_WORDS)"
+        in page
+    )
     assert "text: reading.sentiment" in page
     assert '" readings)"' in page  # the label counts readings, not people
     assert "innerHTML" not in page and ".person" not in page
+
+
+# -- a statement's argument on the pages (spec 2f) --------------------------------------------------------------------
+
+
+def _argued(site: Site, *people: Clause | None) -> list[str]:
+    """One finished interview per argument given (the meaning, then ``ARGUED`` as the position), then an analysis of
+    them that kept each person's argument for ``ARGUED_WORDS`` (None: none kept), which the site is given; the tokens."""
+    tokens: list[str] = []
+    for _ in people:
+        token = begun(site)
+        for text in (MEANING, ARGUED):
+            _ = say(site, token, text)
+        assert site.post(f"/api/s/{token}/end", {})[0] == 200
+        tokens.append(token)
+    made = analysed(site)
+    rows = sorted({r.row for r in made.readings})
+    kept = dict(zip(rows, people, strict=True))
+    site.analysed = replace(
+        made,
+        readings=tuple(
+            replace(r, argument=kept[r.row]) if r.words == ARGUED_WORDS else r
+            for r in made.readings
+        ),
+    )
+    return tokens
+
+
+def _no_id(site: Site, body: str) -> None:
+    """Nothing in ``body`` names a person, a session, a key, a row, a pseudonym or a construction."""
+    for entry in tokens_of(site.data).values():
+        assert entry["person"] not in body
+        assert not any(session in body for session in entry["sessions"])
+    assert "|" not in body and "row-" not in body and not re.search(r"\bP\d+\b", body)
+    assert "cxn." not in body and "arg." not in body and "score" not in body
+
+
+def test_my_views_line_carries_its_statements_argument_in_the_persons_words_and_a_bare_line_none(
+    site: Site,
+):
+    """A line whose statement the analysis kept an argument for carries it (``argument``: its marks, each the person's
+    own word and ``not`` for a negation, negations first; its relations, each with the connective as written, its
+    clause's words, marks and relations); a line with none is exactly as before. No key, id or construction."""
+    [token] = _argued(site, ARGUED_CLAUSE)
+    status, view = site.get(f"/api/me/{token}")
+    assert status == 200
+    (row,) = view["sessions"]
+    assert row["lines"] == [
+        {
+            "state": "meaning",
+            "words": "nobody owns it",
+            "depth": 0,
+            "parent": None,
+            "said": MEANING,
+        },
+        {
+            "state": "position",
+            "words": ARGUED_WORDS,
+            "depth": 1,
+            "parent": None,
+            "said": ARGUED,
+            "argument": ARGUED_ROW,
+        },
+    ]
+    _no_id(site, json.dumps(view))
+    # the interview page is unchanged: it is sent no argument
+    status, session = site.get(f"/api/s/{token}")
+    assert status == 200 and session["finished"]
+    assert "argument" not in json.dumps(session)
+
+
+def test_a_bare_argument_or_none_kept_leaves_my_views_line_as_it_was(tmp_path: Path):
+    """A bare outline ("keep the statement whole") and no argument kept are the same on the page: no field."""
+    for at, kept in enumerate((bare(ARGUED_WORDS), None)):
+        site = Site(tmp_path / f"data-{at}")
+        try:
+            [token] = _argued(site, kept)
+            (row,) = mine(site, token)
+        finally:
+            site.stop()
+        assert all(set(line) == {"state", "words", "depth", "parent", "said"} for line in row["lines"])  # fmt: skip
+        assert [line["words"] for line in row["lines"]] == [
+            "nobody owns it",
+            ARGUED_WORDS,
+        ]
+
+
+def test_the_same_words_argued_alike_show_their_argument_and_argued_apart_show_none(
+    tmp_path: Path,
+):
+    """The snapshot's readings name no session, so a line finds its argument by its topic, state and words as
+    written. Two people who said the same words at one place, argued alike, both see it; argued apart (two picks),
+    neither does, rather than one seeing another's pick."""
+    for at, (kept, shown) in enumerate(
+        (
+            ((ARGUED_CLAUSE, ARGUED_CLAUSE), ARGUED_ROW),
+            ((ARGUED_CLAUSE, replace(ARGUED_CLAUSE, relations=())), None),
+            ((ARGUED_CLAUSE, None), None),
+        )
+    ):
+        site = Site(tmp_path / f"data-{at}")
+        try:
+            tokens = _argued(site, *kept)
+            for token in tokens:
+                (row,) = mine(site, token)
+                [position] = [
+                    line for line in row["lines"] if line["state"] == "position"
+                ]
+                assert position.get("argument") == shown
+        finally:
+            site.stop()
+
+
+def test_the_group_page_is_sent_a_readings_argument_and_a_bare_reading_as_before(
+    tmp_path: Path,
+):
+    """Under a record, a reading whose argument was kept carries it as my view's line does; every other reading is
+    its kind, words and sentiment alone. No pseudonym, key, id or construction."""
+    site = Site(tmp_path / "data")
+    try:
+        _ = _argued(site, ARGUED_CLAUSE)
+        status, found = site.post("/api/ask", {"question": UNREAD_BY_CATEGORIES})
+    finally:
+        site.stop()
+    assert status == 200
+    under = [r for record in found["readings"] for r in record]
+    argued = [r for r in under if r["words"] == ARGUED_WORDS]
+    assert argued and all(
+        r == {"state": "position", "words": ARGUED_WORDS, "sentiment": None, "argument": ARGUED_ROW}
+        for r in argued
+    )  # fmt: skip
+    assert all(set(r) == {"state", "words", "sentiment"} for r in under if r["words"] != ARGUED_WORDS)  # fmt: skip
+    _no_id(site, json.dumps(found))
 
 
 def test_the_group_page_holds_no_list_of_questions_that_can_be_asked(site: Site):

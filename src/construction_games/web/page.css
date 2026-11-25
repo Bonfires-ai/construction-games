@@ -185,6 +185,24 @@ details[open] > summary::before { content: "▾"; }
   background: none; text-align: left; cursor: pointer;
 }
 .card.opens:hover { border-color: var(--tone, var(--accent)); }
+/* a statement's argument on its card (page.js: card, spec 2f), only where it has one: a tag per mark on the statement
+   itself at the top right, beside its kind, dropping under it where the card is too narrow; under the words one line
+   per inner relation, each level further in, its kind's words in the kind's tone, its clause in quotation marks, then
+   that clause's own tags. A mark is no kind of statement, so its tags are in the soft tone, not the card's. A long
+   clause wraps under its lead words; nothing is wider than the card. */
+.card .head {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 8px; min-width: 0;
+}
+.card .marks { --tone: var(--soft); display: inline-flex; flex-wrap: wrap; gap: 4px; max-width: 100%; }
+.card .head .marks { margin-left: auto; justify-content: flex-end; }
+.card .relations { display: grid; gap: 2px; min-width: 0; font-size: .92rem; }
+.card .relation { min-width: 0; overflow-wrap: anywhere; }
+/* a relation of a kind the page does not know is in no kind's tone, not the card's (a kind's class outranks this) */
+:where(.card .relation) { --tone: var(--soft); }
+.card .relation.d1 { padding-left: 14px; }
+.card .relation.d2 { padding-left: 28px; }
+.card .relation.d3 { padding-left: 42px; }
+.card .relation .lead { color: var(--tone); font-weight: 600; }
 
 /* my view as a graph (me.html places the cards, by --card-width, --column-gap and --row-gap): the topic at the root;
    a curve from each card to the one it hangs from, in the card's tone, drawn once as the graph first appears (over

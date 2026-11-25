@@ -59,17 +59,19 @@ My view is how we have understood the person, and it comes after analysis. The s
 version logged. A finished one the analysis has not covered says only that the view will be ready (``ready`` false:
 no tree). One it has covered shows its tree as this grammar reads it (``_tree``): one line per statement (two readings
 of the same words in one place are one line), each with the words it was read from and the line it hangs from, and
-the corrections the person wrote that no reading holds yet, as their own words (``_pending``). Its tree is the member
-check (``recap.member_check``) while the view is open for one (``open``: ``recap.due``, one check per showing that
-changed, against the analysis that covered it): the page knows which line a person means, so it sends the lines that
-are not quite their view by their places, each with what they wrote instead (none: "that is my view"), and gives back
-the showing it was shown (``shown``: this grammar, that analysis and the lines it lists). The check is recorded on the
-session's own log, in one write. ``checked`` is what the last one said, read from that record: ``kept`` (every line)
-or ``corrected`` (``_summary``). A session is named by its topic and its place among the person's sessions on it,
-never by an id. Asking the group is ``agent.answer.answer`` over the latest analysis's findings and their ground, under
-the line of when it was made and how many people it covers (``analysis.snapshot.line``): the server never categorises
-and builds no category grammar. The map above the group's question box is the same analysis's counts
-(``analysis.snapshot.places``): for each topic and state, how many people hold a reading there, and nothing else.
+its argument where the analysis kept one (spec 2f: its marks and inner relations in the person's words, ``_kept``,
+``_arguments``), and the corrections the person wrote that no reading holds yet, as their own words (``_pending``).
+The interview page is sent no argument. Its tree is the member check (``recap.member_check``) while the view is open
+for one (``open``: ``recap.due``, one check per showing that changed, against the analysis that covered it): the page
+knows which line a person means, so it sends the lines that are not quite their view by their places, each with what
+they wrote instead (none: "that is my view"), and gives back the showing it was shown (``shown``: this grammar, that
+analysis and the lines it lists). The check is recorded on the session's own log, in one write. ``checked`` is what
+the last one said, read from that record: ``kept`` (every line) or ``corrected`` (``_summary``). A session is named by
+its topic and its place among the person's sessions on it, never by an id. Asking the group is ``agent.answer.answer``
+over the latest analysis's findings and their ground, under the line of when it was made and how many people it covers
+(``analysis.snapshot.line``): the server never categorises and builds no category grammar. The map above the group's
+question box is the same analysis's counts (``analysis.snapshot.places``): for each topic and state, how many people
+hold a reading there, and nothing else.
 
 Rules. One process, one engine, one lock around every route that reads the kernel or writes: two people answering at
 once are served in order. A question to the group reads only the snapshot and is answered outside the lock. The
@@ -110,7 +112,7 @@ from memory_kernel.runtime.grammar import GrammarError
 
 from construction_games import roles
 from construction_games.agent.answer import AccountFailed, Answerer, answer
-from construction_games.agent.harness import FAULT, RecheckFault
+from construction_games.agent.harness import FAULT, RecheckFault, argument_row
 from construction_games.analysis.snapshot import (
     NOT_ANALYSED,
     OLDER,
@@ -119,7 +121,10 @@ from construction_games.analysis.snapshot import (
     line,
     load,
     places,
+    spoken,
 )
+from construction_games.analysis.table import Session
+from construction_games.argument.outline import Clause
 from construction_games.growth.replay import cached
 from construction_games.growth.versions import Versions, build_version, root
 from construction_games.interview.agent import Agent, ModelAgent
@@ -136,6 +141,7 @@ from construction_games.interview.recap import (
     corrections,
     due,
     layout,
+    line_of,
     lines,
     member_check,
     parents,
@@ -412,25 +418,69 @@ def _said(events: Sequence[Event]) -> list[dict[str, object]]:
 
 
 def _tree(
-    state: SessionState, listed: Sequence[Line], said: dict[int, str]
+    state: SessionState,
+    listed: Sequence[Line],
+    said: dict[int, str],
+    argued: Mapping[Line, dict[str, object]],
 ) -> list[dict[str, object]]:
     """A person's view of a session: its lines (``listed``, ``recap.lines``: one per statement that counts, the
     reading that stands for it, in the tree's order, which is the order the member check names them by), each with its
     state, the person's own words, its depth (``recap.layout``), the place of the line it hangs from in the graph
     (``parent``: ``recap.parents``, None for the topic) and the words behind it: the turn it was read from (``said``,
-    each turn's text by its ``seq``). No status, no label, no link target (the agent gives one unchecked)."""
-    return [
-        {
-            "state": line[0],
-            "words": line[3],
+    each turn's text by its ``seq``); then its statement's argument (``argued``, ``_arguments``), only for a line that
+    has one, so a line with none is as it was. No status, no label, no link target (the agent gives one unchecked)."""
+    tree: list[dict[str, object]] = []
+    for one, depth, parent in zip(
+        listed, layout(state, listed), parents(state, listed), strict=True
+    ):
+        row: dict[str, object] = {
+            "state": one[0],
+            "words": one[3],
             "depth": depth,
             "parent": parent,
-            "said": said.get(line[2], ""),
+            "said": said.get(one[2], ""),
         }
-        for line, depth, parent in zip(
-            listed, layout(state, listed), parents(state, listed), strict=True
+        if one in argued:
+            row["argument"] = argued[one]
+        tree.append(row)
+    return tree
+
+
+#: a counted statement as an analysis's readings name it: its topic, its state and its words as the person wrote them
+Worded = tuple[str, str, str]
+
+
+def _kept(snapshot: Snapshot | None) -> dict[Worded, Clause]:
+    """The argument the latest analysis kept for each counted statement, by its topic, state and words as written
+    (``Snapshot.readings``, which name no session and no key). The outline is read from the words alone, so words read
+    alike are argued alike; where readings of the same words at one place were kept with different arguments (two
+    picks, or one with none), none is taken, rather than one person shown another's pick."""
+    found: dict[Worded, Clause | None] = {}
+    for reading in snapshot.readings if snapshot is not None else ():
+        at = (reading.topic, reading.state, reading.words)
+        found[at] = (
+            reading.argument
+            if found.get(at, reading.argument) == reading.argument
+            else None
         )
-    ]
+    return {at: clause for at, clause in found.items() if clause is not None}
+
+
+def _arguments(
+    state: SessionState, events: Sequence[Event], kept: Mapping[Worded, Clause]
+) -> dict[Line, dict[str, object]]:
+    """The argument of each line of a session's view whose statement has one kept (``kept``, ``_kept``) that is not
+    bare, as a page is sent it (``agent.harness.argument_row``). A line's statement is found by its words as the
+    analysis kept them (``analysis.snapshot.spoken``: the span it stands on in its turn, as the person wrote it)."""
+    if not kept:
+        return {}
+    alone = {"": Session("", state, events=tuple(events))}
+    out: dict[Line, dict[str, object]] = {}
+    for _, _, (topic, kind), fill, words in spoken(alone):
+        shown = argument_row(kept.get((topic, kind, words)))
+        if shown is not None:
+            out[line_of(fill)] = shown
+    return out
 
 
 def _named(listed: Sequence[Line]) -> str:
@@ -649,8 +699,11 @@ class Site:
         grammar reads it, each line with the words behind it; the corrections no reading holds yet (``_pending``); the
         showing (``shown``: ``_shown``, which a member check gives back); whether its member check can be given now
         (``open``: ``recap.due``, against that analysis); and what the last one said (``checked``: ``_summary``). A
-        session still being talked is not listed, nor one an older version logged (left out everywhere)."""
-        covered = self._covered()
+        line whose statement that analysis kept an argument for carries it (``_arguments``, spec 2f). A session still
+        being talked is not listed, nor one an older version logged (left out everywhere)."""
+        snapshot = self.analysed()
+        covered: Mapping[str, int] = snapshot.sessions if snapshot is not None else {}
+        kept = _kept(snapshot)
         sessions: list[dict[str, object]] = []
         for topic, nth, session in self.tokens.sessions_of(entry.person):
             events = self._events(session)
@@ -665,7 +718,9 @@ class Site:
                 row = {
                     **row,
                     "ready": True,
-                    "lines": _tree(state, listed, said),
+                    "lines": _tree(
+                        state, listed, said, _arguments(state, events, kept)
+                    ),
                     "pending": _pending(events, state),
                     "shown": self._shown(since, listed),
                     "open": due(events, listed, since),
