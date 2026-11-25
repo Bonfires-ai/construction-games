@@ -1,0 +1,158 @@
+# The group page as a graph — design
+
+Status: awaiting the operator's approval (2026-11-25). Branch `feat/group-graph-page`, from `main` at `3f1126c`.
+
+## Why
+
+The group page (`/ask`) is three separate things stacked up: a grid of counts, a question box, and an account with
+record cards beside it. Nothing connects one to the next, and the grid says how much was said, not what. The operator:
+"the overall view is disjointed and it doesn't convey much information", and "that grid view is kinda boring". He also
+asked for a more cypherpunk feel, using libraries from the list at `webdev.teknium.io`.
+
+## Goals
+
+1. **One surface.** The graph of the group's ideas is the page, with one panel beside it.
+2. **The graph shows what the group thinks.** Each topic branches into the ideas people hold (the analysis's
+   categories), one node each, with its kind, its label and how many people hold it. A reason, an objection, a
+   condition, an example or a link hangs under the position it is about, as the analysis's edges say.
+3. **Press a node and read what people said there**, in their words, with the sentiment and the argument tags and
+   relation lines the record cards already show. No model call, no wait.
+4. **Ask a question and the account is a reading of the graph.** The account appears in the panel; the nodes its
+   records count are lit; pointing at a paragraph or a record shows which nodes it rests on, and pressing a lit node
+   brings its record into view.
+5. **A cypherpunk look**, for the demo's three pages so they stay one thing: a dark terminal, monospace, a phosphor
+   accent, square edges, quiet scanlines. Effects only where text arrives.
+6. **A phone still works**: under 1000 px the graph is an indented list, as a person's own view already is.
+
+## Not goals
+
+- No force-directed layout, no free canvas with zoom and pan, no WebGL.
+- No new model call and no change to the analysis, the snapshot's contents, the grammar or the kernel.
+- The interview page and a person's own view keep their structure; they only take the new look.
+- Nothing new is shown about any one person.
+
+## What would make this a failure
+
+- Text that is hard to read: any text under 4.5:1 against its background, or scanlines or glow that blur it.
+- Motion that cannot be turned off, or an effect that makes a reader wait: with `prefers-reduced-motion` nothing
+  moves, and a text effect ends within about 600 ms.
+- A name, pseudonym, person id, row id, token or session id in anything the new route sends.
+- The page scrolling sideways at any width.
+- A graph that reorders itself when the data has not changed.
+
+## Constraints (as the repository already has them)
+
+- The server is the standard library's; there is no build step and no request to another origin at run time.
+- Every page's Content-Security-Policy allows its own inline script and style by hash, nothing else (`csp_for`). A
+  library that needs `eval`, an inline handler or a remote font cannot be used.
+- Libraries are vendored as single files under `src/construction_games/web/vendor/`, each with its licence file and a
+  row in that folder's README, at a pinned version. Each download needs the operator's word.
+- Fonts: the system's monospace stack. No font file is downloaded.
+
+## Approaches considered
+
+1. **The graph replaces the grid; nothing else moves.** Smallest, but the page stays three stacked things.
+2. **The graph becomes the page**, with one panel for either a pressed node or an asked question. **Chosen** by the
+   operator: the account stops being a separate block and becomes a reading of the graph.
+3. **A force-directed canvas.** Dropped: a new library, a layout that shifts whenever data changes, and hard to use
+   from a keyboard.
+
+## The design
+
+### What the server sends
+
+`GET /api/graph`, from the latest analysis's snapshot alone (with no analysis: the notice the page already shows):
+
+- `topics`: the topics, in their order.
+- `nodes`: one per column the table holds (topic, kind, category), each with an opaque `id` (a hash of the column:
+  never the category's own id), `topic`, `kind` (one of the seven states), `label` (the category's label), `holders`
+  (how many people hold it) and `said`: the readings it counts, each with the kind, the person's words, the sentiment
+  and the argument outline, exactly the fields a record's "What people said" carries today.
+- `edges`: `parent` and `child` node ids, and how many people have that child under that parent.
+- `other`: for each topic and kind, how many counted statements have no category (shown as one muted node, "other
+  things said", with their words).
+- `spoke`: for each topic, how many people spoke about it (the "of m" a node's count is read against), and `thick`.
+
+`POST /api/ask` is as it is, and each record also carries `nodes`: the ids of the nodes it counts.
+
+The route the grid used (`/api/map`) goes when nothing else reads it; `study report` prints its own counts.
+
+### The page (`ask.html`)
+
+At 1000 px and over, two columns:
+
+```
+┌ the group's ideas ───────────────────┐ ┌ panel ───────────────────┐
+│ Decentralization            3 spoke  │ │ > ask the group_    [Ask]│
+│  ├─ WHERE PEOPLE STAND               │ │                          │
+│  │  Keep data and AI local   ●●●   ◀─┼─┤ the account, or the node │
+│  │   ├─ BECAUSE  communities…  ●○○   │ │ you pressed: what people │
+│  │   └─ AGAINST  a new elite…  ●○○ ◀─┼─┤ said there, in their     │
+│  │  other factors matter more  ●○○   │ │ words                    │
+│  └─ WHAT IT MEANS  …                 │ │                          │
+│ Ethereum                    2 spoke  │ │                          │
+└──────────────────────────────────────┘ └──────────────────────────┘
+```
+
+- **The graph** is laid out by the tree code a person's own view already uses (`page.js`, `tidy` and its curves): a
+  node's column is its depth (topic, idea, what hangs under it), its place is fixed by the data's order, and a curve
+  joins it to its parent. A node is a button: its kind in the kind's colour, its label, and its holders as filled and
+  empty marks with the number written beside them (the shade is never the only sign). The graph scrolls inside its
+  frame; the page never scrolls sideways.
+- **The panel** stays in view beside the graph. The question box is at its top. Below it is whichever the reader did
+  last: a pressed node's readings, or an asked question's account with its records. A record keeps "What people
+  said" and "How it was read" as they are.
+- **Linking.** A node the account's records count is lit. Pointing at, or moving the keyboard's focus to, a paragraph
+  or a record marks its nodes; pressing a lit node brings its record into view. A pressed node is marked as selected
+  and named to a screen reader as such.
+- **Under 1000 px**: the question box, then the graph as an indented list of the same buttons, then the panel's
+  content, which is brought into view when a node is pressed or an answer arrives.
+
+### The look (`page.css`, all three pages)
+
+One dark palette in the tokens the pages already share: near-black background, a soft phosphor ink for running text,
+a bright phosphor accent, the seven kinds and four sentiments remapped to colours that each reach 4.5:1 on the new
+background and panel. Everything is set in the system's monospace stack, corners are square, borders are one pixel. A
+dot grid sits behind the graph and scanlines over the page, both plain CSS, both faint, both off under
+`prefers-contrast: more`. There is no light variant.
+
+### Libraries (each needs the operator's word before it is downloaded)
+
+From the list (about 160 of its 425 entries could be read; its "Data" family, where a graph library would be, would
+not load), all plain JavaScript or CSS under the MIT licence:
+
+| Library | Version | Used for |
+|---|---|---|
+| Glitched Writer | 2.0.29 | text that decodes as it arrives: the account, and a node's label the first time the graph is drawn |
+| cli-spinners | 3.4.0 | the frames of one terminal spinner, shown while the agent writes (only those frames are vendored) |
+| the-monospace-web | 0.1.5 | the character grid everything snaps to. Taken only if it loads under the page's policy and does not fight the page's own layout; otherwise the same grid is written in the page's own tokens |
+
+Written in plain CSS, with no library: the scanlines, the glow, the dot grid, the box borders.
+
+Looked at and not taken: `crt-terminal` (needs React), PowerGlitch (a glitch on a card someone is reading),
+`glyphcss`, `textmode.js` and the Matrix rain (decoration on a canvas, some of it WebGL), `tsParticles`.
+
+Rough Notation and auto-animate stay as they are used today.
+
+## How it is checked
+
+- The route: tests that it holds no name, id, token or session, that its counts agree with the table, and that with
+  no analysis it gives the notice.
+- The page's pure functions under `node --test`, and the policy's hashes.
+- In a real browser at 1400 and 400 px, on made-up participants: no sideways scroll, no console entry, no policy
+  violation, the keyboard reaches every node and the panel, and with reduced motion nothing moves.
+- Contrast measured from the tokens for every text colour on both backgrounds (the last unit did not measure it).
+
+## Left to the builder
+
+The palette's exact values within the contrast rule; a node's size; which spinner; the effects' timings within the
+600 ms bound; whether `/api/map` has another reader.
+
+## Calls made in writing this up, for the operator to check
+
+1. The new look applies to all three pages, not only the group page, so the demo does not become disjointed again.
+2. Dark only: the light variant goes.
+3. The grid of counts goes; its numbers are in the graph (each node's holders, each topic's "n spoke").
+4. A node's readings travel in the one graph request, so pressing a node costs nothing and waits for nothing.
+5. Node ids are opaque hashes, as construction ids already are on this page.
+6. The builder check was done by the author reading the design as a builder, not by a second agent.
