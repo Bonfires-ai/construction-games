@@ -1,33 +1,42 @@
 :root {
-  color-scheme: light dark;
-  --bg: #f6f5f1;
-  --panel: #ffffff;
-  --ink: #1f2124;
-  --soft: #62666d;
-  --line: #e2e0d9;
-  --edge: #868a90;
-  --accent: #2c6b5e;
-  --accent-ink: #ffffff;
-  --accent-soft: #e2eeea;
+  /* one scheme, dark: a dark terminal, not a costume. The page near black with a green cast, a panel a step lighter,
+     a soft phosphor ink for running text, one bright phosphor accent for what can be pressed or is current. Every
+     text colour reaches 4.5:1 on --bg and on --panel, a control's edge 3:1 (test_contrast.py). */
+  color-scheme: dark;
+  --bg: #0a0f0d;
+  --panel: #111a16;
+  --ink: #c6dccf;
+  --soft: #8ea89a;
+  --line: #22302a;
+  --edge: #5b7568;
+  --accent: #5df2a0;
+  --accent-ink: #04130b;
+  --accent-soft: #173a29;
   /* the seven kinds of statement, one colour each: text in a kind's colour reaches 4.5:1 on --panel and on --bg */
-  --meaning: #4a6fa5;
-  --position: #2c6b5e;
-  --reason: #397c43;
-  --objection: #b4493f;
-  --example: #7a5aa8;
-  --condition: #946617;
-  --link: #5d6b7a;
+  --meaning: #86aeff;
+  --position: #4fd8cf;
+  --reason: #97d86a;
+  --objection: #ff8a7f;
+  --example: #c8a2ff;
+  --condition: #e9b553;
+  --link: #a2b4c6;
   /* the four sentiments a reading is coded with, one tone each (its tag on the group page): text in a sentiment's
      tone reaches 4.5:1 on --panel and on --bg */
-  --in-favour: #2e7a3c;
-  --critical: #b23a3a;
-  --mixed: #8a5c00;
-  --neutral: #62666d;
+  --in-favour: #7fdc8e;
+  --critical: #ff8a80;
+  --mixed: #e6b14e;
+  --neutral: #8ea89a;
   /* the group's map (ask.html): three steps of the accent, by how many people hold a reading at a place (thick,
      thin, empty); the count on each reads at 4.5:1 (--accent-ink, --ink, --soft) */
-  --shade-thick: #2c6b5e;
-  --shade-thin: #b7d8ce;
-  --shade-empty: #eef3f1;
+  --shade-thick: #5df2a0;
+  --shade-thin: #1d4a34;
+  --shade-empty: #0f1814;
+  /* the terminal's touches: the system's monospace stack (no font of its own to load); the accent's glow, a text
+     shadow for the accent alone (the bar's current page), never running text; the scanlines' dark line, faint
+     enough that text keeps 4.5:1 under it */
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Cascadia Mono", "Liberation Mono", "DejaVu Sans Mono", monospace;
+  --glow: 0 0 6px rgba(93, 242, 160, .55);
+  --scanline: rgba(0, 0, 0, 0.08);
   /* one time for arriving, one for drawing, one easing */
   --t-arrive: 200ms;
   --t-draw: 700ms;
@@ -38,45 +47,24 @@
   --column-gap: 64px;
   --row-gap: 14px;
   --gap: 16px;
-  --radius: 14px;
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #15171a;
-    --panel: #1e2125;
-    --ink: #e8e6e1;
-    --soft: #a2a6ac;
-    --line: #2f3338;
-    --edge: #71767e;
-    --accent: #7fc2b0;
-    --accent-ink: #0e1916;
-    --accent-soft: #22312d;
-    --meaning: #8fb0df;
-    --position: #7fc2b0;
-    --reason: #86c98f;
-    --objection: #e58d84;
-    --example: #b79fe0;
-    --condition: #dcae5c;
-    --link: #a3b1c0;
-    --in-favour: #7fcb8c;
-    --critical: #f28b82;
-    --mixed: #e2b04f;
-    --neutral: #a2a6ac;
-    --shade-thick: #7fc2b0;
-    --shade-thin: #2b4a43;
-    --shade-empty: #1a201f;
-  }
+  /* corners are square: every rounded part reads this */
+  --radius: 0;
 }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
+/* a monospace face runs wider than the sans it replaces: a point smaller keeps the lines about as long as they were */
 body {
   margin: 0;
   background: var(--bg);
   color: var(--ink);
-  font-size: 17px;
+  font-family: var(--mono);
+  font-size: 16px;
   line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
+::selection { background: var(--accent); color: var(--accent-ink); }
+::placeholder { color: var(--soft); opacity: 1; }
 h1 { font-size: 1.35rem; line-height: 1.25; margin: 0; font-weight: 650; }
 h2 { font-size: 1.05rem; margin: 0 0 8px; font-weight: 650; }
 p { margin: 0; }
@@ -91,7 +79,7 @@ button, input, textarea { font: inherit; color: inherit; }
 button {
   border: 1px solid var(--edge);
   background: var(--panel);
-  border-radius: 999px;
+  border-radius: var(--radius);
   padding: 8px 16px;
   cursor: pointer;
   min-height: 44px;
@@ -105,10 +93,38 @@ textarea, input[type="text"] {
   width: 100%;
   border: 1px solid var(--edge);
   background: var(--panel);
-  border-radius: 12px;
+  border-radius: var(--radius);
   padding: 10px 12px;
   resize: none;
 }
+
+/* the bar at the top of every page (page.js: header): the study's name after a prompt, the pages a reader can go to,
+   the current one in brackets and the accent's glow (not by its colour alone), and at its right the line of the
+   analysis where the page has one (#analysed-line; not there while it is empty). It wraps onto a second line on a
+   narrow screen, never wider than the page; each link is a target of 44 px. The bar holds the top safe area, so the
+   page under it does not hold it again. The prompt and the brackets are decoration: no words for a screen reader. */
+.bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0 20px; min-width: 0;
+  padding: max(4px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 4px max(16px, env(safe-area-inset-left));
+  background: var(--panel); border-bottom: 1px solid var(--line);
+  font-size: .8rem; letter-spacing: .08em; text-transform: uppercase;
+}
+.bar .study { color: var(--soft); white-space: nowrap; }
+.bar .study::before { content: "> "; content: "> " / ""; color: var(--accent); text-shadow: var(--glow); }
+.bar ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0 4px; min-width: 0; }
+.bar a {
+  display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px;
+  color: var(--ink); text-decoration: none;
+}
+.bar a:hover { text-decoration: underline; text-underline-offset: 4px; }
+.bar a[aria-current="page"] { color: var(--accent); text-shadow: var(--glow); }
+.bar a[aria-current="page"]::before { content: "["; content: "[" / ""; }
+.bar a[aria-current="page"]::after { content: "]"; content: "]" / ""; }
+.bar .analysed {
+  margin-left: auto; min-width: 0; padding: 4px 0; overflow-wrap: anywhere;
+  color: var(--soft); letter-spacing: 0; text-transform: none;
+}
+.bar .analysed:empty { display: none; }
 
 /* one column of reading width, for my view and the group page */
 .page {
@@ -118,6 +134,7 @@ textarea, input[type="text"] {
   display: grid;
   gap: 20px;
 }
+.bar + .page { padding-top: 24px; }
 
 /* a person's tree, in their own words */
 .tree { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
@@ -126,7 +143,7 @@ textarea, input[type="text"] {
 .tree > li.d2 { padding-left: 36px; }
 .tree > li.d3 { padding-left: 54px; }
 .tree > li.d4 { padding-left: 72px; }
-.state { display: block; font-size: .78rem; color: var(--soft); letter-spacing: .02em; }
+.state { display: block; font-size: .75rem; color: var(--soft); letter-spacing: .06em; text-transform: uppercase; }
 .words { overflow-wrap: anywhere; }
 
 /* a quotation of a work: its words set apart, then the work and the passage */
@@ -134,7 +151,7 @@ textarea, input[type="text"] {
 .quotation blockquote { margin: 0; font-style: italic; }
 .quotation figcaption { margin-top: 4px; font-size: .85rem; color: var(--soft); }
 
-.notice { color: var(--ink); background: var(--accent-soft); border-radius: 10px; padding: 8px 12px; }
+.notice { color: var(--ink); background: var(--accent-soft); border-radius: var(--radius); padding: 8px 12px; }
 
 /* a summary is a tap target of 44 px, with a marker of its own */
 details > summary {
@@ -161,7 +178,7 @@ details[open] > summary::before { content: "▾"; }
   background: var(--panel);
   border: 1px solid var(--edge);
   border-left: 4px solid var(--tone, var(--accent));
-  border-radius: 10px;
+  border-radius: var(--radius);
   padding: 8px 10px;
   display: grid;
   gap: 4px;
@@ -181,7 +198,7 @@ details[open] > summary::before { content: "▾"; }
 /* a card that opens (my view): its kind and words are the button that opens it (the opener), drawn as the card's own
    text, with no button of its own to see; the focus ring is the shared one */
 .card .opener {
-  display: grid; gap: 4px; width: 100%; margin: 0; padding: 0; border: 0; border-radius: 4px;
+  display: grid; gap: 4px; width: 100%; margin: 0; padding: 0; border: 0; border-radius: var(--radius);
   background: none; text-align: left; cursor: pointer;
 }
 .card.opens:hover { border-color: var(--tone, var(--accent)); }
@@ -208,7 +225,7 @@ details[open] > summary::before { content: "▾"; }
    a curve from each card to the one it hangs from, in the card's tone, drawn once as the graph first appears (over
    --t-draw); the cards, and the curves with them, move to new places over --t-arrive */
 .stage .root {
-  background: var(--accent); color: var(--accent-ink); border: 1px solid var(--accent); border-radius: 999px;
+  background: var(--accent); color: var(--accent-ink); border: 1px solid var(--accent); border-radius: var(--radius);
   padding: 12px 10px; font-weight: 650; text-align: center; overflow-wrap: anywhere;
 }
 .stage .root, .stage .tree > li { transition: left var(--t-arrive) var(--ease), top var(--t-arrive) var(--ease); }
@@ -225,7 +242,7 @@ details[open] > summary::before { content: "▾"; }
 
 /* a small written tag in a tone (a sentiment, a kind): the word is always there, the colour is never the only sign */
 .tag {
-  display: inline-block; font-size: .78rem; line-height: 1.5; padding: 0 8px; border-radius: 999px;
+  display: inline-block; font-size: .78rem; line-height: 1.5; padding: 0 8px; border-radius: var(--radius);
   border: 1px solid var(--tone, var(--accent)); color: var(--tone, var(--accent));
 }
 /* a sentiment's tone, which its tag is drawn in; set on the tag itself, so that a tag inside a card is not in the
@@ -244,8 +261,8 @@ details[open] > summary::before { content: "▾"; }
   color: var(--tone, var(--soft)); border-bottom: 3px solid var(--tone, transparent);
 }
 .map th:first-child { background: var(--bg); }
-.map tbody th { font-size: .92rem; font-weight: 600; }
-.map td button { border-radius: 8px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.map tbody th { font-size: .92rem; font-weight: 600; overflow-wrap: anywhere; }
+.map td button { border-radius: var(--radius); font-weight: 650; font-variant-numeric: tabular-nums; }
 .map .thick { background: var(--shade-thick); border-color: var(--shade-thick); color: var(--accent-ink); }
 .map .thin { background: var(--shade-thin); color: var(--ink); }
 .map .empty { background: var(--shade-empty); color: var(--soft); border-style: dashed; }
@@ -254,13 +271,13 @@ details[open] > summary::before { content: "▾"; }
 /* the person's own words where a question picks them up (interview.html): the hand-drawn highlight is drawn on them
    (page.js: mark), and this plain one sets them apart while it is not there (the library absent, or its mark not
    drawn). Rough Notation puts its mark (svg.rough-annotation) just before the words; the plain one gives way to it. */
-.picked { background: var(--accent-soft); border-radius: 4px; padding: 0 2px; box-shadow: inset 0 -2px 0 var(--accent); }
-.rough-annotation + .picked { background: none; border-radius: 0; padding: 0; box-shadow: none; }
+.picked { background: var(--accent-soft); border-radius: var(--radius); padding: 0 2px; box-shadow: inset 0 -2px 0 var(--accent); }
+.rough-annotation + .picked { background: none; border-radius: var(--radius); padding: 0; box-shadow: none; }
 
-/* one way of waiting (page.js: waiting): three quiet dots, the words for screen readers */
+/* one way of waiting (page.js: waiting): three quiet dots, square as every corner is, the words for screen readers */
 .wait { display: inline-flex; align-items: center; gap: 5px; min-height: 1.5em; }
 .wait .dot {
-  width: 7px; height: 7px; border-radius: 50%; background: var(--soft);
+  width: 7px; height: 7px; border-radius: var(--radius); background: var(--soft);
   animation: wait-dot 1.2s var(--ease) infinite;
 }
 .wait .dot:nth-child(3) { animation-delay: .15s; }
@@ -268,6 +285,24 @@ details[open] > summary::before { content: "▾"; }
 @keyframes wait-dot {
   0%, 80%, 100% { opacity: .3; }
   40% { opacity: 1; }
+}
+
+/* scanlines over the whole page: a layer fixed over everything that takes no pointer, a dark line of --scanline
+   every third pixel, faint enough that every text keeps 4.5:1 under it (test_contrast.py); still */
+body::after {
+  content: ""; position: fixed; inset: 0; z-index: 2147483647; pointer-events: none;
+  background: repeating-linear-gradient(to bottom, transparent 0, transparent 2px, var(--scanline) 2px, var(--scanline) 3px);
+}
+/* a dot grid behind the group's graph (ask.html): a dot of --line every 18 px; still */
+.graph {
+  background-image: radial-gradient(circle, var(--line) 1px, transparent 1.5px);
+  background-size: 18px 18px;
+}
+/* more contrast asked for (or the system's own colours forced): no scanlines, no dot grid, no glow */
+@media (prefers-contrast: more), (forced-colors: active) {
+  :root { --glow: none; }
+  body::after { display: none; }
+  .graph { background-image: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -62,7 +62,10 @@
 </script>
 <script>
 "use strict";
-const api = "/api/me/" + tokenOfPage();
+const token = tokenOfPage();
+remember(token);
+document.body.prepend(header("mine", token));  // the bar; this tab remembers the token for the group page's bar
+const api = "/api/me/" + token;
 const byId = (id) => document.getElementById(id);
 /* a view is drawn as a graph at this width and over, as the indented list under it (the page's style holds the same
    query) */

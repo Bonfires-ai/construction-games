@@ -1,7 +1,8 @@
 """The three pages and the shared layer they are built on, read as text: a page defines no colour and no movement of
-its own, the shared style defines each kind in both colour schemes and stops everything under reduced motion, every
-page holds the two libraries before its own script, and no page declares a name the shared script declares. The
-shared script's pure functions are tested by node (``page_fns.test.mjs``), run from here when node is on the path."""
+its own, the shared style holds one dark scheme that defines each kind once and stops everything under reduced
+motion, every page puts the shared bar first and holds the two libraries before its own script, and no page declares
+a name the shared script declares. The shared script's pure functions are tested by node (``page_fns.test.mjs``),
+run from here when node is on the path; the palette's contrast is in ``test_contrast.py``."""
 
 from __future__ import annotations
 
@@ -46,9 +47,8 @@ def test_a_page_defines_no_colour_and_no_movement_of_its_own(name: str):
     assert not SHARED_ONLY.search(own_styles(name))
 
 
-def test_the_shared_style_defines_each_kind_in_both_colour_schemes():
+def test_the_shared_style_defines_each_kind_once_in_its_one_dark_scheme():
     css = (server.HERE / "page.css").read_text(encoding="utf-8")
-    light, dark = css.split("@media (prefers-color-scheme: dark)", 1)
     for kind in (
         "meaning",
         "position",
@@ -58,8 +58,80 @@ def test_the_shared_style_defines_each_kind_in_both_colour_schemes():
         "condition",
         "link",
     ):
-        assert f"--{kind}:" in light and f"--{kind}:" in dark
+        assert css.count(f"--{kind}:") == 1
         assert f".kind-{kind}" in css
+
+
+def root_block() -> str:
+    """The shared style's first ``:root`` block: its tokens."""
+    css = (server.HERE / "page.css").read_text(encoding="utf-8")
+    root = re.match(r"\s*:root \{(.*?)\n\}", css, re.S)
+    assert root is not None
+    return root.group(1)
+
+
+def test_the_shared_look_is_one_dark_scheme_set_in_monospace_with_square_corners():
+    """No light variant: the style says it is dark and asks for no other scheme. Everything is set in the system's
+    monospace stack (``--mono``, no font of its own to load); corners are square (``--radius: 0``, which every rounded
+    part reads); the glow is a token of its own."""
+    css = (server.HERE / "page.css").read_text(encoding="utf-8")
+    root = root_block()
+    assert "color-scheme: dark;" in root
+    assert "prefers-color-scheme" not in css
+    assert re.search(r"--mono: [^;]*\bmonospace;", root)
+    assert "@font-face" not in css and "@import" not in css and "url(" not in css
+    assert re.search(r"--radius: 0;", root)
+    assert re.search(r"--glow: [^;]+;", root)
+    body = re.search(r"^body \{([^}]*)\}", css, re.M)
+    assert body is not None and "font-family: var(--mono);" in body.group(1)
+    assert set(re.findall(r"border-radius: ([^;]+);", css)) == {"var(--radius)"}
+
+
+def test_the_scanlines_and_the_dot_grid_are_plain_css_faint_still_and_off_under_more_contrast():
+    """The scanlines are a layer fixed over the page that takes no pointer; the dot grid is the background of
+    ``.graph``. Neither moves; both go, with the glow, when the person asks for more contrast."""
+    css = (server.HERE / "page.css").read_text(encoding="utf-8")
+    lines = re.search(r"^body::after \{([^}]*)\}", css, re.M)
+    assert lines is not None
+    for held in (
+        "position: fixed;",
+        "pointer-events: none;",
+        "repeating-linear-gradient(",
+        "var(--scanline)",
+    ):
+        assert held in lines.group(1), held
+    grid = re.search(r"^\.graph \{([^}]*)\}", css, re.M)
+    assert grid is not None and "radial-gradient(" in grid.group(1)
+    for rule in (lines.group(1), grid.group(1)):
+        assert not re.search(r"\banimation|\btransition", rule)
+    more = re.search(
+        r"^@media \(prefers-contrast: more\)[^{]*\{(.*?)\n\}", css, re.M | re.S
+    )
+    assert more is not None
+    assert re.search(r"body::after \{[^}]*display: none;", more.group(1))
+    assert re.search(r"\.graph \{[^}]*background-image: none;", more.group(1))
+    assert re.search(r"--glow: none;", more.group(1))
+
+
+#: what each page's own script does first: the bar, named for the page it is on; a person's pages remember their
+#: token for the tab first, the group page gives the token the tab remembers
+OPENING = {
+    "ask": 'document.body.prepend(header("group", remembered()));',
+    "me": 'const token = tokenOfPage();\nremember(token);\ndocument.body.prepend(header("mine", token));',
+    "interview": 'const token = tokenOfPage();\nremember(token);\ndocument.body.prepend(header("interview", token));',
+}
+
+
+@pytest.mark.parametrize("name", PAGES)
+def test_every_page_as_served_puts_the_shared_bar_first_in_its_body_and_holds_no_light_scheme(
+    name: str,
+):
+    served = server._page(name)[0].decode("utf-8")  # pyright: ignore[reportPrivateUsage]
+    own = re.findall(r"<script[^>]*>(.*?)</script>", served, re.S)[-1]
+    assert own.lstrip().startswith('"use strict";\n' + OPENING[name])
+    assert own.count("header(") == 1
+    assert "function header(here, token)" in served
+    assert "prefers-color-scheme" not in served
 
 
 def test_nothing_moves_under_reduced_motion():
@@ -341,45 +413,17 @@ def test_the_interview_page_shows_no_card_and_so_no_argument():
     assert "card(" not in script and "argument" not in script
 
 
-def test_each_sentiment_has_a_tone_of_its_own_in_both_colour_schemes():
-    """The four sentiments the analysis codes, each a tone defined once in the shared style, in both schemes, which
-    its tag is drawn in (``.tag`` reads ``--tone``); the page names each sentiment's tone and defines no colour."""
+def test_each_sentiment_has_a_tone_of_its_own():
+    """The four sentiments the analysis codes, each a tone defined once in the shared style (its contrast:
+    ``test_contrast.py``), which its tag is drawn in (``.tag`` reads ``--tone``); the page names each sentiment's tone
+    and defines no colour."""
     css = (server.HERE / "page.css").read_text(encoding="utf-8")
-    light, dark = css.split("@media (prefers-color-scheme: dark)", 1)
     script = ask_script()
     for sentiment in SENTIMENTS:
         tone = sentiment.replace(" ", "-")
-        assert f"--{tone}:" in light and f"--{tone}:" in dark
+        assert css.count(f"--{tone}:") == 1
         assert f".sentiment-{tone} {{ --tone: var(--{tone}); }}" in css
         assert f'"{sentiment}": "{tone}"' in script
-
-
-def _luminance(colour: str) -> float:
-    channels = [int(colour[at : at + 2], 16) / 255 for at in (1, 3, 5)]
-    linear = [
-        c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels
-    ]
-    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
-
-
-def _contrast(one: str, other: str) -> float:
-    high, low = sorted((_luminance(one), _luminance(other)), reverse=True)
-    return (high + 0.05) / (low + 0.05)
-
-
-def test_each_sentiment_tone_reads_at_4_5_to_1_on_a_card_and_on_the_page_in_both_schemes():
-    css = (server.HERE / "page.css").read_text(encoding="utf-8")
-    for scheme in css.split("@media (prefers-color-scheme: dark)", 1):
-
-        def value(name: str, scheme: str = scheme) -> str:
-            found = re.search(rf"--{name}: (#[0-9a-f]{{6}});", scheme)
-            assert found is not None, name
-            return found.group(1)
-
-        for sentiment in SENTIMENTS:
-            tone = value(sentiment.replace(" ", "-"))
-            assert _contrast(tone, value("panel")) >= 4.5, sentiment
-            assert _contrast(tone, value("bg")) >= 4.5, sentiment
 
 
 def test_the_group_page_holds_one_width_query_at_1000px_its_margin_layout():
@@ -590,21 +634,12 @@ def test_a_focused_place_is_brought_into_sight_clear_of_the_topics_column():
 SHADES = (("thick", "accent-ink"), ("thin", "ink"), ("empty", "soft"))
 
 
-def test_the_maps_three_shades_are_steps_of_the_accent_in_both_schemes_each_reading_its_count_at_4_5_to_1():
-    """Defined once in the shared style, in both schemes; a disabled (empty) place keeps its full colour, so that its
-    count reads as well."""
+def test_the_maps_three_shades_are_steps_of_the_accent_each_with_the_colour_its_count_is_written_in():
+    """Defined once in the shared style (each reads its count at 4.5:1: ``test_contrast.py``); a disabled (empty)
+    place keeps its full colour, so that its count reads as well."""
     css = (server.HERE / "page.css").read_text(encoding="utf-8")
-    for scheme in css.split("@media (prefers-color-scheme: dark)", 1):
-
-        def value(name: str, scheme: str = scheme) -> str:
-            found = re.search(rf"--{name}: (#[0-9a-f]{{6}});", scheme)
-            assert found is not None, name
-            return found.group(1)
-
-        for shade, ink in SHADES:
-            assert _contrast(value(f"shade-{shade}"), value(ink)) >= 4.5, shade
     for shade, ink in SHADES:
-        assert css.count(f"--shade-{shade}:") == 2
+        assert css.count(f"--shade-{shade}:") == 1
         assert re.search(
             rf"\.map \.{shade} \{{[^}}]*background: var\(--shade-{shade}\);[^}}]*color: var\(--{ink}\);",
             css,

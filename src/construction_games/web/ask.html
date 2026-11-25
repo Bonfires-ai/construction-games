@@ -26,7 +26,7 @@
 .heard .card > .tag { justify-self: start; }
 .heard .more { margin-top: 6px; }
 .activation dl { margin: 6px 0 0; display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: .85rem; color: var(--soft); }
-.activation dd { margin: 0; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.activation dd { margin: 0; overflow-wrap: anywhere; font-family: var(--mono); }
 .counted { margin-top: 10px; }
 /* the map of what the group covered, above the question box and as wide as its column: where the grid is wider than
    that (a phone) it scrolls sideways inside its frame, never the page, the topics' column staying in place; each
@@ -79,6 +79,7 @@
 </script>
 <script>
 "use strict";
+document.body.prepend(header("group", remembered()));  // the bar, with a person's own pages when this tab remembers their token
 const byId = (id) => document.getElementById(id);
 const question = byId("question");
 /* the margin layout: at 1000 px and over a paragraph's records stand beside it, always open (the page's style holds

@@ -10,11 +10,14 @@
 /*@page.css*/
 </style>
 <style>
-.talk { display: flex; flex-direction: column; min-height: 100dvh; max-width: 48rem; margin: 0 auto; }
+/* the bar above the conversation, which fills the rest of the screen (the bar holds the top safe area) */
+body { display: flex; flex-direction: column; min-height: 100dvh; }
+.talk { display: flex; flex-direction: column; flex: 1 0 auto; width: 100%; max-width: 48rem; margin: 0 auto; }
 .top {
   padding: max(14px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 10px max(16px, env(safe-area-inset-left));
   border-bottom: 1px solid var(--line);
 }
+.bar + .talk .top { padding-top: 14px; }
 .thread {
   list-style: none; margin: 0; flex: 1;
   padding: 16px max(16px, env(safe-area-inset-right)) 8px max(16px, env(safe-area-inset-left));
@@ -25,7 +28,7 @@
 .turn.interviewer { align-self: flex-start; }
 .turn.you {
   align-self: flex-end; background: var(--accent-soft);
-  border-radius: var(--radius) var(--radius) 4px var(--radius); padding: 8px 12px; white-space: pre-wrap;
+  border-radius: var(--radius); padding: 8px 12px; white-space: pre-wrap;
 }
 .turn blockquote { margin: 0 0 4px; padding-left: 10px; border-left: 3px solid var(--accent); }
 .below {
@@ -88,6 +91,8 @@
 <script>
 "use strict";
 const token = tokenOfPage();
+remember(token);
+document.body.prepend(header("interview", token));  // the bar; this tab remembers the token for the group page's bar
 const api = "/api/s/" + token;
 const byId = (id) => document.getElementById(id);
 const answer = byId("answer");

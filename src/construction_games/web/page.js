@@ -35,6 +35,59 @@ function tokenOfPage() {
   return parts.length ? parts[parts.length - 1] : "";
 }
 
+/* -- the bar at the top of every page (its style is in page.css: .bar) ------------------------------------------- */
+
+/* what the bar calls the study, at its left */
+const STUDY = "interview study";
+/* the pages a reader can go to, in order, each by the key a page names itself with: the group's, always; a person's
+   own two, which need their token */
+const BAR_PAGES = [
+  { here: "group", text: "The group", path: () => "/ask" },
+  { here: "mine", text: "Your view", path: (token) => "/me/" + encodeURIComponent(token) },
+  { here: "interview", text: "Interview", path: (token) => "/s/" + encodeURIComponent(token) },
+];
+/* the key a tab keeps a person's token under: sessionStorage, this tab alone, gone when it closes, sent nowhere */
+const TOKEN_KEY = "cg-token";
+
+/* the bar, a nav named "Pages": the study's name, then a link to each page a reader can go to, the one this page is
+   (here: "group", "mine" or "interview") marked as the current page, a person's own two only with their token (a
+   non-empty string), then the slot at its right for the line of the analysis (#analysed-line, empty until a page
+   fills it). Built by text and attribute alone: a token is one part of a path, escaped, and never markup. */
+function header(here, token) {
+  const known = typeof token === "string" && token !== "";
+  const items = BAR_PAGES.filter((page) => page.here === "group" || known).map((page) => {
+    const link = el("a", { text: page.text, attrs: { href: page.path(token) } });
+    if (page.here === here) link.setAttribute("aria-current", "page");
+    return el("li", {}, link);
+  });
+  return el("nav", { className: "bar", attrs: { "aria-label": "Pages" } },
+    el("span", { className: "study", text: STUDY }),
+    el("ul", {}, ...items),
+    el("p", { className: "analysed", attrs: { id: "analysed-line" } }));
+}
+
+/* the token this tab remembers, or "" when it remembers none or its storage cannot be read (a private window,
+   storage turned off) */
+function remembered() {
+  try {
+    const found = window.sessionStorage.getItem(TOKEN_KEY);
+    return typeof found === "string" ? found : "";
+  } catch (error) {
+    return "";
+  }
+}
+
+/* this tab remembers token (a non-empty string; anything else leaves what it holds as it is); where its storage
+   cannot be written, it simply remembers nothing */
+function remember(token) {
+  if (typeof token !== "string" || !token) return;
+  try {
+    window.sessionStorage.setItem(TOKEN_KEY, token);
+  } catch (error) {
+    /* nothing is remembered */
+  }
+}
+
 /* a JSON request to this server: {status, data}; status 0 when it could not be reached */
 async function call(method, url, body) {
   const init = { method, cache: "no-store", credentials: "same-origin", referrerPolicy: "no-referrer" };
@@ -195,8 +248,8 @@ function faded(colour, alpha) {
 
 /* the hand-drawn mark (Rough Notation), which means "these words were picked up": each style is one of the library's
    types; one stroke width; the ink is the node's tone (the accent when it has none), a highlight's faded so that the
-   words over it stay readable (HIGHLIGHT_ALPHA: the person's ink keeps 4.5:1 over it, in both colour schemes). A
-   highlight is one pass of the pen, an even band; the other marks are the library's two passes. */
+   words over it stay readable (HIGHLIGHT_ALPHA: the person's ink keeps 4.5:1 over it, on the page and on a panel:
+   test_contrast.py). A highlight is one pass of the pen, an even band; the other marks are the library's two passes. */
 const MARKS = { highlight: "highlight", underline: "underline", box: "box", crossed: "crossed-off", bracket: "bracket" };
 const STROKE = 2;
 const HIGHLIGHT_ALPHA = 0.25;

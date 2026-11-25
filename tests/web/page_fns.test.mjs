@@ -49,8 +49,9 @@ class Element {
 
 const classes = (node) => node.className.split(" ").filter(Boolean);
 
-/* page.js loaded in a page of its own: the libraries given (or absent), the motion preference, the document's state */
-function load({ rough, animate, reduce = false, ready = "complete", accent = "#2c6b5e" } = {}) {
+/* page.js loaded in a page of its own: the libraries given (or absent), the motion preference, the document's state,
+   the tab's storage (a property descriptor for window.sessionStorage; absent when none is given) */
+function load({ rough, animate, reduce = false, ready = "complete", accent = "#2c6b5e", storage } = {}) {
   const listeners = {};
   const root = new Element("html");
   const document = {
@@ -74,6 +75,7 @@ function load({ rough, animate, reduce = false, ready = "complete", accent = "#2
   context.window = context;
   if (rough !== undefined) context.RoughNotation = rough;
   if (animate !== undefined) context.autoAnimate = animate;
+  if (storage !== undefined) Object.defineProperty(context, "sessionStorage", storage);
   vm.runInContext(SOURCE, context);
   return {
     context,
@@ -585,4 +587,98 @@ test("a child listed after a later sibling of its parent still sits by its paren
   // a parent always comes before its children, not always right before them
   const top = tidy([{ parent: null }, { parent: 0 }, { parent: 0 }, { parent: 1 }], [20, 20, 20, 60], 10);
   assert.deepEqual(top, [35, 20, 70, 0]);
+});
+
+// the bar at the top of every page (page.js: header) and the token a tab remembers for it
+
+/* the links of a bar, in order */
+const barLinks = (nav) => everyElement(nav).filter((node) => node.tagName === "A");
+const where = (nav) => barLinks(nav).map((link) => [link.textContent, link.getAttribute("href")]);
+const TOKEN = "0123456789abcdef0123456789abcdef";
+
+test("the bar is a nav named Pages: the study's name, the pages, then a slot at its right for the analysis line", () => {
+  const { context } = load();
+  const nav = context.header("group", "");
+  assert.equal(nav.tagName, "NAV");
+  assert.equal(nav.getAttribute("aria-label"), "Pages");
+  const [name, list, slot] = nav.children;
+  assert.equal(nav.children.length, 3);
+  assert.equal(name.textContent, "interview study");
+  assert.equal(list.tagName, "UL");
+  assert.ok(list.children.every((item) => item.tagName === "LI" && item.children.length === 1));
+  assert.deepEqual(where(nav), [["The group", "/ask"]]);
+  assert.equal(slot.getAttribute("id"), "analysed-line");
+  assert.equal(slot.textContent, "");
+});
+
+test("the bar marks the page it is on as the current one, and no other", () => {
+  for (const [here, current] of [["group", "The group"], ["mine", "Your view"], ["interview", "Interview"]]) {
+    const nav = load().context.header(here, TOKEN);
+    const marked = barLinks(nav).filter((link) => link.getAttribute("aria-current") !== null);
+    assert.deepEqual(marked.map((link) => [link.textContent, link.getAttribute("aria-current")]), [[current, "page"]], here);
+  }
+  const elsewhere = load().context.header("aside", TOKEN);
+  assert.ok(barLinks(elsewhere).every((link) => link.getAttribute("aria-current") === null));
+});
+
+test("a person's own two pages are in the bar only with their token", () => {
+  const { context } = load();
+  assert.deepEqual(where(context.header("mine", TOKEN)), [
+    ["The group", "/ask"], ["Your view", "/me/" + TOKEN], ["Interview", "/s/" + TOKEN]]);
+  for (const none of ["", undefined, null, 7, {}, ["x"]]) {
+    assert.deepEqual(where(context.header("group", none)), [["The group", "/ask"]], String(none));
+  }
+});
+
+test("a token holding markup makes no element in the bar: its links are built by text and attribute", () => {
+  const { context } = load();
+  const token = '"><script>alert(1)</script><img src=x onerror=alert(2)>';
+  const nav = context.header("interview", token);
+  const every = everyElement(nav);
+  assert.deepEqual([...new Set(every.map((node) => node.tagName))].sort(), ["A", "LI", "NAV", "P", "SPAN", "UL"]);
+  for (const node of every) {
+    for (const parsed of ["innerHTML", "outerHTML"]) assert.ok(!Object.hasOwn(node, parsed), parsed);
+  }
+  assert.deepEqual(barLinks(nav).map((link) => link.textContent), ["The group", "Your view", "Interview"]);
+  assert.ok(!nav.textContent.includes("script") && !nav.textContent.includes("<"));
+  // the token is one part of each path, escaped: it cannot end the attribute or reach another path
+  assert.deepEqual(barLinks(nav).slice(1).map((link) => link.getAttribute("href")),
+    ["/me/" + encodeURIComponent(token), "/s/" + encodeURIComponent(token)]);
+});
+
+/* a tab's storage as sessionStorage is: a key's value as text, or null */
+function tabStorage() {
+  const held = new Map();
+  return { held, getItem: (key) => (held.has(key) ? held.get(key) : null), setItem: (key, value) => { held.set(key, String(value)); } };
+}
+
+test("a tab remembers a person's token under cg-token, and remembers none to begin with", () => {
+  const store = tabStorage();
+  const { context } = load({ storage: { value: store } });
+  assert.equal(context.remembered(), "");
+  context.remember(TOKEN);
+  assert.deepEqual([...store.held], [["cg-token", TOKEN]]);
+  assert.equal(context.remembered(), TOKEN);
+});
+
+test("no token, or none that is text, is remembered over the one a tab holds", () => {
+  const store = tabStorage();
+  const { context } = load({ storage: { value: store } });
+  context.remember(TOKEN);
+  for (const none of ["", undefined, null, 7]) context.remember(none);
+  assert.equal(context.remembered(), TOKEN);
+});
+
+test("with storage unavailable a tab remembers nothing, and nothing throws", () => {
+  const unavailable = [
+    {},  // no storage at all
+    { storage: { get() { throw new Error("SecurityError: storage is disabled"); } } },  // blocked: reading it throws
+    { storage: { value: { getItem() { throw new Error("no"); }, setItem() { throw new Error("QuotaExceededError"); } } } },
+    { storage: { value: null } },
+  ];
+  for (const given of unavailable) {
+    const { context } = load(given);
+    context.remember(TOKEN);
+    assert.equal(context.remembered(), "");
+  }
 });
