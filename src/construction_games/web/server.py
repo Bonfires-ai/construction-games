@@ -125,6 +125,7 @@ from construction_games.interview.chat import DATA_DIR as ENGINE_DATA
 from construction_games.interview.chat import INTERVIEW_DIR
 from construction_games.interview.chat import PORT as ENGINE_PORT
 from construction_games.interview.harness import Harness, Move, OlderLog
+from construction_games.interview.kernel_shims import ENGINE_TIMEOUT_S
 from construction_games.interview.log import Event, InputLog, Line
 from construction_games.interview.policy import FAILED_LINE, UNAVAILABLE_LINE
 from construction_games.interview.reader import EngineUnavailable, Reader
@@ -1142,7 +1143,12 @@ def main(argv: Sequence[str] | None = None, data_dir: Path = INTERVIEW_DIR) -> i
     # the kernel's warnings can quote a slot's text (a person's words): errors only
     logging.getLogger("memory_kernel").setLevel(logging.ERROR)
     interviewer, answerer, on = roles_for(model, key, seed)
-    engine = RuntimeEngine(ENGINE_PORT, ENGINE_DATA, out=data_dir / "engine")
+    engine = RuntimeEngine(
+        ENGINE_PORT,
+        ENGINE_DATA,
+        out=data_dir / "engine",
+        request_timeout=ENGINE_TIMEOUT_S,
+    )
     server: ThreadingHTTPServer | None = None
     try:
         try:

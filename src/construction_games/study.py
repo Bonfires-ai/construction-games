@@ -142,6 +142,7 @@ from construction_games.interview.chat import DATA_DIR as ENGINE_DATA
 from construction_games.interview.chat import INTERVIEW_DIR
 from construction_games.interview.chat import PORT as ENGINE_PORT
 from construction_games.interview.harness import REPLY_WORDS
+from construction_games.interview.kernel_shims import ENGINE_TIMEOUT_S
 from construction_games.interview.log import Event, InputLog
 from construction_games.interview.reader import EngineUnavailable
 from construction_games.interview.recap import corrections, identity_of, showings
@@ -1182,7 +1183,9 @@ def main(
         roles.ModelPicker(model, on) if jev is None else roles.JevPicker(jev, tally)
     )
     answers = roles.Answers(data_dir / roles.ANSWERS)
-    engine = RuntimeEngine(port, ENGINE_DATA, out=data_dir / "engine")
+    engine = RuntimeEngine(
+        port, ENGINE_DATA, out=data_dir / "engine", request_timeout=ENGINE_TIMEOUT_S
+    )
     try:
         made = analyse(
             data_dir,

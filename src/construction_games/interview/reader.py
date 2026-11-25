@@ -19,6 +19,17 @@ is a question: it is unread and never handed to the kernel (the same for what fo
 reply: "No?" is unread). A sentence holding one of the kernel's sentinel or verb-mark characters (``⟦ ⟧ ⟪ ⟫``) is
 unread and never planned, as is one of ``.``, ``!`` and whitespace alone.
 
+A long sentence is read in pieces (spec 2b: the grammar's search slows steeply with a sentence's length, and one
+request past the engine's timeout costs the whole turn). A sentence of at most ``MAX_PLANNED`` characters is planned
+whole, so what a form records from it does not change. A longer one is first checked whole: a question, or one that
+holds a kernel mark, has its leading replies peeled as a short one has, and the rest is unread whole, no piece of it
+planned. Any other is cut by ``split_long``: while a piece is longer than
+``MAX_PLANNED``, it is cut at the clause mark nearest its middle (``,`` ``;`` ``:`` ``—`` or ``–`` followed by
+whitespace; the mark and that whitespace belong to neither piece). Each piece is read as a sentence is, its span its
+offsets in the turn, with one difference: leading replies are peeled from the first piece only ("no, that is wrong"
+later in the sentence is part of a piece). A piece still longer than ``MAX_PLANNED`` (it has no clause mark) is unread
+and never handed to the kernel.
+
 Every other sentence is planned once by the runtime grammar (``Runtime.plan``), on a fixed turn (speaker ``person``,
 chat ``interview``, an empty turn window), so a reading never depends on who spoke or on earlier reads. One runtime
 holds the whole grammar, and one engine holds one grammar: a read runs inside ``kernel_shims.engine_held`` (K5), which
@@ -59,6 +70,13 @@ alone) leaves the sentence unread, and nothing after it is resumed. The effects 
 order the kernel pended them; the argument steps are none of them, and an answer form's gate (above) looks at the
 effects alone. So a sentence whose reading has argument steps only (the statement root read it, no form did) is
 unread, as it was before the argument grammar existed.
+
+What the grammar noticed (spec 2g). ``Read.noticed`` holds one ``state.Notice(kind, word)`` per ``relation`` and
+``mark`` step of the walk, in the order the kernel pended them, each once (a ``statement`` step notices nothing): for
+every walk that ended ``answered``, read or unread, so also a sentence only the statement root read and an answer the
+gate kept out. A reading the engine cut short (``reading["complete"]`` not True), a plan that ended otherwise, a refused
+step and a bare reply notice nothing. A notice is no effect: the fold never reads it, and nothing logs it (any replay
+computes the same notice from the turn).
 
 A read never writes to a store: the reader turns the runtime's standing writes off. A read never loads another grammar
 into the engine (a runtime that was never started, over the store the engine holds, loads that same store on its first
@@ -101,7 +119,7 @@ from memory_kernel.runtime.teach import TeachRequest, confirm, teach
 from construction_games.argument import ARGUMENT_TOOLS
 from construction_games.interview.kernel_shims import claim_engine, engine_held
 from construction_games.interview.schema import TOOL_STATE
-from construction_games.interview.state import Effect, Read, Receipt
+from construction_games.interview.state import Effect, Notice, Read, Receipt
 
 if TYPE_CHECKING:
     from memory_kernel.runtime.api import Runtime, TurnPlan
@@ -142,6 +160,14 @@ NO_ANSWER_FORMS: frozenset[str] = frozenset()
 #: the most resumes one sentence's plan gets (a form of this project has at most 3 steps; the argument grammar's
 #: statement, relations and marks inside a sentence add one step each)
 MAX_RESUMES = 32
+#: the longest sentence (in characters) the reader plans whole; a longer one is read in pieces (``split_long``). It is
+#: above the longest sentence a one-slot seed form can read (a clause of 200 normalised characters and its literal), so
+#: no split cuts a clause a form records whole.
+MAX_PLANNED = 240
+#: a clause mark a long sentence is cut at: the mark and the whitespace after it
+_CLAUSE_MARK = re.compile(r"[,;:—–]\s+")
+#: the argument tools whose steps the reader notices (a ``statement`` step names the sentence itself)
+NOTICED_TOOLS = frozenset({"relation", "mark"})
 
 
 class EngineUnavailable(RuntimeError):
@@ -170,6 +196,43 @@ def _add_sentence(
     left = start + len(piece) - len(piece.lstrip())
     right = start + len(piece.rstrip())
     out.append((text[left:right], (left, right)))
+
+
+def split_long(
+    sentence: str, span: tuple[int, int]
+) -> list[tuple[str, tuple[int, int]]]:
+    """``sentence`` (at ``span`` in the turn) in pieces, with each piece's ``(start, end)`` in the turn: itself when it
+    has at most ``MAX_PLANNED`` characters; else, while a piece is longer, it is cut at the clause mark nearest its
+    middle (``,`` ``;`` ``:`` ``—`` or ``–`` followed by whitespace, with words on both sides; of two equally near, the
+    earlier), the mark and the whitespace after it in neither piece, and each piece stripped of the whitespace around
+    it. A piece with no such mark stays whole, however long."""
+    if len(sentence) <= MAX_PLANNED:
+        return [(sentence, span)]
+    out: list[tuple[str, tuple[int, int]]] = []
+    _cut(sentence, span[0], out)
+    return out
+
+
+def _cut(text: str, start: int, out: list[tuple[str, tuple[int, int]]]) -> None:
+    """Append ``text`` (at ``start`` in the turn), stripped, to ``out``: cut at the clause mark nearest its middle and
+    each side cut again while it is longer than ``MAX_PLANNED`` (``split_long``)."""
+    start += len(text) - len(text.lstrip())
+    text = text.strip()
+    if not text:
+        return
+    if len(text) > MAX_PLANNED:
+        cuts = [
+            mark
+            for mark in _CLAUSE_MARK.finditer(text)
+            if text[: mark.start()].strip() and text[mark.end() :].strip()
+        ]
+        if cuts:
+            middle = len(text) / 2
+            cut = min(cuts, key=lambda mark: abs(mark.start() - middle))
+            _cut(text[: cut.start()], start, out)
+            _cut(text[cut.end() :], start + cut.end(), out)
+            return
+    out.append((text, (start, start + len(text))))
 
 
 def _is_punctuation(char: str) -> bool:
@@ -246,6 +309,15 @@ def _kernel_reply(plan: TurnPlan) -> Literal["yes", "no"] | None:
 def _unread(sentence: str) -> Read:
     """``sentence`` read as nothing."""
     return Read(sentence=sentence, effects=(), reply=None, unread=True)
+
+
+def _never_planned(sentence: str) -> bool:
+    """Whether ``sentence`` is never handed to the kernel (see the module docstring): it holds a kernel mark, is
+    ``.``, ``!`` and whitespace alone, or is a question (``without_final_marks``)."""
+    if any(char in KERNEL_MARKS for char in sentence):
+        return True
+    bare = without_final_marks(sentence)
+    return not bare or bare.endswith("?")
 
 
 #: one tool step as the reader records it: the tool and its arguments
@@ -333,6 +405,19 @@ async def _walk(runtime: Runtime, turn: Turn, steps: bool) -> _Walk:
         ]
         plan = await runtime.resume(plan.plan_id, results)
     return _Walk(first, tuple(calls), plan)
+
+
+def _noticed(walk: _Walk) -> tuple[Notice, ...]:
+    """What the argument grammar noticed on ``walk``: one ``Notice`` per ``relation`` and ``mark`` step (its ``kind``
+    and ``word``), in order, each once; () unless the plan ended ``answered`` (see the module docstring)."""
+    if walk.last.status != "answered":
+        return ()
+    found = (
+        Notice(args["kind"], args["word"])
+        for tool, args in walk.calls
+        if tool in NOTICED_TOOLS and "kind" in args and "word" in args
+    )
+    return tuple(dict.fromkeys(found))
 
 
 @dataclass(frozen=True)
@@ -443,7 +528,7 @@ class Reader:
             except Exception as exc:  # noqa: BLE001 - a turn that cannot be split is one unread sentence
                 log.warning("reader: the turn was not split: %s", type(exc).__name__)
                 return [_unread(text)]
-            items = [item for s, span in sentences for item in self._items(s, span)]
+            items = [item for s, span in sentences for item in self._pieces(s, span)]
             return [
                 self._plan(item, asked) if isinstance(item, _Job) else item
                 for item in items
@@ -461,6 +546,22 @@ class Reader:
         thread.join()
 
     # -- one sentence -------------------------------------------------------------------------------------------------
+
+    def _pieces(self, sentence: str, span: tuple[int, int]) -> list[Read | _Job]:
+        """A sentence's items (``_items``), in order: a sentence of at most ``MAX_PLANNED`` characters whole; a longer
+        one that is never planned (``_never_planned``: a question, a kernel mark) whole too, so its leading replies are
+        peeled as a short one's are and the rest is refused whole (``_job``), no piece of it planned; any other in
+        pieces (``split_long``), the first with its leading replies peeled, each later one as it is (``_job``). No kernel
+        work."""
+        if len(sentence) <= MAX_PLANNED:
+            return self._items(sentence, span)
+        try:
+            if _never_planned(sentence):
+                return self._items(sentence, span)
+            first, *rest = split_long(sentence, span)
+        except Exception as exc:  # noqa: BLE001 - see the module docstring
+            return [self._failed(sentence, span, exc)]
+        return [*self._items(*first), *(self._job(text, at) for text, at in rest)]
 
     def _items(self, sentence: str, span: tuple[int, int]) -> list[Read | _Job]:
         """The sentence's leading replies peeled off, then what is left to plan (a sentence that is only a reply is
@@ -495,13 +596,10 @@ class Reader:
         span: tuple[int, int],
         reply: Literal["yes", "no"] | None = None,
     ) -> Read | _Job:
-        """``sentence`` as a ``_Job`` (planned as written), or unread when it is never planned: a sentence holding a
-        kernel mark, one of ``.``, ``!`` and whitespace alone, or a question (``without_final_marks``)."""
-        if any(char in KERNEL_MARKS for char in sentence):
+        """``sentence`` as a ``_Job`` (planned as written), or unread when it is never planned: ``_never_planned``, or
+        longer than ``MAX_PLANNED`` (a piece ``split_long`` found no clause mark in)."""
+        if _never_planned(sentence) or len(sentence) > MAX_PLANNED:
             return _unread(sentence)
-        bare = without_final_marks(sentence)
-        if not bare or bare.endswith("?"):
-            return _unread(sentence)  # marks alone, or a question: never planned
         return _Job(sentence, span, reply)
 
     def _plan(self, job: _Job, asked: tuple[str, str] | None) -> Read:
@@ -542,9 +640,13 @@ class Reader:
         effects = self._effects(walk, receipt)
         if effects and walk.first.reading.get("root") in self._answer_specs:
             effects = self._answered(effects, asked)
-        if not effects:
-            return _unread(job.sentence)
-        return Read(sentence=job.sentence, effects=effects, reply=None, unread=False)
+        return Read(
+            sentence=job.sentence,
+            effects=effects,
+            reply=None,
+            unread=not effects,
+            noticed=_noticed(walk),
+        )
 
     def _replied(self, job: _Job, token: Literal["yes", "no"], plan: TurnPlan) -> Read:
         """A sentence that is only a reply: the reply the kernel read it as (``_kernel_reply``), else unread. Its

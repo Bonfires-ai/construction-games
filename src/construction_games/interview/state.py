@@ -91,14 +91,26 @@ class Effect:
 
 
 @dataclass(frozen=True)
+class Notice:
+    """One thing the argument grammar noticed in a sentence (spec 2g): a relation's or a mark's ``kind``
+    (``argument.RELATIONS``, ``argument.MARKS``) and the ``word`` its step names (the person's connective; an operator's
+    word as the engine gives it, lowercased: "i think")."""
+
+    kind: str
+    word: str
+
+
+@dataclass(frozen=True)
 class Read:
     """One sentence of a turn as the reader saw it: its effects, a bare "yes" or "no" (``reply``: the reader says what
-    the sentence is; nothing judges a reading by it), or nothing (``unread``)."""
+    the sentence is; nothing judges a reading by it), or nothing (``unread``). ``noticed`` is what the argument grammar
+    noticed in it (``Notice``s, in order, each once), read or unread; it is no effect, and the fold never reads it."""
 
     sentence: str
     effects: tuple[Effect, ...]
     reply: Literal["yes", "no"] | None
     unread: bool
+    noticed: tuple[Notice, ...] = ()
 
 
 ReadFn = Callable[[str, tuple[str, str] | None], list[Read]]

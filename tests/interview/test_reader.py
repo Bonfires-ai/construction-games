@@ -4,9 +4,11 @@ Engine tests (``needs_fcg``) run on a runtime taught ``{X} is too slow`` (the co
 ``{X} is too slow because of {Y}`` (here); the answer-form tests teach ``because of {Y}`` as an answer for ``reason``
 in the same runtime. All runtimes share one engine, which holds the grammar of the runtime claimed last
 (``kernel_shims.claim_engine``: ``make_runtime`` claims), so a test reads with the runtime it made last; a test that
-calls the kernel directly does so inside ``kernel_shims.engine_held``. The split rule, the reply rule, the plans the
-reader refuses and its failures are tested on a stub runtime (a real store, an engine that only counts loads), claimed
-before it is read, without the engine."""
+calls the kernel directly does so inside ``kernel_shims.engine_held``. The last engine tests read on the shipped seed's
+grammar with the argument grammar installed (``build_grammar``'s default), built once for the module and claimed back
+before each test. The split rule, the reply rule, the plans the reader refuses, the argument steps it sorts, what it
+notices, long sentences and its failures are tested on a stub runtime (a real store, an engine that only counts loads),
+claimed before it is read, without the engine. Every sentence is made up."""
 
 from __future__ import annotations
 
@@ -40,14 +42,18 @@ from construction_games.interview.kernel_shims import (
 )
 from construction_games.interview.reader import (
     ASKED_ABOUT,
+    MAX_PLANNED,
     MAX_RESUMES,
     AnswerForm,
     EngineUnavailable,
     Reader,
+    split_long,
     split_sentences,
     teach_answer_forms,
 )
-from construction_games.interview.state import Effect, Read, Receipt
+from construction_games.interview.state import Effect, Notice, Read, Receipt
+from construction_games.seed.build import Grammar, build_grammar
+from construction_games.seed.model import SEED_FILE, load_seed
 from tests.interview.conftest import CATALOGUE, CHAT, TEACHER
 from tests.probe.conftest import MemoryWriter, NoGraph
 
@@ -295,6 +301,117 @@ def test_split_drops_empty_sentences():
     assert split_sentences("") == []
     assert split_sentences("   \n\t ") == []
     assert split_sentences(" one.  \n ") == [("one.", (1, 5))]
+
+
+# -- long sentences, without the engine ---------------------------------------------------------------------------
+
+#: made up: over ``MAX_PLANNED``, three commas
+LONG = (
+    "Because the fees are too high for ordinary people, the wallets are confusing for anyone who has never used one "
+    "before, the exchanges keep changing their rules without telling anybody, and in the end it doesn’t scale to the "
+    "number of people who would need it every single day."
+)
+#: made up: far past ``MAX_PLANNED``, no clause mark
+RUN_ON = "it works " + "because it is open and " * 40 + "it is free"
+#: made up: a reply, then a piece that starts with "no," after the clause mark nearest the middle
+YES_THEN_NO = (
+    "yes, the fees are too high for ordinary people and the wallets are confusing for anyone who has never used one "
+    "before in their life, no, that is wrong because the exchanges keep changing their rules without telling anybody "
+    "what changed or why."
+)
+#: made up: exactly ``MAX_PLANNED`` characters, with clause marks
+AT_BOUND = (
+    "Because the fees are too high for ordinary people, the wallets are confusing for anyone who has never used one "
+    "before and the exchanges keep changing their rules without telling anybody what changed, or why it changed "
+    "this year, it is hard."
+)
+
+
+def test_split_long_cuts_at_the_clause_mark_nearest_the_middle_and_keeps_offsets():
+    assert len(LONG) > MAX_PLANNED
+    pieces = split_long(LONG, (10, 10 + len(LONG)))
+    assert [LONG[a - 10 : b - 10] for _, (a, b) in pieces] == [
+        text for text, _ in pieces
+    ]
+    assert pieces[0][0].endswith("used one before") and pieces[1][0].startswith(
+        "the exchanges"
+    )
+    assert len(pieces) == 2 and all(len(text) <= MAX_PLANNED for text, _ in pieces)
+
+
+def test_split_long_cuts_again_until_each_piece_fits():
+    """Every clause mark counts (``,`` ``;`` ``:`` ``—`` ``–`` followed by whitespace); the mark and the whitespace
+    after it are in neither piece, a space before a dash is stripped off its piece, and a piece still over the bound
+    is cut again at its own middle."""
+    c = "the wallets are confusing for anyone who has never used one before"
+    text = f"{c}; {c} — {c}: {c} – {c}, {c}, {c} ; {c}"
+    assert len(text) > 2 * MAX_PLANNED
+    pieces = split_long(text, (0, len(text)))
+    assert [piece for piece, _ in pieces] == [
+        f"{c}; {c}",
+        f"{c}: {c}",
+        f"{c}, {c}",
+        f"{c} ; {c}",
+    ]
+    assert [text[a:b] for _, (a, b) in pieces] == [piece for piece, _ in pieces]
+
+
+def test_split_long_leaves_a_sentence_within_the_bound_and_a_piece_with_no_clause_mark_whole():
+    assert split_long(AT_BOUND, (3, 3 + len(AT_BOUND))) == [
+        (AT_BOUND, (3, 3 + len(AT_BOUND)))
+    ]
+    assert split_long(RUN_ON, (0, len(RUN_ON))) == [(RUN_ON, (0, len(RUN_ON)))]
+    # a comma with no whitespace after it is no clause mark, and one with no words before it is no place to cut
+    numbers = ", " + " ".join(["it costs 1,000"] * 20)
+    assert len(numbers) > MAX_PLANNED
+    assert split_long(numbers, (0, len(numbers))) == [(numbers, (0, len(numbers)))]
+
+
+def test_a_long_sentence_is_planned_in_pieces():
+    runtime = StubRuntime()
+    reads = read_with(runtime, LONG)
+    planned = [turn.text for turn, _ in runtime.calls]
+    assert planned == [text for text, _ in split_long(LONG, (0, len(LONG)))]
+    assert [r.sentence for r in reads] == planned and all(r.unread for r in reads)
+
+
+def test_a_long_question_or_one_with_a_kernel_mark_is_never_planned_in_any_piece():
+    runtime = StubRuntime()
+    question = LONG[:-1] + "?"
+    marked = LONG.replace("scale", "⟦scale⟧")
+    assert read_with(runtime, question) == [Read(question, (), None, True)]
+    assert read_with(runtime, marked) == [Read(marked, (), None, True)]
+    # a leading reply is peeled as from a short question; the question after it is unread whole
+    assert read_with(runtime, f"Yes, {question}") == [
+        Read("Yes", (), "yes", False),
+        Read(question, (), None, True),
+    ]
+    assert runtime.calls == []
+
+
+def test_a_piece_with_no_clause_mark_is_unread_and_never_planned_on_the_stub():
+    runtime = StubRuntime()
+    reads = read_with(runtime, f"yes, {RUN_ON}, it is free")
+    assert reads == [
+        Read("yes", (), "yes", False),
+        Read(RUN_ON, (), None, True),
+        Read("it is free", (), None, True),
+    ]
+    assert [turn.text for turn, _ in runtime.calls] == ["yes", "it is free"]
+
+
+def test_a_later_piece_keeps_its_reply_word():
+    """Replies are peeled from the first piece only: "no, that is wrong …" after the cut is one piece, planned as
+    written, and the first piece's spans start after its peeled "yes"."""
+    runtime = StubRuntime()
+    reads = read_with(runtime, YES_THEN_NO)
+    assert [(r.sentence[:17], r.reply) for r in reads] == [
+        ("yes", "yes"),
+        ("the fees are too ", None),
+        ("no, that is wrong", None),
+    ]
+    first, second = (text for text, _ in split_long(YES_THEN_NO, (0, len(YES_THEN_NO))))
+    assert [turn.text for turn, _ in runtime.calls] == [first[5:], second]
 
 
 def test_yes_and_no_are_replies(stub: StubRuntime, stub_reader: Reader):
@@ -728,9 +845,10 @@ def test_argument_steps_are_walked_and_are_no_effects():
 
 
 def test_a_reading_with_argument_steps_only_is_unread():
-    """The statement root read the sentence and no form did: no effect, so unread."""
+    """The statement root read the sentence and no form did: no effect, so unread, with what the grammar noticed."""
     runtime = StubRuntime(walk=Walk(STATEMENT_STEP, MARK_STEP, RELATION_STEP))
-    assert read_with(runtime, TWO_STEPS) == [Read(TWO_STEPS, (), None, True)]
+    noticed = (Notice("negation", "not"), Notice("reason", "because"))
+    assert read_with(runtime, TWO_STEPS) == [Read(TWO_STEPS, (), None, True, noticed)]
     assert len(runtime.resumes) == 3
 
 
@@ -759,6 +877,40 @@ def test_an_argument_step_needs_neither_about_nor_text_and_may_hold_marks_alone(
     assert read_with(
         StubRuntime(walk=Walk(("hold", {"about": "-", "text": "too slow"}))), TWO_STEPS
     ) == [Read(TWO_STEPS, (), None, True)]
+
+
+def test_the_reader_notices_each_relation_and_mark_once_in_order():
+    """``Read.noticed`` holds one ``Notice(kind, word)`` per ``relation`` and ``mark`` step, in the order the kernel
+    pended them, without duplicates; a ``statement`` step notices nothing, and the effects are the state-change steps."""
+    again = ("mark", {**MARK_STEP[1], "clause": "it is not open", "scope": "open"})
+    modal = ("mark", {**MARK_STEP[1], "kind": "modal", "word": "would"})
+    runtime = StubRuntime(
+        walk=Walk(STATEMENT_STEP, RELATION_STEP, HOLD_STEP, MARK_STEP, again, modal)
+    )
+    [read] = read_with(runtime, TWO_STEPS)
+    assert [e.tool for e in read.effects] == ["hold"] and not read.unread
+    assert read.noticed == (
+        Notice("reason", "because"),
+        Notice("negation", "not"),
+        Notice("modal", "would"),
+    )
+    # a reading with no argument step notices nothing
+    [plain] = read_with(StubRuntime(walk=Walk(HOLD_STEP, GROUND_STEP)), TWO_STEPS)
+    assert plain.noticed == ()
+
+
+def test_a_reading_the_reader_cannot_vouch_for_notices_nothing():
+    """A reading the engine cut short (not complete), a plan that ended otherwise than answered, or a refused step:
+    unread and no notice, as before the argument grammar."""
+    for walk in (
+        Walk(STATEMENT_STEP, MARK_STEP, complete=False),
+        Walk(STATEMENT_STEP, MARK_STEP, last="repair"),
+        Walk(MARK_STEP, ("ground", {"about": "onboarding", "text": None})),
+        Walk(*[MARK_STEP] * (MAX_RESUMES + 1)),
+    ):
+        assert read_with(StubRuntime(walk=walk), TWO_STEPS) == [
+            Read(TWO_STEPS, (), None, True)
+        ]
 
 
 def test_a_step_the_reader_refuses_ends_the_walk():
@@ -956,17 +1108,22 @@ def test_an_answer_counts_only_when_every_effect_answers_the_asked_state():
 
 def test_the_answer_gate_reads_the_effects_alone():
     """An argument step inside an answer form's slot answers no state, and the gate never looks at it: the answer
-    counts when every state-change step answers the asked state, and stays unread when one does not."""
+    counts when every state-change step answers the asked state, and stays unread when one does not. What the grammar
+    noticed is kept either way: the gate decides what counts, not what the grammar saw in the person's words."""
     inside = answering(RELATION_STEP, GROUND_ASKED, MARK_STEP)
+    noticed = (Notice("reason", "because"), Notice("negation", "not"))
     [read] = read_asked(inside, SHORT, ("reason", "onboarding"))
     assert [(e.tool, e.about, e.text) for e in read.effects] == [
         ("ground", "onboarding", "handoffs")
     ]
+    assert read.noticed == noticed
     for asked in (None, ("objection", "onboarding")):
-        assert read_asked(inside, SHORT, asked) == [Read(SHORT, (), None, True)]
+        assert read_asked(inside, SHORT, asked) == [
+            Read(SHORT, (), None, True, noticed)
+        ]
     mixed = answering(MARK_STEP, GROUND_ASKED, HOLD_ASKED)
     assert read_asked(mixed, SHORT, ("reason", "onboarding")) == [
-        Read(SHORT, (), None, True)
+        Read(SHORT, (), None, True, (Notice("negation", "not"),))
     ]
 
 
@@ -1563,3 +1720,154 @@ def test_an_answer_form_may_write_a_clause_slot(make_runtime: Any):
             ], sentence
     finally:
         reader.close()
+
+
+# -- the shipped seed's grammar, the argument grammar installed, on the engine --------------------------------------
+
+
+@pytest.fixture(scope="module")
+def shipped_grammar(interview_engine: Any) -> Grammar:
+    """The shipped seed's grammar with the argument file installed (``build_grammar``'s default), built once for this
+    module. The tests above claim the engine for runtimes of their own, so ``seed_grammar`` claims it back."""
+    return build_grammar(load_seed(SEED_FILE), interview_engine)
+
+
+@pytest.fixture
+def seed_grammar(shipped_grammar: Grammar) -> Grammar:
+    """``shipped_grammar``, its store loaded into the engine again (a test before may have loaded another grammar)."""
+    with claim_engine(shipped_grammar.runtime):
+        pass
+    return shipped_grammar
+
+
+@pytest.fixture
+def seed_reader(seed_grammar: Grammar) -> Iterator[Reader]:
+    reader = seed_grammar.reader()
+    yield reader
+    reader.close()
+
+
+@pytest.fixture
+def planned(seed_grammar: Grammar, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The texts handed to ``Runtime.plan`` on the seed grammar's runtime, in order."""
+    texts: list[str] = []
+    plan = seed_grammar.runtime.plan
+
+    async def recording(turn: Turn, **kwargs: Any) -> TurnPlan:
+        texts.append(turn.text)
+        return await plan(turn, **kwargs)
+
+    monkeypatch.setattr(seed_grammar.runtime, "plan", recording)
+    return texts
+
+
+@pytest.mark.needs_fcg
+def test_a_form_keeps_its_words_and_the_grammar_notices_what_is_inside(
+    seed_reader: Reader,
+):
+    [read] = seed_reader.read(
+        "because it only works if people run their own nodes",
+        asked=("reason", "ethereum"),
+    )
+    assert [(e.tool, e.about, e.text) for e in read.effects] == [
+        ("ground", "ethereum", "it only works if people run their own nodes")
+    ]
+    assert Notice("condition", "if") in read.noticed
+
+
+@pytest.mark.needs_fcg
+def test_a_sentence_only_the_statement_root_read_is_unread_with_a_notice(
+    seed_reader: Reader,
+):
+    [read] = seed_reader.read("I think it would not scale.")
+    assert read.unread and read.effects == ()
+    assert {(n.kind, n.word.lower()) for n in read.noticed} == {
+        ("hedge", "i think"),
+        ("modal", "would"),
+        ("negation", "not"),
+    }
+
+
+@pytest.mark.needs_fcg
+def test_an_answer_form_asked_another_state_is_still_unread(seed_reader: Reader):
+    text = "because it is open"
+    assert seed_reader.read(text, asked=("meaning", "ethereum")) == [
+        Read(text, (), None, True)
+    ]
+    # the control: asked its own state, the answer form reads it
+    [read] = seed_reader.read(text, asked=("reason", "ethereum"))
+    assert [(e.tool, e.about, e.text) for e in read.effects] == [
+        ("ground", "ethereum", "it is open")
+    ]
+
+
+@pytest.mark.needs_fcg
+def test_a_bare_reply_is_still_the_kernels(seed_reader: Reader):
+    """The kernel's reply rows read a bare reply before the statement root does, with the argument file installed."""
+    cases: tuple[tuple[str, Literal["yes", "no"]], ...] = (
+        ("yes", "yes"),
+        ("No.", "no"),
+        ("yes!!", "yes"),
+    )
+    for text, reply in cases:
+        assert seed_reader.read(text) == [Read(text[: len(reply)], (), reply, False)], (
+            text
+        )
+
+
+@pytest.mark.needs_fcg
+def test_a_long_sentence_is_read_in_pieces(seed_reader: Reader, planned: list[str]):
+    reads = seed_reader.read(LONG, asked=("reason", "ethereum"))
+    assert len(reads) == 2 and all(len(text) <= MAX_PLANNED for text in planned)
+    assert planned and LONG not in planned
+    [reason] = reads[0].effects  # the form reads the first piece
+    assert reason.tool == "ground" and reason.text.startswith("the fees are too high")
+    assert reason.text.endswith("used one before")
+    assert reads[1].unread and Notice("negation", "n’t") in reads[1].noticed
+    # spans are offsets in the turn, and pieces do not overlap
+    assert reason.receipt.span == (0, LONG.index(", the exchanges"))
+    assert reason.receipt.span[1] <= LONG.index("the exchanges")
+
+
+@pytest.mark.needs_fcg
+def test_a_piece_with_no_clause_mark_is_unread_and_never_planned(
+    seed_reader: Reader, planned: list[str]
+):
+    reads = seed_reader.read(
+        "Because the fees are too high. " + RUN_ON + ". It doesn’t scale.",
+        asked=("reason", "ethereum"),
+    )
+    assert [e.text for e in reads[0].effects] == ["the fees are too high"]
+    assert reads[1].unread and RUN_ON not in planned
+    assert not any(RUN_ON in text for text in planned)
+    assert Notice("negation", "n’t") in reads[2].noticed
+
+
+@pytest.mark.needs_fcg
+def test_only_the_first_piece_has_a_reply_peeled(
+    seed_reader: Reader, planned: list[str]
+):
+    reads = seed_reader.read(YES_THEN_NO)
+    assert [r.reply for r in reads] == ["yes", None, None]
+    assert reads[2].sentence.startswith("no, that is wrong")
+    assert planned == [reads[1].sentence, reads[2].sentence]
+
+
+@pytest.mark.needs_fcg
+def test_a_sentence_of_exactly_the_bound_is_planned_whole(
+    seed_reader: Reader, planned: list[str]
+):
+    assert len(AT_BOUND) == MAX_PLANNED
+    [read] = seed_reader.read(AT_BOUND, asked=("reason", "ethereum"))
+    assert planned == [AT_BOUND]
+    # the control: one character more, and it is read in pieces
+    over = AT_BOUND.replace("hard.", "harsh.")
+    assert len(over) == MAX_PLANNED + 1
+    planned.clear()
+    assert len(seed_reader.read(over, asked=("reason", "ethereum"))) == 2
+    assert len(planned) == 2 and over not in planned
+
+
+@pytest.mark.needs_fcg
+def test_the_reader_s_runtime_reads_one_analysis(seed_grammar: Grammar):
+    assert seed_grammar.runtime.analyses == 1

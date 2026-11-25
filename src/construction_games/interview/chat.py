@@ -38,6 +38,7 @@ from memory_kernel.runtime.engine import RuntimeEngine, RuntimeEngineError
 
 from construction_games.interview.agent import Agent, ModelAgent, TemplateAgent
 from construction_games.interview.harness import Harness
+from construction_games.interview.kernel_shims import ENGINE_TIMEOUT_S
 from construction_games.interview.log import InputLog
 from construction_games.interview.policy import CLOSING_LINE
 from construction_games.interview.reader import ASKED_ABOUT, Reader
@@ -141,7 +142,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     _ = os.environ.setdefault("HF_HUB_OFFLINE", "1")
     session = f"s-{uuid.uuid4().hex[:12]}"
     log_path = CHAT_DIR / "logs" / f"{session}.jsonl"
-    engine = RuntimeEngine(PORT, DATA_DIR, out=CHAT_DIR / "engine")
+    engine = RuntimeEngine(
+        PORT, DATA_DIR, out=CHAT_DIR / "engine", request_timeout=ENGINE_TIMEOUT_S
+    )
     reader: Reader | None = None
     client: httpx.Client | None = None
     try:

@@ -25,6 +25,11 @@ The contract: the holder knows only the loads made through ``claim_engine``. Any
 grammar it holds would then read against that other grammar. So every load in this project goes through
 ``claim_engine`` (the build, ``teach_answer_forms``, the test fixture that makes a runtime) and every read through
 ``engine_held``.
+
+The engine's timeout (no shim, no ledger row: a setting). ``ENGINE_TIMEOUT_S`` is the ``request_timeout`` every engine
+product code starts is given (``study``, ``web.server``, ``interview.chat``; not ``seed.propose``, which never reads a
+turn), in place of the kernel's 5 s: with the argument grammar a long statement took 8 to 19 s in the spike, and one
+request past the timeout tears the engine down and costs the whole turn (``reader.EngineUnavailable``).
 """
 
 from __future__ import annotations
@@ -46,6 +51,9 @@ SHIMS: dict[str, str] = {
     "mark_only_effect": "K3b",
     "engine_holder": "K5",
 }
+
+#: the request timeout (seconds) of every engine product code starts (see the module docstring)
+ENGINE_TIMEOUT_S = 15.0
 
 #: one lock per engine object, for every claim and every held block in this process
 _ENGINE_LOCKS: weakref.WeakKeyDictionary[object, threading.RLock] = (
