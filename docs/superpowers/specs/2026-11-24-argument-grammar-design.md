@@ -679,7 +679,13 @@ The last two are checked first, on the spike's patched copy of the kernel, befor
   of 30 words with six to eight such words the first reading has no mark and no relation (about 3 s at the turn,
   about 13 s at analysis, where it is kept as cut short). On the present data no counted statement passes 20 words:
   50 statements took 10 s in all, one was cut short (measured 2026-11-25, counts only). If longer statements become
-  common, the fix is in the kernel's search: a row says its nesting does not matter, and one nesting is built.
+  common, the cheapest fix is in the grammar file, with one small kernel change (checked 2026-11-25 by reading the
+  compiler, not run): a mid-clause operator is written `{a:clause} not {b:clause}`, and its LEFT slot being a clause
+  slot is the whole blow-up. With a left slot of a kind only plain words fill (a new slot kind: `np` and `name` bring
+  their own fillers), every operator is still marked and several in one clause nest one way, the leftmost outermost.
+  What goes is the choice between two orders of the same operators; an operator against a connective is still a
+  choice. A mark as a feature on its clause (FCG's own design) is not expressible with the compiler's three shapes: a
+  root or part takes its words out of the text and a filler must consume its span whole.
 - One pick is kept per statement. A statement read under a new argument file replaces what was kept under the old
   one, so going back to an earlier file reads those statements, and asks the picker, again.
 - A taught connective never comes first over an installed one that both readings use. On the shipped file every
