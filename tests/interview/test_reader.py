@@ -77,7 +77,9 @@ class FakeEngine:
         self.loads: int = 0
         self.error: Exception | None = None
 
-    def load(self, cxns: object, *, tiers: object = None) -> None:
+    def load(
+        self, cxns: object, *, tiers: object = None, slot_order: bool = False
+    ) -> None:
         if self.error is not None:
             raise self.error
         self.loads += 1
