@@ -12,7 +12,7 @@ from dataclasses import replace
 
 from construction_games.agent.harness import shown
 from construction_games.analysis.categories import CategorySet
-from construction_games.analysis.graph import group_graph, node_id
+from construction_games.analysis.graph import OTHER, group_graph, node_id
 from construction_games.analysis.table import Session
 from construction_games.analysis.snapshot import THICK, Snapshot, make
 from construction_games.interview.schema import STATES, TOPICS
@@ -99,17 +99,40 @@ def test_edges_count_the_people_who_hold_a_child_under_a_parent_once_each():
     s = snapshot_of()
     found = graphed(s)
     ids = {n["id"] for n in found["nodes"]}
-    rows: dict[tuple[str, str], set[str]] = defaultdict(set)
+    people: dict[tuple[str, str], set[str]] = defaultdict(set)
+    everyone: dict[tuple[str, str], set[str]] = defaultdict(set)
     for e in s.table.edges:
-        rows[(node_id(e.parent), node_id(e.child))].add(e.row)
-    assert rows and any(len(r) > 1 for r in rows.values())
+        everyone[(node_id(e.parent), node_id(e.child))].add(e.row)
+        if s.table.kind[e.row] == "person":
+            people[(node_id(e.parent), node_id(e.child))].add(e.row)
+    assert people and any(len(r) > 1 for r in people.values())
     expected = [
         {"parent": p, "child": c, "holders": len(r)}
-        for (p, c), r in sorted(rows.items())
+        for (p, c), r in sorted(people.items())
     ]
     assert found["edges"] == expected
     assert all(e["parent"] in ids and e["child"] in ids for e in found["edges"])
     assert len({(e["parent"], e["child"]) for e in found["edges"]}) == len(expected)
+    # an edge only a written work holds is no edge, and every number is of people
+    held_by_a_work_alone = set(everyone) - set(people)
+    assert held_by_a_work_alone
+    assert not held_by_a_work_alone & {(e["parent"], e["child"]) for e in found["edges"]}  # fmt: skip
+    holders = {n["id"]: n["holders"] for n in found["nodes"]}
+    assert all(e["holders"] <= holders[e["child"]] for e in found["edges"])
+    assert all(e["holders"] <= holders[e["parent"]] for e in found["edges"])
+
+
+def test_a_row_with_the_same_edge_twice_counts_once():
+    """The same people's sessions given twice (under other session ids): every table edge is then there twice for its
+    row, and the graph's edges and holders are those of the single set."""
+    twice = {**SIX.sessions, **{f"again-{sid}": x for sid, x in SIX.sessions.items()}}
+    s = snapshot_of(twice)
+    seen = Counter((e.row, e.parent, e.child) for e in s.table.edges)
+    assert any(n > 1 for n in seen.values())
+    assert graphed(s)["edges"] == graphed(snapshot_of())["edges"]
+    assert [n["holders"] for n in graphed(s)["nodes"]] == [
+        n["holders"] for n in graphed(snapshot_of())["nodes"]
+    ]
 
 
 def test_statements_with_no_category_are_one_other_entry_per_place():
@@ -120,9 +143,10 @@ def test_statements_with_no_category_are_one_other_entry_per_place():
     places = [(TOPICS.index(o["topic"]), STATES.index(o["kind"])) for o in other]
     assert places == sorted(set(places))
     for o in other:
-        assert set(o) == {"topic", "kind", "count", "said"}
+        assert set(o) == {"id", "topic", "kind", "count", "said"}
         place = (o["topic"], o["kind"])
-        assert o["count"] == sum(s.table.uncategorised[place].values()) > 0
+        assert o["id"] == node_id((*place, OTHER))
+        assert o["count"] == len(o["said"]) > 0
         assert o["said"] == [
             shown(r)
             for r in s.readings
@@ -131,7 +155,8 @@ def test_statements_with_no_category_are_one_other_entry_per_place():
     assert {(o["topic"], o["kind"]) for o in other} == {
         place for place, tally in s.table.uncategorised.items() if sum(tally.values())
     }
-    assert Counter(o["count"] for o in other)  # counts are integers
+    ids = {n["id"] for n in found["nodes"]} | {o["id"] for o in other}
+    assert len(ids) == len(found["nodes"]) + len(other)
     assert all(type(o["count"]) is int for o in other)
 
 
@@ -157,9 +182,9 @@ def test_nothing_in_the_graph_names_anyone():
     text = json.dumps(graphed(s))
     assert s.table.rows and all(row not in text for row in s.table.rows)
     assert not re.search(r"\bP\d+\b", text) and "row-" not in text
-    assert not any(session in text for session in s.sessions)
+    assert not any(session in text for session in [*s.sessions, *SIX.sessions])
+    assert "|" not in text  # a codes key is <session>|<turn>|<state>|<hex>
     assert not any(r.person in text for r in s.readings)
-    assert "codes" not in text
     assert s.categories.categories and all(c.id not in text for c in s.categories.categories)  # fmt: skip
 
 
@@ -171,6 +196,9 @@ def test_a_category_id_that_is_in_a_label_never_leaves_the_graph_as_an_id():
         assert re.fullmatch(r"n-[0-9a-f]{12}", node["id"])
     for edge in found["edges"]:
         assert re.fullmatch(r"n-[0-9a-f]{12}", edge["parent"])
+        assert re.fullmatch(r"n-[0-9a-f]{12}", edge["child"])
+    for other in found["other"]:
+        assert re.fullmatch(r"n-[0-9a-f]{12}", other["id"])
 
 
 def test_a_snapshot_with_no_category_gives_no_node_and_no_error():

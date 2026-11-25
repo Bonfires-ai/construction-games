@@ -77,7 +77,7 @@ from construction_games.agent.harness import (
     triggered,
 )
 from construction_games.analysis.finding import Finding
-from construction_games.analysis.graph import node_id
+from construction_games.analysis.graph import OTHER, node_id
 from construction_games.seed.build import Grammar
 
 __all__ = [
@@ -274,10 +274,18 @@ def answer(
         readings=[  # every reading a record counts, though the writer was given at most BRIEF_READINGS of them
             [shown(x) for x in readings_of(r, ground)] for r in records.values()
         ],
-        nodes=[
-            sorted({node_id(column) for _, column in r.cells}) for r in records.values()
-        ],
+        nodes=[_nodes_of(r, ground) for r in records.values()],
     )
+
+
+def _nodes_of(record: Finding, ground: Ground) -> list[str]:
+    """The sorted ids of the graph's nodes ``record`` counts: its cells' columns, and the ``other`` entry of each place
+    where it counts uncategorised readings (``readings_of`` selects them: a reading with no category at the place)."""
+    ids = {node_id(column) for _, column in record.cells}
+    for reading in readings_of(record, ground):
+        if reading.category is None:
+            ids.add(node_id((reading.topic, reading.state, OTHER)))
+    return sorted(ids)
 
 
 def _chosen(

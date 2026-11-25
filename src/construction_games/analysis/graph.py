@@ -5,11 +5,15 @@
   category's ``label``, ``holders`` (how many people hold it) and ``said``: the readings it counts, each as a record
   shows one (``harness.shown``: the kind, the person's words, the sentiment and the argument when it has one), in the
   snapshot's order. Sorted by topic (``TOPICS``'s order), kind (``STATES``'s), label, id.
-* ``edges``: one per distinct (parent column, child column) of the table's edges, with ``holders``, the number of
-  distinct rows that have that child under that parent; sorted by (parent id, child id). Both ends are ids of
-  ``nodes``.
-* ``other``: for each place with counted statements that have no category, how many (``count``) and their readings
-  (``said``), in (topic, state) order.
+* ``edges``: one per distinct (parent column, child column) of the table's edges that at least one person holds,
+  with ``holders``, the number of distinct people (rows of kind "person") who have that child under that parent; an
+  edge only a written work holds is no edge; sorted by (parent id, child id). Both ends are ids of ``nodes``.
+* ``other``: for each place with counted statements that have no category, an ``id`` (``node_id`` of the place and
+  ``OTHER``), ``count`` (how many readings it lists) and those readings (``said``), in (topic, state) order.
+
+Every COUNT here is of people (``holders`` of nodes and of edges, ``spoke``); every reading the snapshot has for a
+column or place is LISTED in ``said``, as a record's "What people said" lists them, so the readings a record shows
+always sit under its nodes.
 * ``spoke``: for each topic, how many distinct people filled any of its places (the "of m" a node's count is read
   against); ``thick``: ``THICK``.
 
@@ -27,8 +31,11 @@ from construction_games.analysis.snapshot import THICK, Snapshot
 from construction_games.analysis.table import Column
 from construction_games.interview.schema import STATES, TOPICS
 
-__all__ = ["UNLABELLED", "group_graph", "node_id"]
+__all__ = ["OTHER", "UNLABELLED", "group_graph", "node_id"]
 
+#: the "category" part of an ``other`` entry's node id. A category id is a seed file's id or ``cat-`` and hex, so
+#: never empty and never a control character: a lone NUL can equal none.
+OTHER = "\x00"
 #: the label of a column whose category the snapshot's set does not hold
 UNLABELLED = "(unlabelled)"
 
@@ -75,22 +82,21 @@ def group_graph(snapshot: Snapshot) -> dict[str, object]:
     )
     rows: dict[tuple[str, str], set[str]] = defaultdict(set)
     for edge in table.edges:
-        rows[(node_id(edge.parent), node_id(edge.child))].add(edge.row)
+        if table.kind[edge.row] == "person":
+            rows[(node_id(edge.parent), node_id(edge.child))].add(edge.row)
     edges = [
         {"parent": parent, "child": child, "holders": len(held)}
         for (parent, child), held in sorted(rows.items())
     ]
     other = [
         {
+            "id": node_id((*place, OTHER)),
             "topic": place[0],
             "kind": place[1],
-            "count": count,
-            "said": unsaid.get(place, []),
+            "count": len(readings),
+            "said": readings,
         }
-        for place, tally in sorted(
-            table.uncategorised.items(), key=lambda t: _order(*t[0])
-        )  # fmt: skip
-        if (count := sum(tally.values())) > 0
+        for place, readings in sorted(unsaid.items(), key=lambda t: _order(*t[0]))
     ]
     spoke = {
         topic: len(

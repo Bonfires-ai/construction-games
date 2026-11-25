@@ -2647,13 +2647,44 @@ def test_a_record_names_the_nodes_it_counts(tmp_path: Path):
     finally:
         site.stop()
     assert status == 200
-    ids = {n["id"] for n in graph["nodes"]}
-    assert ids
-    assert len(found["nodes"]) == len(found["references"]) > 0
-    for under in found["nodes"]:
-        assert under == sorted(set(under))
-        assert set(under) <= ids
+    ids = {n["id"] for n in graph["nodes"]} | {o["id"] for o in graph["other"]}
+    said = {n["id"]: n["said"] for n in [*graph["nodes"], *graph["other"]]}
+    assert ids and len(found["nodes"]) == len(found["references"]) > 0
     assert any(found["nodes"])
+    for under, shown_here in zip(found["nodes"], found["readings"], strict=True):
+        for (
+            reading
+        ) in shown_here:  # every reading a record shows is under one of its nodes
+            assert any(reading in said[i] for i in under)
+
+
+def test_a_records_nodes_are_exactly_its_cells_columns_and_its_unanticipated_places():
+    """Under each record: the sorted ids of its cells' columns; an unanticipated record (it rests on no cell) names the
+    ``other`` entry of its place instead, and so is never empty."""
+    from construction_games.agent.answer import answer
+    from construction_games.agent.harness import readings_of
+    from construction_games.analysis.graph import OTHER, node_id
+    from tests.analysis.test_snapshot import made
+
+    s = made()
+    ground = s.ground()
+    grammar = fake_grammar()
+    kinds: set[str] = set()
+    for finding in s.findings:
+        got = answer("x", [finding], grammar, Scripted(Draft("t", ("r1",))), ground)
+        if not got.references:
+            continue
+        kinds.add(finding.kind)
+        expected = {node_id(c) for _, c in finding.cells}
+        expected |= {
+            node_id((r.topic, r.state, OTHER))
+            for r in readings_of(finding, ground)
+            if r.category is None
+        }
+        assert got.nodes == [sorted(expected)]
+        if finding.kind == "unanticipated":
+            assert got.nodes[0] and any(got.readings[0])
+    assert "unanticipated" in kinds and len(kinds) > 3
 
 
 def test_the_map_logs_one_line_its_route_and_status(
