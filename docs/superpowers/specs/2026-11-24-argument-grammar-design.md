@@ -458,14 +458,20 @@ valid; the argument file is named beside it by its own hash (2e).
   holding the other's as whole words ("only if" and "if"). The option shows the outline with the longer connective,
   whichever the grammar read first, so no question is asked for the pair and no pair parts the two (the menu does it,
   2c, before any pair is taken); a statement kept with no question, or left unpicked, keeps that option's outline, and
-  "now" compares the option the grammar's first reading is in.
+  "now" compares the option the grammar's first reading is in. Nor does the fold debit one connective for the other
+  (part of rule 3, completed after the re-review): a loser whose family has the kind of a mark or relation of the
+  picked outline, and a word that holds that one's or is held by it as whole words, does not lose. So a pick of a
+  third outline over such an option, whose pair is taken from the option's earliest member (which may be the "if"
+  reading), leaves the "if" row whole, and so does a pick kept before the menu merged the two, either way round.
 - **A statement that cannot be read gives nothing.** When the reader's search for a statement's readings raises
   anything but an engine fault, or the reader leaves out the grammar's first reading, the statement is kept bare as a
-  cut-short read is: unpicked, no pair, never read again under the same file (it would fail again), and counted with
-  the cut-short ones in the report. The type of what was raised is logged, never its message (it can quote the
+  cut-short read is: not picked (kept as the grammar's first, bare), no pair, not read again under the same file (it
+  would fail again), and counted with the cut-short ones in the report, not with the unpicked ones. The type of what was raised is logged, never its message (it can quote the
   statement). An engine fault still ends the analysis, with what was read kept.
 - **One question per wording.** Two counted readings with the same words in one analysis (two people, or one person in
-  two sessions) are read and asked once; each keeps its own pick.
+  two sessions) are read for their argument once and asked once; each key keeps its own pick, counts as a pick of its
+  own and folds its pairs. The re-read for "now" (2e), in a run that learned something, is per key: a picked wording
+  two keys share is read again once for each.
 - **Agreement counts too.** When the picked reading is the grammar's first, it still beats the others it was offered
   against. So a construction that usually wins builds up standing, and one stray pick does not sink it.
 - **A person outranks the picker.** Pairs are folded only from readings that still count. A statement the person
