@@ -406,7 +406,12 @@ valid; the argument file is named beside it by its own hash (2e).
   the picked reading's construction there wins one, the other's loses one. When "keep the statement whole" is
   picked, the outermost construction of each other offered reading loses one, and nothing wins (the generated filler
   keeps no standing). One construction at both ends of a pair is skipped (a
-  connective used twice: no score can split it, which is why the pick itself is kept).
+  connective used twice: no score can split it, which is why the pick itself is kept). As built (2026-11-25): two
+  paths part ways at the deepest slot that is, or holds, every slot where they differ, and the pair is the
+  construction each has there. Read literally, "the first slot that differs" can never hold one construction on both
+  sides, and on a connective used twice it would set the connective against the generated filler; this reading gives
+  nothing there, as intended. Two readings that differ in two separate branches under one shared construction give
+  nothing either.
 - **Agreement counts too.** When the picked reading is the grammar's first, it still beats the others it was offered
   against. So a construction that usually wins builds up standing, and one stray pick does not sink it.
 - **A person outranks the picker.** Pairs are folded only from readings that still count. A statement the person
