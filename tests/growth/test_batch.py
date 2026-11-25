@@ -68,6 +68,7 @@ from construction_games.interview.state import (
 from construction_games.interview.reader import ASKED_ABOUT
 from construction_games.seed.build import KERNEL_RAISED, Grammar, grammar_hash
 from construction_games.seed.model import Form, Seed, Step
+from construction_games.seed.texts import SeedError
 from tests.growth.test_versions import UntouchableEngine, category, grammar_with
 from tests.interview.test_reader import StepAndArgs, StubRuntime, Walk, claimed
 
@@ -202,17 +203,23 @@ class StubKernel:
     """``build_version`` on the stub runtime. ``refuses``: form texts the kernel examines and refuses; ``faulty``:
     form texts it raises on while teaching, on every build; ``error``: what every plan raises (an engine failure), in
     every build, or only in a build holding the form ``error_with`` when that is given; ``drift``: sentences every build
-    after the first leaves unread, whatever its forms (a reading that changes for no form's sake)."""
+    after the first leaves unread, whatever its forms (a reading that changes for no form's sake); ``install_faults``:
+    how many builds, from the first, an engine fault ends while the argument grammar's examples are read (each raises
+    the kernel's ``RuntimeEngineError`` before any form is taught, as ``build.build_grammar`` lets it out)."""
 
     refuses: frozenset[str] = frozenset()
     faulty: frozenset[str] = frozenset()
     error: Exception | None = None
     error_with: str | None = None
     drift: frozenset[str] = frozenset()
+    install_faults: int = 0
     builds: list[str] = field(default_factory=list)
 
     def build(self, seed: Seed, v: GrammarVersion, _engine: object) -> Grammar:
         self.builds.append(v.hash)
+        if self.install_faults:
+            self.install_faults -= 1
+            raise RuntimeEngineError("the engine timed out reading an example")
         given = (*seed.forms, *v.live, *v.trial)
         taught = [f for f in given if f.text not in self.refuses | self.faulty]
         walks: dict[str, Walk] = {}
@@ -1963,6 +1970,46 @@ def test_an_engine_fault_leaves_the_head_unchanged(
         assert kernel.builds == [head.hash, *[kernel.builds[1]] * 3]
     if fault == "child-engine":
         assert len(kernel.builds) == 2 and kernel.builds[0] == head.hash
+
+
+def test_a_build_an_engine_fault_ended_is_built_again(kernel: StubKernel):
+    """An engine fault while the argument grammar's examples are read ends that build with ``RuntimeEngineError``:
+    ``_built`` builds again, as after a teach the kernel raised on, at most ``REBUILDS`` more times in all (the two
+    kinds of fault count together), then raises the last fault."""
+    v = root(SEED)
+    kernel.install_faults = batch.REBUILDS
+    built, grammar = batch._built(SEED, v, UntouchableEngine())  # pyright: ignore[reportPrivateUsage, reportArgumentType]
+    assert built is v and grammar.hash == v.hash
+    assert kernel.builds == [v.hash] * (batch.REBUILDS + 1)
+    kernel.builds.clear()
+    kernel.install_faults = batch.REBUILDS + 1
+    with pytest.raises(RuntimeEngineError):
+        _ = batch._built(SEED, v, UntouchableEngine())  # pyright: ignore[reportPrivateUsage, reportArgumentType]
+    assert kernel.builds == [v.hash] * (batch.REBUILDS + 1)
+    # one install fault, then a teach that raises on every build: the same count, and the last fault is raised
+    kernel.builds.clear()
+    kernel.install_faults = 1
+    kernel.faulty = frozenset({STANDS.text})
+    child = head_with(trial=(STANDS,))
+    with pytest.raises(SeedError, match="build again"):
+        _ = batch._built(SEED, child, UntouchableEngine())  # pyright: ignore[reportPrivateUsage, reportArgumentType]
+    assert kernel.builds == [child.hash] * (batch.REBUILDS + 1)
+
+
+def test_an_engine_fault_in_every_build_leaves_the_head_unchanged(
+    kernel: StubKernel, tmp_path: Path
+):
+    """The engine faults while the argument grammar's examples are read, in every build: the head's build is built
+    again twice, then the batch stops with ``BatchError`` naming the fault's type, and nothing is written."""
+    kernel.install_faults = batch.REBUILDS + 1
+    log = a_log(tmp_path, *STANDS_SESSION)
+    head = head_with(live=(COSTLY,))
+    before = files_under(tmp_path)
+    with pytest.raises(BatchError, match="RuntimeEngineError") as raised:
+        _ = batch_of(log, head, always(STANDS))
+    assert (raised.value.__cause__, raised.value.__context__) == (None, None)
+    assert files_under(tmp_path) == before
+    assert kernel.builds == [head.hash] * (batch.REBUILDS + 1)
 
 
 # -- stopping -----------------------------------------------------------------------------------------------------------

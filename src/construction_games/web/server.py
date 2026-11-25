@@ -105,6 +105,7 @@ from typing import Any, cast
 from urllib.parse import urlsplit
 
 from memory_kernel.runtime.engine import RuntimeEngine, RuntimeEngineError
+from memory_kernel.runtime.grammar import GrammarError
 
 from construction_games import roles
 from construction_games.agent.answer import AccountFailed, Answerer, answer
@@ -149,7 +150,7 @@ from construction_games.interview.state import (
     paired,
     records,
 )
-from construction_games.seed.build import Grammar
+from construction_games.seed.build import Grammar, refused_file
 from construction_games.seed.model import SEED_FILE, Seed, load_seed
 from construction_games.seed.texts import SeedError
 from construction_games.usage import Billed, Tally, figures
@@ -1156,6 +1157,10 @@ def main(argv: Sequence[str] | None = None, data_dir: Path = INTERVIEW_DIR) -> i
         except RuntimeEngineError as exc:
             print(f"the runtime engine did not start: {exc}", file=sys.stderr)
             return 1
+        except GrammarError as exc:
+            # a refused argument file: its problems counted, never shown
+            print(refused_file(exc), file=sys.stderr)
+            return 2
         if (
             grammar.refused
         ):  # a grown form's text can hold a person's words: a count only

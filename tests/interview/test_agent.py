@@ -622,6 +622,32 @@ def test_chat_stops_the_engine_when_closing_the_reader_fails(
     assert not (tmp_path / "interview").exists()
 
 
+def test_chat_says_a_refused_argument_file_in_one_line_and_stops_the_engine(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+):
+    """A refused argument grammar file (``build_grammar``'s ``GrammarError``) ends the chat with one line that counts
+    its problems and shows none, and the engine is stopped."""
+    from memory_kernel.runtime.grammar import GrammarError
+
+    def refused(_seed: object, _engine: object) -> object:
+        raise GrammarError(["an invented problem quoting words", "another one"])
+
+    StoppedEngine.stopped = 0
+    monkeypatch.setattr(chat, "RuntimeEngine", StoppedEngine)
+    monkeypatch.setattr(chat, "build_grammar", refused)
+    monkeypatch.setattr(chat, "CHAT_DIR", tmp_path / "interview-chat")
+    script = tmp_path / "script.txt"
+    _ = script.write_text("yes\n", encoding="utf-8")
+    assert chat.main(["--topic", TOPIC, "--script", str(script)]) == 2
+    err = capsys.readouterr().err
+    assert err.strip() == (
+        "the argument grammar file was refused (2 problems); no grammar was built"
+    )
+    assert StoppedEngine.stopped == 1
+
+
 class ClosingReader(FakeReader):
     def close(self) -> None:
         pass

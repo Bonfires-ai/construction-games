@@ -11,6 +11,7 @@ import pytest
 from construction_games import argument
 from construction_games.argument import table
 from construction_games.interview.schema import TOOL_STATE, load_catalogue
+from tests.argument import flat as flat_grammar
 from tests.argument.conftest import (
     FIXTURES,
     alone,
@@ -34,6 +35,10 @@ def test_the_file_is_what_the_table_writes():
         "rows": table.rows(),
         "examples": table.examples(),
     }
+    # byte for byte: ``python -m construction_games.argument.table`` rewrites it
+    assert argument.GRAMMAR_FILE.read_text(encoding="utf-8") == table.text(
+        table.document()
+    )
     loaded = argument.load()
     assert (loaded.name, len(loaded.rows), len(loaded.examples)) == (
         "argument",
@@ -122,7 +127,11 @@ def test_the_examples_are_the_controls_and_the_nesting_read_at_first_sight():
 
 
 def test_the_flat_grammar_is_the_table_with_every_connective_at_one_score():
-    flat = json.loads((FIXTURES / "flat-grammar.json").read_text(encoding="utf-8"))
+    # the fixture is what ``tests.argument.flat`` writes, byte for byte (``python -m tests.argument.flat`` rewrites it)
+    assert flat_grammar.FLAT_FILE == FIXTURES / "flat-grammar.json"
+    written = flat_grammar.FLAT_FILE.read_text(encoding="utf-8")
+    assert written == table.text(flat_grammar.document())
+    flat = json.loads(written)
     expected = [
         {**row, "score": 0.65} if row["id"].startswith("cx.") else row
         for row in table.rows()
@@ -133,7 +142,10 @@ def test_the_flat_grammar_is_the_table_with_every_connective_at_one_score():
         expected,
     )
     examples = table.examples()
-    assert flat["examples"] and all(e in examples for e in flat["examples"])
+    assert set(flat_grammar.LEFT_OUT) <= {e["text"] for e in examples}
+    assert flat["examples"] == [
+        e for e in examples if e["text"] not in flat_grammar.LEFT_OUT
+    ]
 
 
 # -- on the engine --------------------------------------------------------------------------------------------------

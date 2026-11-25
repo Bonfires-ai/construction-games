@@ -78,6 +78,7 @@ from typing import Any, Protocol, cast
 
 from memory_kernel.pipeline.llm import JevSender
 from memory_kernel.runtime.engine import RuntimeEngine, RuntimeEngineError
+from memory_kernel.runtime.grammar import GrammarError
 
 from construction_games import roles
 from construction_games.analysis.categories import (
@@ -165,8 +166,9 @@ __all__ = ["THICK", "Analysis", "Noter", "analyse", "main", "report", "said"]
 
 _log = logging.getLogger(__name__)
 
-#: the faults that end an analysis with what it saved so far kept
-_FAULTS = (BatchError, EngineUnavailable, RuntimeEngineError, SeedError)
+#: the faults that end an analysis with what it saved so far kept (``GrammarError``: the argument grammar file was
+#: refused; the line names the type alone)
+_FAULTS = (BatchError, EngineUnavailable, GrammarError, RuntimeEngineError, SeedError)
 
 
 class Noter(Protocol):

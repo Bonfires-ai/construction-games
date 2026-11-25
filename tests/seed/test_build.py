@@ -4,6 +4,7 @@ and which categories its receipts lead to. Works, categories and sentences are i
 from __future__ import annotations
 
 import hashlib
+import json
 from dataclasses import replace
 from typing import Any
 
@@ -850,3 +851,73 @@ def test_entrench_moves_a_first_reading(interview_engine: Any):
         "objection",
     ]
     assert {s.id for s in grammar.runtime.store.all()} == rows
+
+
+# -- what the argument file's install raises -------------------------------------------------------------------------
+
+
+def _refused_file(case: str) -> tuple[Any, str]:
+    """The shipped argument file made one the door refuses, and a word its problems name: ``"example"``, an example
+    whose stated steps its sentence does not read as; ``"tool"``, a row (one no example applies) calling a tool the
+    catalogue does not have."""
+    from memory_kernel.runtime.grammar import parse_grammar
+
+    doc = table.document()
+    if case == "example":
+        first = doc["examples"][0]
+        first["steps"][0]["args"]["text"] = "a statement the sentence does not hold"
+        named = first["text"]
+    else:
+        [row] = [r for r in doc["rows"] if r["id"] == "op.hedge.kind-of.final"]
+        row["meaning"] = [
+            ["nonesuch", *step[1:]] if step[0] == "mark" else step
+            for step in row["meaning"]
+        ]
+        named = "nonesuch"
+    return parse_grammar(json.dumps(doc).encode(), f"refused-{case}.json"), named
+
+
+@pytest.mark.needs_fcg
+@pytest.mark.parametrize("case", ["example", "tool"])
+def test_a_refused_argument_file_raises_and_no_grammar_comes_back(
+    interview_engine: Any, monkeypatch: pytest.MonkeyPatch, case: str
+):
+    """A file the door refuses is a ``GrammarError`` out of ``build_grammar``: no grammar comes back, and no form is
+    taught after it, so the build never goes on without the argument grammar (spec proof 3, on the demo's side)."""
+    from memory_kernel.runtime.grammar import GrammarError
+
+    from construction_games.seed import build
+
+    refused, named = _refused_file(case)
+    taught: list[object] = []
+    monkeypatch.setattr(build, "_teach_forms", lambda *args: taught.append(args))
+    built: Grammar | None = None
+    with pytest.raises(GrammarError) as raised:
+        built = build_grammar(SHIPPED, interview_engine, argument=refused)
+    assert built is None and taught == []
+    assert any(named in problem for problem in raised.value.problems)
+
+
+def test_an_engine_fault_during_the_install_reaches_the_caller_as_the_engines_error(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """An engine fault while the door reads the file's examples (the kernel lets it out as the engine raised it) is
+    the kernel's ``RuntimeEngineError`` out of ``build_grammar``, as from any other engine call of the build, never a
+    ``GrammarError``; no form is taught after it."""
+    from contextlib import nullcontext
+
+    from memory_kernel.runtime.engine import RuntimeEngineError
+    from memory_kernel.runtime.grammar import GrammarError
+
+    from construction_games.seed import build
+
+    def install(*args: object, **kwargs: object) -> None:
+        raise RuntimeEngineError("the engine timed out reading an example")
+
+    taught: list[object] = []
+    monkeypatch.setattr(build, "claim_engine", lambda runtime: nullcontext())
+    monkeypatch.setattr(build, "install", install)
+    monkeypatch.setattr(build, "_teach_forms", lambda *args: taught.append(args))
+    with pytest.raises(RuntimeEngineError) as raised:
+        _ = build_grammar(seed(SLOW), object())  # pyright: ignore[reportArgumentType]
+    assert not isinstance(raised.value, GrammarError) and taught == []

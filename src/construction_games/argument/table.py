@@ -32,6 +32,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -878,21 +879,26 @@ def document() -> dict[str, Any]:
     return {"schema": SCHEMA, "name": NAME, "rows": rows(), "examples": examples()}
 
 
-def _lines(items: list[dict[str, Any]]) -> str:
+def _lines(items: Sequence[Mapping[str, Any]]) -> str:
     return ",\n".join(f"  {json.dumps(item, ensure_ascii=False)}" for item in items)
 
 
-def write(path: Path = GRAMMAR_FILE) -> None:
-    """Write the grammar file to ``path``: one row and one example per line, UTF-8, a final newline."""
-    text = (
+def text(doc: Mapping[str, Any]) -> str:
+    """A grammar document (``document()``, or one derived from it) as this module writes it: one row and one example
+    per line, a final newline."""
+    return (
         "{\n"
-        f' "schema": {json.dumps(SCHEMA)},\n'
-        f' "name": {json.dumps(NAME)},\n'
-        f' "rows": [\n{_lines(rows())}\n ],\n'
-        f' "examples": [\n{_lines(examples())}\n ]\n'
+        f' "schema": {json.dumps(doc["schema"])},\n'
+        f' "name": {json.dumps(doc["name"])},\n'
+        f' "rows": [\n{_lines(doc["rows"])}\n ],\n'
+        f' "examples": [\n{_lines(doc["examples"])}\n ]\n'
         "}\n"
     )
-    path.write_text(text, encoding="utf-8")
+
+
+def write(path: Path = GRAMMAR_FILE) -> None:
+    """Write the grammar file to ``path`` (``text(document())``), UTF-8."""
+    path.write_text(text(document()), encoding="utf-8")
 
 
 if __name__ == "__main__":

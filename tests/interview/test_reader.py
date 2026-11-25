@@ -879,6 +879,18 @@ def test_an_argument_step_needs_neither_about_nor_text_and_may_hold_marks_alone(
     ) == [Read(TWO_STEPS, (), None, True)]
 
 
+def test_a_step_of_a_tool_neither_a_state_change_nor_an_argument_tool_ends_the_walk():
+    """The reader fails closed: a step of a tool it does not know is no effect, and the sentence is unread, as when a
+    step is refused; nothing after it is resumed."""
+    unknown = ("remember", {"about": "onboarding", "text": "docs"})
+    runtime = StubRuntime(walk=Walk(HOLD_STEP, unknown, GROUND_STEP))
+    assert read_with(runtime, TWO_STEPS) == [Read(TWO_STEPS, (), None, True)]
+    assert [len(results) for _, results in runtime.resumes] == [1]
+    # the same steps without it are read
+    [read] = read_with(StubRuntime(walk=Walk(HOLD_STEP, GROUND_STEP)), TWO_STEPS)
+    assert [e.tool for e in read.effects] == ["hold", "ground"]
+
+
 def test_the_reader_notices_each_relation_and_mark_once_in_order():
     """``Read.noticed`` holds one ``Notice(kind, word)`` per ``relation`` and ``mark`` step, in the order the kernel
     pended them, without duplicates; a ``statement`` step notices nothing, and the effects are the state-change steps."""
@@ -1803,11 +1815,15 @@ def test_an_answer_form_asked_another_state_is_still_unread(seed_reader: Reader)
 
 @pytest.mark.needs_fcg
 def test_a_bare_reply_is_still_the_kernels(seed_reader: Reader):
-    """The kernel's reply rows read a bare reply before the statement root does, with the argument file installed."""
+    """The kernel's reply rows read a bare reply before the statement root does, with the argument file installed:
+    alone, with one final mark, and with any trailing run of punctuation but a question mark (kernel 2.0.2)."""
     cases: tuple[tuple[str, Literal["yes", "no"]], ...] = (
         ("yes", "yes"),
         ("No.", "no"),
         ("yes!!", "yes"),
+        ("Yes...", "yes"),
+        ("yes,", "yes"),
+        ("No —", "no"),
     )
     for text, reply in cases:
         assert seed_reader.read(text) == [Read(text[: len(reply)], (), reply, False)], (
@@ -1838,8 +1854,9 @@ def test_a_piece_with_no_clause_mark_is_unread_and_never_planned(
         asked=("reason", "ethereum"),
     )
     assert [e.text for e in reads[0].effects] == ["the fees are too high"]
-    assert reads[1].unread and RUN_ON not in planned
-    assert not any(RUN_ON in text for text in planned)
+    assert reads[1] == Read(RUN_ON + ".", (), None, True)
+    # the run-on sentence was never handed to the kernel: only the two sentences around it were planned
+    assert planned == ["Because the fees are too high.", "It doesn’t scale."]
     assert Notice("negation", "n’t") in reads[2].noticed
 
 

@@ -39,9 +39,19 @@ on one of them.
 
 The argument grammar. ``build_grammar``'s ``argument`` is the file installed: by default (``DEFAULT``) the shipped
 ``argument.load()``, any other ``GrammarFile`` as given, and None for none (the catalogue's three argument tools are then
-registered and unused, and the build is the one before the argument grammar existed). A file the door refuses raises its
-``GrammarError`` (the shipped file installs: ``tests/argument``). The file is installed before any form, so its
-examples are checked against the file alone and what the forms are never decides whether it installs.
+registered and unused, and the build is the one before the argument grammar existed). The file is installed before
+any form, so its examples are checked against the file alone and what the forms are never decides whether it installs.
+Two errors come out of the install, never confused (the kernel's door tells them apart):
+
+* ``GrammarError`` (a ``ValueError``): a refused FILE. A row the door does not take (a tool the catalogue does not
+  have, a slot it reserves, a field the door sets), an example that does not read as the file states, or a live engine
+  that answered the file's scratch grammar or an example's read with a refusal. The build raises it and returns no
+  grammar: it never goes on without the argument grammar. The shipped file installs (``tests/argument``).
+* ``RuntimeEngineError``: an engine FAULT while the door reads the examples (a timeout, a dead process, a transport
+  failure), raised as from any other engine call of the build (the claim's load). The door has written nothing and
+  has restored the engine where it could; building again may succeed (``growth.batch`` builds again, as after a
+  teach the kernel raised on).
+
 ``Grammar.argument`` is the installed file's sha256 (None for none); ``grammar_hash`` covers the forms alone, so a
 grammar's hash does not depend on the argument file. ``Grammar.entrench(pairs)`` counts (winner, loser) choices in the
 grammar's store (``ConstructionStore.record_choices``) and loads the engine with the store again, so the grammar reads
@@ -61,7 +71,7 @@ from typing import Any, Final
 from memory_kernel.runtime.api import Runtime, default_registry
 from memory_kernel.runtime.constructions import spec_id
 from memory_kernel.runtime.engine import RuntimeEngine
-from memory_kernel.runtime.grammar import GrammarFile, install
+from memory_kernel.runtime.grammar import GrammarError, GrammarFile, install
 from memory_kernel.runtime.lexicon import Lexicon, QuestionMap
 from memory_kernel.runtime.store import ConstructionStore, load_store
 from memory_kernel.runtime.teach import TeachRequest, confirm, teach
@@ -108,6 +118,13 @@ ArgumentFile = GrammarFile | None | _Shipped
 
 def _raised(exc: Exception) -> str:
     return f"{KERNEL_RAISED}{type(exc).__name__}"
+
+
+def refused_file(exc: GrammarError) -> str:
+    """The one line an entry point prints when the argument grammar file is refused (``build_grammar``'s
+    ``GrammarError``): its problems counted, none shown."""
+    n = len(exc.problems)
+    return f"the argument grammar file was refused ({n} problem{'' if n == 1 else 's'}); no grammar was built"
 
 
 def terms_in(text: str, terms: Sequence[Term]) -> tuple[Term, ...]:
@@ -336,7 +353,8 @@ def build_grammar(
     """Build the grammar of ``seed`` and the ``trial`` forms on ``engine``, with the argument grammar file ``argument``
     installed first (``DEFAULT``: the shipped one; None: none), see the module docstring. ``SeedError`` for a seed or
     trial form with structural problems, raised before the engine is touched; the kernel's ``GrammarError`` for an
-    argument file its door refuses."""
+    argument file its door refuses (a refused file: no grammar comes back); the kernel's ``RuntimeEngineError`` for an
+    engine fault, during the argument file's install as during the claim."""
     trial = tuple(trial)
     whole = replace(seed, forms=(*seed.forms, *trial))
     problems = structural_problems(whole)

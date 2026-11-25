@@ -35,6 +35,7 @@ from typing import cast
 
 import httpx
 from memory_kernel.runtime.engine import RuntimeEngine, RuntimeEngineError
+from memory_kernel.runtime.grammar import GrammarError
 
 from construction_games.interview.agent import Agent, ModelAgent, TemplateAgent
 from construction_games.interview.harness import Harness
@@ -43,7 +44,7 @@ from construction_games.interview.log import InputLog
 from construction_games.interview.policy import CLOSING_LINE
 from construction_games.interview.reader import ASKED_ABOUT, Reader
 from construction_games.interview.schema import TOPICS
-from construction_games.seed.build import build_grammar
+from construction_games.seed.build import build_grammar, refused_file
 from construction_games.seed.model import SEED_FILE, Form, Seed, Step, load_seed
 from construction_games.seed.texts import SeedError
 
@@ -155,6 +156,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 1
         except SeedError as exc:
             print(f"the seed was not built: {exc}", file=sys.stderr)
+            return 2
+        except GrammarError as exc:
+            # a refused argument file: its problems counted, never shown
+            print(refused_file(exc), file=sys.stderr)
             return 2
         for text, reason in grammar.refused:
             print(f"the kernel refused {text!r}: {reason}", file=sys.stderr)

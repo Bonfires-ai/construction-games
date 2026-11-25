@@ -612,6 +612,31 @@ def test_when_every_model_call_failed_the_command_says_so_and_writes_no_snapshot
     assert not (tmp_path / SNAPSHOT).exists()
 
 
+def test_a_refused_argument_file_stops_the_analysis_with_its_type_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    """The argument grammar file refused while the analysis builds (``GrammarError``): one line naming the type, no
+    problem shown, and nothing written."""
+    from memory_kernel.runtime.grammar import GrammarError
+
+    logged(tmp_path, *finished("s-1", "p-1"))
+
+    def refused(*args: object, **kwargs: object) -> object:
+        raise GrammarError(["an invented problem quoting words"])
+
+    monkeypatch.setattr(study, "RuntimeEngine", StoppedEngine)
+    monkeypatch.setattr(study, "analyse", refused)
+    monkeypatch.setenv("OPENROUTER_API_KEY", KEY)
+    assert (
+        main(["analyse", "--model", "vendor/m"], data_dir=tmp_path, port=free_port())
+        == 1
+    )
+    assert capsys.readouterr().err.strip() == (
+        "The analysis stopped: GrammarError. What it saved before stands."
+    )
+    assert not (tmp_path / SNAPSHOT).exists()
+
+
 @pytest.mark.parametrize(
     ("given", "kind"),
     [

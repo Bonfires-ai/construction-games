@@ -60,13 +60,15 @@ status, or still waits after ``MAX_RESUMES`` resumes, leaves it unread.
 The reader sorts a plan's steps by their tool (spec 2b). One grammar holds the forms and the argument grammar
 (``construction_games.argument``, installed at every build): a form's steps call the seven state-change tools, and the
 argument rows inside its slots, or the statement root that reads a sentence no form reads, call ``statement``,
-``relation`` and ``mark`` (``argument.ARGUMENT_TOOLS``), which change no state. A state-change step's every argument
-must be a non-blank string, it must have an ``about`` and a ``text``, and none of its ``about``, ``text`` and ``to``
-may be punctuation and whitespace alone (K3b's residual: kernel 2.0.2 keeps the sentence's final marks out of every
-slot, but a slot away from them can still hold marks alone, "— is too slow"). An argument step needs string arguments
-only: it has no ``about`` or ``text``, and a missing piece is the literal ``-``. A step the reader refuses (an argument
-the kernel left None because it is an earlier tool's result, which the reader never has, a blank one, or one of marks
-alone) leaves the sentence unread, and nothing after it is resumed. The effects are the state-change steps, in the
+``relation`` and ``mark`` (``argument.ARGUMENT_TOOLS``), which change no state. A state-change step (a tool of
+``schema.TOOL_STATE``) must have every argument a non-blank string, an ``about`` and a ``text``, and none of its
+``about``, ``text`` and ``to`` may be punctuation and whitespace alone (K3b's residual: kernel 2.0.2 keeps the
+sentence's final marks out of every slot, but a slot away from them can still hold marks alone, "— is too slow"). An
+argument step needs string arguments only: it has no ``about`` or ``text``, and a missing piece is the literal ``-``.
+A step of any other tool is refused (fail closed: what is not known to change a state, or known to change none, is
+never an effect). A step the reader refuses (another tool, an argument the kernel left None because it is an earlier
+tool's result, which the reader never has, a blank one, or one of marks alone) leaves the sentence unread, and nothing
+after it is resumed. The effects are the state-change steps, in the
 order the kernel pended them; the argument steps are none of them, and an answer form's gate (above) looks at the
 effects alone. So a sentence whose reading has argument steps only (the statement root read it, no form did) is
 unread, as it was before the argument grammar existed.
@@ -334,9 +336,9 @@ def _marks_only(value: str) -> bool:
 def _call(step: Mapping[str, object]) -> _Call | None:
     """A pending tool step's tool and arguments, or None when the reader refuses the step: a tool that is not a string
     or arguments that are not a mapping. A step of one of the argument grammar's tools (``argument.ARGUMENT_TOOLS``)
-    needs string arguments only (a missing piece is the literal ``-``, marks alone). Any other step is a state change
-    and is refused for arguments that are not non-blank strings, no ``about`` or ``text`` among them, or an ``about``,
-    ``text`` or ``to`` of marks alone (``_marks_only``)."""
+    needs string arguments only (a missing piece is the literal ``-``, marks alone). A step of a state-change tool
+    (``schema.TOOL_STATE``) is refused for arguments that are not non-blank strings, no ``about`` or ``text`` among
+    them, or an ``about``, ``text`` or ``to`` of marks alone (``_marks_only``). A step of any other tool is refused."""
     tool, args = step.get("tool"), step.get("args")
     if not isinstance(tool, str) or not isinstance(args, Mapping):
         return None
@@ -347,6 +349,8 @@ def _call(step: Mapping[str, object]) -> _Call | None:
                 return None
             strings[name] = value
         return tool, strings
+    if tool not in TOOL_STATE:
+        return None  # fail closed: neither a state change nor an argument step
     given: dict[str, str] = {}
     for name, value in args.items():  # pyright: ignore[reportUnknownVariableType]
         if not isinstance(name, str) or not isinstance(value, str) or not value.strip():
@@ -696,7 +700,7 @@ class Reader:
         return tuple(
             Effect(tool, args["about"], args["text"], args.get("to"), receipt)
             for tool, args in walk.calls
-            if tool not in ARGUMENT_TOOLS
+            if tool in TOOL_STATE
         )
 
     # -- the private event loop ---------------------------------------------------------------------------------------

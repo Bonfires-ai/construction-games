@@ -67,8 +67,9 @@ then, or when no added form is left to take out, the batch stops (``BatchError``
 form this batch withdrew is not compared (that effect or entry alone), and the head's own trial forms are never judged
 here: they were in the head's readings.
 
-Builds. A build in which the kernel raised while teaching a form (``drop_refused``'s "build again") is built again, at
-most ``REBUILDS`` more times; then the batch stops. All reads under one grammar finish, and its reader is closed,
+Builds. A build in which the kernel raised while teaching a form (``drop_refused``'s "build again"), or that an engine
+fault ended (``RuntimeEngineError``, while the argument grammar's examples were read at the build's start), is built
+again, at most ``REBUILDS`` more times; then the batch stops. All reads under one grammar finish, and its reader is closed,
 before the next grammar is built on ``engine``.
 
 Faults. An engine fault (``reader.EngineUnavailable``, ``kernel_shims.StaleGrammar``, the kernel's
@@ -422,11 +423,20 @@ def _older(events: Sequence[Event]) -> bool:
 def _built(
     seed: Seed, v: GrammarVersion, engine: RuntimeEngine
 ) -> tuple[GrammarVersion, Grammar]:
-    """``drop_refused`` of ``v`` by its build on ``engine``, and that build. A build ``drop_refused`` finds unfinished
-    (``BUILD_UNFINISHED``) is built again, at most ``REBUILDS`` more times; then its ``SeedError`` is raised."""
+    """``drop_refused`` of ``v`` by its build on ``engine``, and that build. A build that did not finish is built
+    again, at most ``REBUILDS`` more times in all, then the last fault is raised: one ``drop_refused`` finds unfinished
+    (``BUILD_UNFINISHED``: the kernel raised while teaching a form, its ``SeedError``), and one an engine fault ended
+    (``RuntimeEngineError``: the engine failed while the argument grammar's examples were read, ``build.build_grammar``).
+    A refused argument file (``GrammarError``) is no fault: it is raised at once."""
     faults = 0
     while True:
-        grammar = build_version(seed, v, engine)
+        try:
+            grammar = build_version(seed, v, engine)
+        except RuntimeEngineError:
+            faults += 1
+            if faults > REBUILDS:
+                raise
+            continue
         try:
             return drop_refused(v, grammar), grammar
         except SeedError as exc:

@@ -427,6 +427,35 @@ def test_the_server_needs_the_key_for_a_model_and_never_prints_it(
             logger.setLevel(logging.NOTSET)
 
 
+def test_a_refused_argument_file_stops_the_server_in_one_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+):
+    """The argument grammar file refused while the head grammar is built (``GrammarError``): one line that counts its
+    problems and shows none, and the server does not start."""
+    from memory_kernel.runtime.grammar import GrammarError
+
+    def refused(*args: object, **kwargs: object) -> Grammar:
+        raise GrammarError(["an invented problem quoting words"])
+
+    monkeypatch.setattr(server, "RuntimeEngine", lambda *a, **k: NoEngine())
+    monkeypatch.setattr(server, "head_grammar", refused)
+    monkeypatch.setenv("OPENROUTER_API_KEY", KEY)
+    shown = [
+        logging.getLogger(f"construction_games.{n}")
+        for n in ("web.server", "agent.answer")
+    ]
+    try:
+        assert main(["--model", "vendor/m"], data_dir=tmp_path) == 2
+    finally:
+        for logger in shown:
+            logger.setLevel(logging.NOTSET)
+    out, err = capfd.readouterr()
+    assert (
+        "the argument grammar file was refused (1 problem); no grammar was built" in err
+    )
+    assert "invented problem" not in out + err and KEY not in out + err
+
+
 def test_the_server_starts_on_a_snapshot_of_an_older_shape_and_says_so_in_one_line(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ):
