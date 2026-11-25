@@ -23,6 +23,7 @@ from construction_games.interview.harness import (
     OlderLog,
     Place,
     TurnContext,
+    shown_word,
     wording_refused,
 )
 from construction_games.interview.log import Event, InputLog
@@ -35,6 +36,7 @@ from construction_games.interview.reader import EngineUnavailable
 from construction_games.interview.recap import lines, member_check
 from construction_games.interview.schema import STATES
 from construction_games.interview.state import (
+    Notice,
     Effect,
     Fill,
     Read,
@@ -62,6 +64,9 @@ MIXED = "Decentralization is too slow. I am not sure why."
 REASON_FIRST = "Because of the fees, rollups help, and decentralization is too slow."
 FOUR_THINGS = "Well, trust matters, speed matters, cost matters, and reach matters."
 REPLY_WORDS = "No, no way. Yes!"
+#: read, with notices (spec 2g)
+CONDITIONAL = "I think it would only work if fees stay low."
+CONDITIONAL_NOTICES = (Notice("hedge", "i think"), Notice("condition", "if"))
 #: read by a form on trial (``cxn.test.trial``)
 FRAGILE = "Decentralization is too fragile."
 
@@ -154,6 +159,22 @@ TABLE: dict[str, list[Read] | Callable[[tuple[str, str] | None], list[Read]]] = 
     ],
     FRAGILE: [
         read_of(FRAGILE, trial_effect("decentralization", "too fragile", FRAGILE))
+    ],
+    CONDITIONAL: [
+        Read(
+            CONDITIONAL,
+            (
+                effect(
+                    "hold",
+                    "decentralization",
+                    "only work if fees stay low",
+                    CONDITIONAL,
+                ),
+            ),
+            None,
+            False,
+            CONDITIONAL_NOTICES,
+        )
     ],
     "yes": [reply("yes")],
     "no": [reply("no")],
@@ -382,6 +403,38 @@ def test_the_context_lists_new_entries_and_unread_sentences(s: Session):
     second = s.harness.turn("yes")
     # a reply adds no entry, and the entry already listed is not new
     assert second.fills == [] and second.unread == []
+
+
+def test_the_context_holds_the_sentences_the_grammar_noticed_something_in(s: Session):
+    _ = s.opened()
+    plain = s.harness.turn(HOLD)
+    assert plain.noticed == []
+    _ = s.harness.next()
+    context = s.harness.turn(CONDITIONAL)
+    assert context.noticed == [(CONDITIONAL, CONDITIONAL_NOTICES)]
+    assert [(f.state, f.text) for f in context.fills] == [
+        ("position", "only work if fees stay low")
+    ]
+    assert context.unread == [] and context.failed is False
+
+
+def test_a_failed_turn_has_nothing_noticed(s: Session):
+    _ = s.opened()
+    s.reader.fail = True
+    assert s.harness.turn(CONDITIONAL).noticed == []
+
+
+def test_nothing_noticed_is_logged(s: Session):
+    _ = s.opened()
+    _ = s.harness.turn(CONDITIONAL)
+    assert "i think" not in repr(s.events())
+
+
+def test_a_notice_is_shown_in_the_persons_own_writing():
+    assert shown_word("I think it would work.", "i think") == "I think"
+    assert shown_word("It would work, I guess.", "i think") == "i think"
+    assert shown_word("She doesn’t agree.", "n’t") == "n’t"
+    assert shown_word("IF fees stay low.", "if") == "IF"
 
 
 # -- a log that cannot be read, and failures in a row ----------------------------------------------------------------

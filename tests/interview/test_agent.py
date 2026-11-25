@@ -17,13 +17,20 @@ import httpx
 import pytest
 
 from construction_games.interview import chat
-from construction_games.interview.agent import QUESTIONS, ModelAgent, TemplateAgent
+from construction_games.interview.agent import (
+    QUESTIONS,
+    ModelAgent,
+    TemplateAgent,
+    asking_block,
+)
+from construction_games.interview.state import Notice
 from construction_games.interview.policy import (
     CLOSING_LINE,
     FAILED_LINE,
     UNAVAILABLE_LINE,
 )
 from tests.interview.test_harness import (
+    CONDITIONAL,
     FakeReader,
     BECAUSE,
     FRAGILE,
@@ -963,3 +970,49 @@ def test_an_agent_with_no_categories_still_shows_how_far_the_person_has_gone(
             "link",
         )
     ]
+
+
+NOTICED_LINES = [
+    "",
+    "What the grammar noticed in the person's last turn:",
+    "- “I think it would only work if fees stay low.”: a hedge (“I think”), a condition (“if”)",
+    "You may ask about a hedge or a condition noticed here when that serves the interview.",
+]
+
+
+def test_the_asking_block_tells_what_the_grammar_noticed(s: Session):
+    _ = s.opened()
+    context = s.harness.turn(CONDITIONAL)
+    base = asking_block(TOPIC, s.harness.coverage(), [])
+    assert asking_block(TOPIC, s.harness.coverage(), [], ()) == base
+    block = asking_block(TOPIC, s.harness.coverage(), [], context.noticed)
+    assert block == base + "\n" + "\n".join(NOTICED_LINES)
+    assert block.splitlines()[-3:] == NOTICED_LINES[1:]
+    assert block.startswith(base)
+
+
+def test_a_notice_missing_from_its_sentence_is_shown_as_the_grammar_has_it():
+    block = asking_block(
+        TOPIC,
+        {n: "untouched" for n in QUESTIONS},  # pyright: ignore[reportArgumentType]
+        [],
+        [("It stays.", (Notice("negation", "n’t"),))],
+    )
+    assert "- “It stays.”: a negation (“n’t”)" in block
+
+
+def test_the_question_request_carries_what_the_grammar_noticed(s: Session):
+    _ = TemplateAgent().reply(s.harness, None)
+    model = ScriptedModel(says(None), picks(1, "What would count as low?"))
+    _ = model.agent().reply(s.harness, CONDITIONAL)
+    record, ask = model.requests
+    block = cast(str, ask["messages"][0]["content"])
+    assert block.splitlines()[-3:] == NOTICED_LINES[1:]
+    assert "What the grammar noticed" not in record["messages"][0]["content"]
+
+
+def test_a_turn_with_nothing_noticed_leaves_the_asking_block_as_it_was(s: Session):
+    _ = TemplateAgent().reply(s.harness, None)
+    model = ScriptedModel(says(None), picks(1, "Why?"))
+    _ = model.agent().reply(s.harness, HOLD)
+    assert "What the grammar noticed" not in model.requests[1]["messages"][0]["content"]

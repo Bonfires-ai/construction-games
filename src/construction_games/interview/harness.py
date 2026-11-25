@@ -83,7 +83,7 @@ import unicodedata
 import uuid
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from construction_games.interview.log import Event, EventKind, InputLog
@@ -106,6 +106,7 @@ from construction_games.interview.schema import PARENT
 from construction_games.interview.state import (
     Fill,
     Identity,
+    Notice,
     Read,
     Refused,
     SessionState,
@@ -147,13 +148,16 @@ class TurnContext:
     or unattached. ``cited``: the categories the harness's ``cited`` callable gives for each new entry (read by a
     construction or by the agent), in order, without duplicates (empty without the callable). ``open``:
     ``state.open()``. ``unread``: this turn's sentences no construction read, for the agent only. ``failed``: the turn
-    was logged but could not be read; every list is then empty."""
+    was logged but could not be read; every list is then empty. ``noticed``: each sentence of this turn the argument
+    grammar noticed something in (spec 2g), with its notices, in the turn's order; for the interviewer's request
+    only, computed from the turn's reads, in memory, never logged or saved."""
 
     fills: list[Fill]
     cited: list[Any]
     open: list[tuple[str, str]]
     unread: list[str]
     failed: bool
+    noticed: list[tuple[str, tuple[Notice, ...]]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -188,6 +192,13 @@ class OlderLog(HarnessError):
 
 def _failed_context() -> TurnContext:
     return TurnContext(fills=[], cited=[], open=[], unread=[], failed=True)
+
+
+def shown_word(sentence: str, word: str) -> str:
+    """The person's own writing of a notice's ``word`` (the grammar's, lowercase): the slice of ``sentence`` that
+    matches it ignoring case, else ``word`` as it is."""
+    found = re.search(re.escape(word), sentence, re.IGNORECASE)
+    return sentence[found.start() : found.end()] if found else word
 
 
 def _next_seq(events: list[Event]) -> int:
@@ -387,7 +398,8 @@ class Harness:
             raise
         self._failed, self._fillable, self._state = False, True, state
         self._failures = 0
-        return self._context([read.sentence for read in reads if read.unread])
+        noticed = [(read.sentence, read.noticed) for read in reads if read.noticed]
+        return self._context([read.sentence for read in reads if read.unread], noticed)
 
     def propose_fill(
         self, state: str, about: str, quote: str, model: str, to: str | None = None
@@ -605,9 +617,13 @@ class Harness:
 
     # -- what the agent learns ----------------------------------------------------------------------------------------
 
-    def _context(self, unread: list[str]) -> TurnContext:
-        """What the agent learns from the start or turn just read: the new entries and what they echo, the open keys
-        and the turn's ``unread`` sentences."""
+    def _context(
+        self,
+        unread: list[str],
+        noticed: list[tuple[str, tuple[Notice, ...]]] | None = None,
+    ) -> TurnContext:
+        """What the agent learns from the start or turn just read: the new entries and what they echo, the open keys,
+        the turn's ``unread`` sentences and what the grammar ``noticed`` in them."""
         fills = self._new_fills()
         return TurnContext(
             fills=fills,
@@ -615,6 +631,7 @@ class Harness:
             open=self._state.open(),
             unread=unread,
             failed=False,
+            noticed=noticed or [],
         )
 
     def _new_fills(self) -> list[Fill]:

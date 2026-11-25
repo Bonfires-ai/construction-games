@@ -48,11 +48,12 @@ from construction_games.interview.harness import (
     Move,
     Place,
     TurnContext,
+    shown_word,
     wording_refused,
 )
 from construction_games.interview.policy import Coverage
 from construction_games.interview.schema import STATES
-from construction_games.interview.state import Fill, squash
+from construction_games.interview.state import Fill, Notice, squash
 from construction_games.seed.model import Category
 from construction_games.usage import (
     INTERVIEW_TOKENS,
@@ -183,7 +184,7 @@ class ModelAgent:
         choice: int | None = None
         worded: str | None = None
         if usable and places:
-            choice, worded = self._choose(harness, person_text, places)
+            choice, worded = self._choose(harness, person_text, places, context.noticed)
         move = harness.next(choice)
         if move.kind != "ask":
             return move.text or ""
@@ -238,14 +239,18 @@ class ModelAgent:
         return True
 
     def _choose(
-        self, harness: Harness, person_text: str | None, places: Sequence[Place]
+        self,
+        harness: Harness,
+        person_text: str | None,
+        places: Sequence[Place],
+        noticed: Sequence[tuple[str, tuple[Notice, ...]]] = (),
     ) -> tuple[int | None, str | None]:
         """The place the model chose among ``places`` (its index; None when it named none) and its wording of the
         question (None when it gave none), in one request (``_chosen``); neither when the model failed (the first
         place is then asked with the template's question). The map it chooses from says how far the person has gone
         now, the turn's fills counted."""
         block = asking_block(
-            harness.state().topic, harness.coverage(), self._categories
+            harness.state().topic, harness.coverage(), self._categories, noticed
         )
         messages: list[dict[str, Any]] = [{"role": "system", "content": block}]
         if person_text is not None:
@@ -436,14 +441,31 @@ _GONE = {
 }
 
 
+#: a notice's kind, as the asking block words it
+_NOTICED = {
+    "negation": "a negation",
+    "modal": "a modal",
+    "hedge": "a hedge",
+    "reason": "a reason",
+    "condition": "a condition",
+    "objection": "an objection",
+    "example": "an example",
+}
+
+
 def asking_block(
-    topic: str, gone: Mapping[str, Coverage], categories: Sequence[Category]
+    topic: str,
+    gone: Mapping[str, Coverage],
+    categories: Sequence[Category],
+    noticed: Sequence[tuple[str, tuple[Notice, ...]]] = (),
 ) -> str:
     """The model's instructions for the request in which it chooses a place and words the question: its role (it
     explores and never verifies) and the topic's map. The map: under each state, how far this person has gone
     (``gone``: ``Harness.coverage``, read after the turn's fills) and each of ``categories`` the seed's works hold
     there on this topic, as label and claim, in the seed's order. Seed data, never a quotation and never the person's
-    words; nothing the person said is categorised to make it. It says nothing of the tool: this request has none."""
+    words; nothing the person said is categorised to make it. When ``noticed`` (``TurnContext.noticed``) is not
+    empty, a last section tells what the grammar noticed in the person's last turn, with the person's own writing of
+    each word. It says nothing of the tool: this request has none."""
     lines = [
         f"You are the interviewer in a qualitative interview about {topic}. You explore how the person understands "
         + "it: what it means to them, where they stand, why, on what conditions, and what they link it to. You do "
@@ -462,6 +484,17 @@ def asking_block(
             for c in categories
             if squash(c.topic) == squash(topic) and c.state == name
         ]
+    if noticed:
+        lines += ["", "What the grammar noticed in the person's last turn:"]
+        for sentence, notices in noticed:
+            said = ", ".join(
+                f"{_NOTICED.get(n.kind, n.kind)} (“{shown_word(sentence, n.word)}”)"
+                for n in notices
+            )
+            lines.append(f"- “{sentence}”: {said}")
+        lines.append(
+            "You may ask about a hedge or a condition noticed here when that serves the interview."
+        )
     return "\n".join(lines)
 
 
