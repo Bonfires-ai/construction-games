@@ -490,6 +490,7 @@ class Entrenching:
         "no pair",
         "no snapshot",
         "version 1 snapshot",
+        "another rule",
     ],
 )
 def test_the_servers_build_folds_the_snapshots_pairs_under_its_own_argument_file(
@@ -497,10 +498,11 @@ def test_the_servers_build_folds_the_snapshots_pairs_under_its_own_argument_file
 ):
     """Every build folds the kept picks (spec 2d): the server's folds the pairs the latest analysis folded
     (``Snapshot.choices``) when that analysis argued under the argument file this build installed; with another file,
-    no file, no pair, no analysis or one of version 1 (argued under no file), it folds nothing. It never reads
+    no file, no pair, no analysis, one of version 1 (argued under no file) or one whose pairs were folded by another
+    rule than the current one (the next analysis folds them again), it folds nothing. It never reads
     ``argument.json``."""
     from construction_games.analysis.snapshot import SNAPSHOT, ArgumentSummary, write
-    from construction_games.argument.read import ARGUMENT
+    from construction_games.argument.read import ARGUMENT, FOLD
     from tests.analysis.test_snapshot import version_1
 
     sha = "f" * 64
@@ -520,6 +522,7 @@ def test_the_servers_build_folds_the_snapshots_pairs_under_its_own_argument_file
             if case == "another file"
             else summary,
             choices=() if case == "no pair" else pairs,
+            fold=FOLD - 1 if case == "another rule" else FOLD,
         )
         _ = write(held, tmp_path)
     if case == "version 1 snapshot":

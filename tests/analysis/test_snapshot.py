@@ -311,3 +311,24 @@ def test_a_snapshot_of_an_unknown_version_does_not_read(tmp_path: Path):
         _ = (tmp_path / SNAPSHOT).write_text(json.dumps({**raw, "version": version}), encoding="utf-8")  # fmt: skip
         with pytest.raises(ValueError, match="does not read as one"):
             _ = load(tmp_path)
+
+
+def test_a_snapshot_names_the_rule_its_pairs_were_folded_by(tmp_path: Path):
+    """``fold`` is written and read back; a file of version 2 written before it had one was folded by rule 1 (every
+    loser lost), which makes the next analysis fold its picks again."""
+    from construction_games.argument.read import FOLD
+
+    kept = make({}, by_words({}), SEED, CATEGORIES, made=MADE, grammar="v-1", argument=SUMMARY, choices=[("cx.a", "cx.b")])  # fmt: skip
+    assert kept.fold == FOLD == 2
+    _ = write(kept, tmp_path)
+    assert load(tmp_path) == kept
+    raw = json.loads((tmp_path / SNAPSHOT).read_text(encoding="utf-8"))
+    assert raw["fold"] == FOLD
+    del raw["fold"]
+    _ = (tmp_path / SNAPSHOT).write_text(json.dumps(raw), encoding="utf-8")
+    loaded = load(tmp_path)
+    assert (
+        loaded is not None
+        and loaded.fold == 1
+        and loaded.choices == (("cx.a", "cx.b"),)
+    )

@@ -596,6 +596,55 @@ def test_choices_leave_out_what_no_longer_counts_and_other_hashes():
     assert choices(kept, set(), G) == []
 
 
+def _pick(
+    path: Sequence[tuple[str, str]], *pairs_: tuple[str, str], grammar: str = G
+) -> Kept:
+    return Kept(grammar, bare("x"), "picked", 3, tuple(pairs_), True, tuple(path))
+
+
+def test_a_construction_the_picked_reading_uses_does_not_lose_when_the_picks_are_folded():
+    """Spec 2d: a pair whose loser the picked reading itself applies (on its path) is folded as a win alone (the loser
+    side the generated filler's, which the store skips); a loser the picked reading does not use still loses; a pick
+    of "keep the statement whole" folds as recorded; a pick that no longer counts, or one under another file, folds
+    nothing. ``Kept.pairs`` stays the raw record."""
+    from construction_games.argument.read import folded
+
+    used = _pick(
+        (("", R), ("s", "cx.because"), ("s/d", "op.can")),
+        ("cx.because", "op.can"),
+        ("cx.because", "clause"),
+    )
+    assert folded(used) == (("cx.because", "clause"), ("cx.because", "clause"))
+    assert used.pairs == (("cx.because", "op.can"), ("cx.because", "clause"))
+    unused = _pick((("", R), ("s", "cx.because"), ("s/d", "clause")), ("cx.because", "op.can"))  # fmt: skip
+    assert folded(unused) == (("cx.because", "op.can"),)
+    whole = _pick(WHOLE_PATH, ("clause", "cx.because"), ("clause", "op.can"))
+    assert folded(whole) == (("clause", "cx.because"), ("clause", "op.can"))
+    bare_path = _pick(
+        (("", R), ("s", "clause")), ("clause", "cx.if")
+    )  # the bare reading picked as the whole
+    assert folded(bare_path) == (("clause", "cx.if"),)
+    kept = {
+        "a-used": used,
+        "b-unused": unused,
+        "c-whole": whole,
+        "gone": _pick((("", R), ("s", "cx.so"), ("s/d", "op.x")), ("cx.so", "op.x")),
+        "other": _pick(
+            (("", R), ("s", "cx.so"), ("s/d", "op.x")),
+            ("cx.so", "op.x"),
+            grammar="another-file",
+        ),  # fmt: skip
+        "only": Kept(G, bare("x"), "only", 0, (), None, ()),
+    }
+    assert choices(kept, {"a-used", "b-unused", "c-whole", "other", "only"}, G) == [
+        ("cx.because", "clause"),
+        ("cx.because", "clause"),
+        ("cx.because", "op.can"),
+        ("clause", "cx.because"),
+        ("clause", "op.can"),
+    ]
+
+
 def test_a_torn_file_stands_for_nothing_kept(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ):

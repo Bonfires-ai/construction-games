@@ -335,6 +335,33 @@ def test_readings_argued_under_another_argument_file_or_none_make_the_analysis_d
         _ = offline(tmp_path)
 
 
+def test_pairs_folded_by_another_rule_make_the_analysis_due(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The fold's rule changed (``argument.read.FOLD``: a construction the picked reading itself uses no longer loses):
+    a standing snapshot whose pairs were folded by an earlier rule is due, so the analysis folds them again; one folded
+    by the current rule, or with no pair folded, stands."""
+    from construction_games import argument
+    from construction_games.analysis.snapshot import ArgumentSummary
+    from construction_games.argument.read import FOLD
+
+    logged(tmp_path, *finished("s-1", "p-1"))
+    summary = ArgumentSummary("argument", argument.load().sha256, 1, 1, 1, 0, 0, (1, 1), (1, 1))  # fmt: skip
+    pairs = (("cx.reason.mid.because", "op.modal.can.mid"),)
+
+    def grown(*args: object) -> object:
+        raise Ran
+
+    monkeypatch.setattr(study, "_grow", grown)
+    for fold, choices, due in ((FOLD, pairs, False), (FOLD - 1, (), False), (FOLD - 1, pairs, True)):  # fmt: skip
+        _ = write(standing_with(argument=summary, choices=choices, fold=fold), tmp_path)  # fmt: skip
+        if due:
+            with pytest.raises(Ran):
+                _ = offline(tmp_path)
+        else:
+            assert offline(tmp_path).snapshot is None
+
+
 def report(new_forms: int, new_categories: int) -> BatchReport:
     return BatchReport(root(SEED).hash, 0.0, 0.0, 0.0, new_forms, new_categories, [])
 
@@ -1880,6 +1907,26 @@ def test_now_is_carried_while_nothing_it_rests_on_changed(tmp_path: Path, arguin
     assert grammar.events == ["entrench", f"now {words['k-1']}"]
 
 
+def test_a_new_picks_pairs_are_folded_by_the_same_rule_as_the_kept_ones(
+    tmp_path: Path, arguing: Any
+):
+    """A pick made this run is folded after the reads by ``argument.read.folded``, as the kept ones are before them:
+    its loser the picked reading itself uses does not lose. So what the grammar ends with is ``Argued.choices``."""
+    from construction_games.argument.read import save as save_arguments
+
+    because, can = "cx.reason.mid.because", "op.modal.can.mid"
+    path = (("", "arg.statement"), ("s", because), ("s/d", can))
+    old, new = WORDS_OF["k-kept"], WORDS_OF["k-new"]
+    raw = ((because, can), (because, "clause"))
+    save_arguments(tmp_path, {"k-old": replace(_picked(old, *raw), path=path)})
+    grammar = arguing({new: replace(_picked(new, *raw), path=path)})
+    made = _argue(grammar, {"k-old": old, "k-new": new}, tmp_path)
+    spared = [(because, "clause"), (because, "clause")]
+    assert grammar.entrenched == [spared, spared]
+    assert [p for given in grammar.entrenched for p in given] == list(made.choices)
+    assert made.kept["k-new"].pairs == raw  # the raw record is kept
+
+
 def test_with_no_argument_file_the_step_reads_nothing(tmp_path: Path, arguing: Any):
     grammar = arguing({}, argument=None)
     made = _argue(grammar, {"k-1": "it works"}, tmp_path)
@@ -2325,3 +2372,50 @@ def test_the_report_prints_the_two_lines(
     assert not any(
         words in "\n".join(printed) for words in (*SAID_MEANINGS, second, third)
     )
+
+
+@pytest.mark.needs_fcg
+def test_pairs_folded_by_an_earlier_rule_are_folded_again_with_no_question(
+    study_engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """An analysis whose snapshot carries the pairs an earlier rule folded (every loser losing: the raw pairs of the
+    picks) is due though nothing else is new. It folds the kept picks by the current rule (a construction the picked
+    reading itself uses does not lose), asks the picker nothing, reads on the engine only each pick once more, and says
+    "now" as measured again; the analysis after it stands, on an engine any use of which fails."""
+    from construction_games.argument.read import FOLD, choices
+    from construction_games.argument.read import load as load_arguments
+
+    argued_sessions(tmp_path)
+    picker, reads = ArgumentPicker(0), EngineReads(monkeypatch)
+    first = argued_analysis(tmp_path, study_engine, picker)
+    snap = first.snapshot
+    assert snap is not None and snap.argument is not None and snap.fold == FOLD
+    kept = load_arguments(tmp_path)
+    sha = snap.argument.sha256
+    raw = tuple(
+        pair
+        for at in sorted(kept)
+        if kept[at].grammar == sha and kept[at].how == "picked"
+        for pair in kept[at].pairs
+    )
+    spared = tuple(choices(kept, frozenset(kept), sha))
+    assert (
+        snap.choices == spared != raw
+    )  # the rule spares a loser on a picked path here
+    earlier = replace(snap, choices=raw, fold=FOLD - 1, argument=replace(snap.argument, first_now=(0, 3)))  # fmt: skip
+    _ = write(earlier, tmp_path)
+    asked, read = len(picker.argued), len(reads.words)
+    again = argued_analysis(tmp_path, study_engine, picker)
+    redone = again.snapshot
+    assert redone is not None and redone.argument is not None
+    assert len(picker.argued) == asked  # no question
+    assert (
+        len(reads.words) - read == redone.argument.picked == 3
+    )  # each pick read once more, nothing else
+    assert (redone.choices, redone.fold) == (spared, FOLD)
+    assert redone.argument.first_now == (
+        3,
+        3,
+    )  # measured again, not carried from the earlier snapshot
+    third = argued_analysis(tmp_path, UntouchableEngine(), picker)
+    assert third.snapshot is None and third.standing == redone

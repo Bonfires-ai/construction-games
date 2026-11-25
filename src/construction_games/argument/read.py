@@ -36,8 +36,18 @@ nothing. "Keep the statement whole" stands for the bare reading when there is on
 other option's outermost construction loses to the generated clause filler (``GENERATED``, which keeps no standing:
 nothing wins).
 
-``choices(kept, counting, grammar)`` are the pairs every build folds (``Grammar.entrench``, Task 10): those of each
-pick under the argument file's hash ``grammar`` whose key still counts.
+``choices(kept, counting, grammar)`` are the pairs every build folds (``Grammar.entrench``): those of each pick under
+the argument file's hash ``grammar`` whose key still counts, each as ``folded`` gives it. The fold's rule (spec 2d, "a
+construction the picked reading itself uses does not lose", amended 2026-11-25 from the real run): a pair whose loser
+is a construction the picked reading itself applies (one of the construction ids of ``Kept.path``) is folded as
+``(winner, GENERATED)``, so the winner gains one and nobody loses (the store skips the generated filler's side, as it
+does for a structured reading picked over keeping the statement whole); a loser the picked reading does not use loses
+one. The pick then says where that construction goes, not that it is wrong: "because" outermost with "can" inside its
+clause, picked over "can" over the whole, must not debit "can", or it sinks under the generated filler and the search
+leaves its clause whole. A pick of "keep the statement whole" folds as recorded (its path is the bare reading's or
+``WHOLE_PATH``, which holds no other construction): each other option's outermost construction loses. ``Kept.pairs``
+stays the raw record (``option_pairs``): the rule is applied when the pairs are folded, so picks already kept fold by
+it without asking the picker again. ``FOLD`` numbers the rule, so an analysis can tell pairs folded by another one.
 
 Where a statement's argument lives: ``argument.json`` (``ARGUMENT``) under the private data directory the caller
 passes, keyed by the caller's key (the reading's codes key), written whole and atomically (``save``). It holds people's
@@ -82,7 +92,9 @@ __all__ = [
     "Kept",
     "Option",
     "SlotPath",
+    "FOLD",
     "choices",
+    "folded",
     "load",
     "menu",
     "option_pairs",
@@ -101,6 +113,9 @@ QUESTION = "Which reading of this statement is right?"
 WHOLE = "keep the statement whole"
 #: the most options a menu shows, the last (``WHOLE``) included
 MENU = 6
+#: the rule ``folded`` folds a pick's pairs by: 1, every loser loses (as first built); 2, a loser the picked reading
+#: itself uses does not (spec 2d, amended 2026-11-25)
+FOLD = 2
 #: the statement root's one slot
 ROOT_SLOT = "s"
 #: a reading's path: (slot address, construction spec id), the root first (``Alternative.path``)
@@ -272,18 +287,31 @@ def read_statement(reader: Reader, words: str, picker: Picker, grammar: str) -> 
     )
 
 
+def folded(kept: Kept) -> tuple[tuple[str, str], ...]:
+    """The pairs the pick ``kept`` folds into a grammar (rule ``FOLD``, see the module docstring): each of its recorded
+    pairs, in order, but one whose loser is among the construction ids of the picked reading's path, which is folded as
+    ``(winner, GENERATED)``: the winner gains one and nothing loses. A pick of "keep the statement whole" (its path
+    the bare reading's or ``WHOLE_PATH``) folds its pairs as recorded."""
+    used = {cxn for _, cxn in kept.path}
+    return tuple(
+        (winner, GENERATED) if loser in used else (winner, loser)
+        for winner, loser in kept.pairs
+    )
+
+
 def choices(
     kept: Mapping[str, Kept], counting: AbstractSet[str], grammar: str
 ) -> list[tuple[str, str]]:
-    """The pairs of every pick kept under the argument file ``grammar`` (``how`` ``"picked"``) whose key is in
-    ``counting``, in the order of their keys."""
+    """The pairs every build folds: of every pick kept under the argument file ``grammar`` (``how`` ``"picked"``)
+    whose key is in ``counting``, in the order of their keys, its pairs as ``folded`` gives them (a construction the
+    picked reading itself uses does not lose; a pick of "keep the statement whole" folds as recorded)."""
     return [
         pair
         for key in sorted(kept)
         if key in counting
         and kept[key].grammar == grammar
         and kept[key].how == "picked"
-        for pair in kept[key].pairs
+        for pair in folded(kept[key])
     ]
 
 

@@ -127,6 +127,7 @@ from construction_games.analysis.snapshot import (
 )
 from construction_games.analysis.table import Session
 from construction_games.argument.outline import Clause
+from construction_games.argument.read import FOLD
 from construction_games.growth.replay import cached
 from construction_games.growth.replay import sessions as sessions_in
 from construction_games.growth.versions import Versions, build_version, root
@@ -1190,9 +1191,10 @@ def head_grammar(data_dir: Path, seed: Seed, engine: RuntimeEngine) -> Grammar:
     """The grammar new sessions are read with: the head of the saved versions (``data_dir/versions``, as the latest
     analysis left it), or the seed's root when none was saved, built on ``engine``, with the latest analysis's pairs
     folded into it (``Snapshot.choices``, ``Grammar.entrench``: spec 2d, every build folds the kept picks) when that
-    analysis argued under the argument file the build installed (``Snapshot.argument``'s hash is the grammar's). No
-    analysis, one of an older version, one under another file or with no pair: nothing is folded. ``argument.json`` is
-    not read. Raises what ``build_version`` and ``Grammar.entrench`` raise."""
+    analysis argued under the argument file the build installed (``Snapshot.argument``'s hash is the grammar's) and
+    folded them by the current rule (``Snapshot.fold`` is ``argument.read.FOLD``). No analysis, one of an older version,
+    one under another file, one folded by another rule (the next analysis folds again) or with no pair: nothing is
+    folded. ``argument.json`` is not read. Raises what ``build_version`` and ``Grammar.entrench`` raise."""
     head = Versions(data_dir / "versions").head() or root(seed)
     grammar = build_version(seed, head, engine)
     try:
@@ -1204,6 +1206,7 @@ def head_grammar(data_dir: Path, seed: Seed, engine: RuntimeEngine) -> Grammar:
         and analysed.argument is not None
         and grammar.argument is not None
         and analysed.argument.sha256 == grammar.argument
+        and analysed.fold == FOLD
         and analysed.choices
     ):
         grammar.entrench(analysed.choices)

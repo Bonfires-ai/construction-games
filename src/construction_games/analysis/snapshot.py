@@ -29,8 +29,10 @@ the grammar it ended with, and a categorise callable; ``load`` reads it back, fi
   pick), which makes the next analysis due;
 * the argument grammar (spec 2e; None when the grammar had no argument file): ``argument`` (``ArgumentSummary``: the
   file's name and hash and the figures over the readings that count), ``unargued`` (how many readings have no argument
-  kept under that file, or one left unpicked: work for the next analysis) and ``choices``, every (winner, loser) pair
-  folded for that file as of this analysis (construction ids only), which the server's build folds again.
+  kept under that file, or one left unpicked: work for the next analysis), ``choices``, every (winner, loser) pair
+  folded for that file as of this analysis (construction ids only), which the server's build folds again, and
+  ``fold``, the rule they were folded by (``argument.read.FOLD``; a file of version 2 written without it, by rule 1):
+  pairs folded by another rule than the current one make the next analysis due, and the server folds none of them.
 
 ``VERSION`` is the file's shape, written in every file (2). A file of version 1 (one with no version: written before
 the argument grammar's fields) still reads, with those fields at what an analysis with no argument kept would give:
@@ -79,6 +81,7 @@ from construction_games.analysis.table import (
     cell_entries,
 )
 from construction_games.argument.outline import Clause, from_json, to_json
+from construction_games.argument.read import FOLD
 from construction_games.growth.versions import write_atomically
 from construction_games.interview.schema import STATES, TOPICS
 from construction_games.interview.state import Fill
@@ -180,6 +183,7 @@ class Snapshot:
     argument: ArgumentSummary | None = None
     unargued: int = 0
     choices: tuple[tuple[str, str], ...] = ()
+    fold: int = FOLD
 
     def ground(self) -> Ground:
         """What ``agent.answer.answer`` checks against, from the snapshot alone: the table, the seed's categories (their
@@ -222,13 +226,14 @@ def make(
     argument: ArgumentSummary | None = None,
     unargued: int = 0,
     choices: Sequence[tuple[str, str]] = (),
+    fold: int = FOLD,
 ) -> Snapshot:
     """The snapshot of ``sessions`` (those the analysis covered, replayed under ``grammar``): rows renamed
     (``renamed``), the table built with ``categorise``, its findings against ``seed`` and ``categories``, the ground's
     facts, and each counted reading (``readings``) with its category, its sentiment (``sentiment``, a lookup like
     ``categorise``) and its argument (``argue``, by the reading's codes key, ``codes.key``); ``covered`` gives each
-    session's last ``seq`` read, ``uncoded`` how many readings have no code; ``argument``, ``unargued`` and ``choices``
-    are the argument grammar's (the module docstring)."""
+    session's last ``seq`` read, ``uncoded`` how many readings have no code; ``argument``, ``unargued``, ``choices`` and
+    ``fold`` are the argument grammar's (the module docstring)."""
     rows = renamed(sessions)
     table = build_table(rows, categorise)
     ground = ground_of(rows, table, seed, categories)
@@ -255,6 +260,7 @@ def make(
         argument=argument,
         unargued=unargued,
         choices=tuple((winner, loser) for winner, loser in choices),
+        fold=fold,
     )
 
 
@@ -407,6 +413,7 @@ def _dump(s: Snapshot) -> dict[str, object]:
         "argument": asdict(s.argument) if s.argument is not None else None,
         "unargued": s.unargued,
         "choices": [list(pair) for pair in s.choices],
+        "fold": s.fold,
     }
 
 
@@ -555,4 +562,12 @@ def _parse(raw: dict[str, Any]) -> Snapshot:
         choices=tuple((str(w), str(lo)) for w, lo in raw["choices"])
         if version >= 2
         else (),
+        # written before the rule had a number: rule 1 (every loser lost)
+        fold=_count(raw.get("fold", 1)) if version >= 2 else FOLD,
     )
+
+
+def _count(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("a count was expected")
+    return value

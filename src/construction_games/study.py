@@ -15,8 +15,10 @@ covers the finished ones:
    as it is. When no session has finished, it writes a snapshot that covers none, and says so. Otherwise it runs at
    least one pass: the operator's running the command is what makes an analysis due, and a member check the last
    analysis has not read is something new, and so are readings left uncoded, readings with no argument kept (or one
-   left unpicked: ``Snapshot.unargued``) and readings whose argument was kept under another argument file than the one
-   a build installs now. A snapshot of an older shape (one that does not read) stands for nothing read: replaced.
+   left unpicked: ``Snapshot.unargued``), readings whose argument was kept under another argument file than the one
+   a build installs now, and pairs folded by another rule than the current one (``Snapshot.fold``,
+   ``argument.read.FOLD``: the analysis folds them again, asking nothing). A snapshot of an older shape (one that does
+   not read) stands for nothing read: replaced.
 2. Passes of the batch (``growth.batch.run_batch``) over one log of the covered sessions (a scratch file under the data
    directory, removed after), each grown from the head of the saved versions (``versions/``: the seed's root saved
    first when there is none) and of the category store (``categories/``), each child saved, the version first, then
@@ -357,11 +359,16 @@ def analyse(
 
 def _argument_changed(previous: Snapshot) -> bool:
     """Whether ``previous``'s readings were argued under another argument file than the one a build installs now (the
-    shipped one): each of its readings then lacks its argument. Never for a snapshot with no reading."""
+    shipped one): each of its readings then lacks its argument; or its pairs were folded by another rule than the
+    current one (``Snapshot.fold``): ``argument.read.choices`` would fold them otherwise now. Never for a snapshot with
+    no reading. The comparison itself (the pairs folded now against ``Snapshot.choices``) needs the readings that count,
+    which only a replay on the engine gives, so it is made in ``_argue``; here the rule's number stands for it."""
     if not previous.readings:
         return False
     held = previous.argument.sha256 if previous.argument is not None else None
-    return held != argument_grammar.load().sha256
+    if held != argument_grammar.load().sha256:
+        return True
+    return bool(previous.choices) and previous.fold != argument_read.FOLD
 
 
 def _close_left_open(
@@ -714,7 +721,9 @@ def _argue(
 ) -> Argued:
     """The argument of each counted reading (``statements``: its codes key -> its words), on ``grammar`` (the engine
     holds it), under its argument file (``Grammar.argument``; none: nothing is done, nothing is read) — see step 3 of
-    the module docstring. Read again: a reading with no argument kept under the file, or one left unpicked
+    the module docstring. Every pair is folded by ``argument.read``'s rule (``choices``, ``folded``: a construction
+    the picked reading itself uses does not lose), the kept picks' and this run's new ones', so what the engine ends
+    with is ``Argued.choices``. Read again: a reading with no argument kept under the file, or one left unpicked
     (``Kept.failed``, cut short or not); never one cut short and kept. The scores do not move while the statements are
     read: the kept pairs are folded before, the new ones after. "Now" compares the grammar's first reading's outline
     with the kept outline (never the paths); a statement whose first reading the reader left out, or whose read again
@@ -767,7 +776,7 @@ def _argue(
         if carried and last is not None:
             now = last.first_now[0]
         else:
-            grammar.entrench(pair for k in fresh for pair in k.pairs)
+            grammar.entrench(pair for k in fresh for pair in argument_read.folded(k))
             now = sum(
                 1
                 for at, k in picks.items()
