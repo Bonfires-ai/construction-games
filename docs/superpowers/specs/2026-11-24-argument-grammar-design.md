@@ -423,6 +423,17 @@ valid; the argument file is named beside it by its own hash (2e).
   how operators nest). So against each other offered option, the pair is taken from the two readings, one of each
   option, that part ways deepest; a tie goes to the grammar's order. Otherwise a pick of "but" over "because" in a
   sentence that opens with a hedge could credit the hedge, an order the picker never chose between.
+- **A construction the picked reading itself uses does not lose.** Amended 2026-11-25, from the real run. When the
+  two readings part ways over which of two constructions is outermost, the picked reading usually still applies the
+  other one deeper in ("because" outermost with "can" inside its clause, against "can" over the whole). The pick then
+  says where that construction goes, not that it is wrong, so the winner gains one and nobody loses. As first built,
+  the other lost one each time: on the present data eleven picks took "can" below the generated filler, the search
+  then left its clause whole, and the grammar's first reading matched the pick for 4 of 11 statements where it had
+  matched 10 of 11 before any pick was folded. With this rule it stays at 10 of 11. A construction loses only when
+  the picked reading does not use it at all, or when "keep the statement whole" is picked. The rule is applied when
+  the kept picks are folded, so picks already kept are folded the new way without asking again. Its cost: a
+  construction can pass a rival that both readings use only by its own wins, so a taught one (0.5, at most 0.7)
+  passes an installed one only where that one started at 0.65 or lower.
 - **Agreement counts too.** When the picked reading is the grammar's first, it still beats the others it was offered
   against. So a construction that usually wins builds up standing, and one stray pick does not sink it.
 - **A person outranks the picker.** Pairs are folded only from readings that still count. A statement the person
