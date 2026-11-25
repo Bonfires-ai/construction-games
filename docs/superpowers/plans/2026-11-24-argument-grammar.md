@@ -324,7 +324,64 @@ The operator agreed to this on 2026-11-24. No subagent runs it.
 
 ---
 
+### Task 5b: The search is offered only the constructions whose words are in the text
+
+Added 2026-11-25 (spec 1f). Kernel worktree `mk-oss-2-1`, after Task 4's commit. Runs before Task 6 resumes.
+
+**Files:**
+- Modify: `src/memory_kernel/runtime/constructions.py` (`compile_spec`: the literals attribute), `src/memory_kernel/runtime/engine.py` (the Lisp beside `_FRAME_PARTS_LISP`, `_register`, `_configure`), `tests/unit/runtime/test_engine_search.py`, and whichever test pins a compiled construction's attributes
+- Read: spec 1f; `src/memory_kernel/data/runtime-grammar/fcg/kernel-ext.lisp` (`:mk-trigger`, the unit grammar's hash: the model); `engine.py` `_SLOT_ORDER_LISP` (how a node test was added to the text grammar and proven); the demo's `src/construction_games/argument/grammar.json` (106 or 108 rows, for measuring only: the kernel's tests do not depend on the demo)
+
+**Interfaces:**
+- Produces:
+  - a compiled construction's attributes gain `"literals"`: the normalised text of each literal part of that variant, as the list of quoted strings the unit grammar's `triggers` uses (`_quoted`); empty for a form with no literal. Derived by the compiler from the same `literals` map the poles are built from, so the two cannot disagree. Stored specs do not change.
+  - `SUPPLY = ":mk-runtime-relevant"` in `engine.py`: the text grammar's construction supply. For one search (one construction-inventory processor), the constructions offered at every node are those `:all-cxns` would offer, in the same order, less every construction one of whose literals does not occur in the processor's initial text (the root's sequence string). The set is computed once per processor and is the same for `comprehend`, `comprehend_all` and `comprehend_every`, including their continued searches.
+  - `RuntimeEngine.offered(text: str) -> tuple[str, ...]`: the names of the constructions the supply offers for `text`, in order (for tests and for anyone asking why a row did not apply).
+  - No other Python signature changes. The unit grammar is not touched.
+
+- [ ] **Step 1: Measure first, build nothing.** On one engine (port 9773), with the demo's argument file installed on a fresh store beside ten made-up root forms that end in a clause slot, time `Runtime.plan` on twelve made-up sentences: four ordinary, four with a composed clause, four of 30 to 35 words. Then, for each sentence, load only the rows every one of whose literals occurs in its normalised text (plus those with none) and time it again: that is the most this task can give. Write both tables to the report.
+- [ ] **Step 2: Record every engine test's readings before any change**, with the dump plugin of Task 2 (`<workspace>/dump-tool/dumpplug.py`, `cmp.py`). Keep the file for Step 6.
+- [ ] **Step 3: Write the failing tests** in `test_engine_search.py`:
+
+```python
+def test_a_compiled_construction_carries_its_literals():
+    # {h} because {d} -> ['"because"']; a root "{s:clause}" -> []; a form with two literals -> both, normalised
+def test_only_constructions_whose_literals_are_in_the_text_are_offered(engine):
+    # a store with the statement root, "because", "if", "not": offered("it works because people pay")
+    # holds the root and "because", in load order, and neither "if" nor "not"
+def test_a_construction_without_a_literal_is_always_offered(engine): ...
+def test_readings_are_the_same_with_and_without_the_supply(engine):
+    # the deep sentence of Task 2 and three more: meaning, applied and status equal with SUPPLY and with ":all-cxns"
+def test_the_supply_survives_a_clear_and_a_restart(engine):
+    # load, comprehend, load again, kill the engine process, comprehend: offered() still filters
+def test_alternatives_use_the_supply(engine):
+    # Runtime.alternatives on a composed sentence: found equals the found under ":all-cxns"
+```
+
+- [ ] **Step 4: Run them; they fail.**
+- [ ] **Step 5: Add the attribute and the supply.** The Lisp is sent at `_register` like the node tests (it must answer T), and the configuration key is set in `_configure` (after every clear). Comparing is by substring on the normalised text, case as the engine's sequence matcher treats it (probe it; if it ignores case, so does the supply).
+- [ ] **Step 6: Run the suite and the Step 2 dump again and compare.** Expected: all pass; every reading and every plan diagnostic is identical, predicate order included.
+- [ ] **Step 7: Time the Step 1 sentences again** on the full grammar with the supply on; add the third table to the report.
+- [ ] **Step 8: Commit.**
+
+**Stop rules:**
+- Step 1: the restricted load is less than three times faster on the composed and the long sentences. Stop, build nothing, and report where the time goes (time one long sentence with pyfcg's `:check-duplicate` node test off, and with the slot-order test off, to say which share each is).
+- Step 6: any reading or diagnostic differs. Stop and report which tests.
+- The sealed image has no way to define a supply that keeps `:all-cxns`' order. Stop and report what it does offer.
+
+---
+
 ### Task 6: The argument grammar, installed at every build
+
+Amended 2026-11-25, after the build tripped this task's stop rule (ledger, "Task 6: BLOCKED"):
+
+- There is one statement root and no root for a statement before a final mark (spec 2a as amended). The kernel's own
+  second read without the final mark does that work, and there a form is preferred to the statement root.
+- This task also changes the reader so that no commit is red: in `interview/reader.py` a step whose tool is in
+  `ARGUMENT_TOOLS` is accepted with string arguments only, a reading's effects are its state-change steps alone, the
+  answer-form gate reads the effects alone, and `MAX_RESUMES = 32`; `seed.build._runtime` builds its `Runtime` with
+  `analyses=1`. Task 7 adds the rest (`Notice`, `Read.noticed`, the split of long sentences, the engine timeout).
+- Tasks 6 and 7 are built by one implementer, one commit each, and reviewed together.
 
 **Files:**
 - Create: `src/construction_games/argument/__init__.py`, `argument/table.py`, `argument/grammar.json`, `tests/argument/__init__.py`, `tests/argument/conftest.py` (the engine fixture, as `tests/interview/conftest.py` has it, port 9773), `tests/argument/fixtures/controls.json`, `fixtures/nesting.json`, `fixtures/flat-grammar.json`, `tests/argument/test_grammar.py`
@@ -335,7 +392,7 @@ The operator agreed to this on 2026-11-24. No subagent runs it.
 - Consumes: `memory_kernel.runtime.grammar.parse_grammar`, `install`, `GrammarFile`, `Installed` (Task 4); `ConstructionStore.record_choices` (Task 1).
 - Produces:
   - Catalogue tools: `statement(text)`, `relation(kind, word, whole, head, text)`, `mark(kind, word, clause, scope, rest)`. No side effect, no card form.
-  - `argument.ARGUMENT_TOOLS = frozenset({"statement", "relation", "mark"})`; `argument.RELATIONS = ("reason", "condition", "objection", "example")`; `argument.MARKS = ("negation", "modal", "hedge")`; `argument.GRAMMAR_FILE: Path`; `argument.load() -> GrammarFile`; `argument.STATEMENT_ROOT = "arg.statement"` (the root every argument read goes through; the final-mark roots' ids start with it).
+  - `argument.ARGUMENT_TOOLS = frozenset({"statement", "relation", "mark"})`; `argument.RELATIONS = ("reason", "condition", "objection", "example")`; `argument.MARKS = ("negation", "modal", "hedge")`; `argument.GRAMMAR_FILE: Path`; `argument.load() -> GrammarFile`; `argument.STATEMENT_ROOT = "arg.statement"` (the one root every argument read goes through).
   - `table.py`: the rows as data (each connective: word, kind, shape, score; each operator: word, kind; the roots) and `rows() -> list[dict]`, `examples() -> list[dict]`, `write(path)`. `python -m construction_games.argument.table` rewrites `grammar.json`.
   - Row conventions (spec 2a): every filler refers to its own whole span; a connective's head slot is `h`, its dependent `d`; a missing piece is written `-`; the comma-led "but" 0.75, other connectives 0.65 to 0.7, operators 0.6, statement roots 0.2. Relation kinds: because, since, "the reason is" → `reason`; so → `reason` with head and dependent exchanged (the dependent is the clause before "so"); if, unless, only if, as long as, when, until, "it depends on whether" → `condition`; but, although → `objection`; for example, for instance, "an example is" → `example`.
   - `InProcessWriter.add_choices(deltas) -> dict[str, Standing]` (the writer protocol's new call).

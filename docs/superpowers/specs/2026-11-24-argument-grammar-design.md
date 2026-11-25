@@ -282,6 +282,17 @@ the one `plan` gives:
 - the caller may name the root the alternatives must go through. The first is then the first reading through that
   root (a grammar with other roots may read the same words through one of them first).
 
+**1f. The search is offered only the constructions whose words are in the text.** Added 2026-11-25. The runtime's
+text grammar offered every construction at every step of the search, which was unnoticed at ten forms and cost about
+16 to 20 ms a step at 140 rows (a 30-word sentence: 5 to 11 s). The engine's other grammars do not do this: PropBank's
+33,000 constructions and the kernel's own unit grammar are both supplied by a hash of the words in front of them. The
+text grammar gets the same: a compiled construction carries its literals, and for one text the search is offered, in
+the order it was offered them before, only the constructions every one of whose literals occurs in that text. A
+construction with no literal is always offered. A literal that is not in the text cannot match, so no reading can
+change: the proof is the same dump of every engine test's readings as 1c, with nothing different, and it holds for
+every grammar, composing or not. See the stop rule in the plan (Task 5b): if the measured gain is small, the time is
+going somewhere else and the task reports where instead of building.
+
 ### Part 2. Demo: the argument constructions in the interview's grammar
 
 **2a. The grammar.** `src/construction_games/argument/grammar.json`, a `kernel-grammar/v1` file named `argument`. It
@@ -302,8 +313,12 @@ and an argument's steps can never be taken for each other.
 
 Its rows:
 
-- one statement root, `{S:clause}`, which reads any statement, and the same before a final mark. It has the lowest
-  score in the file, so a form with any literal of its own is preferred to it;
+- one statement root, `{S:clause}`, which reads any statement. It has the lowest score in the file, so a form with any
+  literal of its own is preferred to it. Amended 2026-11-25: there is no second root for a statement before a final
+  mark. The build found that such a root takes every sentence that ends in a mark from a form that ends in a literal
+  ("onboarding is too slow." from `{X} is too slow`): the kernel reads a text again without its final mark only when
+  no root reads it with the mark, and that root always does. Without it the kernel's own second read does the work,
+  and there the form is preferred. The cost is that a statement ending in a mark is read twice;
 - connectives as clause fillers with two clause slots: because, since, so, if, unless, only if, as long as, when,
   until, but, although, for example, for instance, and the frames "the reason is", "an example is", "it depends on
   whether";
