@@ -23,6 +23,12 @@ class Element {
   append(...children) {
     for (const child of children) this.insert(child, this.childNodes.length);
   }
+  replaceChildren(...children) {
+    for (const child of this.childNodes) if (child instanceof Element) child.parentElement = null;
+    this.childNodes = [];
+    this.own = "";
+    this.append(...children);
+  }
   insert(child, at) {
     const node = typeof child === "string" ? { textContent: child } : child;
     if (node instanceof Element) node.parentElement = this;
@@ -51,13 +57,14 @@ const classes = (node) => node.className.split(" ").filter(Boolean);
 
 /* page.js loaded in a page of its own: the libraries given (or absent), the motion preference, the document's state,
    the tab's storage (a property descriptor for window.sessionStorage; absent when none is given) */
-function load({ rough, animate, reduce = false, ready = "complete", accent = "#2c6b5e", storage } = {}) {
+function load({ rough, animate, reduce = false, ready = "complete", accent = "#2c6b5e", storage, ids = {} } = {}) {
   const listeners = {};
   const root = new Element("html");
   const document = {
     readyState: ready,
     documentElement: root,
     createElement: (tag) => new Element(tag),
+    getElementById: (id) => (Object.hasOwn(ids, id) ? ids[id] : null),
     addEventListener: (name, listener) => { (listeners[name] = listeners[name] || []).push(listener); },
   };
   const shared = { "--accent": " " + accent, "--t-draw": " 700ms", "--t-arrive": " 200ms", "--ease": " ease-out" };
@@ -593,7 +600,10 @@ test("a child listed after a later sibling of its parent still sits by its paren
 
 /* the links of a bar, in order */
 const barLinks = (nav) => everyElement(nav).filter((node) => node.tagName === "A");
-const where = (nav) => barLinks(nav).map((link) => [link.textContent, link.getAttribute("href")]);
+/* what a screen reader reads of node: its text, without what is hidden from it */
+const heard = (node) => (node.getAttribute("aria-hidden") === "true" ? ""
+  : node.own + node.childNodes.map((child) => (child instanceof Element ? heard(child) : child.textContent)).join(""));
+const where = (nav) => barLinks(nav).map((link) => [heard(link), link.getAttribute("href")]);
 const TOKEN = "0123456789abcdef0123456789abcdef";
 
 test("the bar is a nav named Pages: the study's name, the pages, then a slot at its right for the analysis line", () => {
@@ -603,7 +613,7 @@ test("the bar is a nav named Pages: the study's name, the pages, then a slot at 
   assert.equal(nav.getAttribute("aria-label"), "Pages");
   const [name, list, slot] = nav.children;
   assert.equal(nav.children.length, 3);
-  assert.equal(name.textContent, "interview study");
+  assert.equal(heard(name), "interview study");
   assert.equal(list.tagName, "UL");
   assert.ok(list.children.every((item) => item.tagName === "LI" && item.children.length === 1));
   assert.deepEqual(where(nav), [["The group", "/ask"]]);
@@ -611,11 +621,49 @@ test("the bar is a nav named Pages: the study's name, the pages, then a slot at 
   assert.equal(slot.textContent, "");
 });
 
+test("the bar's prompt and the brackets round the current page are spans hidden from screen readers", () => {
+  const nav = load().context.header("mine", TOKEN);
+  const [name] = nav.children;
+  const [prompt] = name.children;
+  assert.equal(prompt.tagName, "SPAN");
+  assert.equal(prompt.textContent.trim(), ">");
+  assert.equal(prompt.getAttribute("aria-hidden"), "true");
+  assert.equal(name.textContent, "> interview study");
+  const [current] = barLinks(nav).filter((link) => link.getAttribute("aria-current") === "page");
+  assert.equal(current.textContent, "[Your view]");
+  const brackets = current.children;
+  assert.deepEqual(brackets.map((one) => [one.tagName, one.textContent, one.getAttribute("aria-hidden")]),
+    [["SPAN", "[", "true"], ["SPAN", "]", "true"]]);
+  for (const other of barLinks(nav).filter((link) => link !== current)) assert.deepEqual(other.children, []);
+});
+
+test("the bar fills the page's own bar element when it is there, and fills it again in place", () => {
+  const held = new Element("nav");
+  const { context } = load({ ids: { pages: held } });
+  const nav = context.header("interview", TOKEN, { group: false });
+  assert.equal(nav, held);
+  assert.equal(nav.className, "bar");
+  assert.equal(nav.getAttribute("aria-label"), "Pages");
+  assert.deepEqual(where(nav).map(([text]) => text), ["Your view", "Interview"]);
+  assert.equal(context.header("interview", TOKEN), held);
+  assert.equal(held.children.length, 3);
+  assert.deepEqual(where(held).map(([text]) => text), ["The group", "Your view", "Interview"]);
+});
+
+test("the group's page is in the bar unless the page asks for it not to be", () => {
+  const { context } = load();
+  const texts = (nav) => where(nav).map(([text]) => text);
+  assert.deepEqual(texts(context.header("interview", TOKEN)), ["The group", "Your view", "Interview"]);
+  assert.deepEqual(texts(context.header("interview", TOKEN, { group: true })), ["The group", "Your view", "Interview"]);
+  assert.deepEqual(texts(context.header("interview", TOKEN, {})), ["The group", "Your view", "Interview"]);
+  assert.deepEqual(texts(context.header("interview", TOKEN, { group: false })), ["Your view", "Interview"]);
+});
+
 test("the bar marks the page it is on as the current one, and no other", () => {
   for (const [here, current] of [["group", "The group"], ["mine", "Your view"], ["interview", "Interview"]]) {
     const nav = load().context.header(here, TOKEN);
     const marked = barLinks(nav).filter((link) => link.getAttribute("aria-current") !== null);
-    assert.deepEqual(marked.map((link) => [link.textContent, link.getAttribute("aria-current")]), [[current, "page"]], here);
+    assert.deepEqual(marked.map((link) => [heard(link), link.getAttribute("aria-current")]), [[current, "page"]], here);
   }
   const elsewhere = load().context.header("aside", TOKEN);
   assert.ok(barLinks(elsewhere).every((link) => link.getAttribute("aria-current") === null));
@@ -639,7 +687,7 @@ test("a token holding markup makes no element in the bar: its links are built by
   for (const node of every) {
     for (const parsed of ["innerHTML", "outerHTML"]) assert.ok(!Object.hasOwn(node, parsed), parsed);
   }
-  assert.deepEqual(barLinks(nav).map((link) => link.textContent), ["The group", "Your view", "Interview"]);
+  assert.deepEqual(barLinks(nav).map(heard), ["The group", "Your view", "Interview"]);
   assert.ok(!nav.textContent.includes("script") && !nav.textContent.includes("<"));
   // the token is one part of each path, escaped: it cannot end the attribute or reach another path
   assert.deepEqual(barLinks(nav).slice(1).map((link) => link.getAttribute("href")),
@@ -661,12 +709,36 @@ test("a tab remembers a person's token under cg-token, and remembers none to beg
   assert.equal(context.remembered(), TOKEN);
 });
 
+/* values that are not a token's shape (32 lowercase hex characters) */
+const NOT_TOKENS = ["..", "\uD800", "/x", TOKEN.toUpperCase(), TOKEN.slice(1), TOKEN + "0", "g".repeat(32),
+  " " + TOKEN.slice(1), "x?y=1", "//evil.example"];
+
 test("no token, or none that is text, is remembered over the one a tab holds", () => {
   const store = tabStorage();
   const { context } = load({ storage: { value: store } });
   context.remember(TOKEN);
   for (const none of ["", undefined, null, 7]) context.remember(none);
   assert.equal(context.remembered(), TOKEN);
+});
+
+test("a tab remembers nothing that is not a token's shape", () => {
+  const store = tabStorage();
+  const { context } = load({ storage: { value: store } });
+  for (const value of NOT_TOKENS) context.remember(value);
+  assert.deepEqual([...store.held], []);
+  context.remember(TOKEN);
+  for (const value of NOT_TOKENS) context.remember(value);
+  assert.deepEqual([...store.held], [["cg-token", TOKEN]]);
+});
+
+test("a remembered value that is not a token's shape is ignored", () => {
+  for (const value of NOT_TOKENS) {
+    const store = tabStorage();
+    store.held.set("cg-token", value);
+    const { context } = load({ storage: { value: store } });
+    assert.equal(context.remembered(), "", JSON.stringify(value));
+    assert.deepEqual(where(context.header("group", context.remembered())), [["The group", "/ask"]]);
+  }
 });
 
 test("with storage unavailable a tab remembers nothing, and nothing throws", () => {

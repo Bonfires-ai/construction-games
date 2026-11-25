@@ -51,6 +51,7 @@ body { display: flex; flex-direction: column; min-height: 100dvh; }
 </style>
 </head>
 <body>
+<nav id="pages" class="bar" aria-label="Pages"></nav>
 <main class="talk">
   <header class="top"><h1 id="topic">&nbsp;</h1></header>
   <ol id="thread" class="thread" aria-live="polite"></ol>
@@ -92,7 +93,7 @@ body { display: flex; flex-direction: column; min-height: 100dvh; }
 "use strict";
 const token = tokenOfPage();
 remember(token);
-document.body.prepend(header("interview", token));  // the bar; this tab remembers the token for the group page's bar
+header("interview", token, { group: false });  // the bar, without the group's page while the interview is open; this tab remembers the token for the group page's bar
 const api = "/api/s/" + token;
 const byId = (id) => document.getElementById(id);
 const answer = byId("answer");
@@ -105,6 +106,8 @@ const turns = [];
 let thinking = null;
 /* whether a thread has been shown: the first is the page's load, whose marks are shown already drawn */
 let loaded = false;
+/* whether the interview has ended: the bar then offers the group's page again */
+let ended = false;
 
 arrive(thread);  // a turn settles as it arrives (the library, a module, is attached once it has run)
 
@@ -228,6 +231,11 @@ function render(view) {
   const topic = capitalised(view.topic);
   byId("topic").textContent = topic;
   document.title = topic ? topic + " · interview" : "Interview";
+  /* finished, as the page loaded it or as the end route's reply says: the group's page is offered again */
+  if (view.finished && !ended) {
+    ended = true;
+    header("interview", token);
+  }
   keepingEnd(() => {
     showThread(view.thread);
     showNotice(view.notice);

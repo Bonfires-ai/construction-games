@@ -41,6 +41,7 @@
 </style>
 </head>
 <body>
+<nav id="pages" class="bar" aria-label="Pages"></nav>
 <main class="page">
   <header>
     <h1>Here is how we have understood you</h1>
@@ -64,7 +65,7 @@
 "use strict";
 const token = tokenOfPage();
 remember(token);
-document.body.prepend(header("mine", token));  // the bar; this tab remembers the token for the group page's bar
+header("mine", token);  // the bar; this tab remembers the token for the group page's bar
 const api = "/api/me/" + token;
 const byId = (id) => document.getElementById(id);
 /* a view is drawn as a graph at this width and over, as the indented list under it (the page's style holds the same

@@ -84,6 +84,8 @@ def test_the_shared_look_is_one_dark_scheme_set_in_monospace_with_square_corners
     assert re.search(r"--glow: [^;]+;", root)
     body = re.search(r"^body \{([^}]*)\}", css, re.M)
     assert body is not None and "font-family: var(--mono);" in body.group(1)
+    for style in (css, *(own_styles(name) for name in PAGES)):
+        assert set(re.findall(r"border-radius: ([^;]+);", style)) <= {"var(--radius)"}
     assert set(re.findall(r"border-radius: ([^;]+);", css)) == {"var(--radius)"}
 
 
@@ -113,13 +115,18 @@ def test_the_scanlines_and_the_dot_grid_are_plain_css_faint_still_and_off_under_
     assert re.search(r"--glow: none;", more.group(1))
 
 
-#: what each page's own script does first: the bar, named for the page it is on; a person's pages remember their
-#: token for the tab first, the group page gives the token the tab remembers
+#: what each page's own script does first: it fills the bar, named for the page it is on; a person's pages remember
+#: their token for the tab first, the group page gives the token the tab remembers; an interview offers the group's
+#: page only once it has ended
 OPENING = {
-    "ask": 'document.body.prepend(header("group", remembered()));',
-    "me": 'const token = tokenOfPage();\nremember(token);\ndocument.body.prepend(header("mine", token));',
-    "interview": 'const token = tokenOfPage();\nremember(token);\ndocument.body.prepend(header("interview", token));',
+    "ask": 'header("group", remembered());',
+    "me": 'const token = tokenOfPage();\nremember(token);\nheader("mine", token);',
+    "interview": 'const token = tokenOfPage();\nremember(token);\nheader("interview", token, { group: false });',
 }
+#: how often each page's own script fills the bar: once, and the interview once more when it has ended
+FILLED = {"ask": 1, "me": 1, "interview": 2}
+#: the bar's element, first in every page's body from the start, so that nothing moves when the script fills it
+BAR = '<nav id="pages" class="bar" aria-label="Pages"></nav>'
 
 
 @pytest.mark.parametrize("name", PAGES)
@@ -127,11 +134,51 @@ def test_every_page_as_served_puts_the_shared_bar_first_in_its_body_and_holds_no
     name: str,
 ):
     served = server._page(name)[0].decode("utf-8")  # pyright: ignore[reportPrivateUsage]
+    body = re.search(r"<body>\s*(.*)", served, re.S)
+    assert body is not None and body.group(1).startswith(BAR)
+    assert served.count('id="pages"') == 1
     own = re.findall(r"<script[^>]*>(.*?)</script>", served, re.S)[-1]
     assert own.lstrip().startswith('"use strict";\n' + OPENING[name])
-    assert own.count("header(") == 1
-    assert "function header(here, token)" in served
+    assert own.count("header(") == FILLED[name]
+    assert "document.body.prepend(" not in own
+    assert "function header(here, token, options)" in served
     assert "prefers-color-scheme" not in served
+
+
+def test_the_bar_holds_one_line_of_its_height_before_the_script_fills_it():
+    """The bar's element is there from the start, and as tall as one line of the bar: the top padding (the safe area
+    or 4 px), a link's 44 px, the bottom padding and its border."""
+    css = (server.HERE / "page.css").read_text(encoding="utf-8")
+    bar = re.search(r"^\.bar \{([^}]*)\}", css, re.M)
+    assert bar is not None
+    held = bar.group(1)
+    assert "padding: max(4px, env(safe-area-inset-top)) " in held and " 4px " in held
+    assert "border-bottom: 1px solid var(--line);" in held
+    assert (
+        "min-height: calc(max(4px, env(safe-area-inset-top)) + 44px + 4px + 1px);"
+        in held
+    )
+    assert re.search(r"^\.bar a \{[^}]*min-height: 44px;", css, re.M)
+
+
+def test_the_bars_prompt_and_brackets_are_no_words_for_a_screen_reader():
+    """They are spans hidden from screen readers (``header`` builds them: ``page_fns.test.mjs``), not generated
+    content, which some readers say aloud."""
+    css = (server.HERE / "page.css").read_text(encoding="utf-8")
+    assert not re.search(r"\.bar[^{]*::(before|after)", css)
+    assert not re.search(r'content: "[^"]*" / ""', css)
+
+
+def test_an_interview_offers_the_groups_page_once_it_has_ended():
+    """While the interview is open its bar has no link to the group's page (what others said could shape what one
+    says); the bar is filled again, with it, once the session is finished (the session's state says so, as the end
+    route's reply does)."""
+    script = interview_script()
+    assert re.search(
+        r'if \(view\.finished && !ended\) \{\s*ended = true;\s*header\("interview", token\);\s*\}',
+        script,
+    )
+    assert "let ended = false;" in script
 
 
 def test_nothing_moves_under_reduced_motion():

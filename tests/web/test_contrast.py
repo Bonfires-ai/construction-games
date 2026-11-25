@@ -1,7 +1,9 @@
 """The shared style's one dark palette, read from ``page.css``'s ``:root``, against the contrast ratio of WCAG 2: every
 text colour reaches 4.5:1 on the page (``--bg``) and on a panel (``--panel``), the accent's ink on the accent, each
 shade of the group's map on the count written on it, the person's ink on the accent's soft step and under the
-hand-drawn highlight, and a control's edge 3:1; all text keeps 4.5:1 under the scanlines laid over the page."""
+hand-drawn highlight, and a control's edge 3:1; all text keeps 4.5:1 under the scanlines laid over the page and on a
+disabled control; the glow is faint. Every text colour the styles use is one of those checked here, and no later
+``:root`` gives one of them another value."""
 
 from __future__ import annotations
 
@@ -112,6 +114,97 @@ def test_the_persons_ink_reads_at_4_5_to_1_under_the_hand_drawn_highlight(
     assert found is not None
     band = over(colour(tone), float(found.group(1)), colour(ground))
     assert contrast(colour("ink"), band) >= 4.5
+
+
+#: each kind of button, by the colour of its text and of its own ground (None: transparent, the page or panel shows)
+BUTTONS = (
+    ("quiet", "soft", None),
+    ("quiet, open", "ink", "accent-soft"),
+    ("primary", "accent-ink", "accent"),
+    ("plain", "ink", "panel"),
+)
+
+
+def disabled_opacity() -> float:
+    css = (server.HERE / "page.css").read_text(encoding="utf-8")
+    found = re.search(r"^button:disabled \{[^}]*opacity: (\d*\.?\d+);", css, re.M)
+    assert found is not None
+    return float(found.group(1))
+
+
+@pytest.mark.parametrize("ground", GROUNDS)
+@pytest.mark.parametrize(("button", "text", "own"), BUTTONS)
+def test_a_disabled_control_stays_readable(
+    button: str, text: str, own: str | None, ground: str
+):
+    """A disabled button is the whole button at ``button:disabled``'s opacity over what it stands on: its text and
+    its own ground blended alike."""
+    alpha = disabled_opacity()
+    under = colour(ground)
+    written = over(colour(text), alpha, under)
+    behind = over(colour(own), alpha, under) if own else under
+    assert contrast(written, behind) >= 4.5, button
+
+
+def test_the_glow_is_faint_enough_never_to_eat_the_contrast_of_what_it_lights():
+    found = re.fullmatch(
+        r"0 0 \d+px rgba\((\d+), (\d+), (\d+), (\d*\.?\d+)\)", tokens()["--glow"]
+    )
+    assert found is not None, tokens()["--glow"]
+    assert 0 < float(found.group(4)) <= 0.30
+
+
+def styles() -> dict[str, str]:
+    """Every style the pages are drawn with: the shared one and each page's own, comments left out."""
+    given = {"page.css": (server.HERE / "page.css").read_text(encoding="utf-8")}
+    for name in ("interview", "me", "ask"):
+        html = (server.HERE / f"{name}.html").read_text(encoding="utf-8")
+        given[f"{name}.html"] = "".join(
+            body
+            for body in re.findall(r"<style[^>]*>(.*?)</style>", html, re.S)
+            if "/*@page.css*/" not in body
+        )
+    return {
+        where: re.sub(r"/\*.*?\*/", "", css, flags=re.S) for where, css in given.items()
+    }
+
+
+#: the custom properties a colour may name besides the text colours: the accent's ink (written on the accent) and a
+#: node's tone (which names a text colour itself: see the next test)
+NAMED = {*TEXT, "accent-ink", "tone"}
+
+
+def test_every_text_colour_the_styles_use_is_one_this_file_checks():
+    """A ``color:`` names only checked text colours (``var(--tone, …)``'s fallbacks too), never a literal one; and
+    every ``--tone`` a rule sets names a text colour, so whatever tone text is drawn in is checked."""
+    for where, css in styles().items():
+        for value in re.findall(r"(?<![-\w])color:\s*([^;}]+)", css):
+            assert not re.search(r"#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(", value), (
+                where,
+                value,
+            )
+            assert set(re.findall(r"var\(--([\w-]+)", value)) <= NAMED, (where, value)
+        for value in re.findall(r"--tone:\s*([^;}]+)", css):
+            assert set(re.findall(r"var\(--([\w-]+)", value)) <= {*TEXT, "tone"}, (
+                where,
+                value,
+            )
+
+
+#: every token whose colour is checked here
+CHECKED = {*TEXT, *GROUNDS, "accent-ink", "accent-soft", "edge", "scanline"} | {
+    f"shade-{shade}" for shade, _ in SHADES
+}
+
+
+def test_no_later_root_gives_a_checked_colour_another_value():
+    """The palette is the first ``:root``; a later one (inside a media query, or in a page's own style) may set other
+    tokens (more contrast sets the glow to none) but never a colour this file checks."""
+    for where, css in styles().items():
+        roots = re.findall(r":root[^{,]*\{([^{}]*)\}", css)
+        for block in roots[1:] if where == "page.css" else roots:
+            named = set(re.findall(r"--([\w-]+)\s*:", block))
+            assert not named & CHECKED, (where, named & CHECKED)
 
 
 @pytest.mark.parametrize("ground", GROUNDS)

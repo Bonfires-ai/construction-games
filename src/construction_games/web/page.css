@@ -35,7 +35,7 @@
      shadow for the accent alone (the bar's current page), never running text; the scanlines' dark line, faint
      enough that text keeps 4.5:1 under it */
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Cascadia Mono", "Liberation Mono", "DejaVu Sans Mono", monospace;
-  --glow: 0 0 6px rgba(93, 242, 160, .55);
+  --glow: 0 0 6px rgba(93, 242, 160, .30);
   --scanline: rgba(0, 0, 0, 0.08);
   /* one time for arriving, one for drawing, one easing */
   --t-arrive: 200ms;
@@ -87,7 +87,8 @@ button {
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
 button.quiet { background: transparent; color: var(--soft); padding: 6px 14px; white-space: nowrap; }
 button.quiet[aria-expanded="true"] { color: var(--ink); background: var(--accent-soft); }
-button:disabled { opacity: .55; cursor: default; }
+/* a disabled control stays readable: its text keeps 4.5:1 at this opacity (test_contrast.py) */
+button:disabled { opacity: .8; cursor: default; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 textarea, input[type="text"] {
   width: 100%;
@@ -102,15 +103,18 @@ textarea, input[type="text"] {
    the current one in brackets and the accent's glow (not by its colour alone), and at its right the line of the
    analysis where the page has one (#analysed-line; not there while it is empty). It wraps onto a second line on a
    narrow screen, never wider than the page; each link is a target of 44 px. The bar holds the top safe area, so the
-   page under it does not hold it again. The prompt and the brackets are decoration: no words for a screen reader. */
+   page under it does not hold it again. Its element is in every page from the start, as tall as one line of it (the
+   top padding, a link, the bottom padding, the border), so nothing moves when the script fills it. The prompt and the
+   brackets are decoration: spans hidden from screen readers (header builds them). */
 .bar {
   display: flex; flex-wrap: wrap; align-items: center; gap: 0 20px; min-width: 0;
   padding: max(4px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 4px max(16px, env(safe-area-inset-left));
+  min-height: calc(max(4px, env(safe-area-inset-top)) + 44px + 4px + 1px);
   background: var(--panel); border-bottom: 1px solid var(--line);
   font-size: .8rem; letter-spacing: .08em; text-transform: uppercase;
 }
 .bar .study { color: var(--soft); white-space: nowrap; }
-.bar .study::before { content: "> "; content: "> " / ""; color: var(--accent); text-shadow: var(--glow); }
+.bar .prompt { color: var(--accent); text-shadow: var(--glow); }
 .bar ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0 4px; min-width: 0; }
 .bar a {
   display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px;
@@ -118,8 +122,6 @@ textarea, input[type="text"] {
 }
 .bar a:hover { text-decoration: underline; text-underline-offset: 4px; }
 .bar a[aria-current="page"] { color: var(--accent); text-shadow: var(--glow); }
-.bar a[aria-current="page"]::before { content: "["; content: "[" / ""; }
-.bar a[aria-current="page"]::after { content: "]"; content: "]" / ""; }
 .bar .analysed {
   margin-left: auto; min-width: 0; padding: 4px 0; overflow-wrap: anywhere;
   color: var(--soft); letter-spacing: 0; text-transform: none;

@@ -46,41 +46,61 @@ const BAR_PAGES = [
   { here: "mine", text: "Your view", path: (token) => "/me/" + encodeURIComponent(token) },
   { here: "interview", text: "Interview", path: (token) => "/s/" + encodeURIComponent(token) },
 ];
-/* the key a tab keeps a person's token under: sessionStorage, this tab alone, gone when it closes, sent nowhere */
+/* the key a tab keeps a person's token under: sessionStorage, this tab alone, sent nowhere (a browser that restores a
+   closed tab restores it too) */
 const TOKEN_KEY = "cg-token";
+/* a token's shape, as the server makes one: 32 lowercase hex characters. Nothing else is remembered or read back. */
+const TOKEN_SHAPE = /^[0-9a-f]{32}$/;
 
-/* the bar, a nav named "Pages": the study's name, then a link to each page a reader can go to, the one this page is
-   (here: "group", "mine" or "interview") marked as the current page, a person's own two only with their token (a
-   non-empty string), then the slot at its right for the line of the analysis (#analysed-line, empty until a page
-   fills it). Built by text and attribute alone: a token is one part of a path, escaped, and never markup. */
-function header(here, token) {
-  const known = typeof token === "string" && token !== "";
-  const items = BAR_PAGES.filter((page) => page.here === "group" || known).map((page) => {
-    const link = el("a", { text: page.text, attrs: { href: page.path(token) } });
-    if (page.here === here) link.setAttribute("aria-current", "page");
-    return el("li", {}, link);
-  });
-  return el("nav", { className: "bar", attrs: { "aria-label": "Pages" } },
-    el("span", { className: "study", text: STUDY }),
-    el("ul", {}, ...items),
-    el("p", { className: "analysed", attrs: { id: "analysed-line" } }));
+/* a piece of decoration (a prompt, a bracket): a span hidden from screen readers */
+function decoration(text, className) {
+  return el("span", { className: className || "", text, attrs: { "aria-hidden": "true" } });
 }
 
-/* the token this tab remembers, or "" when it remembers none or its storage cannot be read (a private window,
-   storage turned off) */
+/* the bar, a nav named "Pages": the study's name after a prompt, then a link to each page a reader can go to, the one
+   this page is (here: "group", "mine" or "interview") marked as the current page between brackets, a person's own two
+   only with their token (a non-empty string), the group's unless options.group is false (an interview that is still
+   open), then the slot at its right for the line of the analysis (#analysed-line, empty until a page fills it). It
+   fills the page's own bar element (#pages) when the page holds one, so nothing moves, and returns it; else it makes
+   one. Built by text and attribute alone: a token is one part of a path, escaped, and never markup. */
+function header(here, token, options) {
+  const group = !(options && options.group === false);
+  const known = typeof token === "string" && token !== "";
+  const items = BAR_PAGES.filter((page) => (page.here === "group" ? group : known)).map((page) => {
+    const link = el("a", { attrs: { href: page.path(token) } });
+    if (page.here === here) {
+      link.setAttribute("aria-current", "page");
+      link.append(decoration("["), page.text, decoration("]"));
+    } else {
+      link.textContent = page.text;
+    }
+    return el("li", {}, link);
+  });
+  const nav = document.getElementById("pages") || el("nav", { attrs: { id: "pages" } });
+  nav.className = "bar";
+  nav.setAttribute("aria-label", "Pages");
+  nav.replaceChildren(
+    el("span", { className: "study" }, decoration("> ", "prompt"), STUDY),
+    el("ul", {}, ...items),
+    el("p", { className: "analysed", attrs: { id: "analysed-line" } }));
+  return nav;
+}
+
+/* the token this tab remembers, or "" when it remembers none, holds something that is not a token's shape, or its
+   storage cannot be read (a private window, storage turned off) */
 function remembered() {
   try {
     const found = window.sessionStorage.getItem(TOKEN_KEY);
-    return typeof found === "string" ? found : "";
+    return typeof found === "string" && TOKEN_SHAPE.test(found) ? found : "";
   } catch (error) {
     return "";
   }
 }
 
-/* this tab remembers token (a non-empty string; anything else leaves what it holds as it is); where its storage
-   cannot be written, it simply remembers nothing */
+/* this tab remembers token (a token's shape; anything else leaves what it holds as it is); where its storage cannot
+   be written, it simply remembers nothing */
 function remember(token) {
-  if (typeof token !== "string" || !token) return;
+  if (typeof token !== "string" || !TOKEN_SHAPE.test(token)) return;
   try {
     window.sessionStorage.setItem(TOKEN_KEY, token);
   } catch (error) {
