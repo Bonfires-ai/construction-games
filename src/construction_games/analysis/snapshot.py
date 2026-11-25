@@ -13,7 +13,9 @@ the grammar it ended with, and a categorise callable; ``load`` reads it back, fi
 * ``passes``: how many passes of the batch it ran, and ``added``: what the last one added (forms, categories), so
   "did the grammar stop finding anything new?" can be answered; ``read``: per grammar version, how much of what
   people said its forms read and how much the interviewer read (``VersionRead``), the earlier analyses' rows first;
-* ``findings``: every finding (``analysis.findings.all_findings``) of ``table``, the table of the sessions;
+* ``findings``: every finding (``analysis.findings.all_findings``) of ``table``, the table of the sessions; the table's
+  and the findings' ``argument_constructions`` (the argument rows read inside a form's slot, apart from the forms, spec
+  2b) read as empty from a file written before they existed;
 * ``categories``: the category set the fills were categorised against, each category with its id, label, state,
   topic, source and since, and none of its phrasings (people's words, through a model): the labels a record shows;
 * ``seed``: the seed's categories the analysis grew from, each with its label, claim, sources (work, passage,
@@ -32,7 +34,8 @@ the grammar it ended with, and a categorise callable; ``load`` reads it back, fi
   kept under that file, or one left unpicked: work for the next analysis), ``choices``, every (winner, loser) pair
   folded for that file as of this analysis (construction ids only), which the server's build folds again, and
   ``fold``, the rule they were folded by (``argument.read.FOLD``; a file of version 2 written without it, by rule 1):
-  pairs folded by another rule than the current one make the next analysis due, and the server folds none of them.
+  pairs folded by another rule than the current one make the next analysis due when the kept picks fold otherwise now
+  (``study._argument_changed``; else only ``fold`` is written again), and the server folds none of them meanwhile.
 
 ``VERSION`` is the file's shape, written in every file (2). A file of version 1 (one with no version: written before
 the argument grammar's fields) still reads, with those fields at what an analysis with no argument kept would give:
@@ -393,6 +396,10 @@ def _dump(s: Snapshot) -> dict[str, object]:
                 for (row, c), x in t.shapes.items()
             ],
             "targets": [[row, list(c), list(n)] for (row, c), n in t.targets.items()],
+            "argument_constructions": [
+                [row, list(c), list(n)]
+                for (row, c), n in t.argument_constructions.items()
+            ],
         },
         "categories": {
             "hash": s.categories.hash,
@@ -491,6 +498,10 @@ def _parse(raw: dict[str, Any]) -> Snapshot:
             for row, c, depth, breadth, children in t["shapes"]
         },
         targets={(row, _column(c)): tuple(n) for row, c, n in t["targets"]},
+        argument_constructions={
+            (row, _column(c)): tuple(n)
+            for row, c, n in t.get("argument_constructions", [])
+        },
     )
     held = raw["categories"]
     categories = CategorySet(
@@ -535,6 +546,7 @@ def _parse(raw: dict[str, Any]) -> Snapshot:
             f["contributions"],
             tuple((row, _column(c)) for row, c in f["cells"]),
             f["bound"],
+            tuple(f.get("argument_constructions", ())),
         )
         for f in raw["findings"]
     )

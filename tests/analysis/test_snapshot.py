@@ -302,6 +302,30 @@ def test_a_snapshot_of_version_1_reads_with_its_history_and_every_reading_lackin
     assert load(tmp_path) == loaded
 
 
+def test_the_argument_rows_of_the_table_and_the_findings_read_back_and_an_older_file_has_none(
+    tmp_path: Path,
+):
+    """Spec 2b: the table's and the findings' ``argument_constructions`` (the argument rows read inside a form's slot,
+    apart from the forms) are written and read back; a file written before they existed reads them as empty, with
+    everything else as written."""
+    base = made()
+    table = replace(base.table, argument_constructions={at: ("cx.because",) for at in base.table.constructions})  # fmt: skip
+    found = tuple(replace(f, argument_constructions=("cx-000000000001",)) for f in base.findings)  # fmt: skip
+    kept = replace(base, table=table, findings=found)
+    assert found and table.argument_constructions
+    _ = write(kept, tmp_path)
+    assert load(tmp_path) == kept
+    raw = json.loads((tmp_path / SNAPSHOT).read_text(encoding="utf-8"))
+    del raw["table"]["argument_constructions"]
+    for f in raw["findings"]:
+        del f["argument_constructions"]
+    _ = (tmp_path / SNAPSHOT).write_text(json.dumps(raw), encoding="utf-8")
+    older = load(tmp_path)
+    assert older is not None and older.table.argument_constructions == {}
+    assert all(f.argument_constructions == () for f in older.findings)
+    assert replace(older, table=table, findings=found) == kept
+
+
 def test_a_snapshot_of_an_unknown_version_does_not_read(tmp_path: Path):
     """Versions 1 and 2 read; a file of any other version is refused with the fixed sentence, so the analysis stands
     for nothing read and reads everything again."""
@@ -319,7 +343,7 @@ def test_a_snapshot_names_the_rule_its_pairs_were_folded_by(tmp_path: Path):
     from construction_games.argument.read import FOLD
 
     kept = make({}, by_words({}), SEED, CATEGORIES, made=MADE, grammar="v-1", argument=SUMMARY, choices=[("cx.a", "cx.b")])  # fmt: skip
-    assert kept.fold == FOLD == 2
+    assert kept.fold == FOLD == 3
     _ = write(kept, tmp_path)
     assert load(tmp_path) == kept
     raw = json.loads((tmp_path / SNAPSHOT).read_text(encoding="utf-8"))

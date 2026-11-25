@@ -17,8 +17,10 @@ covers the finished ones:
    analysis has not read is something new, and so are readings left uncoded, readings with no argument kept (or one
    left unpicked: ``Snapshot.unargued``), readings whose argument was kept under another argument file than the one
    a build installs now, and pairs folded by another rule than the current one (``Snapshot.fold``,
-   ``argument.read.FOLD``: the analysis folds them again, asking nothing). A snapshot of an older shape (one that does
-   not read) stands for nothing read: replaced.
+   ``argument.read.FOLD``) when the kept picks fold otherwise by the current one (``_argument_changed``: the analysis
+   folds them again, asking nothing). When they fold alike, only the rule's number is out of date: the snapshot is
+   written again with ``fold`` set to the current rule and nothing else changed, and it stands. A snapshot of an older
+   shape (one that does not read) stands for nothing read: replaced.
 2. Passes of the batch (``growth.batch.run_batch``) over one log of the covered sessions (a scratch file under the data
    directory, removed after), each grown from the head of the saved versions (``versions/``: the seed's root saved
    first when there is none) and of the category store (``categories/``), each child saved, the version first, then
@@ -47,7 +49,8 @@ covers the finished ones:
    2d, 2e): every pair kept for the grammar's argument file whose reading still counts is folded into the grammar
    (``Grammar.entrench``); each counted reading with no argument kept under that file, or one left unpicked, is read
    through the statement root and kept (``argument.read.read_statement``: a question to the ``--picker`` only when the
-   grammar has two readings to offer), every one under the same scores; ``argument.json`` is saved (also when an engine
+   grammar has two readings to offer; two readings with the same words are read and asked once, each keeping its own
+   ``Kept``), every one under the same scores; ``argument.json`` is saved (also when an engine
    failure or the cost limit stops the step: what was read is not read again); then, when a new pick was kept or the
    picks that count or the folded pairs changed since the last analysis, the new pairs are folded and each pick's
    statement is read once more, with no model call, for the figure "now" (else it is carried over). A kept argument
@@ -142,7 +145,7 @@ from construction_games.analysis.table import (
     sessions_of,
 )
 from construction_games.argument import read as argument_read
-from construction_games.argument.outline import Clause, bare, outline
+from construction_games.argument.outline import Clause, bare
 from construction_games.growth.batch import (
     BatchError,
     BatchReport,
@@ -297,8 +300,16 @@ def analyse(
     ]
     if not new and not (
         previous is not None
-        and (previous.uncoded or previous.unargued or _argument_changed(previous))
+        and (
+            previous.uncoded
+            or previous.unargued
+            or _argument_changed(previous, data_dir)
+        )
     ):
+        if previous is not None and previous.fold != argument_read.FOLD:
+            # the kept picks fold now as they did (``_argument_changed``): only the rule's number is brought up to date
+            previous = replace(previous, fold=argument_read.FOLD)
+            _ = write(previous, data_dir)
         return replace(counted, standing=previous)
     codes = load_codes(data_dir)
     coder = _Coder(codes, picker, seed, say)
@@ -352,23 +363,37 @@ def analyse(
         argument=argued.summary,
         unargued=argued.unargued,
         choices=argued.choices,
+        fold=argument_read.FOLD,  # the rule ``_argue`` folded ``choices`` by
     )
     _ = write(snapshot, data_dir)
     return replace(counted, passes=tuple(reports), corrections=notes, snapshot=snapshot)
 
 
-def _argument_changed(previous: Snapshot) -> bool:
+def _argument_changed(previous: Snapshot, data_dir: Path) -> bool:
     """Whether ``previous``'s readings were argued under another argument file than the one a build installs now (the
     shipped one): each of its readings then lacks its argument; or its pairs were folded by another rule than the
-    current one (``Snapshot.fold``): ``argument.read.choices`` would fold them otherwise now. Never for a snapshot with
-    no reading. The comparison itself (the pairs folded now against ``Snapshot.choices``) needs the readings that count,
-    which only a replay on the engine gives, so it is made in ``_argue``; here the rule's number stands for it."""
+    current one (``Snapshot.fold``) and the picks kept under ``data_dir`` for that file fold otherwise by the current
+    one: some pick's pairs by ``previous.fold`` are not its pairs by ``argument.read.FOLD`` (``folded``; any pick under
+    the file, whether its reading counts or not, so no replay is needed), or ``previous.fold`` is no rule
+    (``argument.read.FOLDS``). Never for a snapshot with no reading, nor one with no pair folded (no counted pick has a
+    pair to fold otherwise). The pairs themselves are folded again in ``_argue``."""
     if not previous.readings:
         return False
+    shipped = argument_grammar.load()
     held = previous.argument.sha256 if previous.argument is not None else None
-    if held != argument_grammar.load().sha256:
+    if held != shipped.sha256:
         return True
-    return bool(previous.choices) and previous.fold != argument_read.FOLD
+    if not previous.choices or previous.fold == argument_read.FOLD:
+        return False
+    if previous.fold not in argument_read.FOLDS:
+        return True
+    families = argument_grammar.families(shipped.rows)
+    return any(
+        argument_read.folded(k, families, previous.fold)
+        != argument_read.folded(k, families)
+        for k in argument_read.load(data_dir).values()
+        if k.grammar == shipped.sha256 and k.how == "picked"
+    )
 
 
 def _close_left_open(
@@ -722,12 +747,14 @@ def _argue(
     """The argument of each counted reading (``statements``: its codes key -> its words), on ``grammar`` (the engine
     holds it), under its argument file (``Grammar.argument``; none: nothing is done, nothing is read) — see step 3 of
     the module docstring. Every pair is folded by ``argument.read``'s rule (``choices``, ``folded``: a construction
-    the picked reading itself uses does not lose), the kept picks' and this run's new ones', so what the engine ends
-    with is ``Argued.choices``. Read again: a reading with no argument kept under the file, or one left unpicked
-    (``Kept.failed``, cut short or not); never one cut short and kept. The scores do not move while the statements are
-    read: the kept pairs are folded before, the new ones after. "Now" compares the grammar's first reading's outline
-    with the kept outline (never the paths); a statement whose first reading the reader left out, or whose read again
-    is cut short with no reading, is not first now. Raises what the reader raises (``EngineUnavailable``), what
+    the picked reading itself uses does not lose, nor one of a family it uses, the families being the installed file's,
+    ``Grammar.argument_families``), the kept picks' and this run's new ones', so what the engine ends with is
+    ``Argued.choices``. Read again: a reading with no argument kept under the file, or one left unpicked
+    (``Kept.failed``, cut short or not); never one cut short and kept. Two readings with the same words are read (and
+    asked) once in a run, each key keeping its own ``Kept``. The scores do not move while the statements are read: the
+    kept pairs are folded before, the new ones after. "Now" compares the outline of the menu's option that holds the
+    grammar's first reading (``argument.read.first_outline``) with the kept outline (never the paths); a statement whose
+    first reading the reader left out, or whose read again is cut short with no reading, is not first now. Raises what the reader raises (``EngineUnavailable``), what
     ``Grammar.entrench`` raises and what the picker lets out (``usage.CostLimit``), ``argument.json`` saved first.
     ``say``: counts only; ``tally``: what the picks used, said after."""
     sha = grammar.argument
@@ -736,7 +763,8 @@ def _argue(
     tally = tally if tally is not None else Tally()
     kept = argument_read.load(data_dir)
     counting = frozenset(statements)
-    grammar.entrench(argument_read.choices(kept, counting, sha))
+    families = grammar.argument_families
+    grammar.entrench(argument_read.choices(kept, counting, sha, families))
     todo = [
         at
         for at in statements
@@ -746,20 +774,26 @@ def _argue(
         say(f"Reading the argument of {_plural(len(todo), 'statement', 'statements')}.")  # fmt: skip
     spent = tally.total()
     new: list[argument_read.Kept] = []
+    asked: dict[
+        str, argument_read.Kept
+    ] = {}  # one read, and one question, per wording in a run
     reader = grammar.reader()
     try:
         try:
             for at in todo:
-                kept[at] = argument_read.read_statement(
-                    reader, statements[at], picker, sha
-                )
+                words = statements[at]
+                if words not in asked:
+                    asked[words] = argument_read.read_statement(
+                        reader, words, picker, sha
+                    )
+                kept[at] = asked[words]
                 new.append(kept[at])
         finally:
             if todo:
                 argument_read.save(data_dir, kept)
         held = {at: kept[at] for at in statements if at in kept and kept[at].grammar == sha}  # fmt: skip
         picks = {at: k for at, k in held.items() if k.how == "picked"}
-        folded = tuple(argument_read.choices(kept, counting, sha))
+        folded = tuple(argument_read.choices(kept, counting, sha, families))
         fresh = [k for k in new if k.how == "picked"]
         when = (sum(1 for k in picks.values() if k.first), len(picks))
         last = previous.argument if previous is not None else None
@@ -776,7 +810,9 @@ def _argue(
         if carried and last is not None:
             now = last.first_now[0]
         else:
-            grammar.entrench(pair for k in fresh for pair in argument_read.folded(k))
+            grammar.entrench(
+                pair for k in fresh for pair in argument_read.folded(k, families)
+            )
             now = sum(
                 1
                 for at, k in picks.items()
@@ -808,13 +844,14 @@ def _argue(
 
 def _first_now(reader: Reader, words: str, kept: Clause) -> bool:
     """Whether the grammar's first reading of ``words`` now (read again, the kept pairs folded) has the outline
-    ``kept``: no reading (not cut short) is the bare statement; a first reading left out, or a read cut short with no
+    ``kept``, as the menu shows it (``argument.read.first_outline``: with the longer connective when one is read inside
+    another): no reading (not cut short) is the bare statement; a first reading left out, or a read cut short with no
     reading, is not."""
     found = reader.argument(words)
     if found.first_left_out:
         return False
     if found.readings:
-        return outline(words, found.readings[0][0]) == kept
+        return argument_read.first_outline(found.readings, words) == kept
     return not found.cut_short and bare(words) == kept
 
 

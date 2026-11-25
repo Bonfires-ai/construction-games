@@ -926,6 +926,10 @@ def test_argument_an_engine_error_raises_engine_unavailable_with_no_trace():
         _ = argued(runtime)
     assert "secret" not in str(raised.value)
     assert (raised.value.__cause__, raised.value.__context__) == (None, None)
+    # the line says what was being read: a statement's argument, not a turn
+    assert str(raised.value) == (
+        "the runtime engine failed (RuntimeEngineError); a statement's argument was not read"
+    )
     # out of a resume of one alternative: not a reading left out, the engine failed
     runtime = StubRuntime()
     runtime.alternatives_found = [
@@ -939,6 +943,80 @@ def test_argument_an_engine_error_raises_engine_unavailable_with_no_trace():
         _ = argued(runtime)
     assert "secret" not in str(raised.value)
     assert (raised.value.__cause__, raised.value.__context__) == (None, None)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [ValueError(f"answered {SECRET!r}"), KeyError(SECRET), RuntimeError(SECRET)],
+)
+def test_argument_a_search_that_raises_is_kept_as_a_cut_short_read_and_names_only_its_type(
+    error: Exception, caplog: pytest.LogCaptureFixture
+):
+    """A search that raises anything but the engine's error (the kernel's message can quote the statement) leaves
+    ``Reader.argument`` as no reading, cut short, nothing left out: the caller keeps the statement bare as a cut-short
+    read is and does not read it again. One WARNING names the type; nothing of the message reaches a log record (its
+    message, its exception) or the caller, and the reader reads again after it."""
+    runtime = StubRuntime()
+    runtime.alternatives_error = error
+    with caplog.at_level(logging.DEBUG):
+        reader = reader_of(runtime)
+        try:
+            assert reader.argument(SECRET) == ArgumentReadings([], True, False)
+            runtime.alternatives_error = None
+            runtime.alternatives_found = [(_statement(), _path("clause"))]
+            assert len(reader.argument(SECRET).readings) == 1
+        finally:
+            reader.close()
+    [record] = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert type(error).__name__ in record.getMessage()
+    for r in caplog.records:
+        assert (
+            "secret" not in r.getMessage() and r.exc_info is None and r.exc_text is None
+        )
+
+
+def test_argument_peels_a_leading_reply_as_read_does():
+    """A statement that opens with a reply ("No, it is decentralized") is read without it, peeled by the rule ``read``
+    peels by (so "no" is no negation of the statement); its clauses stay spans of the statement's words. A reply alone,
+    or a question after one, is not read; "No one ..." opens a statement and is read whole."""
+    runtime = StubRuntime()
+    runtime.alternatives_found = [(_statement(), _path("clause"))]
+    for words in (f"No, {SECRET}", f"Yes, no. {SECRET}", f"no — {SECRET}"):
+        found = argued(runtime, words)
+        assert len(found.readings) == 1, words
+        assert runtime.searched[-1][0].text == SECRET and SECRET in words
+    before = len(runtime.searched)
+    for words in ("No.", "Yes!", "no, is it open?"):
+        assert argued(runtime, words) == ArgumentReadings([], False, False), words
+    assert len(runtime.searched) == before
+    _ = argued(runtime, "No one owns it")
+    assert runtime.searched[-1][0].text == "No one owns it"
+
+
+def test_a_receipt_names_the_forms_and_the_argument_rows_apart():
+    """Spec 2b (the operator's decision of 2026-11-25): a receipt keeps the forms in ``constructions``, as before the
+    argument grammar, and the argument file's rows that applied inside a form's slot in ``argument_constructions``,
+    told apart by spec id (``argument_rows``: the installed file's row ids). Without the file's ids every name is a
+    form's, as before."""
+    applied = ("taught.t0", "cx.because", "np-bare", "op.not.mid#v1")
+    runtime = StubRuntime(walk=Walk(HOLD_STEP, MARK_STEP, applied=applied))
+    reader = Reader(
+        claimed(runtime), GRAMMAR, argument_rows=frozenset({"cx.because", "op.not.mid"})
+    )  # pyright: ignore[reportArgumentType]
+    try:
+        [read] = reader.read(TWO_STEPS)
+    finally:
+        reader.close()
+    [effect] = read.effects
+    assert effect.receipt.constructions == ("taught.t0", "np-bare")
+    assert effect.receipt.argument_constructions == ("cx.because", "op.not.mid#v1")
+    [read] = read_with(
+        StubRuntime(walk=Walk(HOLD_STEP, MARK_STEP, applied=applied)), TWO_STEPS
+    )
+    assert (
+        read.effects[0].receipt.constructions,
+        read.effects[0].receipt.argument_constructions,
+    ) == (applied, ())
 
 
 def test_argument_of_words_the_reader_never_plans_searches_nothing():

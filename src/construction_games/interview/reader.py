@@ -82,8 +82,15 @@ computes the same notice from the turn).
 
 A statement's argument (spec 2b, at analysis). ``Reader.argument(words)`` reads one statement's words on their own,
 on the same fixed turn, through the statement root alone: every alternative reading ``Runtime.alternatives`` finds
-through that root, each walked as a plan is walked here, as its steps and its path (``Walked``). It is never part of
-``read``: a turn's reading is unchanged by it.
+through that root, each walked as a plan is walked here, as its steps and its path (``Walked``). A statement that
+opens with a reply ("No, it is decentralized": an interviewer's note can keep the person's reply) is read without its
+leading replies, peeled by the rule ``read`` peels a sentence by, so a reply's "no" is no negation of the statement; its
+clauses are still spans of the statement's words. It is never part of ``read``: a turn's reading is unchanged by it.
+
+Receipts (spec 2b, the operator's decision of 2026-11-25). A reading's applied constructions are split by spec id: the
+argument grammar's rows (``argument_rows``, the installed file's ids) go to ``Receipt.argument_constructions``, every
+other name to ``Receipt.constructions``, so a receipt names the forms as it did before the argument grammar existed
+(the table, the findings, a member check's grades and the growth guard see those alone).
 
 A read never writes to a store: the reader turns the runtime's standing writes off. A read never loads another grammar
 into the engine (a runtime that was never started, over the store the engine holds, loads that same store on its first
@@ -92,10 +99,12 @@ that a resume that ends the plan in a repair for an empty or unresolved result r
 kernel's fallback ``recall``): a read, never a write, and the sentence is then unread.
 
 Failures. An exception from splitting, normalising, planning or resuming one sentence makes that sentence unread,
-logged at WARNING with the exception type and no text from the turn. An engine failure is not a reading: a plan whose
-diagnostics carry the kernel's engine-failure marker, or a ``RuntimeEngineError`` out of ``plan``, raises
-``EngineUnavailable`` (one WARNING, no turn text, and no trace of the kernel's error: neither ``__cause__`` nor
-``__context__``, whose message can quote the turn); the caller keeps the turn and reads it again later. A stale grammar
+logged at WARNING with the exception type and no text from the turn; one from peeling or searching a statement's
+argument makes it no reading, cut short (``Reader.argument``: the caller keeps it bare as a cut-short read is and does
+not read it again). An engine failure is not a reading: a plan whose diagnostics carry the kernel's engine-failure
+marker, or a ``RuntimeEngineError`` out of ``plan`` or the search, raises ``EngineUnavailable`` (one WARNING that says
+what was being read, no turn text, and no trace of the kernel's error: neither ``__cause__`` nor ``__context__``, whose
+message can quote the turn); the caller keeps the turn and reads it again later. A stale grammar
 raises ``StaleGrammar`` before anything is read. The reader's own plumbing (the private event loop it runs the kernel
 on) raises when it fails.
 """
@@ -164,6 +173,8 @@ UNKNOWN_SLOT_KIND = "a slot is written {Name}, {Name:np} or {Name:clause}"
 NOTHING_ON_TRIAL: frozenset[str] = frozenset()
 #: a reader's default ``answer_specs``: the grammar has no answer form
 NO_ANSWER_FORMS: frozenset[str] = frozenset()
+#: a reader's default ``argument_rows``: the grammar has no argument file installed
+NO_ARGUMENT_ROWS: frozenset[str] = frozenset()
 #: the most resumes one sentence's plan gets (a form of this project has at most 3 steps; the argument grammar's
 #: statement, relations and marks inside a sentence add one step each)
 MAX_RESUMES = 32
@@ -175,6 +186,9 @@ MAX_PLANNED = 240
 _CLAUSE_MARK = re.compile(r"[,;:—–]\s+")
 #: the argument tools whose steps the reader notices (a ``statement`` step names the sentence itself)
 NOTICED_TOOLS = frozenset({"relation", "mark"})
+#: what an engine failure's line says was being read: a turn (``read``), or a statement's argument (``argument``)
+TURN = "the turn"
+STATEMENT = "a statement's argument"
 
 
 class EngineUnavailable(RuntimeError):
@@ -331,6 +345,21 @@ def _never_planned(sentence: str) -> bool:
 _Call = tuple[str, dict[str, str]]
 
 
+def _argued_text(words: str) -> str | None:
+    """What ``Reader.argument`` reads of a statement's ``words``: the words after their leading replies, peeled as
+    ``Reader.read`` peels a sentence's (``_reply``, ``_rest``); None when there is nothing to read: words longer than
+    ``MAX_PLANNED`` or never planned (``_never_planned``), before the peel or after it, or a reply alone."""
+    if len(words) > MAX_PLANNED or _never_planned(words):
+        return None
+    text = words
+    while (reply := _reply(text)) is not None:
+        rest = _rest(text, len(reply))
+        if rest is None:
+            return None
+        text = text[rest:]
+    return None if _never_planned(text) else text
+
+
 def _marks_only(value: str) -> bool:
     """K3b's residual (``SHIMS["mark_only_effect"]``): whether ``value`` is punctuation and whitespace alone. Kernel
     2.0.2 keeps a sentence's final marks out of every slot (its " ?" retry included), so such a value comes from a
@@ -465,6 +494,16 @@ async def _alternatives(runtime: Runtime, turn: Turn) -> tuple[list[_Tried], boo
     return tried, found.cut_short
 
 
+def _not_argued(exc: Exception) -> ArgumentReadings:
+    """A statement's argument that raised ``exc`` (anything but the engine's error): no reading, cut short, nothing
+    left out, with one WARNING naming the type alone (the message can quote the statement)."""
+    log.warning(
+        "reader: a statement's argument was not read (%s); it is kept as cut short",
+        type(exc).__name__,
+    )
+    return ArgumentReadings([], True, False)
+
+
 def _noticed(walk: _Walk) -> tuple[Notice, ...]:
     """What the argument grammar noticed on ``walk``: one ``Notice`` per ``relation`` and ``mark`` step (its ``kind``
     and ``word``), in order, each once; () unless the plan ended ``answered`` (see the module docstring)."""
@@ -548,7 +587,8 @@ class Reader:
     every receipt carries. ``answer_specs`` holds the spec ids of the answer forms in that grammar: a reading whose
     applied root is one of them is an answer, counted only as the module docstring says. ``trial`` holds the spec ids of
     the constructions on trial in that version (``growth.versions``): a receipt is ``trial`` when any construction name
-    it carries maps (the kernel's ``spec_id``) to one of them.
+    it carries maps (the kernel's ``spec_id``) to one of them. ``argument_rows`` holds the ids of the argument file's
+    rows installed in that grammar: a receipt names those apart (``Receipt.argument_constructions``).
 
     The reader turns the standing writes of ``runtime`` off (``record_standing = False``). It runs the kernel's
     coroutines on a private event loop in a worker thread of its own, started on the first read and stopped by
@@ -560,11 +600,13 @@ class Reader:
         grammar: str,
         answer_specs: frozenset[str] = NO_ANSWER_FORMS,
         trial: frozenset[str] = NOTHING_ON_TRIAL,
+        argument_rows: frozenset[str] = NO_ARGUMENT_ROWS,
     ) -> None:
         self._runtime: Runtime = runtime
         self._grammar: str = grammar
         self._answer_specs: frozenset[str] = frozenset(answer_specs)
         self._trial: frozenset[str] = frozenset(trial)
+        self._argument_rows: frozenset[str] = frozenset(argument_rows)
         runtime.record_standing = False
         self._lock: threading.Lock = threading.Lock()
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -600,23 +642,32 @@ class Reader:
         reading through the root, also when a form reads the words first), on the fixed turn ``read`` plans on, each
         walked as ``read`` walks a plan (``_resumed``); each is its walk's steps and its path (``Walked``).
 
-        Fail closed: a reading whose walk does not end ``answered`` (a step refused, ``MAX_RESUMES`` spent), holds a
-        step of a tool outside ``argument.ARGUMENT_TOOLS``, or raised anything but the engine's error (one WARNING, its
-        type) is left out, never half-kept. When that reading is the grammar's first, ``first_left_out`` says so (also
-        when every reading was left out), so the caller does not take ``readings[0]`` for the grammar's first. Words of
-        more than ``MAX_PLANNED`` characters, and words ``read`` never plans (a question, a kernel mark, marks alone),
-        are not read: no reading, not cut short, nothing left out (a known limit: the caller keeps them bare).
+        The words read are the statement's after its leading replies (``_argued_text``: "No, it is open" is read as "it
+        is open"), so a step's spans are spans of ``words`` still. Fail closed: a reading whose walk does not end
+        ``answered`` (a step refused, ``MAX_RESUMES`` spent), holds a step of a tool outside ``argument.ARGUMENT_TOOLS``,
+        or raised anything but the engine's error (one WARNING, its type) is left out, never half-kept. When that
+        reading is the grammar's first, ``first_left_out`` says so (also when every reading was left out), so the
+        caller does not take ``readings[0]`` for the grammar's first. Words of more than ``MAX_PLANNED`` characters,
+        words ``read`` never plans (a question, a kernel mark, marks alone) and a reply alone are not read: no reading,
+        not cut short, nothing left out (a known limit: the caller keeps them bare). A peel or a search that raises
+        anything but the engine's error (the kernel's message can quote the statement) gives no reading, cut short,
+        nothing left out, with one WARNING naming its type alone: the caller keeps the statement as a cut-short read is
+        and does not read it again (it would raise again).
 
         It records no standing (the reader's runtime records none, an alternative's plan never does) and keeps no plan
         of its own: a walk left out is left to the kernel, which expires it. Raises ``StaleGrammar`` when the engine
-        holds another grammar now, ``EngineUnavailable`` when the engine fails (an engine error out of the search or a
-        resume, or an engine-failure diagnostic on an alternative's plan; as ``read``: no trace of the kernel's error),
-        and whatever else ``Runtime.alternatives`` raises (nothing is read then)."""
+        holds another grammar now, and ``EngineUnavailable`` when the engine fails (an engine error out of the search or
+        a resume, or an engine-failure diagnostic on an alternative's plan; as ``read``: no trace of the kernel's
+        error)."""
         with engine_held(self._runtime):
-            if len(words) > MAX_PLANNED or _never_planned(words):
+            try:
+                text = _argued_text(words)
+            except Exception as exc:  # noqa: BLE001 - kept as a cut-short read is (see the docstring)
+                return _not_argued(exc)
+            if text is None:
                 return ArgumentReadings([], False, False)
             turn = Turn(
-                text=words,
+                text=text,
                 speaker=SPEAKER,
                 addressee=None,
                 participants=(SPEAKER,),
@@ -631,16 +682,18 @@ class Reader:
                 raise  # the reader's own loop stopped under a read: plumbing, not a statement
             except RuntimeEngineError as exc:
                 result = type(exc).__name__
+            except Exception as exc:  # noqa: BLE001 - kept as a cut-short read is (see the docstring)
+                return _not_argued(exc)
             # raised outside the except, so the kernel's error is neither cause nor context
             if isinstance(result, str):
-                raise self._engine_failed(result)
+                raise self._engine_failed(result, STATEMENT)
             tried, cut_short = result
             if any(
                 str(d).startswith(ENGINE_FAILURE)
                 for plan, _, _ in tried
                 for d in plan.diagnostics
             ):
-                raise self._engine_failed(RuntimeEngineError.__name__)
+                raise self._engine_failed(RuntimeEngineError.__name__, STATEMENT)
             kept = [
                 (index, (walk.calls, path))
                 for index, (_, walk, path) in enumerate(tried)
@@ -748,13 +801,18 @@ class Reader:
             raise self._engine_failed(RuntimeEngineError.__name__)
         if job.reply is not None:
             return self._replied(job, job.reply, walk.first)
-        constructions = tuple(walk.first.reading.get("applied") or ())
+        applied = tuple(walk.first.reading.get("applied") or ())
+        argued = tuple(n for n in applied if spec_id(n) in self._argument_rows)
+        constructions = tuple(
+            n for n in applied if spec_id(n) not in self._argument_rows
+        )
         receipt = Receipt(
             constructions=constructions,
             grammar=self._grammar,
             span=job.span,
             asked=asked[0] if asked is not None else None,
             trial=any(spec_id(name) in self._trial for name in constructions),
+            argument_constructions=argued,
         )
         effects = self._effects(walk, receipt)
         if effects and walk.first.reading.get("root") in self._answer_specs:
@@ -797,12 +855,14 @@ class Reader:
         )
         return _unread(sentence)
 
-    def _engine_failed(self, kind: str) -> EngineUnavailable:
+    def _engine_failed(self, kind: str, what: str = TURN) -> EngineUnavailable:
+        """The engine's failure of type ``kind`` while ``what`` was read (``TURN``, ``STATEMENT``): one WARNING and the
+        error, both naming the type alone."""
         log.warning(
-            "reader: the runtime engine failed (%s); the turn was not read", kind
+            "reader: the runtime engine failed (%s); %s was not read", kind, what
         )
         return EngineUnavailable(
-            f"the runtime engine failed ({kind}); the turn was not read"
+            f"the runtime engine failed ({kind}); {what} was not read"
         )
 
     # -- effects ------------------------------------------------------------------------------------------------------

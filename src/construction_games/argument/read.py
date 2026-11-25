@@ -5,19 +5,27 @@
 one (``Kept``):
 
 * the grammar's first alternative left out by the reader (``ArgumentReadings.first_left_out``: its walk refused, cut
-  short or raised, also when every reading was): nothing is asked and the statement is kept bare, unpicked
-  (``"first"``, ``failed``), so the next analysis reads it again; never ``"only"``;
-* no reading, or one outline besides the bare one that is also the first reading's: that outline, kept with no
-  question (``how`` ``"only"``; ``"first"`` when the search was cut short, since there may be readings it did not
-  reach). Words the reader does not read (longer than ``reader.MAX_PLANNED``, a question, marks alone) have no
-  reading, so they are kept bare (a known limit);
+  short or raised, also when every reading was): nothing is asked and the statement is kept bare, as a cut-short read
+  is (``"first"``, ``cut_short``, not ``failed``): it would be left out again, so it is not read again, and it is
+  counted with the cut-short ones. A statement whose search raised (``Reader.argument``: no reading, cut short) is
+  kept the same way, by the next point;
+* no reading, or one option besides the bare one that holds the grammar's first reading: that option's outline, kept
+  with no question (``how`` ``"only"``; ``"first"`` when the search was cut short, since there may be readings it did
+  not reach). Words the reader does not read (longer than ``reader.MAX_PLANNED``, a question, marks alone, a reply
+  alone) have no reading, so they are kept bare (a known limit);
 * otherwise one question to the picker (``codes.Picker``, so ``--picker`` chooses Jev or the chat model as for the
   codes): the statement's words, ``QUESTION``, and the menu (``menu``) as options, each outline as ``outline.render``
   gives it and the last ``WHOLE``. A pick keeps that option's outline (``"picked"``), whether the grammar's first
   reading was the one picked (``first``), the path of the earliest reading merged into the picked option, and the
-  (winner, loser) pairs of 2d (``option_pairs``). No answer, or an index outside the menu, keeps the first reading's
-  outline unpicked (``"first"``, ``failed``): no pair, and the next analysis asks again. Nothing else is put to the
-  picker: no construction id, no score, no person.
+  (winner, loser) pairs of 2d (``option_pairs``). No answer, or an index outside the menu, keeps the outline of the
+  option that holds the grammar's first reading (``first_outline``) unpicked (``"first"``, ``failed``): no pair, and
+  the next analysis asks again. Nothing else is put to the picker: no construction id, no score, no person.
+
+``menu`` merges two kinds of outlines into one option (spec 2c, 2d): equal ones (readings that differ only in which
+operator sits inside which), and two that differ only in a connective one reads inside the other's as clause words: a
+relation of the same kind over the same clause in each, one's word holding the other's as whole words ("only if" and
+"if": ``only if {d}`` against ``{h} if {d}`` with "only" as the head). Such an option shows the outline with the longer
+connective, whichever the grammar read first, so the picker is not asked to tell them apart and no pair parts them.
 
 ``pairs``: a path beats each other path at the place where the two part ways, the deepest slot that holds every
 difference between them: the picked path's construction there wins one, the other's loses one, and the same
@@ -36,18 +44,24 @@ nothing. "Keep the statement whole" stands for the bare reading when there is on
 other option's outermost construction loses to the generated clause filler (``GENERATED``, which keeps no standing:
 nothing wins).
 
-``choices(kept, counting, grammar)`` are the pairs every build folds (``Grammar.entrench``): those of each pick under
-the argument file's hash ``grammar`` whose key still counts, each as ``folded`` gives it. The fold's rule (spec 2d, "a
-construction the picked reading itself uses does not lose", amended 2026-11-25 from the real run): a pair whose loser
-is a construction the picked reading itself applies (one of the construction ids of ``Kept.path``) is folded as
-``(winner, GENERATED)``, so the winner gains one and nobody loses (the store skips the generated filler's side, as it
-does for a structured reading picked over keeping the statement whole); a loser the picked reading does not use loses
-one. The pick then says where that construction goes, not that it is wrong: "because" outermost with "can" inside its
-clause, picked over "can" over the whole, must not debit "can", or it sinks under the generated filler and the search
-leaves its clause whole. A pick of "keep the statement whole" folds as recorded (its path is the bare reading's or
-``WHOLE_PATH``, which holds no other construction): each other option's outermost construction loses. ``Kept.pairs``
-stays the raw record (``option_pairs``): the rule is applied when the pairs are folded, so picks already kept fold by
-it without asking the picker again. ``FOLD`` numbers the rule, so an analysis can tell pairs folded by another one.
+``choices(kept, counting, grammar, families)`` are the pairs every build folds (``Grammar.entrench``): those of each
+pick under the argument file's hash ``grammar`` whose key still counts, each as ``folded`` gives it. The fold's rule
+(spec 2d, amended 2026-11-25 from the real run and by the final review): a construction the picked reading itself uses
+does not lose, nor does one of a family it uses. A pair's loser is folded as ``(winner, GENERATED)``, so the winner
+gains one and nobody loses (the store skips the generated filler's side, as it does for a structured reading picked
+over keeping the statement whole), when it is on the picked reading's path (one of the construction ids of
+``Kept.path``), or when it is a row of the installed file (``families``: its id -> its kind and word, read from the
+file's own rows, ``argument.families``) whose family is a mark's or a relation's of the kept outline, at any depth,
+compared lowercase. Any other loser loses one; a loser that is no row of the file (a taught row) is its own family, so
+only the path spares it. The pick then says where that construction goes, not that it is wrong: "because" outermost
+with "can" inside its clause, picked over "can" over the whole, must not debit "can", or it sinks under the generated
+filler and the search leaves its clause whole; "if" up front, picked over the bare "if" that reads the whole rest as
+its condition, must not debit the bare "if", which reads the commonest short answers. A pick of "keep the statement
+whole" folds as recorded (its outline holds no mark and no relation, its path, the bare reading's or ``WHOLE_PATH``, no
+other construction): each other option's outermost construction loses. ``Kept.pairs`` stays the raw record
+(``option_pairs``): the rule is applied when the pairs are folded, so picks already kept fold by it without asking the
+picker again. ``FOLD`` numbers the rule, so an analysis can tell pairs folded by another one, and ``folded`` still
+folds by the earlier ones (``FOLDS``), so it can tell whether the kept picks fold otherwise now.
 
 Where a statement's argument lives: ``argument.json`` (``ARGUMENT``) under the private data directory the caller
 passes, keyed by the caller's key (the reading's codes key), written whole and atomically (``save``). It holds people's
@@ -67,7 +81,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from memory_kernel.runtime.api import GENERATED
 
-from construction_games.argument import STATEMENT_ROOT
+from construction_games.argument import STATEMENT_ROOT, Family
 from construction_games.argument.outline import (
     Clause,
     bare,
@@ -93,7 +107,9 @@ __all__ = [
     "Option",
     "SlotPath",
     "FOLD",
+    "FOLDS",
     "choices",
+    "first_outline",
     "folded",
     "load",
     "menu",
@@ -114,8 +130,11 @@ WHOLE = "keep the statement whole"
 #: the most options a menu shows, the last (``WHOLE``) included
 MENU = 6
 #: the rule ``folded`` folds a pick's pairs by: 1, every loser loses (as first built); 2, a loser the picked reading
-#: itself uses does not (spec 2d, amended 2026-11-25)
-FOLD = 2
+#: itself applies (on its path) does not; 3, nor does a row of a family the picked outline uses (spec 2d, amended
+#: 2026-11-25)
+FOLD = 3
+#: every rule ``folded`` folds by, the current one last
+FOLDS = (1, 2, FOLD)
 #: the statement root's one slot
 ROOT_SLOT = "s"
 #: a reading's path: (slot address, construction spec id), the root first (``Alternative.path``)
@@ -137,8 +156,9 @@ class Kept:
     (``How``), how many options were shown (0 when nothing was asked), the (winner, loser) pairs of 2d, and for a pick
     whether the grammar's first reading was the picked one when it was read (``first``) and the path of the earliest
     reading merged into the picked option (``WHOLE_PATH`` for "keep the statement whole" with no bare reading); whether
-    the search was cut short; and whether the statement is to be read again next time (``failed``: a pick that got no
-    answer, or the grammar's first alternative left out by the reader)."""
+    the search was cut short (also kept so: a statement the reader could not read, its search raising or the grammar's
+    first alternative left out, which would fail again); and whether the statement is to be read again next time
+    (``failed``: a pick that got no answer)."""
 
     grammar: str
     outline: Clause
@@ -153,10 +173,11 @@ class Kept:
 
 def menu(readings: Sequence[Walked], words: str) -> list[Option]:
     """The options for the statement ``words`` read as ``readings``, each ``(outline, members)`` (``Option``): the
-    outlines in the grammar's order, equal ones merged into one option whose members are every reading that gives it
-    (the earliest first, and it stands for the option; a reading past the cap that gives a shown outline is a member
-    too), at most ``MENU`` options in all, the last always ``bare(words)``, listed once, whose members are the bare
-    readings (none when no reading is bare)."""
+    outlines in the grammar's order, merged into one option whose members are every reading that gives it (the
+    earliest first, and it stands for the option; a reading past the cap that gives a shown outline is a member too)
+    when they are equal or one reads a connective inside the other's (``_holds``: the option then shows the outline
+    with the longer connective), at most ``MENU`` options in all, the last always ``bare(words)``, listed once, whose
+    members are the bare readings (none when no reading is bare)."""
     whole = bare(words)
     shown: list[tuple[Clause, list[int]]] = []
     whole_at: list[int] = []
@@ -165,12 +186,61 @@ def menu(readings: Sequence[Walked], words: str) -> list[Option]:
         if found == whole:
             whole_at.append(index)
             continue
-        held = next((members for o, members in shown if o == found), None)
-        if held is not None:
-            held.append(index)
+        at = next(
+            (
+                k
+                for k, (o, _) in enumerate(shown)
+                if _holds(o, found) or _holds(found, o)
+            ),
+            None,
+        )
+        if at is not None:
+            held, members = shown[at]
+            members.append(index)
+            if found != held and _holds(found, held):
+                shown[at] = (found, members)
         elif len(shown) < MENU - 1:
             shown.append((found, [index]))
     return [(o, tuple(members)) for o, members in (*shown, (whole, whole_at))]
+
+
+def first_outline(readings: Sequence[Walked], words: str) -> Clause:
+    """The outline of the option of ``menu(readings, words)`` that holds the grammar's first reading (``readings[0]``;
+    with the longer connective when one is read inside another); ``bare(words)`` for no reading."""
+    return _first(menu(readings, words), words)
+
+
+def _first(shown: Sequence[Option], words: str) -> Clause:
+    return next((o for o, members in shown if members[:1] == (0,)), bare(words))
+
+
+def _holds(longer: Clause, shorter: Clause) -> bool:
+    """Whether ``longer`` is ``shorter`` but for the words of some relations, each read longer: the same words, the
+    same marks and, relation by relation, the same kind, a word that holds ``shorter``'s as whole words
+    (``_whole_words``) and a clause that holds the other's the same way. Equal outlines hold each other."""
+    return (
+        longer.words == shorter.words
+        and longer.marks == shorter.marks
+        and len(longer.relations) == len(shorter.relations)
+        and all(
+            a.kind == b.kind
+            and _whole_words(b.word, a.word)
+            and _holds(a.clause, b.clause)
+            for a, b in zip(longer.relations, shorter.relations, strict=True)
+        )
+    )
+
+
+def _whole_words(part: str, word: str) -> bool:
+    """Whether ``word`` holds ``part`` as whole words, compared lowercase: "only if" holds "if", "iff" does not."""
+    inner, outer = part.lower().split(), word.lower().split()
+    return inner == outer or (
+        bool(inner)
+        and any(
+            outer[at : at + len(inner)] == inner
+            for at in range(len(outer) - len(inner) + 1)
+        )
+    )
 
 
 def pairs(
@@ -235,23 +305,13 @@ def read_statement(reader: Reader, words: str, picker: Picker, grammar: str) -> 
     ``reader`` and picked by ``picker`` when the grammar has two readings to offer (see the module docstring). Raises
     what ``Reader.argument`` raises (``StaleGrammar``, ``EngineUnavailable``) and what the picker lets out."""
     readings, cut_short, first_left_out = reader.argument(words)
-    if first_left_out:
-        return Kept(
-            grammar,
-            bare(words),
-            "first",
-            0,
-            (),
-            None,
-            (),
-            cut_short=cut_short,
-            failed=True,
-        )
+    if first_left_out:  # it would be left out again: kept as a cut-short read is
+        return Kept(grammar, bare(words), "first", 0, (), None, (), cut_short=True)
     unasked: How = "first" if cut_short else "only"
     if not readings:
         return Kept(grammar, bare(words), unasked, 0, (), None, (), cut_short=cut_short)
-    first = outline(words, readings[0][0])
     shown = menu(readings, words)
+    first = _first(shown, words)
     if len(shown) == 1 or (len(shown) == 2 and shown[0][1][:1] == (0,)):
         return Kept(grammar, first, unasked, 0, (), None, (), cut_short=cut_short)
     options = [*(render(found) for found, _ in shown[:-1]), WHOLE]
@@ -287,31 +347,56 @@ def read_statement(reader: Reader, words: str, picker: Picker, grammar: str) -> 
     )
 
 
-def folded(kept: Kept) -> tuple[tuple[str, str], ...]:
-    """The pairs the pick ``kept`` folds into a grammar (rule ``FOLD``, see the module docstring): each of its recorded
-    pairs, in order, but one whose loser is among the construction ids of the picked reading's path, which is folded as
-    ``(winner, GENERATED)``: the winner gains one and nothing loses. A pick of "keep the statement whole" (its path
-    the bare reading's or ``WHOLE_PATH``) folds its pairs as recorded."""
+def folded(
+    kept: Kept, families: Mapping[str, Family], rule: int = FOLD
+) -> tuple[tuple[str, str], ...]:
+    """The pairs the pick ``kept`` folds into a grammar by ``rule`` (``FOLD`` by default; see the module docstring), the
+    installed file's rows' families being ``families`` (``argument.families``): each of its recorded pairs, in order,
+    but one whose loser the picked reading uses, which is folded as ``(winner, GENERATED)``: the winner gains one and
+    nothing loses. Uses: by rule 3, a construction id of the picked reading's path, or a row of ``families`` whose
+    family is a mark's or a relation's of the kept outline (lowercase); by rule 2, the path alone; by rule 1, nothing
+    (the recorded pairs). A pick of "keep the statement whole" folds its pairs as recorded. ``ValueError`` for a rule
+    outside ``FOLDS``."""
+    if rule not in FOLDS:
+        raise ValueError("no fold rule of that number")
+    if rule == 1:
+        return kept.pairs
     used = {cxn for _, cxn in kept.path}
+    kinds = _families(kept.outline) if rule >= 3 else set[Family]()
     return tuple(
-        (winner, GENERATED) if loser in used else (winner, loser)
+        (winner, GENERATED)
+        if loser in used or families.get(loser) in kinds
+        else (winner, loser)
         for winner, loser in kept.pairs
     )
 
 
+def _families(clause: Clause) -> set[Family]:
+    """The (kind, word) of every mark and relation of ``clause``, at every depth, lowercased."""
+    found = {(m.kind.lower(), m.word.lower()) for m in clause.marks}
+    for relation in clause.relations:
+        found.add((relation.kind.lower(), relation.word.lower()))
+        found |= _families(relation.clause)
+    return found
+
+
 def choices(
-    kept: Mapping[str, Kept], counting: AbstractSet[str], grammar: str
+    kept: Mapping[str, Kept],
+    counting: AbstractSet[str],
+    grammar: str,
+    families: Mapping[str, Family],
 ) -> list[tuple[str, str]]:
     """The pairs every build folds: of every pick kept under the argument file ``grammar`` (``how`` ``"picked"``)
-    whose key is in ``counting``, in the order of their keys, its pairs as ``folded`` gives them (a construction the
-    picked reading itself uses does not lose; a pick of "keep the statement whole" folds as recorded)."""
+    whose key is in ``counting``, in the order of their keys, its pairs as ``folded`` gives them by ``FOLD``, that
+    file's rows' families being ``families`` (a construction the picked reading itself uses does not lose, nor one of a
+    family it uses; a pick of "keep the statement whole" folds as recorded)."""
     return [
         pair
         for key in sorted(kept)
         if key in counting
         and kept[key].grammar == grammar
         and kept[key].how == "picked"
-        for pair in folded(kept[key])
+        for pair in folded(kept[key], families)
     ]
 
 

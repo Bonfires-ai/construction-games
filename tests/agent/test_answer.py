@@ -648,7 +648,13 @@ def test_activation_has_no_text_fields():
     assert len(asked.sentences) == 2 and asked.references == ["r1", "r2"]
     record = asked.activation
     assert json.loads(json.dumps(record)) == record
-    assert set(record) == {"grammar", "constructions", "contributions", "records"}
+    assert set(record) == {
+        "grammar",
+        "constructions",
+        "argument_constructions",
+        "contributions",
+        "records",
+    }
     names = set(construction_names(table).values())
     texts = set(fill_texts(private.sessions))
     out = json.dumps(asdict(asked))
@@ -693,8 +699,39 @@ def test_the_activation_record_of_nothing_stated():
     assert activation("g-test", {}) == {
         "grammar": "g-test",
         "constructions": [],
+        "argument_constructions": [],
         "contributions": 0,
         "records": [],
+    }
+
+
+def test_the_activation_record_names_the_argument_rows_apart_from_the_forms():
+    """Spec 2b: a record's ``constructions`` are its forms' ids, as before the argument grammar; the ids of the argument
+    rows read inside their slots are its ``argument_constructions`` (none for a record that rests on none), and the
+    record as a whole holds both, each sorted and once."""
+    from construction_games.analysis.finding import Finding
+
+    first = Finding("k:a", "k", "t", {}, ("cx-f1",), 1, (), False, ("cx-a2", "cx-a1"))
+    second = Finding("k:b", "k", "t", {}, ("cx-f1", "cx-f2"), 1, (), False, ())
+    assert activation("g-test", {"r1": first, "r2": second}) == {
+        "grammar": "g-test",
+        "constructions": ["cx-f1", "cx-f2"],
+        "argument_constructions": ["cx-a1", "cx-a2"],
+        "contributions": 0,
+        "records": [
+            {
+                "reference": "r1",
+                "constructions": ["cx-f1"],
+                "argument_constructions": ["cx-a2", "cx-a1"],
+                "contributions": 1,
+            },  # fmt: skip
+            {
+                "reference": "r2",
+                "constructions": ["cx-f1", "cx-f2"],
+                "argument_constructions": [],
+                "contributions": 1,
+            },  # fmt: skip
+        ],
     }
 
 

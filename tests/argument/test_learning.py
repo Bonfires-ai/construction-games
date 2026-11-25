@@ -7,9 +7,11 @@ The picker is scripted and decides from the option texts alone, as a person or J
 scores are the kernel's ``entrenched``: start + 0.2 * (won - lost) / (won + lost + 4), the start being the row's stated
 score, else 0.5. A pick beats each other option it was offered against: here the other outline and "keep the statement
 whole", whose generated filler keeps no standing, so that pair counts a win for the picked side alone. The picks are
-folded by spec 2d's rule (``argument.read.choices``): a construction the picked reading itself uses does not lose. In
-every pick here the other outline's outermost construction ("because") sits inside the picked one, so its pair, too,
-counts a win alone: "because" is never debited, and a construction passes it only by its own wins. The last test pins
+folded by spec 2d's rule (``argument.read.choices``, rule 3): a construction the picked reading itself uses does not
+lose, nor does one of a family it uses (the installed file's rows, ``Grammar.argument_families``). In every pick here
+the other outline's outermost construction ("because") sits inside the picked one, so its pair, too, counts a win
+alone: "because" is never debited, and a construction passes it only by its own wins (the figures are the same by rule 2,
+which spared the picked path alone: every loser here is on it). The last test pins
 what that rule is for: on the shipped file, picks of "because" outermost over "can" (which the picked reading applies
 inside the reason's clause) leave "can" where it was, while the raw pairs would sink it under the generated filler
 and drop the modal mark from the first reading. Every sentence is made up."""
@@ -214,7 +216,7 @@ def test_picks_on_some_sentences_fix_the_first_reading_of_an_unseen_one(
     ):  # the raw record names "because" as the loser; the picked reading applies it
         assert one.pairs == ((COMMA_BUT, BECAUSE), (COMMA_BUT, GENERATED))
         assert BECAUSE in {cxn for _, cxn in one.path}
-    pairs = choices(kept, set(kept), FLAT.sha256)
+    pairs = choices(kept, set(kept), FLAT.sha256, g.argument_families)
     assert pairs == [(COMMA_BUT, GENERATED)] * (2 * len(TRAINING))
     g.entrench(pairs)
     assert standing(g, COMMA_BUT) == (12, 0) and standing(g, BECAUSE) == (0, 0)
@@ -274,7 +276,7 @@ def test_a_taught_connective_starts_below_the_installed_ones_and_rises(
     for one in kept.values():
         assert one.pairs == ((even, BECAUSE), (even, GENERATED))
     five = {key: kept[key] for key in list(kept)[:5]}
-    pairs = choices(kept, set(five), FLAT.sha256)
+    pairs = choices(kept, set(five), FLAT.sha256, g.argument_families)
     assert pairs == [(even, GENERATED)] * (2 * len(five))
     g.entrench(pairs)
     assert standing(g, even) == (10, 0) and standing(g, BECAUSE) == (0, 0)
@@ -285,7 +287,9 @@ def test_a_taught_connective_starts_below_the_installed_ones_and_rises(
     for words in EVEN_THOUGH.values():  # not yet: "because" is still outermost first
         reading = first(g, words)
         assert (outer(reading), at(reading, "s")) == ("reason", BECAUSE), words
-    g.entrench(choices(kept, set(kept) - set(five), FLAT.sha256))  # the other two picks
+    g.entrench(
+        choices(kept, set(kept) - set(five), FLAT.sha256, g.argument_families)
+    )  # the other two picks
     assert standing(g, even) == (14, 0) and standing(g, BECAUSE) == (0, 0)
     assert score(g, even) == pytest.approx(0.5 + 0.2 * 14 / 18)
     # an installed connective no pair named
@@ -351,7 +355,7 @@ def test_a_construction_the_picked_reading_uses_keeps_its_place_when_the_picks_a
         }
 
     assert firsts(g) == {key: one.outline for key, one in kept.items()}
-    spared = choices(kept, set(kept), g.argument)
+    spared = choices(kept, set(kept), g.argument, g.argument_families)
     assert spared == [(BECAUSE, GENERATED)] * (2 * len(kept))
     g.entrench(spared)
     assert standing(g, CAN) == (0, 0) and score(g, CAN) == pytest.approx(0.6)
@@ -366,3 +370,6 @@ def test_a_construction_the_picked_reading_uses_keeps_its_place_when_the_picks_a
     for key, found in firsts(raw).items():
         [reason] = found.relations
         assert reason.word == "because" and reason.clause.marks == (), key
+        assert found.marks == (), (
+            key
+        )  # nor did the modal go to the statement itself: it is gone

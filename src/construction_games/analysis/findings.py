@@ -519,5 +519,14 @@ def _same(a: Finding, b: Finding) -> bool:
     )
     fields = (a.id, a.kind, a.topic, a.constructions, a.contributions, a.cells)
     return slots and _strict(
-        fields, (b.id, b.kind, b.topic, b.constructions, b.contributions, b.cells)
+        (*fields, a.argument_constructions),
+        (
+            b.id,
+            b.kind,
+            b.topic,
+            b.constructions,
+            b.contributions,
+            b.cells,
+            b.argument_constructions,
+        ),
     )

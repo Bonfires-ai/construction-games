@@ -1917,6 +1917,21 @@ def test_a_bare_reply_read_otherwise_is_a_changed_reading():
     ]
 
 
+def test_the_guard_compares_the_forms_a_receipt_names_not_the_argument_rows():
+    """Spec 2b: a receipt names the forms in ``constructions`` and the argument rows read inside their slots apart
+    (``argument_constructions``), and the growth guard compares the forms alone: the head's and the child's searches may
+    apply other argument rows (two stores, other roots) and the reading has not changed; another form has."""
+
+    def argued(*rows: str, form: str = "seed.t2.0") -> Effect:
+        return Effect("hold", "onboarding", "slow", None, Receipt((form,), "g", (0, 1), None, argument_constructions=rows))  # fmt: skip
+
+    head = unit_replay(Read("x", (argued("cx.because", "op.not.mid"),), None, False))
+    other_rows = unit_replay(Read("x", (argued("cx.since"),), None, False))
+    assert changed_readings(head, other_rows, frozenset()) == []
+    other_form = unit_replay(Read("x", (argued("cx.because", form="new.t3.0"),), None, False))  # fmt: skip
+    assert changed_readings(head, other_form, frozenset()) == [("new.t3.0",)]
+
+
 def test_only_the_effect_through_a_withdrawn_form_is_exempt():
     """A unit with an effect through a trial form this batch withdrew (``gone.t1.0``) and one through a seed form: the
     first may change, the second must stay."""

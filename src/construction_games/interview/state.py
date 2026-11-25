@@ -68,15 +68,18 @@ _SETTLED: dict[Status, int] = {"reopened": 0, "proposed": 1, "confirmed": 2}
 
 @dataclass(frozen=True)
 class Receipt:
-    """What a construction reading rests on: the constructions necessary to it, the grammar's hash, the sentence's
-    span in the turn, the asked state when it supplied the target, and whether one of its constructions is on trial in
-    that grammar (``growth.versions``: its fills are provisional)."""
+    """What a construction reading rests on: the constructions necessary to it (the interview's forms, and the fillers
+    they hold other than the argument grammar's), the grammar's hash, the sentence's span in the turn, the asked state
+    when it supplied the target, whether one of its constructions is on trial in that grammar (``growth.versions``: its
+    fills are provisional), and the argument grammar's rows that applied inside a form's slot
+    (``argument_constructions``, spec 2b: apart, so what the forms rest on is named as before the argument grammar)."""
 
     constructions: tuple[str, ...]
     grammar: str
     span: tuple[int, int]
     asked: str | None
     trial: bool = False
+    argument_constructions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

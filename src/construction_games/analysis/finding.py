@@ -6,7 +6,8 @@ A ``Finding`` holds:
   words;
 * ``cells``: the (row, column) of every cell its statement rests on;
 * ``contributions``: their number;
-* ``constructions``: the opaque ids of the constructions on those cells' receipts;
+* ``constructions``: the opaque ids of the constructions on those cells' receipts (the forms);
+* ``argument_constructions``: apart, the opaque ids of the argument rows read inside those forms' slots (spec 2b);
 * ``bound``: set by the group agent's harness (``agent.harness.bounded``), never by a kind, on a divide whose counts are
   bounds. It needs the sessions, which the table does not keep, so ``recheck`` does not compare it.
 
@@ -43,6 +44,7 @@ class Finding:
     contributions: int
     cells: tuple[At, ...] = ()
     bound: bool = False
+    argument_constructions: tuple[str, ...] = ()
 
 
 def construction_id(name: str) -> str:
@@ -69,11 +71,24 @@ def make(
     table: Table,
     cells: Iterable[At],
 ) -> Finding:
-    """A finding with id ``kind:<key...>`` resting on ``cells`` (sorted, each once), with their constructions' ids."""
+    """A finding with id ``kind:<key...>`` resting on ``cells`` (sorted, each once), with their constructions' ids and,
+    apart, their argument rows' ids."""
     rest = tuple(sorted(set(cells)))
     ids = {construction_id(n) for at in rest for n in table.constructions.get(at, ())}
+    argued = {
+        construction_id(n)
+        for at in rest
+        for n in table.argument_constructions.get(at, ())
+    }
     return Finding(
-        ":".join((kind, *key)), kind, topic, slots, tuple(sorted(ids)), len(rest), rest
+        ":".join((kind, *key)),
+        kind,
+        topic,
+        slots,
+        tuple(sorted(ids)),
+        len(rest),
+        rest,
+        argument_constructions=tuple(sorted(argued)),
     )
 
 

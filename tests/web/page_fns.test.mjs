@@ -290,6 +290,27 @@ test("a highlight is one pass of the pen, the other marks two", () => {
   assert.equal(rough.asked[1].config.iterations, 2);
 });
 
+test("how a record was read lists its constructions, then the argument rows only when there are any", () => {
+  const { context } = load();
+  const terms = (list) => list.children.map((child) => [child.tagName, child.textContent]);
+  const plain = context.readAs({ constructions: ["cx-f1", "cx-f2"], contributions: 3 }, "g-hash");
+  assert.equal(plain.tagName, "DL");
+  assert.deepEqual(terms(plain), [
+    ["DT", "Constructions"], ["DD", "cx-f1 cx-f2"],
+    ["DT", "Contributions"], ["DD", "3"],
+    ["DT", "Grammar"], ["DD", "g-hash"],
+  ]);
+  const none = context.readAs({ constructions: ["cx-f1"], argument_constructions: [], contributions: 1 }, "g-hash");
+  assert.deepEqual(terms(none).map(([, text]) => text), ["Constructions", "cx-f1", "Contributions", "1", "Grammar", "g-hash"]);
+  const argued = context.readAs({ constructions: ["cx-f1"], argument_constructions: ["cx-a1", "cx-a2"], contributions: 1 }, "g-hash");
+  assert.deepEqual(terms(argued), [
+    ["DT", "Constructions"], ["DD", "cx-f1"],
+    ["DT", "Argument"], ["DD", "cx-a1 cx-a2"],
+    ["DT", "Contributions"], ["DD", "1"],
+    ["DT", "Grammar"], ["DD", "g-hash"],
+  ]);
+});
+
 test("a card does not show what it was read from nor the sentiment", () => {
   const { context } = load();
   const made = context.card({ state: "meaning", words: "a shared ledger", said: "the turn", sentiment: "positive" });

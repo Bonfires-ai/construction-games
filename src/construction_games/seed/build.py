@@ -81,6 +81,7 @@ from memory_kernel.runtime.store import ConstructionStore
 from memory_kernel.runtime.teach import TeachRequest, confirm, teach
 
 from construction_games import argument as argument_grammar
+from construction_games.argument import Family, families
 from construction_games.interview.kernel_shims import (
     StaleGrammar,
     check_engine,
@@ -163,8 +164,10 @@ class Grammar:
     returned them, an answer form's as the rows the store gained; a refused form is not there), the spec ids of the
     forms on trial (``trial``: empty here, set by ``growth.versions.build_version``), the spec ids of the answer
     forms (``answer_specs``: the reader gates on them; it holds every row an answer form's teach left in the store,
-    a refused form's included), and the sha256 and name of the argument grammar file installed (``argument``,
-    ``argument_name``: None for none)."""
+    a refused form's included), the sha256 and name of the argument grammar file installed (``argument``,
+    ``argument_name``: None for none), the ids of that file's rows (``argument_ids``: a receipt names them apart,
+    ``Reader``'s ``argument_rows``) and their families (``argument_families``, ``argument.families``: what the fold of a
+    kept pick reads a loser's kind and word from); both empty for none."""
 
     hash: str
     runtime: Runtime
@@ -177,6 +180,8 @@ class Grammar:
     answer_specs: frozenset[str] = frozenset()
     argument: str | None = None
     argument_name: str | None = None
+    argument_ids: frozenset[str] = frozenset()
+    argument_families: Mapping[str, Family] = field(default_factory=dict[str, Family])
 
     def categories_for(self, receipt: Receipt) -> tuple[Category, ...]:
         """The categories the form constructions named by ``receipt`` carry (each name mapped to its spec id with the
@@ -202,13 +207,18 @@ class Grammar:
         return tuple(found)
 
     def reader(self) -> Reader:
-        """A new ``Reader`` over this grammar's runtime and answer forms, its receipts carrying this grammar's hash and
-        whether they rest on a construction on trial (``trial``). ``StaleGrammar`` when another grammar was built on
-        the engine since this one, and when an ``entrench`` of it failed after counting (``entrench``)."""
+        """A new ``Reader`` over this grammar's runtime and answer forms, its receipts carrying this grammar's hash,
+        whether they rest on a construction on trial (``trial``) and the argument file's rows apart from the forms
+        (``argument_ids``). ``StaleGrammar`` when another grammar was built on the engine since this one, and when an
+        ``entrench`` of it failed after counting (``entrench``)."""
         _spoiled(self.runtime.store)
         check_engine(self.runtime)
         return Reader(
-            self.runtime, self.hash, answer_specs=self.answer_specs, trial=self.trial
+            self.runtime,
+            self.hash,
+            answer_specs=self.answer_specs,
+            trial=self.trial,
+            argument_rows=self.argument_ids,
         )
 
     def entrench(self, pairs: Iterable[tuple[str, str]]) -> None:
@@ -441,4 +451,10 @@ def build_grammar(
         answer_specs=answer_specs,
         argument=None if installed is None else installed.sha256,
         argument_name=None if installed is None else installed.name,
+        argument_ids=frozenset(
+            row["id"] for row in installed.rows if isinstance(row.get("id"), str)
+        )
+        if installed is not None
+        else frozenset(),
+        argument_families=families(installed.rows) if installed is not None else {},
     )

@@ -65,6 +65,19 @@ function quotation(text, work, passage) {
     el("figcaption", { text: [work, passage].filter(Boolean).join(", ") }));
 }
 
+/* how a record of the group page was read (its activation record's entry, and the grammar's hash): the ids of its
+   constructions (the forms), then the ids of the argument rows read inside them on a line of their own only when there
+   are any (spec 2b), its contributions and the grammar. Opaque ids and counts only, as text. */
+function readAs(entry, grammar) {
+  const argued = entry.argument_constructions || [];
+  return el("dl", {},
+    el("dt", { text: "Constructions" }), el("dd", { text: (entry.constructions || []).join(" ") }),
+    argued.length ? el("dt", { text: "Argument" }) : null,
+    argued.length ? el("dd", { text: argued.join(" ") }) : null,
+    el("dt", { text: "Contributions" }), el("dd", { text: String(entry.contributions) }),
+    el("dt", { text: "Grammar" }), el("dd", { text: grammar }));
+}
+
 /* -- the look: one card, one mark, one way of arriving, one way of waiting (their styles are in page.css) -------- */
 
 /* the seven kinds of statement, in their order; each has a colour of its own (--<kind>, .kind-<kind> in page.css) */

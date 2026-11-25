@@ -183,10 +183,7 @@ function heard(readings) {
 function record(sentence, entry, grammar, readings) {
   const read = el("details", { className: "activation" },
     el("summary", { className: "small", text: "How it was read" }),
-    el("dl", {},
-      el("dt", { text: "Constructions" }), el("dd", { text: (entry.constructions || []).join(" ") }),
-      el("dt", { text: "Contributions" }), el("dd", { text: String(entry.contributions) }),
-      el("dt", { text: "Grammar" }), el("dd", { text: grammar })));
+    readAs(entry, grammar));
   return el("li", {}, el("p", {}, el("span", { className: "heading", text: sentence })), heard(readings || []), read);
 }
 

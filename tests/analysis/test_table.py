@@ -145,6 +145,30 @@ def test_a_confirmed_entry_with_a_proposed_sibling_is_confirmed():
     assert (E, "position", "p2") not in table.columns
 
 
+def test_a_cell_names_its_forms_and_the_argument_rows_read_inside_them_apart():
+    """Spec 2b (the operator's decision of 2026-11-25): a cell's ``constructions`` are the names its receipts give the
+    forms, as before the argument grammar; the argument rows that applied inside a form's slot are the cell's
+    ``argument_constructions``, sorted; a cell whose receipts name none has ()."""
+    argued = replace(
+        entry("position", "it is open"),
+        receipt=Receipt(
+            ("form.p",),
+            "g-test",
+            (0, 1),
+            None,
+            argument_constructions=("op.not.mid", "cx.because"),
+        ),  # fmt: skip
+    )
+    plain = entry("meaning", "a shared computer", names=("form.m",))
+    table = table_of(
+        {"s-1": built("p1", state(E, plain, argued))},
+        {"it is open": "p-open", "a shared computer": "m-shared"},
+    )
+    position, meaning = ("p1", (E, "position", "p-open")), ("p1", (E, "meaning", "m-shared"))  # fmt: skip
+    assert table.constructions == {meaning: ("form.m",), position: ("form.p",)}
+    assert table.argument_constructions == {meaning: (), position: ("cx.because", "op.not.mid")}  # fmt: skip
+
+
 def test_two_reasons_in_one_answer_are_two_cells():
     """One multi-sentence answer gives two reasons under one position: they read different words (their sentences'
     spans do not overlap), so each is a cell and keeps its edge. Confirming one of them later leaves the other

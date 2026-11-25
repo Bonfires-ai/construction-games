@@ -41,8 +41,9 @@ paragraphs on how the group understands the topics, each naming the records it r
    fault raises ``RecheckFault``: no answer.
 
 The activation record (``activation``) holds the grammar hash, the opaque ids of the constructions behind the records
-the answer shows, the number of contributions (distinct cells) they rest on, and per record its reference, its
-construction ids and its contributions (``len(cells)``). It holds no finding id, no row id, no construction name, no
+the answer shows (the forms) and, apart, of the argument rows read inside their slots (spec 2b), the number of
+contributions (distinct cells) they rest on, and per record its reference, its construction ids, its argument rows' ids
+and its contributions (``len(cells)``). It holds no finding id, no row id, no construction name, no
 label and no text. The activation record and the answer are plain JSON (``dataclasses.asdict``): lists, never tuples.
 
 Stated limit: a paragraph is the model's paraphrase of its records and can drift from them (spec, "Amendment,
@@ -197,11 +198,15 @@ def activation(grammar_hash: str, stated: Mapping[str, Finding]) -> dict[str, ob
     return {
         "grammar": grammar_hash,
         "constructions": sorted({c for r in records for c in r.constructions}),
+        "argument_constructions": sorted(
+            {c for r in records for c in r.argument_constructions}
+        ),
         "contributions": len({at for r in records for at in r.cells}),
         "records": [
             {
                 "reference": reference,
                 "constructions": list(r.constructions),
+                "argument_constructions": list(r.argument_constructions),
                 "contributions": r.contributions,
             }
             for reference, r in stated.items()

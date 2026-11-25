@@ -70,9 +70,11 @@ What else is kept. Every place-level count comes with the rows behind it:
 
 Beyond the counts:
 
-* ``constructions``: the construction names on the receipts behind each held cell. An agent's or a reply's entry has
-  none. A name can embed a slug of a person's words: it is private, like the table, and never put in a finding as it
-  is (``findings`` gives opaque ids).
+* ``constructions``: the construction names on the receipts behind each held cell: the forms (``Receipt.constructions``),
+  as before the argument grammar. An agent's or a reply's entry has none. A name can embed a slug of a person's words:
+  it is private, like the table, and never put in a finding as it is (``findings`` gives opaque ids).
+* ``argument_constructions``: apart, the argument grammar's rows that applied inside a form's slot on those receipts
+  (``Receipt.argument_constructions``, spec 2b), each held cell's (none for most).
 * ``shapes``: each position cell's depth and breadth, categorised children or not.
   - Depth is the longest filled chain under it: the position, a reason, the reason's example.
   - Breadth is the number of independent branches: the distinct counted statements of its children (reasons,
@@ -195,6 +197,9 @@ class Table:
     edges: tuple[Edge, ...]
     shapes: dict[At, Shape]
     targets: dict[At, tuple[str, ...]]
+    argument_constructions: dict[At, tuple[str, ...]] = field(
+        default_factory=dict[At, tuple[str, ...]]
+    )
 
     def people(self) -> list[str]:
         """The rows that are persons, sorted."""
@@ -308,6 +313,7 @@ def sessions_of(replays: Mapping[str, Replayed]) -> dict[str, Session]:
 class _Building:
     held: dict[At, Cell] = field(default_factory=dict)
     names: dict[At, set[str]] = field(default_factory=dict)
+    argued: dict[At, set[str]] = field(default_factory=dict)
     spoke: dict[Place, set[str]] = field(default_factory=dict)
     asked: dict[Place, set[str]] = field(default_factory=dict)
     uncategorised: dict[Place, Counter[str]] = field(default_factory=dict)
@@ -340,6 +346,9 @@ def _add(b: _Building, sid: str, session: Session, categorise: Categorise) -> No
             b.held[at] = value
         b.names.setdefault(at, set()).update(
             fill.receipt.constructions if fill.receipt else ()
+        )
+        b.argued.setdefault(at, set()).update(
+            fill.receipt.argument_constructions if fill.receipt else ()
         )
         above = {
             category[parent]
@@ -403,4 +412,7 @@ def build_table(sessions: Mapping[str, Session], categorise: Categorise) -> Tabl
         edges=tuple(sorted(b.edges)),
         shapes={at: _merged(b.shapes[at].values()) for at in sorted(b.shapes)},
         targets={at: tuple(sorted(b.targets[at])) for at in sorted(b.targets)},
+        argument_constructions={
+            at: tuple(sorted(b.argued[at])) for at in sorted(b.held)
+        },
     )

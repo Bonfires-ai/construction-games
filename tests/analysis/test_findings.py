@@ -805,6 +805,34 @@ def test_a_finding_holds_no_interview_text():
     assert {c for f in found for c in f.constructions} <= set(names)
 
 
+def test_a_finding_names_the_argument_rows_of_its_cells_apart_from_their_forms():
+    """Spec 2b: a finding's ``constructions`` are the ids of its cells' form names, as before the argument grammar; the
+    ids of the argument rows read inside them are its ``argument_constructions`` (none where the table has none), and
+    a recheck finds the finding again with both."""
+    from construction_games.analysis.finding import construction_id, make
+
+    at = sorted(TABLE.constructions)[0]
+    table = replace(
+        TABLE,
+        argument_constructions={
+            c: ("cx.reason.mid.because",) for c in TABLE.constructions
+        },
+    )
+    made = make("k", "t", ("x",), {}, table, [at])
+    assert made.constructions == make("k", "t", ("x",), {}, TABLE, [at]).constructions
+    assert made.constructions == tuple(sorted({construction_id(n) for n in TABLE.constructions[at]}))  # fmt: skip
+    assert made.argument_constructions == (construction_id("cx.reason.mid.because"),)
+    assert make("k", "t", ("x",), {}, TABLE, [at]).argument_constructions == ()
+    assert all(f.argument_constructions == () for f in all_findings(TABLE, SEED, CATEGORIES))  # fmt: skip
+    argued = all_findings(table, SEED, CATEGORIES)
+    assert all(
+        f.argument_constructions == made.argument_constructions
+        for f in argued
+        if f.cells
+    )
+    assert all(recheck(f, table, SEED, CATEGORIES) for f in argued)
+
+
 def test_a_finding_rechecks_against_its_table_and_a_tampered_one_does_not():
     """``recheck`` re-runs the finding's kind on the table: every finding as made passes; one with a count, a cell or a
     construction changed fails, and so does any finding against a table that differs where it rests."""
@@ -817,6 +845,8 @@ def test_a_finding_rechecks_against_its_table_and_a_tampered_one_does_not():
     assert not recheck(fewer, TABLE, SEED, CATEGORIES)
     renamed = replace(first, constructions=("cx-000000000000",))
     assert not recheck(renamed, TABLE, SEED, CATEGORIES)
+    argued = replace(first, argument_constructions=("cx-000000000000",))
+    assert not recheck(argued, TABLE, SEED, CATEGORIES)
     view = one(found, "viewpoints:p1,p2,p3")
     assert not recheck(
         replace(view, text_slots={**view.text_slots, "distinct": 1}),

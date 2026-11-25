@@ -14,7 +14,7 @@ import pytest
 
 from construction_games import argument
 from construction_games.agent.harness import argument_row
-from construction_games.argument import STATEMENT_ROOT, table
+from construction_games.argument import STATEMENT_ROOT, families, table
 from construction_games.argument.outline import (
     Clause,
     Mark,
@@ -25,12 +25,16 @@ from construction_games.argument.outline import (
 )
 from construction_games.argument.read import (
     ARGUMENT,
+    FOLD,
+    FOLDS,
     MENU,
     QUESTION,
     WHOLE,
     WHOLE_PATH,
     Kept,
     choices,
+    first_outline,
+    folded,
     load,
     menu,
     option_pairs,
@@ -564,14 +568,123 @@ def test_cut_short_and_no_answer_is_left_unpicked():
     )
 
 
-def test_a_first_reading_the_reader_left_out_is_read_again():
+def test_a_first_reading_the_reader_left_out_is_kept_as_a_cut_short_read():
+    """The grammar's first reading left out by the reader (its walk refused or raised) is left out again at every
+    read, so the statement is kept as a cut-short read is: bare, unpicked, not to be read again (not ``failed``), and
+    counted with the cut-short ones. Nothing is asked."""
     words = "it works"
     for readings in ([_reading(words, "maybe"), _reading(words, "perhaps")], []):
         kept, picker = kept_by(readings, words, 0, first_left_out=True)
         assert picker.calls == []
-        assert kept == Kept(G, bare(words), "first", 0, (), None, (), failed=True)
+        assert kept == Kept(G, bare(words), "first", 0, (), None, (), cut_short=True)
     kept, _ = kept_by([], words, 0, cut_short=True, first_left_out=True)
-    assert (kept.how, kept.cut_short, kept.failed) == ("first", True, True)
+    assert (kept.how, kept.cut_short, kept.failed) == ("first", True, False)
+
+
+ONLY_IF = "It works only if it is open"
+#: "only if" read whole: the longer connective
+ONLY_IF_READ: Walked = (
+    (
+        ("statement", {"text": ONLY_IF}),
+        _relation("condition", "only if", ONLY_IF, "It works", "it is open"),
+    ),
+    (("", R), ("s", "cx.only-if"), ("s/h", "clause"), ("s/d", "clause")),
+)
+#: "if" alone, with "only" read into its head: the same outline but for the connective's word
+IF_READ: Walked = (
+    (
+        ("statement", {"text": ONLY_IF}),
+        _relation("condition", "if", ONLY_IF, "It works only", "it is open"),
+    ),
+    (("", R), ("s", "cx.if"), ("s/h", "clause"), ("s/d", "clause")),
+)
+#: another outline of the same words: a hedge over the statement, then "only if"
+MAYBE_ONLY_IF: Walked = (
+    (
+        ("statement", {"text": ONLY_IF}),
+        (
+            "mark",
+            {
+                "kind": "hedge",
+                "word": "maybe",
+                "clause": ONLY_IF,
+                "scope": ONLY_IF,
+                "rest": "-",
+            },
+        ),  # fmt: skip
+        _relation("condition", "only if", ONLY_IF, "It works", "it is open"),
+    ),
+    (
+        ("", R),
+        ("s", "op.maybe"),
+        ("s/b", "cx.only-if"),
+        ("s/b/h", "clause"),
+        ("s/b/d", "clause"),
+    ),  # fmt: skip
+)
+
+
+def _condition(
+    word: str, kind: str = "condition", clause: str = "it is open"
+) -> Walked:
+    """A made-up reading of ``ONLY_IF`` with one relation of ``kind`` and ``word`` over ``clause``."""
+    return (
+        (
+            ("statement", {"text": ONLY_IF}),
+            _relation(kind, word, ONLY_IF, "It works", clause),
+        ),  # fmt: skip
+        (("", R), ("s", f"cx.{word}"), ("s/h", "clause"), ("s/d", "clause")),
+    )
+
+
+def test_a_connective_read_inside_a_longer_one_is_one_option_showing_the_longer():
+    """Spec 2d (A2): two outlines that differ only in a relation's word, one holding the other's as whole words ("only
+    if" and "if"), of one kind and over one clause, are one option. It shows the outline with the longer connective,
+    whichever the grammar read first, so with nothing else to offer nothing is asked, and that outline is kept."""
+    longer = outline(ONLY_IF, ONLY_IF_READ[0])
+    assert longer != outline(ONLY_IF, IF_READ[0])
+    for readings in ([ONLY_IF_READ, IF_READ], [IF_READ, ONLY_IF_READ]):
+        assert menu(readings, ONLY_IF) == [(longer, (0, 1)), (bare(ONLY_IF), ())]
+        assert first_outline(readings, ONLY_IF) == longer
+        kept, picker = kept_by(readings, ONLY_IF, 0)
+        assert picker.calls == []
+        assert kept == Kept(G, longer, "only", 0, (), None, ())
+        # cut short: kept the same way, unpicked
+        kept, _ = kept_by(readings, ONLY_IF, 0, cut_short=True)
+        assert (kept.outline, kept.how, kept.cut_short) == (longer, "first", True)
+    # not one option: another kind, another clause, or a word not held as whole words
+    for other in (
+        _condition("if", kind="reason"),
+        _condition("if", clause="is open"),
+        _condition("iff"),
+        _condition("unless"),
+    ):
+        assert len(menu([ONLY_IF_READ, other], ONLY_IF)) == 3, other[0][1]
+
+
+def test_a_pick_never_parts_a_connective_from_the_longer_one_it_is_read_inside():
+    """With a third outline to offer, the two are still one option: its pairs are against the third and against
+    keeping the statement whole, never "if" against "only if"; an unanswered question keeps the longer outline."""
+    longer = outline(ONLY_IF, ONLY_IF_READ[0])
+    readings = [IF_READ, MAYBE_ONLY_IF, ONLY_IF_READ]
+    kept, picker = kept_by(readings, ONLY_IF, 0)
+    [(_, _, options)] = picker.calls
+    assert options == [
+        render(longer),
+        render(outline(ONLY_IF, MAYBE_ONLY_IF[0])),
+        WHOLE,
+    ]
+    assert (kept.how, kept.outline, kept.first) == ("picked", longer, True)
+    assert kept.pairs == (("cx.if", "op.maybe"), ("cx.if", "clause"))
+    kept, _ = kept_by(readings, ONLY_IF, 1)
+    assert kept.pairs == (("op.maybe", "cx.if"), ("op.maybe", "clause"))
+    assert not {("cx.if", "cx.only-if"), ("cx.only-if", "cx.if")} & {
+        pair
+        for answer in (0, 1, 2)
+        for pair in kept_by(readings, ONLY_IF, answer)[0].pairs
+    }
+    kept, _ = kept_by(readings, ONLY_IF, None)
+    assert (kept.outline, kept.how, kept.failed) == (longer, "first", True)
 
 
 def _kept(grammar: str, how: str, *pairs_: tuple[str, str]) -> Kept:
@@ -588,12 +701,12 @@ def test_choices_leave_out_what_no_longer_counts_and_other_hashes():
         "unpicked": _kept(G, "first"),
     }
     counting = {"a", "b", "old", "only", "unpicked"}
-    assert choices(kept, counting, G) == [
+    assert choices(kept, counting, G, {}) == [
         ("clause", "cx.if"),
         ("clause", "cx.so"),
         ("cx.but", "cx.because"),
     ]
-    assert choices(kept, set(), G) == []
+    assert choices(kept, set(), G, {}) == []
 
 
 def _pick(
@@ -607,23 +720,21 @@ def test_a_construction_the_picked_reading_uses_does_not_lose_when_the_picks_are
     side the generated filler's, which the store skips); a loser the picked reading does not use still loses; a pick
     of "keep the statement whole" folds as recorded; a pick that no longer counts, or one under another file, folds
     nothing. ``Kept.pairs`` stays the raw record."""
-    from construction_games.argument.read import folded
-
     used = _pick(
         (("", R), ("s", "cx.because"), ("s/d", "op.can")),
         ("cx.because", "op.can"),
         ("cx.because", "clause"),
     )
-    assert folded(used) == (("cx.because", "clause"), ("cx.because", "clause"))
+    assert folded(used, {}) == (("cx.because", "clause"), ("cx.because", "clause"))
     assert used.pairs == (("cx.because", "op.can"), ("cx.because", "clause"))
     unused = _pick((("", R), ("s", "cx.because"), ("s/d", "clause")), ("cx.because", "op.can"))  # fmt: skip
-    assert folded(unused) == (("cx.because", "op.can"),)
+    assert folded(unused, {}) == (("cx.because", "op.can"),)
     whole = _pick(WHOLE_PATH, ("clause", "cx.because"), ("clause", "op.can"))
-    assert folded(whole) == (("clause", "cx.because"), ("clause", "op.can"))
+    assert folded(whole, {}) == (("clause", "cx.because"), ("clause", "op.can"))
     bare_path = _pick(
         (("", R), ("s", "clause")), ("clause", "cx.if")
     )  # the bare reading picked as the whole
-    assert folded(bare_path) == (("clause", "cx.if"),)
+    assert folded(bare_path, {}) == (("clause", "cx.if"),)
     kept = {
         "a-used": used,
         "b-unused": unused,
@@ -636,13 +747,198 @@ def test_a_construction_the_picked_reading_uses_does_not_lose_when_the_picks_are
         ),  # fmt: skip
         "only": Kept(G, bare("x"), "only", 0, (), None, ()),
     }
-    assert choices(kept, {"a-used", "b-unused", "c-whole", "other", "only"}, G) == [
+    assert choices(kept, {"a-used", "b-unused", "c-whole", "other", "only"}, G, {}) == [
         ("cx.because", "clause"),
         ("cx.because", "clause"),
         ("cx.because", "op.can"),
         ("clause", "cx.because"),
         ("clause", "op.can"),
     ]
+
+
+def _row(ident: str, kind: str, word: str, tool: str = "relation") -> dict[str, Any]:
+    """A made-up argument file row as written: its id and a meaning that binds its kind and word to constants."""
+    call = ["relation", "?g", "?k", "?w", "?x", "?h", "?d"] if tool == "relation" else ["mark", "?m", "?k", "?w", "?x", "?b", "?a"]  # fmt: skip
+    return {
+        "id": ident,
+        "unit": "filler",
+        "fills": "clause",
+        "meaning": [
+            ["clause-span", "?x", "?l", "?r"],
+            ["const", "?k", kind],
+            ["const", "?w", word],
+            call,
+        ],
+    }
+
+
+#: a made-up file: two shapes of "if", "unless", "but", a hedge written with a capital, and a root (no family)
+ROWS = (
+    {
+        "id": "root.s",
+        "unit": "root",
+        "meaning": [
+            ["procedure", "?p", "say"],
+            ["seq", "?p", "1", "?st"],
+            ["statement", "?st", "?s"],
+        ],
+    },  # fmt: skip
+    _row("c.if.mid", "condition", "if"),
+    _row("c.if.front", "condition", "if"),
+    _row("c.unless", "condition", "unless"),
+    _row("c.but", "objection", "but"),
+    _row("o.think", "hedge", "I think", tool="mark"),
+    _row("o.think.final", "hedge", "I think", tool="mark"),
+)
+
+
+def test_a_rows_family_is_read_from_the_files_own_row():
+    """A family is (kind, word), lowercased, read from the constants a row's meaning binds its relation's or mark's
+    kind and word to: from the file installed, so the shipped file, the flat fixture and a made-up one work alike. A
+    row whose meaning makes no such call (a root) has none."""
+    assert families(ROWS) == {
+        "c.if.mid": ("condition", "if"),
+        "c.if.front": ("condition", "if"),
+        "c.unless": ("condition", "unless"),
+        "c.but": ("objection", "but"),
+        "o.think": ("hedge", "i think"),
+        "o.think.final": ("hedge", "i think"),
+    }
+    shipped = families(argument.load().rows)
+    assert set(shipped) == {i for i in _ids() if i != STATEMENT_ROOT}
+    assert (
+        shipped["cx.condition.front.if"]
+        == shipped["cx.condition.bare.if"]
+        == ("condition", "if")
+    )
+    assert shipped["cx.objection.mid.comma-but"] == ("objection", "but")
+    assert shipped["op.hedge.i-think.initial"] == ("hedge", "i think")
+    assert shipped["cx.condition.mid.only-if"] == ("condition", "only if")
+    from tests.argument.flat import document
+
+    assert families(document()["rows"]) == shipped
+
+
+def test_a_loser_of_a_family_the_picked_reading_uses_does_not_lose():
+    """Spec 2d (FOLD 3): a loser of the file whose family (kind, word) is a mark's or a relation's of the picked
+    outline, at any depth and compared lowercase, is folded as a win alone, as is a loser on the picked path; a loser
+    of another family loses, and a loser that is no row of the file (a taught one) is its own family: spared only on
+    the path. A pick of "keep the statement whole" folds as recorded. Rule 2 spared the path alone; rule 1 nothing."""
+    assert (FOLD, FOLDS) == (3, (1, 2, 3))
+    fam = families(ROWS)
+    words = "I think it works, but it fails if it is closed"
+    picked = Clause(
+        words,
+        (Mark("hedge", "i think"),),
+        (
+            Relation(
+                "objection",
+                "but",
+                Clause(
+                    "it fails if it is closed",
+                    (),
+                    (Relation("condition", "if", bare("it is closed")),),
+                ),
+            ),
+        ),  # fmt: skip
+    )
+    path = (("", R), ("s", "o.think"), ("s/b", "c.but"), ("s/b/d", "c.if.mid"), ("s/b/d/d", "taught.on-path"))  # fmt: skip
+    raw = (
+        (
+            "c.but",
+            "c.if.front",
+        ),  # the other shape of "if", nested two deep in the picked outline
+        (
+            "c.but",
+            "o.think.final",
+        ),  # the hedge's other shape: "I think" in the file, "i think" in the outline
+        ("c.but", "c.unless"),  # a family the picked reading does not use
+        ("c.but", "taught.elsewhere"),  # no row of the file, not on the path
+        ("c.but", "taught.on-path"),  # no row of the file, on the path
+    )
+    kept = Kept(G, picked, "picked", 3, raw, True, path)
+    spared = folded(kept, fam)
+    assert spared == (
+        ("c.but", "clause"),
+        ("c.but", "clause"),
+        ("c.but", "c.unless"),
+        ("c.but", "taught.elsewhere"),
+        ("c.but", "clause"),
+    )
+    assert folded(kept, fam, 3) == spared
+    assert folded(kept, fam, 2) == (
+        ("c.but", "c.if.front"),
+        ("c.but", "o.think.final"),
+        ("c.but", "c.unless"),
+        ("c.but", "taught.elsewhere"),
+        ("c.but", "clause"),
+    )
+    assert folded(kept, fam, 1) == raw
+    with pytest.raises(ValueError):
+        _ = folded(kept, fam, 4)
+    assert choices({"k": kept}, {"k"}, G, fam) == list(spared)
+    # keep the statement whole: no mark, no relation, a path of the root and the generated filler
+    whole = Kept(G, bare(words), "picked", 3, (("clause", "c.but"), ("clause", "c.if.front")), False, WHOLE_PATH)  # fmt: skip
+    assert folded(whole, fam) == whole.pairs
+
+
+#: ``argument.json`` as 556d32a wrote it (``_dump``), before the family rule: a pick of "if" up front over the same word
+#: read bare, and a statement cut short
+BEFORE_THE_FAMILY_RULE = """{
+ "k-cut": {
+  "grammar": "%(g)s",
+  "outline": {"words": "it works", "marks": [], "relations": []},
+  "how": "first",
+  "offered": 0,
+  "pairs": [],
+  "first": null,
+  "path": [],
+  "cut_short": true,
+  "failed": false
+ },
+ "k-front": {
+  "grammar": "%(g)s",
+  "outline": {
+   "words": "If it is open, it works",
+   "marks": [],
+   "relations": [
+    {"kind": "condition", "word": "if", "clause": {"words": "it is open", "marks": [], "relations": []}}
+   ]
+  },
+  "how": "picked",
+  "offered": 3,
+  "pairs": [["cx.condition.front.if", "cx.condition.bare.if"], ["cx.condition.front.if", "clause"]],
+  "first": true,
+  "path": [["", "arg.statement"], ["s", "cx.condition.front.if"], ["s/d", "clause"], ["s/h", "clause"]],
+  "cut_short": false,
+  "failed": false
+ }
+}
+""" % {"g": G}
+
+
+def test_an_argument_file_written_before_the_family_rule_loads_and_folds_by_it(
+    tmp_path: Path,
+):
+    """A kept pick is never dropped and asked again because the file is older than the code: the file as written
+    before this rule loads whole, and its pick folds by the rule now (the bare "if" is spared, as the picked outline
+    holds "if"), with no question."""
+    _ = (tmp_path / ARGUMENT).write_text(BEFORE_THE_FAMILY_RULE, encoding="utf-8")
+    kept = load(tmp_path)
+    assert set(kept) == {"k-cut", "k-front"}
+    assert kept["k-cut"] == Kept(
+        G, bare("it works"), "first", 0, (), None, (), cut_short=True
+    )
+    front = kept["k-front"]
+    assert (front.how, front.offered, front.first) == ("picked", 3, True)
+    assert front.outline.relations == (Relation("condition", "if", bare("it is open")),)
+    fam = families(argument.load().rows)
+    assert folded(front, fam) == (
+        ("cx.condition.front.if", "clause"),
+        ("cx.condition.front.if", "clause"),
+    )
+    assert folded(front, fam, 2) == front.pairs  # the rule before: the bare "if" lost
+    assert choices(kept, set(kept), G, fam) == list(folded(front, fam))
 
 
 def test_a_torn_file_stands_for_nothing_kept(
@@ -777,9 +1073,121 @@ def test_a_statement_a_form_also_reads_goes_through_the_statement_root(
     [read] = reader.read(words, asked=("condition", "ethereum"))
     assert [e.text for e in read.effects] == ["it is open"]
     kept = read_statement(reader, words, picker, G)
-    assert kept.outline.words == words and kept.how == "picked"
-    assert kept.path[0] == ("", STATEMENT_ROOT)
-    assert all(a == "" or a.startswith("s") for a, _ in kept.path or ())
+    assert (
+        kept.outline.words == words and kept.how == "only"
+    )  # "only if" read whole and inside "if": one option
+    assert reader.argument(words).readings[0][1][0] == ("", STATEMENT_ROOT)
+    assert picker.calls == []
+
+
+@pytest.mark.parametrize("words", ["only if it is open", "It works only if it is open"])
+@pytest.mark.needs_fcg
+def test_a_connective_read_inside_a_longer_one_is_kept_with_no_question_and_no_pair(
+    reader: Reader, picker: Scripted, words: str
+):
+    """Spec 2d (final review I2): the grammar reads "only if" whole and as "if" with "only" in its head, two outlines
+    that differ only in the connective's word. They are one option, shown with the longer connective, so nothing is
+    asked and no pair is kept: "if" is not debited at an "only if" statement."""
+    found = reader.argument(words).readings
+    assert len(found) == 2
+    used = [{cxn for _, cxn in path} for _, path in found]
+    assert any("cx.condition.mid.if" in cxns for cxns in used)
+    assert any(
+        {"cx.condition.mid.only-if", "cx.condition.bare.only-if"} & cxns
+        for cxns in used
+    )
+    kept = read_statement(reader, words, picker, G)
+    assert (kept.how, kept.offered, kept.pairs, kept.first) == ("only", 0, (), None)
+    assert kept.outline == Clause(words, (), (Relation("condition", "only if", bare("it is open")),))  # fmt: skip
+    assert picker.calls == []
+
+
+#: a front-shaped control ("<connective> X, Y"): the review's probe of the bare and front rows of one connective
+FRONT = "As long as the base layer stays neutral, I can live with it"
+
+
+@pytest.mark.needs_fcg
+def test_a_front_shaped_statement_is_put_to_the_picker_with_three_outlines(
+    reader: Reader,
+):
+    """Pinned as the grammar reads it, not changed (final review I2, the probe of a front-shaped statement): "as long
+    as" up front with "can" on the statement; the bare "as long as" taking "X, Y" whole as its condition, "can" in it;
+    and "can" outermost with the bare "as long as" ending its condition in the stray word "I". So such a statement is
+    put to the picker. Picked as the grammar reads it first, the family rule spares the bare "as long as" the raw pairs
+    debit: every pair folds as a win alone."""
+    picker = Scripted(0)
+    kept = read_statement(reader, FRONT, picker, G)
+    [(_, _, options)] = picker.calls
+    can = (Mark("modal", "can"),)
+    assert options == [
+        render(
+            Clause(
+                FRONT,
+                can,
+                (
+                    Relation(
+                        "condition", "as long as", bare("the base layer stays neutral")
+                    ),
+                ),
+            )
+        ),  # fmt: skip
+        render(
+            Clause(
+                FRONT,
+                (),
+                (
+                    Relation(
+                        "condition",
+                        "as long as",
+                        Clause(
+                            "the base layer stays neutral, I can live with it", can, ()
+                        ),
+                    ),
+                ),
+            )
+        ),  # fmt: skip
+        render(
+            Clause(
+                FRONT,
+                can,
+                (
+                    Relation(
+                        "condition",
+                        "as long as",
+                        bare("the base layer stays neutral, I"),
+                    ),
+                ),
+            )
+        ),  # fmt: skip
+        WHOLE,
+    ]
+    assert (kept.how, kept.first, kept.offered) == ("picked", True, 4)
+    bare_row = "cx.condition.bare.as-long-as"
+    assert bare_row in {loser for _, loser in kept.pairs}
+    fam = families(argument.load().rows)
+    assert {loser for _, loser in folded(kept, fam)} == {"clause"}
+
+
+@pytest.mark.needs_fcg
+def test_a_statement_that_opens_with_a_reply_is_read_without_it(
+    reader: Reader, picker: Scripted
+):
+    """An interviewer's note can keep the person's reply ("No, it is decentralized"). Read as written, "No" was a
+    negation of the statement ("not" on the card); it is read without its leading reply, peeled as a turn's is, and
+    every clause is still a span of the statement's words (the page's join holds)."""
+    no, yes = "No, it is decentralized", "Yes, but it is slow"
+    assert len(reader.argument(no).readings) == 1
+    assert read_statement(reader, no, picker, G) == Kept(
+        G, bare(no), "only", 0, (), None, ()
+    )
+    kept = read_statement(reader, yes, picker, G)
+    assert (kept.how, kept.outline) == ("only", Clause(yes, (), (Relation("objection", "but", bare("it is slow")),)))  # fmt: skip
+    for words in (no, yes):
+        for steps, _ in reader.argument(words).readings:
+            assert all(
+                clause.words in words for clause in _clauses(outline(words, steps))
+            )
+    assert picker.calls == []
 
 
 @pytest.mark.needs_fcg

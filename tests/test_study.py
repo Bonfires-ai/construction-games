@@ -335,31 +335,60 @@ def test_readings_argued_under_another_argument_file_or_none_make_the_analysis_d
         _ = offline(tmp_path)
 
 
-def test_pairs_folded_by_another_rule_make_the_analysis_due(
+def test_pairs_folded_by_another_rule_make_the_analysis_due_only_when_the_kept_picks_fold_otherwise(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    """The fold's rule changed (``argument.read.FOLD``: a construction the picked reading itself uses no longer loses):
-    a standing snapshot whose pairs were folded by an earlier rule is due, so the analysis folds them again; one folded
-    by the current rule, or with no pair folded, stands."""
+    """The fold's rule changed (``argument.read.FOLD``). A standing snapshot folded by an earlier rule is due only when
+    a pick kept for the file folds otherwise by the current rule than by the snapshot's (here "if" up front picked over
+    the bare "if": rule 3 spares the bare "if", rules 1 and 2 debit it), or its rule is none; the analysis then folds
+    them again. When every kept pick folds alike, it stands, and the snapshot is written again with the current rule's
+    number and nothing else changed (so the server folds its pairs). One folded by the current rule, or with no pair
+    folded, stands as written."""
     from construction_games import argument
     from construction_games.analysis.snapshot import ArgumentSummary
-    from construction_games.argument.read import FOLD
+    from construction_games.argument.outline import Relation
+    from construction_games.argument.read import FOLD, save as save_arguments
 
     logged(tmp_path, *finished("s-1", "p-1"))
-    summary = ArgumentSummary("argument", argument.load().sha256, 1, 1, 1, 0, 0, (1, 1), (1, 1))  # fmt: skip
-    pairs = (("cx.reason.mid.because", "op.modal.can.mid"),)
+    sha = argument.load().sha256
+    summary = ArgumentSummary("argument", sha, 1, 1, 1, 0, 0, (1, 1), (1, 1))
+    front, plain = "cx.condition.front.if", "cx.condition.bare.if"
+    words = "If it is open, it works"
+    shape = Clause(words, (), (Relation("condition", "if", bare("it is open")),))
+    path = (("", "arg.statement"), ("s", front), ("s/d", "clause"), ("s/h", "clause"))
+    sibling = Kept(sha, shape, "picked", 3, ((front, plain), (front, "clause")), True, path)  # fmt: skip
+    alike = replace(sibling, pairs=((front, "clause"),))  # folds alike by every rule
+    pairs = ((front, plain), (front, "clause"))
 
     def grown(*args: object) -> object:
         raise Ran
 
     monkeypatch.setattr(study, "_grow", grown)
-    for fold, choices, due in ((FOLD, pairs, False), (FOLD - 1, (), False), (FOLD - 1, pairs, True)):  # fmt: skip
-        _ = write(standing_with(argument=summary, choices=choices, fold=fold), tmp_path)  # fmt: skip
+    for picks, fold, choices, due in (
+        ({"k": sibling}, FOLD, pairs, False),
+        ({"k": sibling}, FOLD - 1, (), False),
+        ({"k": sibling}, FOLD - 1, pairs, True),
+        ({"k": sibling}, 1, pairs, True),
+        ({"k": alike}, FOLD - 1, pairs, False),
+        ({"k": alike}, 1, pairs, False),
+        ({"k": alike}, 99, pairs, True),  # no rule of that number
+        (
+            {"k": replace(sibling, grammar="b" * 64)},
+            FOLD - 1,
+            pairs,
+            False,
+        ),  # a pick under another file
+    ):
+        save_arguments(tmp_path, picks)
+        written = standing_with(argument=summary, choices=choices, fold=fold)
+        _ = write(written, tmp_path)
         if due:
             with pytest.raises(Ran):
                 _ = offline(tmp_path)
-        else:
-            assert offline(tmp_path).snapshot is None
+            continue
+        made = offline(tmp_path)
+        assert made.snapshot is None and made.standing == replace(written, fold=FOLD)
+        assert load(tmp_path) == replace(written, fold=FOLD)
 
 
 def report(new_forms: int, new_categories: int) -> BatchReport:
@@ -1695,11 +1724,13 @@ class Arguing:
     """The grammar ``_argue`` runs on, for the record: its argument file, each ``entrench`` with pairs (``Grammar``'s
     does nothing with none) and each read, in the order they came (``events``). Its reader (``reader``) reads no
     reading of any statement, so the grammar's first reading now is the bare one; ``read_statement`` is scripted by
-    ``kept`` (words -> what is kept), and the engine fails on the words in ``failing``."""
+    ``kept`` (words -> what is kept), and the engine fails on the words in ``failing``. Its file's rows have no family
+    (``argument_families``), so a pick's loser is spared only on its path."""
 
     def __init__(self, kept: dict[str, Kept], argument: str | None = ARG) -> None:
         self.argument: str | None = argument
         self.argument_name: str | None = "argument"
+        self.argument_families: dict[str, tuple[str, str]] = {}
         self.kept: dict[str, Kept] = kept
         self.entrenched: list[list[tuple[str, str]]] = []
         self.events: list[str] = []
@@ -1934,6 +1965,91 @@ def test_with_no_argument_file_the_step_reads_nothing(tmp_path: Path, arguing: A
     assert grammar.events == [] and not list(tmp_path.iterdir())
 
 
+def test_two_readings_with_the_same_words_are_read_and_asked_once_in_a_run(
+    tmp_path: Path, arguing: Any
+):
+    """Two counted readings with the same words (two people, or one in two sessions) are read once and asked once in
+    a run; each key keeps its own ``Kept`` (the same pick), and each is folded and counted as a pick of its own."""
+    from construction_games.argument.read import load as load_arguments
+
+    same, other = WORDS_OF["k-new"], WORDS_OF["k-kept"]
+    grammar = arguing({same: _picked(same, ("cx.g", "cx.h")), other: _picked(other, ("cx.a", "cx.b"))})  # fmt: skip
+    made = _argue(grammar, {"k-a": same, "k-b": same, "k-c": other}, tmp_path)
+    assert [e for e in grammar.events if e.startswith("read")] == [f"read {same}", f"read {other}"]  # fmt: skip
+    assert made.kept["k-a"] == made.kept["k-b"] == _picked(same, ("cx.g", "cx.h"))
+    assert set(load_arguments(tmp_path)) == {"k-a", "k-b", "k-c"}
+    assert made.summary is not None and (made.summary.read, made.summary.picked) == (
+        3,
+        3,
+    )
+    assert made.choices == (("cx.g", "cx.h"), ("cx.g", "cx.h"), ("cx.a", "cx.b"))
+    assert [p for given in grammar.entrenched for p in given] == list(made.choices)
+
+
+class _ReadOn:
+    """A grammar for ``_argue`` whose reader is the real ``Reader`` over a stub runtime (``tests.interview``), so the
+    real ``read_statement`` reads through it; under the shipped argument file's hash."""
+
+    def __init__(self, runtime: Any) -> None:
+        from construction_games import argument
+
+        self.argument: str | None = argument.load().sha256
+        self.argument_name: str | None = "argument"
+        self.argument_families: dict[str, tuple[str, str]] = {}
+        self.runtime: Any = runtime
+        self.entrenched: list[list[tuple[str, str]]] = []
+
+    def entrench(self, pairs: Any) -> None:
+        given = list(pairs)
+        if given:
+            self.entrenched.append(given)
+
+    def reader(self) -> Any:
+        from tests.interview.test_reader import reader_of
+
+        return reader_of(self.runtime)
+
+
+def test_a_statement_whose_search_raises_is_kept_bare_and_never_read_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    """A statement whose search raises anything but the engine's error (``ValueError("<words>")``) does not end the
+    analysis and is kept bare as a cut-short read is: not unpicked, so it is no work for the next analysis, which says
+    nothing is new; a second argument step reads nothing. Nothing of the message reaches a log record or the caller."""
+    import logging
+
+    from construction_games.argument.read import load as load_arguments
+    from tests.interview.test_reader import StubRuntime
+
+    words = "the secret words are open"
+    runtime = StubRuntime()
+    runtime.alternatives_error = ValueError(f"answered {words!r}")
+    grammar = _ReadOn(runtime)
+    with caplog.at_level(logging.DEBUG):
+        made = study._argue({"k-1": words}, grammar, NoPicks(), tmp_path)  # pyright: ignore[reportPrivateUsage, reportArgumentType]
+    sha = grammar.argument
+    assert sha is not None
+    assert made.kept == {"k-1": Kept(sha, bare(words), "first", 0, (), None, (), cut_short=True)}  # fmt: skip
+    assert load_arguments(tmp_path) == made.kept
+    summary = made.summary
+    assert summary is not None and (summary.read, summary.cut_short, summary.unpicked, made.unargued) == (1, 1, 0, 0)  # fmt: skip
+    assert all(
+        "secret" not in r.getMessage() and r.exc_info is None for r in caplog.records
+    )
+    assert len(runtime.searched) == 1
+    again = study._argue({"k-1": words}, grammar, NoPicks(), tmp_path)  # pyright: ignore[reportPrivateUsage, reportArgumentType]
+    assert len(runtime.searched) == 1 and again.kept == made.kept  # nothing read again
+    # the analysis that kept it left nothing to do: the next one stands
+    logged(tmp_path, *finished("s-1", "p-1"))
+
+    def grown(*args: object) -> object:
+        raise Ran
+
+    monkeypatch.setattr(study, "_grow", grown)
+    _ = write(standing_with(argument=summary, unargued=made.unargued), tmp_path)
+    assert offline(tmp_path).snapshot is None
+
+
 # -- the argument step on the engine (``needs_fcg``): its own engine, on a port no other test package uses ----------
 
 STUDY_PORT = 9775
@@ -2063,9 +2179,10 @@ def _clause_of(snapshot: Snapshot, part: str) -> str:
 def test_the_first_analysis_reads_every_counted_statement_and_the_second_reads_none(
     study_engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    """The first analysis after the argument grammar lands reads every counted statement's argument once, asks the
-    picker only for the three the grammar reads two ways, and reads each pick once more for "now"; the analysis after
-    it has nothing new to read: the snapshot stands, nothing is asked and nothing is read on the engine."""
+    """The first analysis after the argument grammar lands reads every counted statement's argument once (a wording
+    two statements share, once for both), asks the picker only for the three the grammar reads two ways, and reads
+    each pick once more for "now"; the analysis after it has nothing new to read: the snapshot stands, nothing is asked
+    and nothing is read on the engine."""
     from construction_games.argument.read import load as load_arguments
 
     argued_sessions(tmp_path)
@@ -2083,7 +2200,10 @@ def test_the_first_analysis_reads_every_counted_statement_and_the_second_reads_n
     assert {r.argument for r in snap.readings if r.words == "too slow"} == {
         bare("too slow")
     }
-    assert len(reads.words) == 6 + 3  # each statement once, then each pick once more
+    # each wording once (the three people's "too slow" is one, read and kept for each of the three), then each pick
+    # once more
+    assert len(reads.words) == 4 + 3
+    assert sorted(reads.words[:4]) == sorted({r.words for r in snap.readings})
     assert "Reading the argument of 6 statements." in lines
     assert snap.choices and all(
         isinstance(w, str) and isinstance(lo, str) for w, lo in snap.choices
@@ -2231,14 +2351,16 @@ def test_a_statement_rejected_at_its_member_check_gives_no_pair_and_is_in_no_fig
     kept = load_arguments(tmp_path)
     assert kept[rejected] == gone  # kept in the file, left out of every figure
     sha = argument.load().sha256
-    without = choices(kept, frozenset(counted), sha)
+    fam = argument.families(argument.load().rows)
+    without = choices(kept, frozenset(counted), sha, fam)
     assert folded.pairs[0] == without and snap.choices == tuple(without)
-    assert without != choices(kept, frozenset({*counted, rejected}), sha)
+    assert without != choices(kept, frozenset({*counted, rejected}), sha, fam)
 
 
-def _without_the_argument(snapshot: Snapshot, names: bool) -> Snapshot:
-    """``snapshot`` with its made stamps blanked, its argument fields emptied, and, when ``names`` is False, the
-    construction names of its table and findings too."""
+def _without_the_argument(snapshot: Snapshot) -> Snapshot:
+    """``snapshot`` with its made stamps blanked and its argument fields emptied: the readings' arguments, the summary,
+    the pairs, and the argument rows its table and findings name apart from the forms (``argument_constructions``).
+    The forms' construction names (``constructions``) are kept, to be compared strictly."""
     return replace(
         snapshot,
         made="",
@@ -2247,11 +2369,9 @@ def _without_the_argument(snapshot: Snapshot, names: bool) -> Snapshot:
         argument=None,
         unargued=0,
         choices=(),
-        table=snapshot.table if names else replace(snapshot.table, constructions={}),
-        findings=snapshot.findings
-        if names
-        else tuple(
-            replace(f, constructions=()) for f in snapshot.findings
+        table=replace(snapshot.table, argument_constructions={}),
+        findings=tuple(
+            replace(f, argument_constructions=()) for f in snapshot.findings
         ),  # fmt: skip
     )
 
@@ -2277,10 +2397,10 @@ def test_the_view_the_table_and_the_codes_are_what_they_were(
 ):
     """The same sessions analysed with the argument file installed and with none (the hook: ``study.build_version``
     given ``argument=None``) give the same snapshot (rows, cells, the view's readings and their words, the findings,
-    what each version read) and the same codes, but for the argument fields and the construction names: a receipt
-    names every construction that applied, and with the file installed that holds the argument rows that read inside
-    a form's clause slot (spec 2b; "nothing moved" is state, about, words, status and member-check answers). So the
-    table's construction names per cell, and the findings' construction ids, gain those rows' and nothing else."""
+    what each version read, the table's and the findings' construction names, strictly) and the same codes, but for
+    the argument fields: a receipt names the forms in ``constructions`` as before and the argument rows that read inside
+    a form's clause slot apart (spec 2b, the operator's decision of 2026-11-25). So the table's and the findings'
+    ``argument_constructions`` hold rows of the argument file and nothing else, and none without the file."""
     from construction_games.analysis.finding import construction_id
     from construction_games.argument import table as argument_table
     from memory_kernel.runtime.constructions import spec_id
@@ -2292,24 +2412,28 @@ def test_the_view_the_table_and_the_codes_are_what_they_were(
 
     with_file, without = _two_analyses(tmp_path, study_engine, monkeypatch, none)
     assert without.argument is None and with_file.argument is not None
-    assert _without_the_argument(with_file, names=False) == _without_the_argument(
-        without, names=False
-    )
-    rows = {row["id"] for row in argument_table.rows()}
-    extra: set[str] = set()
-    assert with_file.table.constructions.keys() == without.table.constructions.keys()
-    for at, names in with_file.table.constructions.items():
-        plain = set(without.table.constructions[at])
-        assert plain <= set(names)
-        extra |= set(names) - plain
+    assert _without_the_argument(with_file) == _without_the_argument(without)
     assert (
-        extra and {spec_id(n) for n in extra} <= rows
-    )  # the difference is present, and it is the file's rows
-    for found, plain in zip(with_file.findings, without.findings, strict=True):
-        assert set(plain.constructions) <= set(found.constructions)
-        assert set(found.constructions) - set(plain.constructions) <= {
-            construction_id(n) for n in extra
-        }
+        with_file.table.constructions == without.table.constructions
+    )  # the forms' names, strictly
+    assert [f.constructions for f in with_file.findings] == [f.constructions for f in without.findings]  # fmt: skip
+    rows = {row["id"] for row in argument_table.rows()}
+    argued = {
+        n for names in with_file.table.argument_constructions.values() for n in names
+    }
+    assert (
+        argued and {spec_id(n) for n in argued} <= rows
+    )  # present, and the file's rows alone
+    assert not any(spec_id(n) in rows for names in with_file.table.constructions.values() for n in names)  # fmt: skip
+    assert (
+        with_file.table.argument_constructions.keys()
+        == with_file.table.constructions.keys()
+    )
+    assert not any(without.table.argument_constructions.values())
+    ids = {construction_id(n) for n in argued}
+    assert any(f.argument_constructions for f in with_file.findings)
+    assert all(set(f.argument_constructions) <= ids for f in with_file.findings)
+    assert not any(f.argument_constructions for f in without.findings)
 
 
 @pytest.mark.needs_fcg
@@ -2328,9 +2452,7 @@ def test_the_argument_step_changes_nothing_that_was_there_before_it(
     assert {r.argument for r in without.readings} == {None} and all(
         r.argument for r in with_step.readings
     )
-    assert _without_the_argument(with_step, names=True) == _without_the_argument(
-        without, names=True
-    )
+    assert _without_the_argument(with_step) == _without_the_argument(without)
     assert with_step.table == without.table and with_step.findings == without.findings
 
 
@@ -2378,11 +2500,15 @@ def test_the_report_prints_the_two_lines(
 def test_pairs_folded_by_an_earlier_rule_are_folded_again_with_no_question(
     study_engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    """An analysis whose snapshot carries the pairs an earlier rule folded (every loser losing: the raw pairs of the
-    picks) is due though nothing else is new. It folds the kept picks by the current rule (a construction the picked
-    reading itself uses does not lose), asks the picker nothing, reads on the engine only each pick once more, and says
-    "now" as measured again; the analysis after it stands, on an engine any use of which fails."""
-    from construction_games.argument.read import FOLD, choices
+    """An analysis whose snapshot carries the pairs rule 1 folded (every loser losing: the raw pairs of the picks) is
+    due though nothing else is new, as the kept picks fold otherwise now. It folds them by the current rule (a
+    construction the picked reading itself uses does not lose, nor one of a family it uses), asks the picker nothing (no
+    question of any kind: no argument, no category, no sentiment), reads on the engine only each pick once more, and
+    says "now" as measured again; the analysis after it stands, on an engine any use of which fails. A snapshot of rule
+    2's pairs stands with no analysis on these picks, which rules 2 and 3 fold alike: its rule's number alone is
+    brought up to date."""
+    from construction_games import argument
+    from construction_games.argument.read import FOLD, choices, folded
     from construction_games.argument.read import load as load_arguments
 
     argued_sessions(tmp_path)
@@ -2392,23 +2518,29 @@ def test_pairs_folded_by_an_earlier_rule_are_folded_again_with_no_question(
     assert snap is not None and snap.argument is not None and snap.fold == FOLD
     kept = load_arguments(tmp_path)
     sha = snap.argument.sha256
-    raw = tuple(
-        pair
-        for at in sorted(kept)
-        if kept[at].grammar == sha and kept[at].how == "picked"
-        for pair in kept[at].pairs
-    )
-    spared = tuple(choices(kept, frozenset(kept), sha))
+    fam = argument.families(argument.load().rows)
+    picks = [kept[at] for at in sorted(kept) if kept[at].grammar == sha and kept[at].how == "picked"]  # fmt: skip
+    raw = tuple(pair for k in picks for pair in k.pairs)
+    spared = tuple(choices(kept, frozenset(kept), sha, fam))
     assert (
         snap.choices == spared != raw
     )  # the rule spares a loser on a picked path here
-    earlier = replace(snap, choices=raw, fold=FOLD - 1, argument=replace(snap.argument, first_now=(0, 3)))  # fmt: skip
+    # rule 2 (the path alone) folds these picks as rule 3 does: a snapshot of its pairs stands, relabelled
+    assert all(folded(k, fam, 2) == folded(k, fam) for k in picks)
+    by_two = replace(snap, fold=2)
+    _ = write(by_two, tmp_path)
+    stands = argued_analysis(tmp_path, UntouchableEngine(), picker)
+    assert stands.snapshot is None and stands.standing == snap == load(tmp_path)
+    earlier = replace(snap, choices=raw, fold=1, argument=replace(snap.argument, first_now=(0, 3)))  # fmt: skip
     _ = write(earlier, tmp_path)
-    asked, read = len(picker.argued), len(reads.words)
+    asked, coded, read = len(picker.argued), picker.others, len(reads.words)
     again = argued_analysis(tmp_path, study_engine, picker)
     redone = again.snapshot
     assert redone is not None and redone.argument is not None
-    assert len(picker.argued) == asked  # no question
+    assert (len(picker.argued), picker.others) == (
+        asked,
+        coded,
+    )  # no question of any kind
     assert (
         len(reads.words) - read == redone.argument.picked == 3
     )  # each pick read once more, nothing else
