@@ -12,32 +12,36 @@
 <style>
 /* the group's page is one surface: the graph of the ideas the group holds, and one panel. Under 1000 px, down the
    page in the order it is written: the question box, the graph as an indented list of its nodes, the panel. */
-.page.group { gap: 14px; }
+/* each part one column no wider than its box, whatever a line in it holds: the page never scrolls sideways */
+.page.group { gap: 14px; grid-template-columns: minmax(0, 1fr); }
 .asking { display: flex; gap: 8px; align-items: flex-end; }
 .ask-label { align-self: center; font-weight: 650; }
-.graph-pane { min-width: 0; padding: 12px; border: 1px solid var(--line); display: grid; gap: 12px; align-content: start; }
+.graph-pane {
+  min-width: 0; padding: 12px; border: 1px solid var(--line);
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-content: start;
+}
 .stage { position: relative; min-width: 0; }
 .stage .topic + .topic { margin-top: 20px; }
-.stage .tree { margin-top: 8px; gap: 6px; }
+.stage .tree { margin-top: 8px; gap: 6px; grid-template-columns: minmax(0, 1fr); }
+.stage .tree > li { min-width: 0; }
 .stage .links { display: none; }
-/* in the list, under a node, a line for each other parent it is held under, which selects that parent */
-.also-under {
-  display: block; margin: 4px 0 0 14px; padding: 4px 10px; font-size: .8rem;
-  white-space: normal; text-align: left; overflow-wrap: anywhere;
-}
+/* in the list, under a node, a line for each other parent it is held under, which selects that parent. It is a quiet
+   button, which page.css keeps on one line: this rule outranks that one (button.quiet), so a long label wraps. */
+.also-under { display: block; margin: 4px 0 0 14px; font-size: .8rem; }
+button.quiet.also-under { padding: 4px 10px; white-space: normal; text-align: left; overflow-wrap: anywhere; }
 .panel {
   min-width: 0; padding: 12px 14px; border: 1px solid var(--line); background: var(--panel);
-  display: grid; gap: 16px; align-content: start;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: start;
 }
 .intro p { color: var(--soft); }
-.readings, .answer { display: grid; gap: 18px; min-width: 0; }
+.readings, .answer { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; min-width: 0; }
 .readings .also { display: flex; flex-wrap: wrap; gap: 4px 8px; }
 .readings .also .also-under { display: inline-block; margin: 0; }
 .said { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; }
 .said .card > .tag { justify-self: start; }
 .more { margin-top: 6px; }
-/* a paragraph of the account and its records beneath it. The parts a hand-drawn mark is drawn on are positioned: the
-   mark is placed against them and moves with them. */
+/* a paragraph of the account and its records beneath it, closed until asked for at every width. The parts a
+   hand-drawn mark is drawn on are positioned: the mark is placed against them and moves with them. */
 .para { display: grid; gap: 8px; position: relative; }
 .para > .account { display: grid; min-width: 0; position: relative; }
 .para > .records { min-width: 0; margin-top: 2px; }
@@ -49,8 +53,7 @@
 .counted { margin-top: 10px; }
 /* two panes (the script holds the same query): under the bar the page is as tall as the screen, the graph's pane at
    the left, its frame scrolling both ways, its nodes placed by the script and its curves behind them; at the right
-   the question box, then the panel, which scrolls under it and so stays in view. A paragraph's records are always
-   open there, their control not shown. */
+   the question box, then the panel, which scrolls under it and so stays in view (and is then a tab stop). */
 @media (min-width: 1000px) {
   body { display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; }
   .page.group {
@@ -67,8 +70,6 @@
   .stage .topic-head, .graph .stage .tree > li { position: absolute; }
   .graph .stage .tree > li { width: var(--node-width); padding-left: 0; }
   .stage .also-under { display: none; }
-  .records > summary { display: none; }
-  .records ol { margin-top: 0; }
 }
 </style>
 </head>
@@ -131,10 +132,8 @@ const LIT_WORD = ", the answer rests on it";
 const NOTHING_YET = "Nothing has been sorted into ideas yet.";
 const WRITING = "The group's agent is writing";
 let busy = false;
-/* the answer shown: each paragraph's set of records with the person's own choice of open or not; its quotations'
-   highlights; the marks drawn while a paragraph or a record is pointed at or focused; its records, each with its
-   place in the answer, its element, its set and the nodes it counts */
-let shelves = [];
+/* the answer shown: its quotations' highlights; the marks drawn while a paragraph or a record is pointed at or
+   focused; its records, each with its place in the answer, its element, its set (shelf) and the nodes it counts */
 let highlights = [];
 let links = [];
 let recorded = [];
@@ -170,9 +169,18 @@ function showNotice(text) {
   notify(byId("notice"), text || "");
 }
 
-/* the panel's title line: what the panel shows, in plain words that decode as they arrive */
+/* the panel's title line: what the panel shows, in plain words that decode as they arrive; words it shows already
+   are left as they are (a lit node pressed shows the answer under the same question) */
 function title(text) {
-  decode(byId("panel-words"), text);
+  const words = byId("panel-words");
+  if (!shows(words, text)) decode(words, text);
+}
+
+/* at 1000 px and over the panel scrolls in itself: a tab stop, so that a keyboard can scroll it whatever it holds
+   (readings alone hold nothing that takes the focus); under it, it is in the page's flow, and no tab stop */
+function paneled() {
+  if (WIDE.matches) byId("panel").setAttribute("tabindex", "0");
+  else byId("panel").removeAttribute("tabindex");
 }
 
 /* the line of the analysis, in the bar: when it was made and how many people it covers */
@@ -325,15 +333,8 @@ function record(sentence, entry, grammar, readings) {
   return el("li", {}, el("p", {}, el("span", { className: "heading", text: sentence })), heard(readings || []), read);
 }
 
-/* a paragraph's set of records open as the width wants: always at 1000 px and over (its control is not shown there),
-   else as the person left it */
-function placed(shelf) {
-  shelf.shown.open = WIDE.matches || shelf.chosen;
-}
-
-/* the records of some references, the fixed line of what the numbers count under them; each record kept with its
-   place in the answer and the nodes it counts. What the person chose is what they did while the control was shown
-   (under 1000 px), so that crossing the width loses nothing. */
+/* the records of some references, closed until asked for, the fixed line of what the numbers count under them;
+   each record kept with its place in the answer, its set and the nodes it counts */
 function records(answer, references) {
   const entries = answer.activation.records || [];
   const listed = [];
@@ -346,18 +347,13 @@ function records(answer, references) {
     listed.push({ at, item, nodes: new Set((Array.isArray(counts) ? counts : []).filter((id) => typeof id === "string")) });
     return item;
   });
-  /* the records' name: their summary's words, and the list's own name, which it keeps at 1000 px and over, where the
-     summary is not shown */
+  /* the records' name: their summary's words, and the list's own name */
   const named = references.length === 1 ? "The record it rests on" : "The " + references.length + " records it rests on";
   const shown = el("details", { className: "records" },
     el("summary", { className: "small", text: named }),
     el("ol", { attrs: { "aria-label": named } }, ...items),
     el("p", { className: "counted soft small", text: answer.counted }));
-  const shelf = { shown, chosen: false };
-  shown.addEventListener("toggle", () => { if (!WIDE.matches) shelf.chosen = shown.open; });
-  shelves.push(shelf);
-  placed(shelf);
-  for (const one of listed) recorded.push({ ...one, shelf });
+  for (const one of listed) recorded.push({ ...one, shelf: shown });
   return shown;
 }
 
@@ -370,7 +366,7 @@ function paragraph(answer, given) {
   const account = el("div", { className: "account" }, text,
     ...given.quotations.map((quoted) => quotation(quoted.text, quoted.work, quoted.passage)));
   const shelf = records(answer, given.references);
-  const mine = recorded.filter((one) => one.shelf.shown === shelf);
+  const mine = recorded.filter((one) => one.shelf === shelf);
   const bracket = held(text, "bracket");
   for (const one of mine) linking(one.item, [bracket, nodesHeld(one.nodes)]);
   const headings = mine.map((one) => one.item.querySelector(".heading"));
@@ -441,7 +437,6 @@ function cleared() {
   for (const link of links) link.drop();
   highlights = [];
   links = [];
-  shelves = [];
   recorded = [];
   marking.clear();
   shownAnswer = null;
@@ -458,6 +453,7 @@ function answered(data, asked) {
   analysedLine(data.analysed);
   press(null);
   view("answer");
+  title(asked);
   byId("answer").replaceChildren(...render(data));
   for (const quote of byId("answer").querySelectorAll(".quotation blockquote > .quoted")) highlight(quote);
   light(lit(data.nodes));
@@ -573,13 +569,12 @@ function showReadings(node) {
   toPanel();
 }
 
-/* the record of the answer that counts the node of id brought into view (opened where its set is closed, and
-   outlined); false when no record counts it */
+/* the record of the answer that counts the node of id brought into view (its set opened, and it outlined); false
+   when no record counts it */
 function bringRecord(id) {
   const found = recorded.find((one) => one.nodes.has(id));
   if (!found) return false;
-  found.shelf.chosen = true;
-  placed(found.shelf);
+  found.shelf.open = true;
   for (const one of recorded) one.item.classList.toggle("found", one === found);
   found.item.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
   return true;
@@ -715,8 +710,10 @@ function drawGraph(data) {
 
 /* the graph laid out at 1000 px and over: each topic's head, then its nodes, a node's column its depth and its top
    tidy's (page.js), a curve from each to the parent it is drawn under (at the topic's level, from the topic's head)
-   and a dashed one from each other parent. Under 1000 px nothing is placed: the list is the page's flow. */
+   and a dashed one from each other parent. Under 1000 px nothing is placed: the list is the page's flow. Nothing is
+   laid out before the graph is drawn (a font, a resize or the width crossing 1000 px can ask for it sooner). */
 function layout() {
+  if (!sections.length) return;
   const stage = byId("stage");
   const parts = [...sections.map((section) => section.head), ...[...drawnNodes.values()].map((node) => node.item)];
   if (!WIDE.matches) {
@@ -780,17 +777,18 @@ function layout() {
   }
 }
 
-/* laid out again at most once a frame, however often the window is resized, and when the width crosses 1000 px or a
-   font arrives */
+/* laid out again at most once a frame, however often the window is resized, and when the width crosses 1000 px (the
+   panel then a tab stop or not) or a font arrives */
 let laying = 0;
 function relayout() {
   if (!laying) laying = requestAnimationFrame(() => { laying = 0; layout(); });
 }
 window.addEventListener("resize", relayout);
 WIDE.addEventListener("change", () => {
-  for (const shelf of shelves) placed(shelf);
+  paneled();
   layout();
 });
+paneled();
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(relayout);
 
 /* the graph, asked for once as the page loads: drawn when the reply holds it; else the notice it gives (nothing

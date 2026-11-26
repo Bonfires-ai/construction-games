@@ -959,16 +959,17 @@ test("the spinner is cli-spinners 3.4.0's line, its interval and frames", () => 
 
 // the decode effect (page.js: decode) over a stand-in for Glitched Writer
 
-/* a Glitched Writer stand-in that records what it was asked. Its writer writes through textContent, as the library
-   does with html and letterize off; it finishes at once (done), never (never), or keeps writing glyphs on every
-   frame of the clock until it is paused, and once more on the frame after (stray: the library's last frame). */
+/* a Glitched Writer stand-in that records what it was asked, and what its element showed when it was made (began).
+   Its writer writes through textContent, as the library does with html and letterize off; it finishes at once
+   (done), never (never), or keeps writing glyphs on every frame of the clock until it is paused, and once more on the
+   frame after (stray: the library's last frame). */
 function writerLike(time, { mode = "done" } = {}) {
   const made = [];
   return {
     made,
     create(node, options) {
       const writer = {
-        node, options, paused: false, asked: [],
+        node, options, paused: false, asked: [], began: node.textContent,
         write(text) {
           writer.asked.push(text);
           if (mode === "done") { node.textContent = text; return Promise.resolve({ status: "SUCCESS" }); }
@@ -1017,10 +1018,13 @@ test("the library writes text, not markup, as glyphs of the text's own shape tha
   const glitch = writerLike(time);
   const { context } = load({ glitch, time });
   const node = new Element("span");
+  node.textContent = "before";
   const markup = "<img src=x onerror=alert(1)></script> 2 of 3";
   const done = context.decode(node, markup);
-  // at once: the text's shape, each letter and digit a glyph, everything else as it is (nothing moves)
-  const shaped = node.textContent;
+  assert.equal(node.textContent, "before");  // nothing changes until its turn
+  await time.tick(0);
+  // at its turn: the text's shape, each letter and digit a glyph, everything else as it is (nothing moves)
+  const shaped = glitch.made[0].began;
   assert.equal(shaped.length, markup.length);
   assert.notEqual(shaped, markup);
   [...markup].forEach((char, at) => {
@@ -1060,18 +1064,73 @@ test("a decode ends within 600 ms whatever the library does, its own last frame 
   }
 });
 
-test("a decode asked to wait waits at most 400 ms, and still ends within 600 ms of beginning", async () => {
+test("a decode asked to wait leaves its text as it is until its turn, and still ends within 600 ms of the call", async () => {
   const time = clock();
   const glitch = writerLike(time, { mode: "never" });
-  const { context } = load({ glitch, time });
+  const { context, read } = load({ glitch, time });
+  const wait = read("DECODE_WAIT");
+  assert.ok(wait > 0 && wait <= 200);
   const node = new Element("span");
+  node.textContent = "a village grid";
   context.decode(node, "a village grid", 5000);
-  await time.tick(399);
+  await time.tick(wait - 1);
   assert.equal(glitch.made.length, 0);
+  assert.equal(node.textContent, "a village grid");  // readable until its turn
   await time.tick(1);
   assert.equal(glitch.made.length, 1);
-  await time.tick(600);
+  assert.notEqual(glitch.made[0].began, "a village grid");  // its turn: glyphs of its shape
+  assert.equal(glitch.made[0].began.length, "a village grid".length);
+  await time.tick(600 - wait);  // 600 ms from the call, the wait included
   assert.equal(node.textContent, "a village grid");
+});
+
+test("a whole wave of labels decoded together has every text back within 600 ms of the call", async () => {
+  for (const mode of ["never", "stray"]) {
+    const time = clock();
+    const glitch = writerLike(time, { mode });
+    const { context, read } = load({ glitch, time });
+    const wait = read("DECODE_WAIT");
+    const labels = ["a shared ledger", "keep data local", "communities decide", "trust no one", "a village grid"];
+    const nodes = labels.map((label) => {
+      const node = new Element("span");
+      node.textContent = label;
+      return node;
+    });
+    // as the graph draws them: one after another within the wait (and one asked to wait far too long)
+    nodes.forEach((node, at) => context.decode(node, labels[at], at === 4 ? 5000 : Math.round(wait * at / 3)));
+    await time.tick(600);
+    assert.deepEqual(nodes.map((node) => node.textContent), labels, mode);
+    assert.ok(glitch.made.every((writer) => writer.paused), mode);
+    await time.tick(1000);
+    assert.deepEqual(nodes.map((node) => node.textContent), labels, mode);
+  }
+});
+
+test("a decode that stops another still ends within 600 ms of its call", async () => {
+  const time = clock();
+  const glitch = writerLike(time, { mode: "stray" });
+  const { context } = load({ glitch, time });
+  const node = new Element("span");
+  context.decode(node, "the first title");
+  await time.tick(100);
+  context.decode(node, "second");
+  await time.tick(600);
+  assert.equal(node.textContent, "second");
+  await time.tick(1000);
+  assert.equal(node.textContent, "second");
+});
+
+test("shows: an element already showing a text, with no decode under way in it", async () => {
+  const time = clock();
+  const { context } = load({ glitch: writerLike(time, { mode: "never" }), time });
+  const node = new Element("span");
+  node.textContent = "where do people stand";
+  assert.equal(context.shows(node, "where do people stand"), true);
+  assert.equal(context.shows(node, "something else"), false);
+  context.decode(node, "where do people stand");  // under way, even to the same words
+  assert.equal(context.shows(node, "where do people stand"), false);
+  await time.tick(600);
+  assert.equal(context.shows(node, "where do people stand"), true);
 });
 
 test("a second decode of one element stops the first, and its text is the one that stays", async () => {
@@ -1108,9 +1167,11 @@ test("of three decodes of one element in quick turn, the last is the one that st
   assert.equal(node.textContent, "second");
   context.GlitchedWriter = writerLike(time, { mode: "never" });
   context.decode(node, "third");
-  await time.tick(34);  // the frames the first two waited for have come, and written nothing over the third
+  await time.tick(34);  // the frames the first two waited for have come, and written nothing over the second
+  assert.equal(node.textContent, "second");
+  await time.tick(6);  // the third's turn: glyphs of its shape
   assert.equal(node.textContent.length, 5);
-  assert.ok(!["second", "the first title"].includes(node.textContent));
+  assert.ok(!["second", "the first title", "third"].includes(node.textContent));
   await time.tick(2000);
   assert.equal(node.textContent, "third");
 });

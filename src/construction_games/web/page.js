@@ -481,22 +481,24 @@ const SPINNER = { interval: 130, frames: ["-", "\\", "|", "/"] };
 
 /* the decode effect: short plain text (a node's label, a title line, a notice) arriving as glyphs that settle into
    it, by Glitched Writer (vendor/glitched-writer.js, the global GlitchedWriter), never on a person's words or the
-   account's paragraphs. The glyphs are letters, digits and signs that break a line no differently from a letter, and
-   the text first stands as glyphs of its own shape (each letter and digit a glyph, everything else as it is): in a
-   monospace face it takes the room the text will take, so nothing moves. No ghost letters (they would change its
-   length), html and letterize off (the library then writes with textContent alone). */
+   account's paragraphs. The glyphs are letters, digits and signs that break a line no differently from a letter. At
+   its turn the text first stands as glyphs of its own shape (each letter and digit a glyph, everything else as it
+   is): in a monospace face it takes the room the text will take, so nothing moves; until then it is left as it is.
+   No ghost letters (they would change its length), html and letterize off (the library then writes with textContent
+   alone). The library's timings end by about 300 ms of a writer's start. */
 const DECODE_GLYPHS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#@&*=^_~<>";
 const DECODE = {
-  steps: [2, 4], interval: [30, 60], delay: [0, 160], changeChance: 0.9, ghostChance: 0, maxGhosts: 0,
+  steps: [2, 4], interval: [25, 50], delay: [0, 100], changeChance: 0.9, ghostChance: 0, maxGhosts: 0,
   oneAtATime: 0, glyphs: DECODE_GLYPHS, glyphsFromText: false, fillSpace: false, mode: "matching", html: false,
   letterize: false, endless: false, fps: 60,
 };
-/* a decode ends within DECODE_TIME of beginning, whatever the library does: it is stopped short of it, and the text
-   written on the frame after the writer's last (a writer stopped writes its glyphs once more, on its next frame). A
-   decode asked to wait (labels drawn together begin one after another) waits DECODE_WAIT at most. */
+/* a decode ends within DECODE_TIME of its call, its wait included, whatever the library does (what a reader waits
+   for): it is stopped DECODE_STOP after the call, and the text written on the frame after the writer's last (a writer
+   stopped writes its glyphs once more, on its next frame). A decode asked to wait (labels drawn together begin one
+   after another) waits DECODE_WAIT at most, so that every writer has most of its time. */
 const DECODE_TIME = 600;
 const DECODE_STOP = 540;
-const DECODE_WAIT = 400;
+const DECODE_WAIT = 150;
 /* the longest text the effect is for: a longer one (a long question in a title line) is written at once */
 const DECODE_LONGEST = 120;
 /* the decode under way in each element, so that a second one stops it */
@@ -513,11 +515,16 @@ function scrambled(text) {
   return text.replace(/[A-Za-z0-9]/g, (found, at) => DECODE_GLYPHS[(at * 7 + 3) % DECODE_GLYPHS.length]);
 }
 
-/* text written into node with the decode effect, after wait ms (at most DECODE_WAIT); a promise that settles once the
-   text is there. Written at once, with textContent, when the library is absent, when the reader asks for less motion,
-   when node holds an element (the effect is for an element of plain text alone) or when the text is longer than
-   DECODE_LONGEST (it is for short text). A second decode of the same element stops the first; its text is the one
-   that stays. */
+/* true when node shows text already and no decode is under way in it: writing it again would change nothing */
+function shows(node, text) {
+  return !DECODING.has(node) && node.textContent === String(text);
+}
+
+/* text written into node with the decode effect, its turn after wait ms (at most DECODE_WAIT; node left as it is
+   until then); a promise that settles once the text is there, within DECODE_TIME of the call. Written at once, with
+   textContent, when the library is absent, when the reader asks for less motion, when node holds an element (the
+   effect is for an element of plain text alone) or when the text is longer than DECODE_LONGEST (it is for short
+   text). A second decode of the same element stops the first; its text is the one that stays. */
 function decode(node, text, wait) {
   const goal = text === undefined || text === null ? "" : String(text);
   const before = DECODING.get(node);
@@ -541,7 +548,6 @@ function decode(node, text, wait) {
       done();
     })));
   }
-  node.textContent = scrambled(goal);
   /* after a stopped writer, its last frame first */
   const begin = Math.max(before ? 40 : 0, Math.min(DECODE_WAIT, Number(wait) > 0 ? Number(wait) : 0));
   return new Promise((done) => {
@@ -570,8 +576,9 @@ function decode(node, text, wait) {
       }));
     };
     turn.stop = () => end(false);
-    timers.push(setTimeout(() => end(true), begin + DECODE_STOP));
+    timers.push(setTimeout(() => end(true), DECODE_STOP));
     timers.push(setTimeout(() => {
+      node.textContent = scrambled(goal);  // its turn: glyphs of its own shape, which settle into it
       try {
         writer = library.create(node, { ...DECODE });
         Promise.resolve(writer.write(goal)).then(() => end(true), () => end(true));

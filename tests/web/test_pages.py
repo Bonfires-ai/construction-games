@@ -517,13 +517,19 @@ def wide_style() -> str:
     return wide.group(1)
 
 
-def test_at_1000px_the_records_stand_under_their_paragraph_in_the_panel_always_open():
-    """The panel is one column: a paragraph's records stand under it. At 1000 px and over their control is not shown
-    and they are open; under it they are as the person left them (``WIDE.matches ||``)."""
-    wide = wide_style()
-    assert not re.search(r"\.para \{[^}]*grid-template-columns:", own_styles("ask"))
-    assert re.search(r"\.records > summary \{[^}]*display: none", wide)
-    assert ".open = WIDE.matches || " in ask_script()
+def test_a_paragraphs_records_stand_under_it_closed_until_asked_for_at_every_width():
+    """The panel is one column: a paragraph's records stand under it, closed until asked for, their control ("The N
+    records it rests on") shown at every width: open, an answer of a few paragraphs would be thousands of pixels of
+    records in a narrow panel. Nothing about them follows the width; a pressed lit node opens the set that holds its
+    record (``bringRecord``)."""
+    styles = own_styles("ask")
+    script = ask_script()
+    assert not re.search(r"\.para \{[^}]*grid-template-columns:", styles)
+    assert not re.search(r"\.records > summary \{[^}]*display: none", styles)
+    assert "WIDE.matches || " not in script and "function placed(" not in script
+    assert ".chosen" not in script and "shelves" not in script
+    assert re.search(r'el\("details", \{ className: "records" \}', script)
+    assert re.search(r"\bfound\.shelf\.open = true;", script)
 
 
 def test_at_1000px_the_graph_and_the_panel_are_two_panes_each_scrolling_in_itself():
@@ -588,10 +594,14 @@ def test_a_paragraph_and_its_records_are_linked_with_the_shared_marks():
     assert 'event.pointerType === "mouse"' in script
     assert 'matches(":focus-visible")' in script
     assert 'el("p", { text: given.text, attrs: { tabindex: "0" } })' in script
-    assert sorted(re.findall(r'tabindex"?\s*[:,]\s*"(-?\d+)"', script)) == [
-        "-1",
-        "0",
-    ]
+    assert (
+        sorted(re.findall(r'tabindex"?\s*[:,]\s*"(-?\d+)"', script))
+        == [
+            "-1",
+            "0",
+            "0",
+        ]
+    )  # the other "0": the panel, at 1000 px and over (test_the_panel_is_a_tab_stop_only_where_it_scrolls_in_itself)
     assert "tabIndex" not in script
     assert re.search(
         r"linking\(one\.item, \[bracket, nodesHeld\(one\.nodes\)\]\);", script
@@ -612,8 +622,8 @@ def test_a_quotations_highlight_is_drawn_on_its_words_not_on_its_block():
 
 
 def test_the_records_list_is_named_as_its_summary_reads_at_every_width():
-    """At 1000 px and over the records' summary is not shown, so the list carries the same words as its name, always:
-    one sentence, written once, for both."""
+    """The list carries the same words as its name that the records' summary shows: one sentence, written once, for
+    both."""
     script = ask_script()
     named = re.search(
         r'const (\w+) = references\.length === 1 \? "The record it rests on" : "The " \+ references\.length \+ '
@@ -721,11 +731,14 @@ def test_the_decode_effect_is_used_on_short_plain_text_alone():
     readers, its words beside it for them, so that no live region reads the glyphs): never on the account's
     paragraphs, a quotation or a reading's words."""
     script = ask_script()
-    assert sorted(set(re.findall(r"\bdecode\(([^,()]+(?:\([^()]*\))?),", script))) == [
-        'byId("panel-words")',
-        "node.label",
-        "seen",
-    ]
+    assert (
+        sorted(set(re.findall(r"\bdecode\(([^,()]+(?:\([^()]*\))?),", script)))
+        == [
+            "node.label",
+            "seen",
+            "words",  # the title line's words: byId("panel-words"), test_the_title_line_is_not_decoded_again_…
+        ]
+    )
     assert re.search(
         r'const seen = el\("span", \{ attrs: \{ "aria-hidden": "true" \} \}\);', script
     )
@@ -810,3 +823,102 @@ def test_a_graph_with_no_idea_sorted_says_so_and_still_draws_what_was_said():
         script,
     )
     assert 'const NOTHING_YET = "Nothing has been sorted into ideas yet.";' in script
+
+
+def specificity(selector: str) -> tuple[int, int, int]:
+    """A CSS selector's specificity (ids, classes, attributes and pseudo-classes, elements and pseudo-elements);
+    ``:where()`` counts nothing."""
+    plain = re.sub(r":where\([^)]*\)", "", selector.strip())
+    ids = len(re.findall(r"#[\w-]+", plain))
+    classes = len(re.findall(r"\.[\w-]+|\[[^\]]*\]|(?<!:):(?!:)[\w-]+", plain))
+    elements = len(re.findall(r"(?:^|[\s>+~])[a-zA-Z][\w-]*", plain)) + len(
+        re.findall(r"::[\w-]+", plain)
+    )
+    return ids, classes, elements
+
+
+def test_an_also_under_line_wraps_and_the_list_is_never_wider_than_its_pane():
+    """An "also under" line is a quiet button: page.css's ``button.quiet`` keeps a quiet button on one line
+    (``white-space: nowrap``), so the line's own rule must outrank it (the page's own style comes after the shared one:
+    as high is enough), or a long parent's label sets the list's width and the page scrolls sideways at 400 px. And
+    whatever a line holds, the list, its pane, the panel and the page are each one column no wider than they are."""
+    assert specificity("button.quiet") == (0, 1, 1)
+    css = (server.HERE / "page.css").read_text(encoding="utf-8")
+    quiet = re.search(r"^button\.quiet \{([^}]*)\}", css, re.M)
+    assert quiet is not None and "white-space: nowrap;" in quiet.group(1)
+    styles = re.sub(r"/\*.*?\*/", "", own_styles("ask"), flags=re.S)
+    rules = re.findall(r"([^{}]+)\{([^{}]*)\}", styles)
+    wrapping = [
+        one.strip()
+        for selectors, body in rules
+        if "white-space: normal;" in body
+        for one in selectors.split(",")
+        if "also-under" in one
+    ]
+    assert wrapping
+    assert all(specificity(one) >= specificity("button.quiet") for one in wrapping)
+    narrow = styles.split("@media (min-width: 1000px)", 1)[0]
+    for part in (r"\.page\.group", r"\.graph-pane", r"\.stage \.tree", r"\.panel"):
+        assert re.search(
+            part + r" \{[^}]*grid-template-columns: minmax\(0, 1fr\);", narrow
+        ), part
+
+
+def layout_script() -> str:
+    """The group page's ``layout`` function."""
+    found = re.search(r"\nfunction layout\(\) \{.*?\n\}\n", ask_script(), re.S)
+    assert found is not None
+    return found.group(0)
+
+
+def test_the_graph_is_laid_out_only_once_it_is_drawn():
+    """A font arriving, a resize or the width crossing 1000 px can ask for a layout before the graph has come (the
+    stage then holds no curves): nothing is laid out until it is drawn."""
+    assert re.match(
+        r"\nfunction layout\(\) \{\n  if \(!sections\.length\) return;\n",
+        layout_script(),
+    )
+    assert re.search(r"document\.fonts\.ready\.then\(relayout\)", ask_script())
+
+
+def test_an_answer_comes_under_the_question_it_answers():
+    """A node pressed while the agent writes puts its own words in the title line; the answer, when it comes, puts
+    the question back."""
+    answered = re.search(
+        r"\nfunction answered\(data, asked\) \{(.*?)\n\}\n", ask_script(), re.S
+    )
+    assert answered is not None
+    assert "  title(asked);" in answered.group(1)
+    assert answered.group(1).index('view("answer");') < answered.group(1).index(
+        "title(asked);"
+    )
+
+
+def test_the_panel_is_a_tab_stop_only_where_it_scrolls_in_itself():
+    """At 1000 px and over the panel scrolls in itself: a tab stop, so that a keyboard can scroll it whatever it holds
+    (readings alone hold nothing that takes the focus); under it, it is in the page's flow, and no tab stop. Set as
+    the page loads and again when the width crosses 1000 px. Its name is its title line."""
+    script = ask_script()
+    assert re.search(
+        r'if \(WIDE\.matches\) byId\("panel"\)\.setAttribute\("tabindex", "0"\);\s*'
+        + r'else byId\("panel"\)\.removeAttribute\("tabindex"\);',
+        script,
+    )
+    assert re.search(r"\npaneled\(\);\n", script)
+    changed = re.search(
+        r'WIDE\.addEventListener\("change", \(\) => \{(.*?)\n\}\);', script, re.S
+    )
+    assert changed is not None and "paneled();" in changed.group(1)
+    html = (server.HERE / "ask.html").read_text(encoding="utf-8")
+    assert '<section id="panel" class="panel" aria-labelledby="panel-title">' in html
+
+
+def test_the_title_line_is_not_decoded_again_when_its_words_are_unchanged():
+    """Pressing a lit node shows the answer under the same question: the title line is left as it is (page.js:
+    shows), not turned to glyphs and back."""
+    title = re.search(r"\nfunction title\(text\) \{(.*?)\n\}\n", ask_script(), re.S)
+    assert title is not None
+    assert re.search(
+        r'const words = byId\("panel-words"\);\s*if \(!shows\(words, text\)\) decode\(words, text\);',
+        title.group(1),
+    )
