@@ -1114,3 +1114,20 @@ test("of three decodes of one element in quick turn, the last is the one that st
   await time.tick(2000);
   assert.equal(node.textContent, "third");
 });
+
+test("a long text is no text for the effect: it is written at once, and the library is never asked", async () => {
+  const time = clock();
+  const glitch = writerLike(time);
+  const { context, read } = load({ glitch, time });
+  const longest = read("DECODE_LONGEST");
+  assert.ok(longest >= 60 && longest <= 160);
+  const node = new Element("span");
+  const long = "how does the group understand ".repeat(10);
+  await context.decode(node, long);
+  assert.equal(node.textContent, long);
+  assert.equal(glitch.made.length, 0);
+  const short = new Element("span");
+  context.decode(short, "x".repeat(longest));
+  await time.tick(700);
+  assert.equal(glitch.made.length, 1);
+});

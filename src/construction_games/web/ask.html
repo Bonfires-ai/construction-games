@@ -668,13 +668,12 @@ function light(ids) {
 
 /* the graph, as forest (page.js) draws it: each topic a section, its head and its nodes in a list, a node's depth
    its column; the curves; then laid out, and the labels decoding as they arrive, one after another within the
-   decode's wait, each within its time */
+   decode's wait, each within its time. An analysis that sorted nothing into ideas (no category at all) says so above
+   the other things said, which are still drawn; with nothing at all, the words alone. */
 function drawGraph(data) {
   const entries = forest(data);
-  if (!entries.some((entry) => entry.depth > 0)) {
-    notify(byId("graph-notice"), NOTHING_YET);
-    return;
-  }
+  if (!entries.some((entry) => entry.depth > 0 && !entry.other)) notify(byId("graph-notice"), NOTHING_YET);
+  if (!entries.length) return;
   sections = [];
   entries.forEach((entry, at) => {
     if (entry.depth === 0) {

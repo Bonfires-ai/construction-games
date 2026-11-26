@@ -497,6 +497,8 @@ const DECODE = {
 const DECODE_TIME = 600;
 const DECODE_STOP = 540;
 const DECODE_WAIT = 400;
+/* the longest text the effect is for: a longer one (a long question in a title line) is written at once */
+const DECODE_LONGEST = 120;
 /* the decode under way in each element, so that a second one stops it */
 const DECODING = new WeakMap();
 
@@ -513,8 +515,9 @@ function scrambled(text) {
 
 /* text written into node with the decode effect, after wait ms (at most DECODE_WAIT); a promise that settles once the
    text is there. Written at once, with textContent, when the library is absent, when the reader asks for less motion,
-   or when node holds an element (the effect is for an element of plain text alone). A second decode of the same
-   element stops the first; its text is the one that stays. */
+   when node holds an element (the effect is for an element of plain text alone) or when the text is longer than
+   DECODE_LONGEST (it is for short text). A second decode of the same element stops the first; its text is the one
+   that stays. */
 function decode(node, text, wait) {
   const goal = text === undefined || text === null ? "" : String(text);
   const before = DECODING.get(node);
@@ -523,7 +526,8 @@ function decode(node, text, wait) {
   const mine = () => DECODING.get(node) === turn;
   if (before && before.stop) before.stop();
   const library = window.GlitchedWriter;
-  if (!library || typeof library.create !== "function" || reducedMotion() || (node.children && node.children.length)) {
+  if (!library || typeof library.create !== "function" || reducedMotion() || (node.children && node.children.length)
+    || goal.length > DECODE_LONGEST) {
     node.textContent = goal;
     if (!before) {
       DECODING.delete(node);

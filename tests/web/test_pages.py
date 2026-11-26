@@ -798,3 +798,15 @@ def test_in_the_list_a_second_parent_is_a_line_that_selects_it():
     assert re.search(r'text: "also under " \+ parent\.entry\.label', script)
     assert re.search(r'setAttribute\("stroke-dasharray", ', script)
     assert re.search(r"\.stage \.also-under \{ display: none; \}", wide_style())
+
+
+def test_a_graph_with_no_idea_sorted_says_so_and_still_draws_what_was_said():
+    """An analysis with no category at all gives only the other things said of each place: they are drawn (muted), and
+    the graph's pane says in words that nothing was sorted into ideas; with nothing at all, the words alone."""
+    script = ask_script()
+    assert re.search(
+        r"if \(!entries\.some\(\(entry\) => entry\.depth > 0 && !entry\.other\)\) "
+        + r'notify\(byId\("graph-notice"\), NOTHING_YET\);\s*if \(!entries\.length\) return;',
+        script,
+    )
+    assert 'const NOTHING_YET = "Nothing has been sorted into ideas yet.";' in script
