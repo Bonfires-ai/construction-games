@@ -23,9 +23,8 @@ Routes (a token is 32 hex characters):
                                   "not_quite": [{"line": <place>, "instead": ...}, ...]}
     GET  /ask                    the group page
     POST /api/ask                a question: {"question": ...}
-    GET  /api/graph              the graph of the ideas the group holds (``analysis.graph``), from the latest analysis
-    GET  /api/map                the map of what the group covered: per topic and state, how many people hold a
-                                 reading there (counts only)
+    GET  /api/graph              the graph of the ideas the group holds (``analysis.graph``), from the latest analysis,
+                                 with the line of when it was made and how many people it covers
 
 The build is the standard library's ``http.server`` and three static pages beside this module (``interview.html``,
 ``me.html``, ``ask.html``), each with the shared ``page.css`` and ``page.js`` put inline when the server starts. No
@@ -71,9 +70,9 @@ analysis and the lines it lists). The check is recorded on the session's own log
 the last one said, read from that record: ``kept`` (every line) or ``corrected`` (``_summary``). A session is named by
 its topic and its place among the person's sessions on it, never by an id. Asking the group is ``agent.answer.answer``
 over the latest analysis's findings and their ground, under the line of when it was made and how many people it covers
-(``analysis.snapshot.line``): the server never categorises and builds no category grammar. The map above the group's
-question box is the same analysis's counts (``analysis.snapshot.places``): for each topic and state, how many people
-hold a reading there, and nothing else.
+(``analysis.snapshot.line``): the server never categorises and builds no category grammar. The graph the group page
+draws is the same analysis's (``analysis.graph.group_graph``): the ideas people hold, how many hold each, the edges
+between them and the readings under each, with no name and no id of anyone.
 
 Rules. One process, one engine, one lock around every route that reads the kernel or writes: two people answering at
 once are served in order. A question to the group reads only the snapshot and is answered outside the lock. The
@@ -119,11 +118,9 @@ from construction_games.analysis.graph import group_graph
 from construction_games.analysis.snapshot import (
     NOT_ANALYSED,
     OLDER,
-    THICK,
     Snapshot,
     line,
     load,
-    places,
     renamed,
     spoken,
 )
@@ -153,7 +150,7 @@ from construction_games.interview.recap import (
     parents,
     showings,
 )
-from construction_games.interview.schema import STATES, TOPICS
+from construction_games.interview.schema import TOPICS
 from construction_games.interview.state import (
     ReadFn,
     SessionState,
@@ -207,7 +204,6 @@ ROUTES: tuple[tuple[str, str, re.Pattern[str]], ...] = tuple(
         ("POST", "/api/me/{token}/check"),
         ("GET", "/ask"),
         ("POST", "/api/ask"),
-        ("GET", "/api/map"),
         ("GET", "/api/graph"),
     )
 )
@@ -336,10 +332,12 @@ def mint(data_dir: Path, topics: Sequence[str] = TOPICS) -> dict[str, str]:
 def csp_for(html: str) -> str:
     """The policy of ``html``: nothing but its own inline scripts and styles, each allowed by its sha256 hash (the
     exact text between the tags, which is what the browser hashes, a ``type="module"`` script's as a classic one's),
-    the styles a vendored library inserts (``VENDOR_STYLE_HASHES``), and requests to this origin."""
+    the styles a vendored library inserts (``VENDOR_STYLE_HASHES``), and requests to this origin. A style is a style
+    element of the page, outside its scripts: text inside a script that looks like one (Glitched Writer holds the
+    pattern ``<style.+?>.+?</style>``) is no style and gets no hash."""
 
-    def hashes(tag: str) -> str:
-        bodies = re.findall(rf"<{tag}[^>]*>(.*?)</{tag}>", html, re.S)
+    def hashes(tag: str, text: str) -> str:
+        bodies: list[str] = re.findall(rf"<{tag}[^>]*>(.*?)</{tag}>", text, re.S)
         return " ".join(
             "'sha256-"
             + base64.b64encode(hashlib.sha256(body.encode()).digest()).decode()
@@ -347,9 +345,10 @@ def csp_for(html: str) -> str:
             for body in bodies
         )
 
-    styles = " ".join((hashes("style"), *VENDOR_STYLE_HASHES))
+    outside = re.sub(r"<script[^>]*>.*?</script>", "", html, flags=re.S)
+    styles = " ".join((hashes("style", outside), *VENDOR_STYLE_HASHES))
     return (
-        f"default-src 'none'; script-src {hashes('script')}; style-src {styles}; "
+        f"default-src 'none'; script-src {hashes('script', html)}; style-src {styles}; "
         + "connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     )
 
@@ -654,12 +653,9 @@ class Site:
     ) -> Reply:
         """The JSON route ``pattern``, under the one lock: every kernel read, every turn and every write is served in
         order. A question to the group is not: it reads the latest analysis alone (no engine, no write), so its
-        answerer's model call holds no one up. The map of what the group covered is not either: it reads the latest
-        analysis alone."""
+        answerer's model call holds no one up. The group's graph is not either: it reads the latest analysis alone."""
         if pattern == "/api/ask":
             return self.ask(body or {})
-        if pattern == "/api/map":
-            return self.places()
         if pattern == "/api/graph":
             return self.graph()
         with self.lock:
@@ -711,30 +707,16 @@ class Site:
             "analysed": line(snapshot),
         }
 
-    def places(self) -> Reply:
-        """The map of what the group covered, from the latest analysis (``analysis.snapshot.places``): the topics, the
-        states, and for each topic and state how many people hold a reading there, with the people a place needs to
-        be thick (``THICK``). Counts only: no pseudonym, person id, row id, token, session id or word of anyone. With
-        no analysis, the notice the page says elsewhere (``NOT_ANALYSED``)."""
-        snapshot = self.analysed()
-        if snapshot is None:
-            return 200, {"notice": NOT_ANALYSED}
-        return 200, {
-            "topics": list(TOPICS),
-            "states": list(STATES),
-            "people": places(snapshot),
-            "thick": THICK,
-        }
-
     def graph(self) -> Reply:
         """The graph of the ideas the group holds, from the latest analysis alone (``analysis.graph.group_graph``): its
         nodes with their labels, holders and what was said, the edges between them, what was said with no category and
-        how many people spoke on each topic. No pseudonym, person id, row id, token, session id or category id is in
-        it. With no analysis, the notice the page says elsewhere (``NOT_ANALYSED``)."""
+        how many people spoke on each topic, with ``analysed``, the plain line of when that analysis was made and how
+        many people it covers (the page's bar shows it). No pseudonym, person id, row id, token, session id or
+        category id is in it. With no analysis, the notice the page says elsewhere (``NOT_ANALYSED``), and that line."""
         snapshot = self.analysed()
         if snapshot is None:
-            return 200, {"notice": NOT_ANALYSED}
-        return 200, group_graph(snapshot)
+            return 200, {"notice": NOT_ANALYSED, "analysed": line(None)}
+        return 200, {**group_graph(snapshot), "analysed": line(snapshot)}
 
     # -- my view -----------------------------------------------------------------------------------------------------
 

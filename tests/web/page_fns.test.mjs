@@ -55,9 +55,51 @@ class Element {
 
 const classes = (node) => node.className.split(" ").filter(Boolean);
 
+/* a clock the page's timers run on: nothing runs until the test moves it on (tick), and then in the order due */
+function clock() {
+  let now = 0;
+  let made = 0;
+  const due = [];
+  const add = (run, after, every) => {
+    made += 1;
+    due.push({ id: made, at: now + Math.max(0, Number(after) || 0), run, every });
+    return made;
+  };
+  const clear = (id) => {
+    const at = due.findIndex((one) => one.id === id);
+    if (at >= 0) due.splice(at, 1);
+  };
+  return {
+    get now() { return now; },
+    due,
+    setTimeout: (run, after) => add(run, after, 0),
+    setInterval: (run, every) => add(run, every, Math.max(1, Number(every) || 1)),
+    clearTimeout: clear,
+    clearInterval: clear,
+    /* the clock moved on by ms: every timer due by then runs, in order, and what it settles settles */
+    async tick(ms) {
+      const until = now + ms;
+      for (;;) {
+        await new Promise((next) => setImmediate(next));
+        due.sort((one, other) => one.at - other.at || one.id - other.id);
+        const next = due[0];
+        if (!next || next.at > until) break;
+        now = next.at;
+        if (next.every) next.at += next.every;
+        else due.shift();
+        next.run();
+      }
+      now = until;
+      await new Promise((next) => setImmediate(next));
+    },
+  };
+}
+
 /* page.js loaded in a page of its own: the libraries given (or absent), the motion preference, the document's state,
-   the tab's storage (a property descriptor for window.sessionStorage; absent when none is given) */
-function load({ rough, animate, reduce = false, ready = "complete", accent = "#2c6b5e", storage, ids = {} } = {}) {
+   the tab's storage (a property descriptor for window.sessionStorage; absent when none is given), the elements the
+   document holds by id, and the clock its timers run on */
+function load({ rough, animate, glitch, reduce = false, ready = "complete", accent = "#2c6b5e", storage, ids = {},
+  time = clock() } = {}) {
   const listeners = {};
   const root = new Element("html");
   const document = {
@@ -78,15 +120,21 @@ function load({ rough, animate, reduce = false, ready = "complete", accent = "#2
     matchMedia,
     location: { pathname: "/s/0123" },
     fetch: async () => { throw new Error("a test asks no server"); },
+    setTimeout: time.setTimeout,
+    clearTimeout: time.clearTimeout,
+    setInterval: time.setInterval,
+    clearInterval: time.clearInterval,
   });
   context.window = context;
   if (rough !== undefined) context.RoughNotation = rough;
   if (animate !== undefined) context.autoAnimate = animate;
+  if (glitch !== undefined) context.GlitchedWriter = glitch;
   if (storage !== undefined) Object.defineProperty(context, "sessionStorage", storage);
   vm.runInContext(SOURCE, context);
   return {
     context,
     document,
+    time,
     read: (expression) => vm.runInContext(expression, context),
     fire: (name) => { for (const listener of listeners[name] || []) listener(); },
   };
@@ -354,25 +402,6 @@ test("a quotation holds its words in a span inside its blockquote, then the work
   assert.equal(quote.textContent, "Words a work holds.");
   assert.equal(caption.tagName, "FIGCAPTION");
   assert.equal(caption.textContent, "An invented work, § 2");
-});
-
-test("the question a place of the group's map puts in the box: one per kind, its topic filled in", () => {
-  const { context } = load();
-  const asked = {};
-  for (const state of ["meaning", "position", "reason", "objection", "example", "condition", "link"]) {
-    asked[state] = context.questionFor(state, "ethereum");
-  }
-  assert.deepEqual(asked, {
-    meaning: "What does ethereum mean to the group?",
-    position: "Where do people stand on ethereum?",
-    reason: "What reasons do people give for where they stand on ethereum?",
-    objection: "What do people say against ethereum?",
-    example: "What examples do people give about ethereum?",
-    condition: "Under what conditions do people accept ethereum?",
-    link: "What do people link ethereum to?",
-  });
-  assert.equal(context.questionFor("meaning", "decentralization"), "What does decentralization mean to the group?");
-  assert.equal(context.questionFor("aside", "ethereum"), "");  // a kind it does not know asks nothing
 });
 
 test("a mark does nothing and throws nothing when the library is absent", () => {
@@ -753,4 +782,335 @@ test("with storage unavailable a tab remembers nothing, and nothing throws", () 
     context.remember(TOKEN);
     assert.equal(context.remembered(), "");
   }
+});
+
+// the group's graph (page.js: forest, marks, lit), drawn from what /api/graph sends. Every label is invented.
+
+const TOPICS = ["decentralization", "ethereum", "cosmolocalism"];
+/* a node of a made-up graph, as the server sends one */
+const idea = (id, topic, kind, label, holders, said = []) => ({ id, topic, kind, label, holders, said });
+/* a made-up graph: the server's keys, with what a test gives */
+const graphOf = ({ nodes = [], edges = [], other = [], spoke = {} } = {}) => ({
+  topics: TOPICS, states: ["meaning", "position", "reason", "objection", "example", "condition", "link"],
+  nodes, edges, other, spoke: { decentralization: 3, ethereum: 2, cosmolocalism: 1, ...spoke }, thick: 2,
+});
+/* forest's nodes as plain data of this realm */
+const forestOf = (graph) => JSON.parse(JSON.stringify(load().context.forest(graph)));
+/* each drawn node's id, the id of the node it is drawn under (null for a topic) and its depth */
+const drawnAs = (drawn) => drawn.map((one) => [one.id, one.parent === null ? null : drawn[one.parent].id, one.depth]);
+
+const LEDGER = idea("n-m1", "decentralization", "meaning", "a shared ledger", 2);
+const LOCAL = idea("n-p1", "decentralization", "position", "keep data local", 3);
+const NOBODY = idea("n-p2", "decentralization", "position", "trust no one", 2);
+const DECIDE = idea("n-r1", "decentralization", "reason", "communities decide", 2,
+  [{ state: "reason", words: "the people there decide", sentiment: "in favour" }]);
+
+test("a child under two parents is drawn once, under the parent most people hold it under, the other in also", () => {
+  const drawn = forestOf(graphOf({
+    nodes: [LEDGER, LOCAL, NOBODY, DECIDE],
+    edges: [{ parent: "n-p2", child: "n-r1", holders: 1 }, { parent: "n-p1", child: "n-r1", holders: 2 }],
+  }));
+  assert.deepEqual(drawnAs(drawn), [
+    ["topic:decentralization", null, 0],
+    ["n-m1", "topic:decentralization", 1],
+    ["n-p1", "topic:decentralization", 1],
+    ["n-r1", "n-p1", 2],
+    ["n-p2", "topic:decentralization", 1],
+  ]);
+  const decide = drawn.find((one) => one.id === "n-r1");
+  assert.deepEqual(decide.also, ["n-p2"]);
+  assert.deepEqual([decide.kind, decide.label, decide.holders, decide.of, decide.other], ["reason", "communities decide", 2, 3, false]);
+  assert.deepEqual(decide.said, DECIDE.said);
+  assert.deepEqual(drawn.filter((one) => one.id !== "n-r1").map((one) => one.also), [[], [], [], []]);
+  const [topic] = drawn;
+  assert.deepEqual([topic.kind, topic.label, topic.holders, topic.of, topic.other, topic.said], ["topic", "decentralization", 3, 3, false, []]);
+});
+
+test("when two parents hold a child for as many people, the earlier edge in the graph's order wins", () => {
+  const drawn = forestOf(graphOf({
+    nodes: [LOCAL, NOBODY, DECIDE],
+    edges: [{ parent: "n-p2", child: "n-r1", holders: 2 }, { parent: "n-p1", child: "n-r1", holders: 2 }],
+  }));
+  assert.deepEqual(drawnAs(drawn).slice(1), [
+    ["n-p1", "topic:decentralization", 1], ["n-p2", "topic:decentralization", 1], ["n-r1", "n-p2", 2]]);
+  assert.deepEqual(drawn[3].also, ["n-p1"]);
+});
+
+test("a child no edge names is drawn at its topic's own level; depth follows the data", () => {
+  const drawn = forestOf(graphOf({
+    nodes: [LEDGER, LOCAL, DECIDE, idea("n-o1", "decentralization", "objection", "a new elite", 1)],
+    edges: [{ parent: "n-m1", child: "n-p1", holders: 2 }, { parent: "n-p1", child: "n-o1", holders: 1 }],
+  }));
+  assert.deepEqual(drawnAs(drawn), [
+    ["topic:decentralization", null, 0],
+    ["n-m1", "topic:decentralization", 1],
+    ["n-p1", "n-m1", 2],
+    ["n-o1", "n-p1", 3],
+    ["n-r1", "topic:decentralization", 1],
+  ]);
+});
+
+test("a parent always comes before its children, which keep the graph's order; the same graph draws the same", () => {
+  const nodes = [LEDGER, LOCAL, NOBODY, DECIDE, idea("n-r2", "decentralization", "reason", "it is cheaper", 1),
+    idea("n-x1", "decentralization", "example", "a village grid", 1)];
+  const edges = [{ parent: "n-p1", child: "n-x1", holders: 1 }, { parent: "n-p1", child: "n-r2", holders: 1 },
+    { parent: "n-p1", child: "n-r1", holders: 2 }];
+  const drawn = forestOf(graphOf({ nodes, edges }));
+  drawn.forEach((one, at) => { if (one.parent !== null) assert.ok(one.parent < at, one.id); });
+  assert.deepEqual(drawn.filter((one) => one.parent === 2).map((one) => one.id), ["n-r1", "n-r2", "n-x1"]);
+  assert.deepEqual(forestOf(graphOf({ nodes, edges })), drawn);
+});
+
+test("a topic with only uncategorised statements is drawn, with its other things said as a muted node", () => {
+  const said = [{ state: "reason", words: "it just feels off", sentiment: null }, { state: "reason", words: "hard to say" }];
+  const drawn = forestOf(graphOf({
+    nodes: [LOCAL],
+    other: [{ id: "n-e0", topic: "ethereum", kind: "reason", count: 2, said }],
+  }));
+  assert.deepEqual(drawnAs(drawn), [
+    ["topic:decentralization", null, 0],
+    ["n-p1", "topic:decentralization", 1],
+    ["topic:ethereum", null, 0],
+    ["n-e0", "topic:ethereum", 1],
+  ]);
+  const other = drawn[3];
+  assert.deepEqual([other.kind, other.label, other.holders, other.of, other.other, other.also],
+    ["reason", "", 2, 2, true, []]);
+  assert.deepEqual(other.said, said);
+  assert.equal(drawn[2].of, 2);
+});
+
+test("one person: a node held by one of one", () => {
+  const drawn = forestOf(graphOf({ nodes: [idea("n-c1", "cosmolocalism", "position", "make it here", 1)] }));
+  assert.deepEqual(drawnAs(drawn), [["topic:cosmolocalism", null, 0], ["n-c1", "topic:cosmolocalism", 1]]);
+  assert.deepEqual([drawn[1].holders, drawn[1].of], [1, 1]);
+  assert.equal(load().context.marks(drawn[1].holders, drawn[1].of), "●");
+});
+
+test("no node at all: nothing is drawn, not even a topic", () => {
+  assert.deepEqual(forestOf(graphOf()), []);
+  for (const given of [null, undefined, {}, { nodes: "x", edges: 3 }, { topics: TOPICS, nodes: [null, 7, "n-1"] }]) {
+    assert.deepEqual(forestOf(given), [], JSON.stringify(given));
+  }
+});
+
+test("a ring of parents loses no node and draws each once; a node is never its own parent", () => {
+  const a = idea("n-a", "decentralization", "position", "a", 2);
+  const b = idea("n-b", "decentralization", "reason", "b", 2);
+  const c = idea("n-c", "decentralization", "example", "c", 1);
+  const drawn = forestOf(graphOf({
+    nodes: [c, a, b],
+    edges: [{ parent: "n-a", child: "n-b", holders: 2 }, { parent: "n-b", child: "n-a", holders: 1 },
+      { parent: "n-a", child: "n-c", holders: 1 }, { parent: "n-c", child: "n-c", holders: 5 }],
+  }));
+  assert.deepEqual(drawnAs(drawn), [
+    ["topic:decentralization", null, 0],
+    ["n-a", "topic:decentralization", 1],
+    ["n-c", "n-a", 2],
+    ["n-b", "n-a", 2],
+  ]);
+  assert.deepEqual(drawn[1].also, ["n-b"]);
+  assert.deepEqual(drawn[2].also, []);
+});
+
+test("an edge naming a node the graph does not hold, or joining two topics, is no edge", () => {
+  const there = idea("n-e1", "ethereum", "position", "too slow", 1);
+  const drawn = forestOf(graphOf({
+    nodes: [LOCAL, there],
+    edges: [{ parent: "n-p1", child: "n-e1", holders: 3 }, { parent: "n-zz", child: "n-p1", holders: 3 }],
+  }));
+  assert.deepEqual(drawnAs(drawn), [
+    ["topic:decentralization", null, 0], ["n-p1", "topic:decentralization", 1],
+    ["topic:ethereum", null, 0], ["n-e1", "topic:ethereum", 1]]);
+  assert.ok(drawn.every((one) => one.also.length === 0));
+});
+
+test("marks: one filled mark per person who holds it, one empty per other person who spoke; at most twelve", () => {
+  const { context } = load();
+  assert.equal(context.marks(2, 3), "●●○");
+  assert.equal(context.marks(0, 3), "○○○");
+  assert.equal(context.marks(3, 3), "●●●");
+  assert.equal(context.marks(5, 3), "●●●");
+  assert.equal(context.marks(2, 12), "●●" + "○".repeat(10));
+  assert.equal(context.marks(2, 13), "");  // the number alone carries it
+  for (const [held, of] of [[1, 0], [1, -2], [1, 2.5], ["2", "3"], [null, undefined]]) {
+    assert.equal(context.marks(held, of), "", JSON.stringify([held, of]));
+  }
+  assert.equal(context.marks(-1, 2), "○○");
+});
+
+test("lit: the ids an answer's nodes lists name, once each", () => {
+  const { context } = load();
+  const of = (nodes) => [...context.lit(nodes)].sort();
+  assert.deepEqual(of([["n-a", "n-b"], ["n-b"], []]), ["n-a", "n-b"]);
+  assert.deepEqual(of([["n-a", 3, null, {}], "n-x", null]), ["n-a"]);
+  assert.deepEqual(of(undefined), []);
+  assert.deepEqual(of("n-a"), []);
+});
+
+test("the spinner is cli-spinners 3.4.0's line, its interval and frames", () => {
+  const { read } = load();
+  const spinner = read("SPINNER");
+  assert.equal(spinner.interval, 130);
+  assert.deepEqual([...spinner.frames], ["-", "\\", "|", "/"]);
+  const told = /\/\*[^*]*cli-spinners 3\.4\.0[^*]*\*\/\s*const SPINNER = /.exec(SOURCE);
+  assert.ok(told && /\bline\b/.test(told[0]) && /MIT/.test(told[0]));
+});
+
+// the decode effect (page.js: decode) over a stand-in for Glitched Writer
+
+/* a Glitched Writer stand-in that records what it was asked. Its writer writes through textContent, as the library
+   does with html and letterize off; it finishes at once (done), never (never), or keeps writing glyphs on every
+   frame of the clock until it is paused, and once more on the frame after (stray: the library's last frame). */
+function writerLike(time, { mode = "done" } = {}) {
+  const made = [];
+  return {
+    made,
+    create(node, options) {
+      const writer = {
+        node, options, paused: false, asked: [],
+        write(text) {
+          writer.asked.push(text);
+          if (mode === "done") { node.textContent = text; return Promise.resolve({ status: "SUCCESS" }); }
+          if (mode === "stray") {
+            const frame = time.setInterval(() => {
+              node.textContent = "#".repeat(text.length);
+              if (writer.paused) time.clearInterval(frame);
+            }, 16);
+          }
+          return new Promise(() => {});
+        },
+        pause() { writer.paused = true; },
+      };
+      made.push(writer);
+      return writer;
+    },
+  };
+}
+
+test("with no library the text is simply there, at once", async () => {
+  const { context, time } = load();
+  const node = new Element("span");
+  await context.decode(node, "keep data local");
+  assert.equal(node.textContent, "keep data local");
+  assert.equal(time.due.length, 0);
+});
+
+test("under reduced motion, and on an element holding another, the text is written at once and the library is never asked", async () => {
+  const time = clock();
+  const glitch = writerLike(time);
+  const { context } = load({ glitch, time, reduce: true });
+  const node = new Element("span");
+  await context.decode(node, "keep data local");
+  assert.equal(node.textContent, "keep data local");
+  const moving = load({ glitch, time });
+  const holder = new Element("p");
+  holder.append(new Element("b"), "old");
+  await moving.context.decode(holder, "trust no one");
+  assert.equal(holder.textContent, "trust no one");
+  assert.deepEqual(holder.children, []);
+  assert.equal(glitch.made.length, 0);
+});
+
+test("the library writes text, not markup, as glyphs of the text's own shape that settle into it", async () => {
+  const time = clock();
+  const glitch = writerLike(time);
+  const { context } = load({ glitch, time });
+  const node = new Element("span");
+  const markup = "<img src=x onerror=alert(1)></script> 2 of 3";
+  const done = context.decode(node, markup);
+  // at once: the text's shape, each letter and digit a glyph, everything else as it is (nothing moves)
+  const shaped = node.textContent;
+  assert.equal(shaped.length, markup.length);
+  assert.notEqual(shaped, markup);
+  [...markup].forEach((char, at) => {
+    if (/[A-Za-z0-9]/.test(char)) assert.match(shaped[at], /^[A-Z0-9#@&*=^_~<>]$/);
+    else assert.equal(shaped[at], char);
+  });
+  await time.tick(700);
+  await done;
+  assert.equal(node.textContent, markup);
+  assert.deepEqual(node.children, []);
+  assert.ok(!Object.hasOwn(node, "innerHTML") && !Object.hasOwn(node, "outerHTML"));
+  const [writer] = glitch.made;
+  assert.equal(writer.node, node);
+  assert.deepEqual(writer.asked, [markup]);
+  const { options } = writer;
+  assert.equal(options.html, false);
+  assert.equal(options.letterize, false);
+  assert.equal(options.ghostChance, 0);
+  assert.equal(options.maxGhosts, 0);
+  assert.match(options.glyphs, /^[A-Z0-9#@&*=^_~<>]+$/);
+});
+
+test("a decode ends within 600 ms whatever the library does, its own last frame included", async () => {
+  for (const mode of ["never", "stray"]) {
+    const time = clock();
+    const glitch = writerLike(time, { mode });
+    const { context } = load({ glitch, time });
+    const node = new Element("span");
+    let ended = false;
+    context.decode(node, "communities decide").then(() => { ended = true; });
+    await time.tick(600);
+    assert.ok(ended, mode);
+    assert.equal(node.textContent, "communities decide", mode);
+    assert.ok(glitch.made[0].paused, mode);
+    await time.tick(1000);
+    assert.equal(node.textContent, "communities decide", mode);
+  }
+});
+
+test("a decode asked to wait waits at most 400 ms, and still ends within 600 ms of beginning", async () => {
+  const time = clock();
+  const glitch = writerLike(time, { mode: "never" });
+  const { context } = load({ glitch, time });
+  const node = new Element("span");
+  context.decode(node, "a village grid", 5000);
+  await time.tick(399);
+  assert.equal(glitch.made.length, 0);
+  await time.tick(1);
+  assert.equal(glitch.made.length, 1);
+  await time.tick(600);
+  assert.equal(node.textContent, "a village grid");
+});
+
+test("a second decode of one element stops the first, and its text is the one that stays", async () => {
+  const time = clock();
+  const glitch = writerLike(time, { mode: "stray" });
+  const { context } = load({ glitch, time });
+  const node = new Element("span");
+  context.decode(node, "the first title");
+  await time.tick(100);
+  context.decode(node, "second");
+  await time.tick(2000);
+  assert.equal(node.textContent, "second");
+  assert.ok(glitch.made[0].paused);
+  const plain = load({ glitch: writerLike(time, { mode: "stray" }), time });
+  // the library gone for the second: written at once, and kept over the first's last frame
+  const other = new Element("span");
+  plain.context.decode(other, "the first title");
+  await time.tick(100);
+  plain.context.GlitchedWriter = undefined;
+  plain.context.decode(other, "second");
+  assert.equal(other.textContent, "second");
+  await time.tick(2000);
+  assert.equal(other.textContent, "second");
+});
+
+test("of three decodes of one element in quick turn, the last is the one that stays, even for a moment", async () => {
+  const time = clock();
+  const { context } = load({ glitch: writerLike(time, { mode: "done" }), time });
+  const node = new Element("span");
+  context.decode(node, "the first title");
+  await time.tick(1);  // its writer is done: its text is written again on a frame to come
+  context.GlitchedWriter = undefined;
+  context.decode(node, "second");  // at once, and again on a frame to come
+  assert.equal(node.textContent, "second");
+  context.GlitchedWriter = writerLike(time, { mode: "never" });
+  context.decode(node, "third");
+  await time.tick(34);  // the frames the first two waited for have come, and written nothing over the third
+  assert.equal(node.textContent.length, 5);
+  assert.ok(!["second", "the first title"].includes(node.textContent));
+  await time.tick(2000);
+  assert.equal(node.textContent, "third");
 });

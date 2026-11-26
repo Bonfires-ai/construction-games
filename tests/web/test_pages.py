@@ -291,13 +291,25 @@ def test_my_view_holds_one_media_query_at_720px_and_no_other_width():
     assert not re.search(r"@media[^{]*width", css)
 
 
+def served_without_glitched_writer(page: str) -> str:
+    """The page as served, less Glitched Writer's text: the library holds an ``innerHTML`` it reaches only with its
+    ``html`` or ``letterize`` option on, and the pages use it with both off (``page_fns.test.mjs``: decode)."""
+    served = server._page(page)[0].decode("utf-8")  # pyright: ignore[reportPrivateUsage]
+    library = (server.HERE / "vendor" / "glitched-writer.js").read_text(
+        encoding="utf-8"
+    )
+    return served.replace(library, "")
+
+
 @pytest.mark.parametrize("name", ("innerHTML", "outerHTML", "insertAdjacentHTML"))
 def test_my_view_puts_no_text_in_as_markup(name: str):
     """Neither the page as written nor as it is served (the shared script, which builds the cards and their argument,
-    and the vendored libraries put inline), nor the group page as served, puts text in as markup."""
+    and the vendored libraries put inline), nor the group page as served (Glitched Writer aside: it writes text with
+    its two options off), puts text in as markup."""
     assert name not in (server.HERE / "me.html").read_text(encoding="utf-8")
+    assert name not in (server.HERE / "ask.html").read_text(encoding="utf-8")
     for page in ("me", "ask"):
-        served = server._page(page)[0].decode("utf-8")  # pyright: ignore[reportPrivateUsage]
+        served = served_without_glitched_writer(page)
         assert (
             "function card(row, words)" in served
             and "function relationLines(" in served
@@ -313,10 +325,23 @@ def test_my_views_graph_and_list_are_built_from_one_reading_of_its_lines():
 
 def test_the_graphs_sizes_are_defined_once_in_the_shared_style_and_read_by_the_page():
     css = (server.HERE / "page.css").read_text(encoding="utf-8")
-    page = (server.HERE / "me.html").read_text(encoding="utf-8")
-    for name in ("--card-width", "--column-gap", "--row-gap"):
-        assert css.count(f"{name}:") == 1
-        assert f'"{name}"' in page
+    for page, names in (
+        ("me", ("--card-width", "--column-gap", "--row-gap")),
+        (
+            "ask",
+            (
+                "--node-width",
+                "--node-gap",
+                "--node-row-gap",
+                "--node-indent",
+                "--topic-gap",
+            ),
+        ),
+    ):
+        script = (server.HERE / f"{page}.html").read_text(encoding="utf-8")
+        for name in names:
+            assert css.count(f"{name}:") == 1, name
+            assert f'"{name}"' in script, (page, name)
 
 
 def test_a_curve_is_dashed_only_where_motion_is_welcome():
@@ -473,9 +498,9 @@ def test_each_sentiment_has_a_tone_of_its_own():
         assert f'"{sentiment}": "{tone}"' in script
 
 
-def test_the_group_page_holds_one_width_query_at_1000px_its_margin_layout():
-    """At 1000 px and over a paragraph and its records are one row of two columns; the page's style and its script
-    hold the same one query, and no other width."""
+def test_the_group_page_holds_one_width_query_at_1000px_its_two_panes():
+    """At 1000 px and over the graph and the panel are two panes side by side; the page's style and its script hold
+    the same one query, and no other width."""
     page = (server.HERE / "ask.html").read_text(encoding="utf-8")
     assert re.findall(r"@media\s*([^{]*?)\s*\{", own_styles("ask")) == [
         "(min-width: 1000px)"
@@ -483,43 +508,79 @@ def test_the_group_page_holds_one_width_query_at_1000px_its_margin_layout():
     assert re.findall(r"matchMedia\(\"([^\"]*)\"\)", page) == ["(min-width: 1000px)"]
 
 
-def test_at_1000px_the_records_stand_beside_their_paragraph_always_open():
-    """The wide page grows to hold the two columns; the records' control is not shown there and the records are open;
-    under it they are as the person left them (``WIDE.matches ||``)."""
+def wide_style() -> str:
+    """What the group page's own style sets at 1000 px and over."""
     wide = re.search(
         r"@media \(min-width: 1000px\) \{(.*)\}\s*$", own_styles("ask"), re.S
     )
     assert wide is not None
-    assert re.search(r"\.page \{[^}]*max-width:", wide.group(1))
-    assert re.search(r"\.para \{[^}]*grid-template-columns:", wide.group(1))
-    assert re.search(r"\.records > summary \{[^}]*display: none", wide.group(1))
+    return wide.group(1)
+
+
+def test_at_1000px_the_records_stand_under_their_paragraph_in_the_panel_always_open():
+    """The panel is one column: a paragraph's records stand under it. At 1000 px and over their control is not shown
+    and they are open; under it they are as the person left them (``WIDE.matches ||``)."""
+    wide = wide_style()
+    assert not re.search(r"\.para \{[^}]*grid-template-columns:", own_styles("ask"))
+    assert re.search(r"\.records > summary \{[^}]*display: none", wide)
     assert ".open = WIDE.matches || " in ask_script()
 
 
-def test_the_group_page_waits_with_the_shared_indicator_where_the_answer_will_appear():
-    """While a question is out the indicator stands in the answer's place; it is taken out whatever the reply, even
-    when showing it fails (``finally``)."""
+def test_at_1000px_the_graph_and_the_panel_are_two_panes_each_scrolling_in_itself():
+    """Under the bar the page is as tall as the screen: the graph's pane at the left, its frame scrolling both ways;
+    at the right the question box, then the panel, which scrolls under it and so stays in view. Under 1000 px they
+    are, in the order of the page, the question box, the graph as a list, the panel."""
+    wide = wide_style()
+    assert re.search(r"body \{[^}]*height: 100dvh;", wide)
+    assert re.search(
+        r"\.graph-pane \{[^}]*grid-column: 1; grid-row: 1 / 3;[^}]*overflow: auto;",
+        wide,
+    )
+    assert re.search(r"\.asking \{[^}]*grid-column: 2; grid-row: 1;", wide)
+    assert re.search(
+        r"\.panel \{[^}]*grid-column: 2; grid-row: 2;[^}]*overflow-y: auto;", wide
+    )
+    html = (server.HERE / "ask.html").read_text(encoding="utf-8")
+    main = re.search(r"<main[^>]*>(.*?)</main>", html, re.S)
+    assert main is not None
+    order = [
+        main.group(1).index(f'id="{part}"') for part in ("asking", "graph", "panel")
+    ]
+    assert order == sorted(order)
+
+
+def test_the_group_page_waits_with_the_spinner_where_the_answer_will_appear():
+    """While a question is out the spinner turns beside its words where the answer will appear (a live region: the
+    words are said once, the frames are hidden from screen readers); it stops, still, under reduced motion. It is taken
+    out whatever the reply, even when showing it fails (``finally``)."""
     script = ask_script()
-    assert script.count('waiting("The group\'s answer is being written")') == 1
-    assert re.search(r"finally \{[^}]*\bwait\.remove\(\);", script)
+    assert script.count("The group's agent is writing") == 1
+    assert "SPINNER.frames" in script and "SPINNER.interval" in script
+    assert re.search(
+        r'el\("span", \{ className: "spin", text: SPINNER\.frames\[0\], attrs: \{ "aria-hidden": "true" \} \}\)',
+        script,
+    )
+    assert re.search(r"if \(!reducedMotion\(\)\) turning = setInterval\(", script)
+    assert re.search(
+        r"finally \{[^}]*\bclearInterval\(turning\);[^}]*\bwait\.remove\(\);", script
+    )
+    assert 'id="answer" class="answer" aria-live="polite"' in (
+        server.HERE / "ask.html"
+    ).read_text(encoding="utf-8")
 
 
 def test_the_group_pages_answer_settles_as_it_arrives():
-    """The answer, and the map of what the group covered (Task 7: it arrives as the page loads, above the question
-    box), each settle as they arrive, with the shared ``arrive``."""
-    assert re.findall(r"\barrive\((.*?)\);", ask_script()) == [
-        'byId("answer")',
-        'byId("map")',
-    ]
+    """The answer settles as it arrives, with the shared ``arrive``; nothing else on the page does."""
+    assert re.findall(r"\barrive\((.*?)\);", ask_script()) == ['byId("answer")']
 
 
 def test_a_paragraph_and_its_records_are_linked_with_the_shared_marks():
     """A record pointed at or focused from the keyboard brackets its paragraph; a paragraph pointed at or focused from
     the keyboard underlines its records' headings; a quotation of a work is highlighted. Only a mouse links (touch has
     no hover), and only a focus the keyboard gave. A paragraph holds no control of its own, so it is a tab stop for
-    this; a record holds its own controls and gets none: the paragraph is the one tab stop the answer adds. (The
-    other "0" is the map's frame, a tab stop only while it scrolls sideways, Task 7; "-1" is the first reading a
-    "Show the other" button reveals, which takes the focus and is no tab stop.)"""
+    this; a record holds its own controls and gets none: the paragraph is the one tab stop the answer adds ("-1" is
+    the first reading a "Show the other" button reveals, which takes the focus and is no tab stop). Each also marks
+    the graph's nodes it rests on while it is held."""
     script = ask_script()
     assert re.search(r'held\(\w+, "bracket"\)', script)
     assert re.search(r'held\(\w+, "underline"\)', script)
@@ -530,10 +591,13 @@ def test_a_paragraph_and_its_records_are_linked_with_the_shared_marks():
     assert sorted(re.findall(r'tabindex"?\s*[:,]\s*"(-?\d+)"', script)) == [
         "-1",
         "0",
-        "0",
     ]
-    assert 'frame.setAttribute("tabindex", "0")' in script
     assert "tabIndex" not in script
+    assert re.search(
+        r"linking\(one\.item, \[bracket, nodesHeld\(one\.nodes\)\]\);", script
+    )
+    assert re.search(r"linking\(account, \[[^\]]*nodesHeld\(", script)
+    assert 'classList.toggle("linked", ' in script
 
 
 def test_a_quotations_highlight_is_drawn_on_its_words_not_on_its_block():
@@ -572,128 +636,6 @@ def test_a_record_shows_at_most_eight_readings_then_a_button_for_the_others():
     )
 
 
-#: the line above the map of what the group covered: what it is, in plain words
-MAP_INTRO = "What the group spoke about: press a number to ask about it."
-
-
-def test_the_map_stands_above_the_question_box_empty_until_its_counts_come():
-    html = (server.HERE / "ask.html").read_text(encoding="utf-8")
-    main = re.search(r"<main[^>]*>(.*?)</main>", html, re.S)
-    assert main is not None
-    assert '<div id="map" class="map" hidden></div>' in main.group(1)
-    assert main.group(1).index('id="map"') < main.group(1).index('id="asking"')
-
-
-def test_the_group_page_asks_for_the_map_once_and_says_nothing_of_it_when_none_comes():
-    """Asked once, as the page loads; shown only for a reply that holds the counts. A notice (no analysis yet),
-    another status or no reply leaves the page as it was: no map, and no notice of its own."""
-    script = ask_script()
-    assert script.count('call("GET", "/api/map")') == 1
-    covered = re.search(r"\nasync function covered\(\) \{.*?\n\}\n", script, re.S)
-    assert covered is not None
-    assert re.search(r"if \(status !== 200 \|\| !data \|\| data\.notice \|\|", covered.group(0))  # fmt: skip
-    assert "showNotice" not in covered.group(0) and "TRY_AGAIN" not in covered.group(0)
-    assert re.search(r"\ncovered\(\);\n", script)
-    assert f'const MAP_INTRO = "{MAP_INTRO}";' in script
-
-
-def test_a_place_of_the_map_is_a_button_holding_its_count_named_by_topic_kind_and_count():
-    """The count is written (colour is never the only sign) and the button is named by its place, as "Decentralization,
-    because: 3 people"; its shade is a class: thick at the analysis's line or more, thin at one or more, empty at
-    none, and an empty place is disabled."""
-    script = ask_script()
-    assert (
-        'capitalised(topic) + ", " + GROUP_WORDS[state].toLowerCase() + ": " + n + (n === 1 ? " person" : " people")'
-        in script
-    )
-    assert re.search(
-        r'el\("button", \{ className: shade\(n, thick\), text: String\(n\), attrs: \{ type: "button", '
-        + r'"aria-label": \w+ \} \}\)',
-        script,
-    )
-    assert 'return n >= thick ? "thick" : n > 0 ? "thin" : "empty";' in script
-    assert re.search(r"\w+\.disabled = n === 0;", script)
-
-
-def test_pressing_a_place_puts_its_question_in_the_box_and_sends_nothing():
-    script = ask_script()
-    pressed = re.search(
-        r'addEventListener\("click", \(\) => \{\s*question\.value = questionFor\(state, topic\);\s*'
-        + r"question\.focus\(\);\s*\}\);",
-        script,
-    )
-    assert pressed is not None
-
-
-def test_the_maps_columns_are_the_kinds_in_their_words_and_tones_and_its_rows_the_topics():
-    script = ask_script()
-    assert (
-        'el("th", { className: "kind-" + state, text: GROUP_WORDS[state], attrs: { scope: "col" } })'
-        in script
-    )
-    assert 'el("th", { text: capitalised(topic), attrs: { scope: "row" } })' in script
-
-
-def test_the_map_is_as_wide_as_the_question_box_and_scrolls_sideways_in_its_own_frame():
-    """Never the page: the frame scrolls (its topics' column staying in place) and is a tab stop only while it does;
-    each place is at least 44 px each way; at 1000 px and over it keeps the question box's width."""
-    styles = own_styles("ask")
-    assert re.search(r"\.map \{[^}]*min-width: 0;", styles)
-    assert re.search(r"\.map-frame \{[^}]*overflow-x: auto;", styles)
-    assert re.search(r"\.map th:first-child \{[^}]*position: sticky; left: 0;", styles)
-    assert re.search(
-        r"\.map td button \{[^}]*min-width: 44px; min-height: 44px;", styles
-    )
-    assert re.search(
-        r"\.page > header, \.asking, #notice, \.map \{ max-width: 40rem; \}", styles
-    )
-    script = ask_script()
-    assert "frame.scrollWidth > frame.clientWidth" in script
-    assert 'frame.removeAttribute("tabindex")' in script
-    assert (
-        'attrs: { role: "region", "aria-labelledby": "map-intro" }' in script
-        and 'id: "map-intro"' in script
-    )
-
-
-def test_a_focused_place_is_brought_into_sight_clear_of_the_topics_column():
-    """The topics' column stays in place over the places that scroll under it, and the browser scrolls a focused place
-    only to the frame's edge (or not at all when part of it shows): the frame scrolls it clear of both itself. Only
-    for a focus the keyboard gave: a place pressed where it is cut off would move from under the finger between the
-    press and the click, and the click would be lost."""
-    script = ask_script()
-    focused = re.search(
-        r'frame\.addEventListener\("focusin", \(event\) => \{(.*?)\n  \}\);',
-        script,
-        re.S,
-    )
-    assert focused is not None
-    assert re.match(
-        r'\s*if \(event\.target === frame \|\| !event\.target\.matches\(":focus-visible"\)\) return;',
-        focused.group(1),
-    )
-    assert 'table.querySelector("th").getBoundingClientRect().right' in focused.group(1)
-    assert "frame.scrollLeft -= " in focused.group(1)
-    assert "frame.scrollLeft += " in focused.group(1)
-
-
-#: each shade of the map, with the colour its count is written in
-SHADES = (("thick", "accent-ink"), ("thin", "ink"), ("empty", "soft"))
-
-
-def test_the_maps_three_shades_are_steps_of_the_accent_each_with_the_colour_its_count_is_written_in():
-    """Defined once in the shared style (each reads its count at 4.5:1: ``test_contrast.py``); a disabled (empty)
-    place keeps its full colour, so that its count reads as well."""
-    css = (server.HERE / "page.css").read_text(encoding="utf-8")
-    for shade, ink in SHADES:
-        assert css.count(f"--shade-{shade}:") == 1
-        assert re.search(
-            rf"\.map \.{shade} \{{[^}}]*background: var\(--shade-{shade}\);[^}}]*color: var\(--{ink}\);",
-            css,
-        ), shade
-    assert re.search(r"\.map button:disabled \{[^}]*opacity: 1;", css)
-
-
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not on the path")
 def test_the_shared_scripts_functions_pass_their_node_tests():
     node = shutil.which("node")
@@ -709,20 +651,150 @@ def test_the_shared_scripts_functions_pass_their_node_tests():
 
 
 def test_the_group_page_speaks_of_people_and_never_to_the_person_asking():
-    """On the group page a kind is named for a group ("Where people stand"), on the cards, the map's columns and the
-    names of its places: the words of my view ("Where you stand") speak to one person about their own view."""
+    """On the group page a kind is named for a group ("Where people stand"): on the cards, and on the graph's nodes
+    and the panel's title line (one helper, ``kindOf``): the words of my view ("Where you stand") speak to one person
+    about their own view."""
     script = ask_script()
     assert "STATE_WORDS" not in script
-    assert script.count("GROUP_WORDS") == 3
+    assert script.count("GROUP_WORDS") == 2
 
 
-def test_a_map_with_nobody_anywhere_is_not_shown():
-    """An analysis that covers no one gives a count of 0 at every place: a grid of disabled zeros says nothing, so
-    the page stays as it is with no map."""
-    script = ask_script()
-    covered = re.search(r"async function covered\(\) \{.*?\n\}", script, re.S)
-    assert covered is not None
-    assert re.search(
-        r"if \(!\w+\.querySelector\(\"button:not\(:disabled\)\"\)\) return;",
-        covered.group(0),
+def ask_served() -> str:
+    return server._page("ask")[0].decode("utf-8")  # pyright: ignore[reportPrivateUsage]
+
+
+def test_the_group_page_as_served_is_the_graph_beside_its_panel_under_the_bar_with_no_map():
+    """The bar, then the question box, the graph's pane (its frame, the dot grid behind it) and the panel; the grid of
+    counts is gone, with its route, its styles and its shades."""
+    served = ask_served()
+    body = re.search(r"<body>\s*(.*)", served, re.S)
+    assert body is not None and body.group(1).startswith(BAR)
+    for part in (
+        '<form id="asking" class="asking">',
+        '<section id="graph" class="graph graph-pane" aria-labelledby="graph-title">',
+        '<div id="stage" class="stage"></div>',
+        '<section id="panel" class="panel" aria-labelledby="panel-title">',
+    ):
+        assert part in served, part
+    css = (server.HERE / "page.css").read_text(encoding="utf-8")
+    assert not re.search(r"\.map\b", css + own_styles("ask"))
+    assert not re.search(r'class="[^"]*\bmap\b', served)
+    assert "/api/map" not in served and "--shade-" not in css
+    assert "function covered(" not in served and "function place(" not in served
+
+
+def test_the_group_page_holds_glitched_writer_in_a_classic_script_before_the_shared_one():
+    """A plain script defining the global ``GlitchedWriter``: in a classic script element, before ``page.js`` (whose
+    ``decode`` uses it), put inline as its package ships it."""
+    held = scripts("ask")
+    bodies = [body.strip() for _, body in held]
+    glitch = bodies.index("/*@vendor/glitched-writer.js*/")
+    assert 'type="module"' not in held[glitch][0]
+    assert glitch < bodies.index("/*@page.js*/")
+    library = (server.HERE / "vendor" / "glitched-writer.js").read_text(
+        encoding="utf-8"
     )
+    assert library in ask_served()
+
+
+def test_the_group_pages_policy_allows_nothing_but_hashes_of_its_own_scripts_and_styles():
+    """Its scripts and styles each by the hash of its text and nothing else; a style is one of the page's own style
+    elements (or the one Rough Notation inserts), never a pattern a script holds that looks like one."""
+    html, csp = server._page("ask")  # pyright: ignore[reportPrivateUsage]
+    served = html.decode("utf-8")
+    hashes = r"'sha256-[A-Za-z0-9+/]+={0,2}'(?: 'sha256-[A-Za-z0-9+/]+={0,2}')*"
+    for directive in ("script-src", "style-src"):
+        found = re.search(rf"{directive} ([^;]*);", csp)
+        assert found is not None and re.fullmatch(hashes, found.group(1)), directive
+    assert "unsafe" not in csp and "http" not in csp
+    outside = re.sub(r"<script[^>]*>.*?</script>", "", served, flags=re.S)
+    styles = re.findall(r"<style[^>]*>(.*?)</style>", outside, re.S)
+    style_src = re.search(r"style-src ([^;]*);", csp)
+    assert style_src is not None
+    assert len(style_src.group(1).split()) == len(styles) + len(
+        server.VENDOR_STYLE_HASHES
+    )
+
+
+def test_the_decode_effect_is_used_on_short_plain_text_alone():
+    """On a node's label as the graph first draws, on the panel's title line and on a notice (a span hidden from screen
+    readers, its words beside it for them, so that no live region reads the glyphs): never on the account's
+    paragraphs, a quotation or a reading's words."""
+    script = ask_script()
+    assert sorted(set(re.findall(r"\bdecode\(([^,()]+(?:\([^()]*\))?),", script))) == [
+        'byId("panel-words")',
+        "node.label",
+        "seen",
+    ]
+    assert re.search(
+        r'const seen = el\("span", \{ attrs: \{ "aria-hidden": "true" \} \}\);', script
+    )
+    assert re.search(r'el\("span", \{ className: "sr", text \}\), seen', script)
+    html = (server.HERE / "ask.html").read_text(encoding="utf-8")
+    assert re.search(
+        r'<span id="panel-words">[^<]*</span>', html
+    )  # the title line's words: plain text, no element inside
+
+
+def test_a_node_is_a_button_pressed_when_selected_its_marks_for_the_eye_its_count_in_words():
+    """A button, ``aria-pressed`` true for the selected one alone; its name is its kind, its label and "n of m people"
+    (the marks and the short count are hidden from screen readers); a lit node carries a word for them as well as its
+    class, so it is not told by colour alone."""
+    script = ask_script()
+    assert re.search(
+        r'el\("button", \{ className: [^{}]+, attrs: \{ type: "button", "aria-pressed": "false" \} \}',
+        script,
+    )
+    assert re.search(r'\.setAttribute\("aria-pressed", String\(', script)
+    assert "marks(entry.holders, entry.of)" in script
+    assert re.search(
+        r'el\("span", \{ className: "sr", text: people\(entry\.holders, entry\.of\) \}\)',
+        script,
+    )
+    assert re.search(r'el\("span", \{ className: "sr", text: LIT_WORD \}\)', script)
+    assert "lit(data.nodes)" in script
+    assert 'classList.toggle("lit", ' in script
+    css = (server.HERE / "page.css").read_text(encoding="utf-8")
+    lit = re.search(r"^\.node\.lit \{([^}]*)\}", css, re.M)
+    assert lit is not None
+    assert "inset 0 0 0 1px var(--accent)" in lit.group(
+        1
+    ) and "var(--glow)" in lit.group(1)
+    assert re.search(
+        r'^\.node\[aria-pressed="true"\] \{[^}]*background: var\(--accent-soft\);',
+        css,
+        re.M,
+    )
+
+
+def test_the_analysis_line_goes_in_the_bar_when_the_graph_loads_and_when_an_answer_comes():
+    script = ask_script()
+    assert script.count('byId("analysed-line").textContent = ') == 1
+    assert script.count("analysedLine(data.analysed)") == 2
+
+
+def test_the_group_page_asks_for_the_graph_once():
+    script = ask_script()
+    assert script.count('call("GET", "/api/graph")') == 1
+
+
+#: what the panel says before anything is pressed or asked: what the page is, and how to use it
+INTRO = (
+    "Each box is an idea the people interviewed hold, under the topic it is about, with how many of them hold it. "
+    "Press one to read what they said, or ask the group a question: the ideas its answer rests on light up."
+)
+
+
+def test_before_anything_the_panel_says_what_the_page_is_and_how_to_use_it():
+    html = (server.HERE / "ask.html").read_text(encoding="utf-8")
+    intro = re.search(r'<div id="intro" class="intro">\s*<p>([^<]*)</p>\s*</div>', html)
+    assert intro is not None and intro.group(1) == INTRO
+
+
+def test_in_the_list_a_second_parent_is_a_line_that_selects_it():
+    """Under 1000 px the graph is a list, each node drawn once: each other parent it is held under is a line under it,
+    "also under" and that parent's label, which selects that parent; at 1000 px and over a dashed curve says it."""
+    script = ask_script()
+    assert re.search(r'text: "also under " \+ parent\.entry\.label', script)
+    assert re.search(r'setAttribute\("stroke-dasharray", ', script)
+    assert re.search(r"\.stage \.also-under \{ display: none; \}", wide_style())

@@ -32,7 +32,6 @@ from construction_games.agent.harness import (
     argument_row,
 )
 from construction_games.analysis.categories import categorise, seed_categories
-from construction_games.analysis import snapshot as snapshots
 from construction_games.analysis.snapshot import NOT_ANALYSED, Snapshot, line, make
 from construction_games.analysis.table import sessions_of
 from construction_games.argument.outline import Clause, Mark, Relation, bare
@@ -43,7 +42,7 @@ from construction_games.interview.harness import Harness
 from construction_games.interview.log import Event, InputLog
 from construction_games.interview.policy import CLOSING_LINE, FAILED_LINE
 from construction_games.interview.reader import Reader
-from construction_games.interview.schema import STATES, TOPICS
+from construction_games.interview.schema import TOPICS
 from construction_games.interview.state import Read, fold
 from construction_games.seed.build import Grammar
 from construction_games.seed.model import Seed
@@ -822,7 +821,8 @@ def test_every_page_carries_a_csp_holding_a_hash_of_each_inline_script_and_style
         assert "unsafe-inline" not in csp and "unsafe-eval" not in csp
         assert "connect-src 'self'" in csp
         scripts = re.findall(r"<script[^>]*>(.*?)</script>", html, re.S)
-        styles = re.findall(r"<style[^>]*>(.*?)</style>", html, re.S)
+        outside = re.sub(r"<script[^>]*>.*?</script>", "", html, flags=re.S)
+        styles = re.findall(r"<style[^>]*>(.*?)</style>", outside, re.S)
         assert scripts and styles, path
         script_src = re.search(r"script-src ([^;]*)", csp)
         style_src = re.search(r"style-src ([^;]*)", csp)
@@ -836,6 +836,18 @@ def test_every_page_carries_a_csp_holding_a_hash_of_each_inline_script_and_style
         assert not re.search(r"(src|href)=\"(https?:)?//", html), (
             path
         )  # nothing from another origin
+
+
+def test_a_style_a_script_only_names_is_not_allowed_as_a_style():
+    """Only a page's own style elements are allowed by their hash: Glitched Writer holds the text
+    ``<style.+?>.+?</style>`` in a pattern of its, which is no style of the page and is given no hash."""
+    html = "<style>a{}</style><script>const pattern = /<style.+?>.+?</style>/;</script>"
+    style_src = re.search(r"style-src ([^;]*)", server.csp_for(html))
+    assert style_src is not None
+    assert set(style_src.group(1).split()) == {_sha256("a{}")} | set(
+        server.VENDOR_STYLE_HASHES
+    )
+    assert _sha256(".+?") not in server.csp_for(html)
 
 
 def test_a_vendored_library_is_put_inline_and_allowed_by_its_hash(site: Site):
@@ -2189,7 +2201,13 @@ def test_the_group_page_shows_under_a_record_the_readings_it_counts_by_text(site
     )
     assert "text: reading.sentiment" in page
     assert '" readings)"' in page  # the label counts readings, not people
-    assert "innerHTML" not in page and ".person" not in page
+    library = (server.HERE / "vendor" / "glitched-writer.js").read_text(
+        encoding="utf-8"
+    )
+    assert (
+        library in page
+    )  # its innerHTML is reached only with html or letterize on: the page has both off
+    assert "innerHTML" not in page.replace(library, "") and ".person" not in page
 
 
 # -- a statement's argument on the pages (spec 2f) --------------------------------------------------------------------
@@ -2557,49 +2575,23 @@ def test_the_server_never_builds_a_category_grammar(
     assert built == []
 
 
-def test_the_map_of_what_the_group_covered_is_counts_and_holds_no_id_or_word(
-    site: Site,
-):
-    """``GET /api/map`` (no token, as ``/ask``): every topic and every state, and for each place how many people hold
-    a reading there (``snapshot.places``), with the line a place needs to be thick; integers only, and no row, no
-    pseudonym, no session id and no word of anyone (the fixture's every text is "words …")."""
-    from tests.analysis.test_findings import SIX
+def test_the_map_of_what_the_group_covered_is_gone(site: Site):
+    """The group page draws the graph (``/api/graph``); nothing reads the map's counts any more, so its route is gone
+    (``study report`` prints the same counts, from ``snapshot.places``)."""
     from tests.analysis.test_snapshot import made
 
     site.analysed = made()
-    status, headers, text = site.request("GET", "/api/map")
-    assert status == 200
-    assert headers["content-security-policy"].startswith("default-src 'none'")
-    found = json.loads(text)
-    assert set(found) == {"topics", "states", "people", "thick"}
-    assert found["topics"] == list(TOPICS)
-    assert found["states"] == list(STATES)
-    assert found["thick"] == 2
-    assert list(found["people"]) == list(TOPICS)
-    assert all(list(row) == list(STATES) for row in found["people"].values())
-    assert all(type(n) is int for row in found["people"].values() for n in row.values())  # fmt: skip
-    assert found["people"] == snapshots.places(site.analysed)
-    assert found["people"]["ethereum"]["reason"] == 4
-    assert "row-" not in text and not re.search(r"\bP\d+\b", text)
-    assert not any(session in text for session in site.analysed.sessions)
-    assert "words" not in text and not any(said in text for said in SIX.texts)
-    assert not any(r.words in text for r in site.analysed.readings)
+    status, _, text = site.request("GET", "/api/map")
+    assert status == 404 and json.loads(text) == {"error": "not found"}
 
 
-def test_the_map_counts_the_people_of_the_analysis_and_none_of_their_words(
-    site: Site,
-):
-    """Two people, both with a meaning of decentralization, one with a position: two and one, and nothing of what
-    they said, of their tokens or of their sessions."""
+def test_the_graph_names_none_of_the_people_it_counts(site: Site):
+    """Two people: the graph holds what they said (their analysis sorted none of it into a category: it is the
+    "other things said" of its places) but none of their tokens, person ids or sessions."""
     tokens = _two_people(site)
-    status, found = site.get("/api/map")
-    assert status == 200
-    held = found["people"]["decentralization"]
-    assert (held["meaning"], held["position"], held["reason"]) == (2, 1, 0)
-    assert sum(n for row in found["people"].values() for n in row.values()) == 3
+    status, found = site.get("/api/graph")
+    assert status == 200 and found["other"]
     body = json.dumps(found)
-    for words in (MEANING, HOLD, OWN_MEANING, "nobody owns it", "a shared ledger", "too slow"):  # fmt: skip
-        assert words not in body
     for token in tokens:
         assert token not in body
     for entry in tokens_of(site.data).values():
@@ -2607,16 +2599,12 @@ def test_the_map_counts_the_people_of_the_analysis_and_none_of_their_words(
         assert not any(session in body for session in entry["sessions"])
 
 
-def test_with_no_analysis_the_map_is_the_notice_the_page_says_elsewhere(site: Site):
-    site.analysed = None
-    assert site.get("/api/map") == (200, {"notice": NOT_ANALYSED})
-
-
 def test_the_graph_route_serves_the_snapshot_and_says_so_when_there_is_no_analysis(
     site: Site,
 ):
     """``GET /api/graph`` (no token): the snapshot's graph (``analysis.graph.group_graph``) under the page's policy,
-    and with no analysis the notice ``/api/map`` gives."""
+    with the line of when the analysis was made and how many people it covers (the bar shows it); with no analysis
+    the notice the page says elsewhere, and the same line."""
     from construction_games.analysis.graph import group_graph
     from tests.analysis.test_snapshot import made
 
@@ -2624,10 +2612,16 @@ def test_the_graph_route_serves_the_snapshot_and_says_so_when_there_is_no_analys
     status, headers, text = site.request("GET", "/api/graph")
     assert status == 200
     assert headers["content-security-policy"].startswith("default-src 'none'")
-    assert json.loads(text) == json.loads(json.dumps(group_graph(site.analysed)))
+    assert json.loads(text) == {
+        **json.loads(json.dumps(group_graph(site.analysed))),
+        "analysed": line(site.analysed),
+    }
     assert json.loads(text)["nodes"]
     site.analysed = None
-    assert site.get("/api/graph") == (200, {"notice": NOT_ANALYSED})
+    assert site.get("/api/graph") == (
+        200,
+        {"notice": NOT_ANALYSED, "analysed": NOT_ANALYSED},
+    )
 
 
 def test_a_record_names_the_nodes_it_counts(tmp_path: Path):
@@ -2687,26 +2681,26 @@ def test_a_records_nodes_are_exactly_its_cells_columns_and_its_unanticipated_pla
     assert "unanticipated" in kinds and len(kinds) > 3
 
 
-def test_the_map_logs_one_line_its_route_and_status(
+def test_the_graph_logs_one_line_its_route_and_status(
     site: Site, caplog: pytest.LogCaptureFixture
 ):
-    """The request line every route logs (the route, the status and the time taken), and nothing of the counts."""
+    """The request line every route logs (the route, the status and the time taken), and nothing of the graph."""
     from tests.analysis.test_snapshot import made
 
     site.analysed = made()
     with caplog.at_level(logging.INFO):
         caplog.clear()
-        assert site.get("/api/map")[0] == 200
+        assert site.get("/api/graph")[0] == 200
         deadline = time.monotonic() + 2
         while not caplog.records and time.monotonic() < deadline:
             time.sleep(0.01)  # the line is logged once the reply is sent
         time.sleep(0.05)
         said = [record.getMessage() for record in caplog.records]
     assert len(said) == 1, said
-    assert re.fullmatch(r"GET /api/map 200 \d+ms", said[0])
+    assert re.fullmatch(r"GET /api/graph 200 \d+ms", said[0])
 
 
-def test_the_map_is_served_while_a_turn_holds_the_lock(site: Site):
+def test_the_graph_is_served_while_a_turn_holds_the_lock(site: Site):
     """It reads the snapshot alone, as a question to the group does."""
     from tests.analysis.test_snapshot import made
 
@@ -2714,7 +2708,7 @@ def test_the_map_is_served_while_a_turn_holds_the_lock(site: Site):
     held = cast(Any, site.server).site.lock
     held.acquire()
     try:
-        status, found = site.get("/api/map")
+        status, found = site.get("/api/graph")
     finally:
         held.release()
     assert status == 200 and found["thick"] == 2

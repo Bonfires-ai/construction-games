@@ -1,6 +1,6 @@
 """The shared style's one dark palette, read from ``page.css``'s ``:root``, against the contrast ratio of WCAG 2: every
-text colour reaches 4.5:1 on the page (``--bg``) and on a panel (``--panel``), the accent's ink on the accent, each
-shade of the group's map on the count written on it, the person's ink on the accent's soft step and under the
+text colour reaches 4.5:1 on the page (``--bg``) and on a panel (``--panel``), the accent's ink on the accent, the
+person's ink and what a pressed node of the group's graph writes on the accent's soft step, the ink under the
 hand-drawn highlight, and a control's edge 3:1; all text keeps 4.5:1 under the scanlines laid over the page and on a
 disabled control; the glow is faint. Every text colour the styles use is one of those checked here, and no later
 ``:root`` gives one of them another value."""
@@ -19,8 +19,6 @@ TONES = tuple(sentiment.replace(" ", "-") for sentiment in SENTIMENTS)
 #: every colour text is written in on the page or on a panel
 TEXT = ("ink", "soft", "accent", *KINDS, *TONES)
 GROUNDS = ("bg", "panel")
-#: each shade of the map, with the colour its count is written in
-SHADES = (("thick", "accent-ink"), ("thin", "ink"), ("empty", "soft"))
 
 Colour = tuple[float, float, float]
 
@@ -84,13 +82,15 @@ def test_every_text_colour_reads_at_4_5_to_1_on_the_page_and_on_a_panel(
 
 
 def test_the_accents_ink_reads_at_4_5_to_1_on_the_accent():
-    """A primary button, the topic at the root of my view's graph and the map's thick shade are written in it."""
+    """A primary button and the topic at the root of my view's graph are written in it."""
     assert contrast(colour("accent-ink"), colour("accent")) >= 4.5
 
 
-@pytest.mark.parametrize(("shade", "ink"), SHADES)
-def test_each_shade_of_the_map_reads_its_count_at_4_5_to_1(shade: str, ink: str):
-    assert contrast(colour(f"shade-{shade}"), colour(ink)) >= 4.5
+@pytest.mark.parametrize("text", ("ink", "soft", "accent", *KINDS))
+def test_a_pressed_nodes_text_reads_at_4_5_to_1_on_the_accents_soft_step(text: str):
+    """A pressed node of the group's graph stands on it: its kind in the kind's colour, its label and count in the
+    ink, its marks in the accent (held) and the soft ink (not held)."""
+    assert contrast(colour(text), colour("accent-soft")) >= 4.5
 
 
 def test_the_persons_ink_reads_at_4_5_to_1_on_the_accents_soft_step():
@@ -192,9 +192,7 @@ def test_every_text_colour_the_styles_use_is_one_this_file_checks():
 
 
 #: every token whose colour is checked here
-CHECKED = {*TEXT, *GROUNDS, "accent-ink", "accent-soft", "edge", "scanline"} | {
-    f"shade-{shade}" for shade, _ in SHADES
-}
+CHECKED = {*TEXT, *GROUNDS, "accent-ink", "accent-soft", "edge", "scanline"}
 
 
 def test_no_later_root_gives_a_checked_colour_another_value():

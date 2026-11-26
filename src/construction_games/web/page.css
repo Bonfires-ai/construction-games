@@ -26,14 +26,9 @@
   --critical: #ff8a80;
   --mixed: #e6b14e;
   --neutral: #8ea89a;
-  /* the group's map (ask.html): three steps of the accent, by how many people hold a reading at a place (thick,
-     thin, empty); the count on each reads at 4.5:1 (--accent-ink, --ink, --soft) */
-  --shade-thick: #5df2a0;
-  --shade-thin: #1d4a34;
-  --shade-empty: #0f1814;
-  /* the terminal's touches: the system's monospace stack (no font of its own to load); the accent's glow, a text
-     shadow for the accent alone (the bar's current page), never running text; the scanlines' dark line, faint
-     enough that text keeps 4.5:1 under it */
+  /* the terminal's touches: the system's monospace stack (no font of its own to load); the accent's glow, a shadow
+     for the accent alone (the bar's current page, a lit node of the group's graph), never running text; the
+     scanlines' dark line, faint enough that text keeps 4.5:1 under it */
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Cascadia Mono", "Liberation Mono", "DejaVu Sans Mono", monospace;
   --glow: 0 0 6px rgba(93, 242, 160, .30);
   --scanline: rgba(0, 0, 0, 0.08);
@@ -47,6 +42,14 @@
   --column-gap: 64px;
   --row-gap: 14px;
   --gap: 16px;
+  /* the group's graph (ask.html's script reads them to place its nodes): a node's width, the gap between two of its
+     columns and between two nodes of one column, how far in its first column stands from its topic, the gap between
+     two topics */
+  --node-width: 216px;
+  --node-gap: 36px;
+  --node-row-gap: 8px;
+  --node-indent: 26px;
+  --topic-gap: 30px;
   /* corners are square: every rounded part reads this */
   --radius: 0;
 }
@@ -254,21 +257,59 @@ details[open] > summary::before { content: "▾"; }
 .sentiment-mixed { --tone: var(--mixed); }
 .sentiment-neutral { --tone: var(--neutral); }
 
-/* the map of what the group covered (ask.html): a place's count, always written, on its shade (three steps of the
-   accent: thick, thin, empty), in a colour that reads at 4.5:1 on it; an empty place is disabled and keeps its colour.
-   A kind's column is headed by its short word in its tone, over a band of it (the card's left edge); the topics'
-   column keeps the page's ground as the grid scrolls under it. */
-.map thead th {
-  font-size: .72rem; line-height: 1.25; letter-spacing: .05em; text-transform: uppercase; font-weight: 650;
-  color: var(--tone, var(--soft)); border-bottom: 3px solid var(--tone, transparent);
+/* a pane's title, as a terminal names a pane: small capitals after the accent's prompt */
+.pane-title {
+  margin: 0; font-size: .8rem; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; color: var(--soft);
 }
-.map th:first-child { background: var(--bg); }
-.map tbody th { font-size: .92rem; font-weight: 600; overflow-wrap: anywhere; }
-.map td button { border-radius: var(--radius); font-weight: 650; font-variant-numeric: tabular-nums; }
-.map .thick { background: var(--shade-thick); border-color: var(--shade-thick); color: var(--accent-ink); }
-.map .thin { background: var(--shade-thin); color: var(--ink); }
-.map .empty { background: var(--shade-empty); color: var(--soft); border-style: dashed; }
-.map button:disabled { opacity: 1; cursor: default; }
+.pane-title .prompt, .title-line .prompt, .asking .prompt { color: var(--accent); }
+
+/* the group's graph (ask.html): each topic a section head (its name, how many people spoke on it), each idea a node
+   under it, which is a button: its kind in small capitals in the kind's tone (the card's left edge too), the idea's
+   label in the ink, then how many people hold it as marks (held in the accent, not held in the soft ink) with the
+   number beside them, the count in words for screen readers. A node is lit when the answer rests on it: the accent's
+   border, doubled, and its glow, and a word for screen readers (never colour alone); pressed (selected): on the
+   accent's soft step; marked while a paragraph or a record of the answer is pointed at or focused: a dashed outline.
+   The other things said of a place: dashed, its label in the soft ink. Thin curves of the accent join a node to its
+   parent, a dashed one to each other parent (ask.html sets the dash), brighter where the answer rests. */
+.topic-head {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin: 0; padding: 2px 6px 2px 0;
+  background: var(--bg); font-size: 1rem; font-weight: 650; color: var(--ink);
+}
+.topic-head .spoke { font-size: .78rem; font-weight: 400; color: var(--soft); }
+.node {
+  display: grid; gap: 2px; width: 100%; min-height: 44px; padding: 6px 10px; margin: 0; text-align: left;
+  background: var(--panel); border: 1px solid var(--edge); border-left: 3px solid var(--tone, var(--edge));
+  border-radius: var(--radius); line-height: 1.35;
+}
+.node .kind {
+  font-size: .68rem; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; color: var(--tone, var(--soft));
+}
+.node .label { font-size: .88rem; color: var(--ink); overflow-wrap: anywhere; }
+.node .held { font-size: .78rem; color: var(--ink); font-variant-numeric: tabular-nums; }
+.node .held .full { color: var(--accent); }
+.node .held .empty { color: var(--soft); }
+.node:hover { border-color: var(--accent); border-left-color: var(--tone, var(--accent)); }
+.node[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); border-left-color: var(--tone, var(--accent)); }
+.node.lit { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent), var(--glow); }
+.node.linked { outline: 1px dashed var(--accent); outline-offset: 3px; }
+.node.linked:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.node.other { border-style: dashed; border-left-style: solid; }
+.node.other .label { color: var(--soft); font-style: italic; }
+.links { overflow: visible; pointer-events: none; }
+.link { fill: none; stroke: var(--accent); stroke-width: 1; stroke-opacity: .45; }
+.link.lit { stroke-opacity: 1; stroke-width: 1.5; }
+
+/* the panel beside the graph (ask.html): a terminal pane. Its title line says what it shows, after the prompt; while
+   the agent writes, a spinner turns beside the words (page.js: SPINNER). A record a pressed node brought into view is
+   outlined. */
+.title-line {
+  display: flex; gap: 8px; align-items: baseline; margin: 0; padding-bottom: 8px; border-bottom: 1px solid var(--line);
+  font-size: .9rem; font-weight: 650; color: var(--ink); overflow-wrap: anywhere;
+}
+.title-line .prompt { flex: none; }
+.writing { color: var(--soft); }
+.writing .spin { display: inline-block; width: 1ch; color: var(--accent); }
+.records li.found { outline: 1px solid var(--accent); outline-offset: 4px; }
 
 /* the person's own words where a question picks them up (interview.html): the hand-drawn highlight is drawn on them
    (page.js: mark), and this plain one sets them apart while it is not there (the library absent, or its mark not

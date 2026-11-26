@@ -4,50 +4,69 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
-<title>Ask the group</title>
+<title>The group</title>
 <link rel="icon" href="data:,">
 <style>
 /*@page.css*/
 </style>
 <style>
+/* the group's page is one surface: the graph of the ideas the group holds, and one panel. Under 1000 px, down the
+   page in the order it is written: the question box, the graph as an indented list of its nodes, the panel. */
+.page.group { gap: 14px; }
 .asking { display: flex; gap: 8px; align-items: flex-end; }
-.answer { display: grid; gap: 22px; }
-/* a paragraph of the account and its records, one row: the records beneath the paragraph, or at 1000 px and over
-   beside it in the margin. The parts a hand-drawn mark is drawn on are positioned: the mark is placed against them
-   and moves with them. */
+.ask-label { align-self: center; font-weight: 650; }
+.graph-pane { min-width: 0; padding: 12px; border: 1px solid var(--line); display: grid; gap: 12px; align-content: start; }
+.stage { position: relative; min-width: 0; }
+.stage .topic + .topic { margin-top: 20px; }
+.stage .tree { margin-top: 8px; gap: 6px; }
+.stage .links { display: none; }
+/* in the list, under a node, a line for each other parent it is held under, which selects that parent */
+.also-under {
+  display: block; margin: 4px 0 0 14px; padding: 4px 10px; font-size: .8rem;
+  white-space: normal; text-align: left; overflow-wrap: anywhere;
+}
+.panel {
+  min-width: 0; padding: 12px 14px; border: 1px solid var(--line); background: var(--panel);
+  display: grid; gap: 16px; align-content: start;
+}
+.intro p { color: var(--soft); }
+.readings, .answer { display: grid; gap: 18px; min-width: 0; }
+.readings .also { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+.readings .also .also-under { display: inline-block; margin: 0; }
+.said { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; }
+.said .card > .tag { justify-self: start; }
+.more { margin-top: 6px; }
+/* a paragraph of the account and its records beneath it. The parts a hand-drawn mark is drawn on are positioned: the
+   mark is placed against them and moves with them. */
 .para { display: grid; gap: 8px; position: relative; }
 .para > .account { display: grid; min-width: 0; position: relative; }
-.para > .account > p { font-size: 1.05rem; }
 .para > .records { min-width: 0; margin-top: 2px; }
 .para .quotation { position: relative; }
 .records ol { margin: 10px 0 0; padding-left: 20px; display: grid; gap: 10px; }
 .records li { padding-left: 2px; position: relative; }
-.heard ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; }
-.heard .card > .tag { justify-self: start; }
-.heard .more { margin-top: 6px; }
 .activation dl { margin: 6px 0 0; display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: .85rem; color: var(--soft); }
 .activation dd { margin: 0; overflow-wrap: anywhere; font-family: var(--mono); }
 .counted { margin-top: 10px; }
-/* the map of what the group covered, above the question box and as wide as its column: where the grid is wider than
-   that (a phone) it scrolls sideways inside its frame, never the page, the topics' column staying in place; each
-   place is a button of at least 44 px each way, and the kinds' columns are all one width */
-.map { display: grid; gap: 6px; min-width: 0; }
-.map-frame { overflow-x: auto; min-width: 0; padding: 4px 4px 4px 0; }
-.map table { border-collapse: separate; border-spacing: 0; width: 100%; min-width: 37rem; table-layout: fixed; }
-.map th:first-child { width: 9.5rem; }
-.map th, .map td { padding: 2px; }
-.map thead th { vertical-align: bottom; text-align: center; padding-bottom: 4px; }
-.map th:first-child { position: sticky; left: 0; z-index: 1; }
-.map th[scope="row"] { text-align: left; padding-right: 10px; }
-.map td button { width: 100%; min-width: 44px; min-height: 44px; padding: 0 6px; }
-/* the margin layout (the script holds the same query): the page grows to hold two columns, the account at reading
-   width and its records beside it, always open, their control not shown */
+/* two panes (the script holds the same query): under the bar the page is as tall as the screen, the graph's pane at
+   the left, its frame scrolling both ways, its nodes placed by the script and its curves behind them; at the right
+   the question box, then the panel, which scrolls under it and so stays in view. A paragraph's records are always
+   open there, their control not shown. */
 @media (min-width: 1000px) {
-  .page { max-width: 74rem; }
-  .page > header, .asking, #notice, .map { max-width: 40rem; }
-  .para { grid-template-columns: minmax(0, 40rem) minmax(0, 1fr); column-gap: 40px; align-items: start; }
-  .para > .account { grid-column: 1; }
-  .para > .records { grid-column: 2; margin-top: 0; }
+  body { display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; }
+  .page.group {
+    flex: 1 1 auto; min-height: 0; width: 100%; max-width: none; margin: 0;
+    grid-template-columns: minmax(0, 1fr) minmax(20rem, 30rem); grid-template-rows: auto minmax(0, 1fr); gap: 0 16px;
+    padding: 16px max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  }
+  .graph-pane { grid-column: 1; grid-row: 1 / 3; min-height: 0; overflow: auto; }
+  .asking { grid-column: 2; grid-row: 1; padding: 12px 14px; border: 1px solid var(--line); border-bottom: 0; background: var(--panel); }
+  .panel { grid-column: 2; grid-row: 2; min-height: 0; overflow-y: auto; border-top: 0; }
+  .stage .links { display: block; position: absolute; top: 0; left: 0; }
+  .stage .tree { margin: 0; }
+  .stage .topic + .topic { margin: 0; }
+  .stage .topic-head, .graph .stage .tree > li { position: absolute; }
+  .graph .stage .tree > li { width: var(--node-width); padding-left: 0; }
+  .stage .also-under { display: none; }
   .records > summary { display: none; }
   .records ol { margin-top: 0; }
 }
@@ -55,25 +74,35 @@
 </head>
 <body>
 <nav id="pages" class="bar" aria-label="Pages"></nav>
-<main class="page">
-  <header>
-    <h1>Ask the group</h1>
-    <p class="soft">How do the people interviewed understand a topic? The answer is written over records you can open.</p>
-  </header>
-  <div id="map" class="map" hidden></div>
+<main class="page group">
   <form id="asking" class="asking">
-    <label class="sr" for="question">Your question</label>
+    <label class="ask-label" for="question"><span class="prompt" aria-hidden="true">&gt;</span><span class="sr">Your question to the group</span></label>
     <textarea id="question" rows="2" placeholder="How does the group understand decentralization?" autocomplete="off"></textarea>
     <button id="ask" class="primary" type="submit">Ask</button>
   </form>
-  <p id="notice" class="notice" role="status" hidden></p>
-  <div id="answer" class="answer" aria-live="polite"></div>
+  <section id="graph" class="graph graph-pane" aria-labelledby="graph-title">
+    <h1 id="graph-title" class="pane-title"><span class="prompt" aria-hidden="true">&gt; </span>The group's ideas</h1>
+    <p id="graph-notice" class="notice" role="status" hidden></p>
+    <div id="stage" class="stage"></div>
+  </section>
+  <section id="panel" class="panel" aria-labelledby="panel-title">
+    <h2 id="panel-title" class="title-line"><span class="prompt" aria-hidden="true">&gt;</span> <span id="panel-words">How to read this page</span></h2>
+    <p id="notice" class="notice" role="status" hidden></p>
+    <div id="intro" class="intro">
+      <p>Each box is an idea the people interviewed hold, under the topic it is about, with how many of them hold it. Press one to read what they said, or ask the group a question: the ideas its answer rests on light up.</p>
+    </div>
+    <div id="readings" class="readings" hidden></div>
+    <div id="answer" class="answer" aria-live="polite"></div>
+  </section>
 </main>
 <script>
 /*@vendor/rough-notation.js*/
 </script>
 <script type="module">
 /*@vendor/auto-animate.js*/
+</script>
+<script>
+/*@vendor/glitched-writer.js*/
 </script>
 <script>
 /*@page.js*/
@@ -83,27 +112,100 @@
 header("group", remembered());  // the bar, with a person's own pages when this tab remembers their token
 const byId = (id) => document.getElementById(id);
 const question = byId("question");
-/* the margin layout: at 1000 px and over a paragraph's records stand beside it, always open (the page's style holds
-   the same query); under it they are beneath it, open or not as the person left them */
+/* two panes at this width and over, the graph beside the panel; under it the graph is an indented list between the
+   question box and the panel (the page's style holds the same query) */
 const WIDE = window.matchMedia("(min-width: 1000px)");
-/* the most readings shown under a record at first; a button shows the others in place (the server sends them all) */
+const SVG = "http://www.w3.org/2000/svg";
+/* the most readings shown at first, under a record or for a node; a button shows the others in place (the server
+   sends them all) */
 const FIRST_READINGS = 8;
 /* the tone of each sentiment a reading is coded with (page.css: .sentiment-<tone>) */
 const SENTIMENT_TONES = { "in favour": "in-favour", "critical": "critical", "mixed": "mixed", "neutral": "neutral" };
+/* what the panel's title line says before anything is pressed or asked */
+const START = "How to read this page";
+/* what a node of the things said at a place with no idea of their own is called */
+const OTHER_LABEL = "other things said";
+/* the words a lit node carries for screen readers (its class and its look carry them for the eye) */
+const LIT_WORD = ", the answer rests on it";
+/* what the graph's pane says when the analysis sorted nothing into ideas */
+const NOTHING_YET = "Nothing has been sorted into ideas yet.";
+const WRITING = "The group's agent is writing";
 let busy = false;
 /* the answer shown: each paragraph's set of records with the person's own choice of open or not; its quotations'
-   highlights; the marks drawn while a paragraph or a record is pointed at or focused */
+   highlights; the marks drawn while a paragraph or a record is pointed at or focused; its records, each with its
+   place in the answer, its element, its set and the nodes it counts */
 let shelves = [];
 let highlights = [];
 let links = [];
+let recorded = [];
+/* the graph drawn: its topics' sections, its nodes by id, the curves that join them */
+let sections = [];
+const drawnNodes = new Map();
+let curves = [];
+/* the node pressed; the answer shown (its reply and the question it answers); the nodes it rests on; how many marks
+   hold each node marked (a paragraph and a record can both hold one); the spinner's turning while the agent writes */
+let selected = null;
+let shownAnswer = null;
+let litIds = new Set();
+const marking = new Map();
+let turning = 0;
 
 arrive(byId("answer"));  // the answer's paragraphs settle as they arrive (the library, a module, is attached once it has run)
-arrive(byId("map"));  // and the map of what the group covered, once its counts come
+
+/* a size of page.css's (--node-width, --node-gap, --node-row-gap, --node-indent, --topic-gap), in pixels */
+function size(name) {
+  return parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name)) || 0;
+}
+
+/* a notice in node, a live region: its words for screen readers, said once, and beside them, hidden from screen
+   readers, the same words decoding as they arrive; no words hide it */
+function notify(node, text) {
+  const seen = el("span", { attrs: { "aria-hidden": "true" } });
+  node.replaceChildren(el("span", { className: "sr", text }), seen);
+  node.hidden = !text;
+  if (text) decode(seen, text);
+}
 
 function showNotice(text) {
-  byId("notice").textContent = text || "";
-  byId("notice").hidden = !text;
+  notify(byId("notice"), text || "");
 }
+
+/* the panel's title line: what the panel shows, in plain words that decode as they arrive */
+function title(text) {
+  decode(byId("panel-words"), text);
+}
+
+/* the line of the analysis, in the bar: when it was made and how many people it covers */
+function analysedLine(text) {
+  if (typeof text === "string") byId("analysed-line").textContent = text;
+}
+
+/* a kind in the group's words ("Where people stand"); a kind the page does not know as it came */
+function kindOf(kind) {
+  return GROUP_WORDS[kind] || kind || "";
+}
+
+/* how many of the people who spoke on a topic hold a node, in words */
+function people(holders, of) {
+  return holders + " of " + of + (of === 1 ? " person" : " people");
+}
+
+function readingsOf(n) {
+  return n + (n === 1 ? " reading" : " readings");
+}
+
+/* what the panel's title line says of a node: its kind, its label and how many hold it */
+function described(entry) {
+  return entry.other ? [kindOf(entry.kind), OTHER_LABEL, readingsOf(entry.holders)].join(" · ")
+    : [kindOf(entry.kind), entry.label, people(entry.holders, entry.of)].join(" · ");
+}
+
+/* where the panel's content is not beside the graph (under 1000 px), it is brought into view */
+function toPanel() {
+  if (!WIDE.matches) byId("panel").scrollIntoView({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" });
+}
+
+/* -- the answer, in the panel -------------------------------------------------------------------------------------- */
 
 /* a mark shown while something holds it (the pointer, the keyboard's focus) and taken away once nothing does. It is
    made afresh each time it is shown: a mark taken away cannot be shown again. */
@@ -135,6 +237,35 @@ function held(node, style) {
   return link;
 }
 
+/* the graph's nodes of ids marked while something holds them (a paragraph or a record of the answer pointed at or
+   focused): held as a mark is, a node marked while any link holds it */
+function nodesHeld(ids) {
+  const buttons = [...ids].map((id) => drawnNodes.get(id)).filter(Boolean).map((node) => node.button);
+  const holding = new Set();
+  const set = (by) => {
+    for (const button of buttons) {
+      const count = (marking.get(button) || 0) + by;
+      marking.set(button, count);
+      button.classList.toggle("linked", count > 0);
+    }
+  };
+  const link = {
+    hold(why) {
+      if (!holding.size) set(1);
+      holding.add(why);
+    },
+    release(why) {
+      if (holding.delete(why) && !holding.size) set(-1);
+    },
+    drop() {
+      if (holding.size) set(-1);
+      holding.clear();
+    },
+  };
+  links.push(link);
+  return link;
+}
+
 /* while from is pointed at with a mouse, or holds a focus the keyboard gave it, the marks are shown; they go when it
    is left. Touch has no hover: a tap links nothing, and loses nothing. A record holds controls of its own, which take
    the focus; a paragraph holds none, so it is a tab stop for this (paragraph). */
@@ -150,20 +281,19 @@ function linking(from, marks) {
   from.addEventListener("focusout", (event) => { if (!from.contains(event.relatedTarget)) off("focus"); });
 }
 
-/* a person's reading under a record: the shared card, in the kind of the place it was read at, the person's words in
-   quotation marks, with their argument where the analysis kept one (the card shows it); its sentiment written in a
-   tag of its tone (no tag when none was coded; one the page does not know is in the neutral tone); no name */
+/* a person's reading: the shared card, in the kind of the place it was read at, the person's words in quotation
+   marks, with their argument where the analysis kept one (the card shows it); its sentiment written in a tag of its
+   tone (no tag when none was coded; one the page does not know is in the neutral tone); no name */
 function spoken(reading) {
   const shown = card({ state: reading.state, words: reading.words, argument: reading.argument }, GROUP_WORDS);
   if (reading.sentiment) shown.append(el("span", { className: "tag sentiment-" + (SENTIMENT_TONES[reading.sentiment] || "neutral"), text: reading.sentiment }));
   return el("li", {}, shown);
 }
 
-/* on request, what people said that a record counts: the first FIRST_READINGS readings, then a button that shows the
-   others in place and gives the focus to the first of them */
-function heard(readings) {
-  if (!readings.length) return null;
-  const list = el("ul", {}, ...readings.slice(0, FIRST_READINGS).map(spoken));
+/* readings as a list: the first FIRST_READINGS, then a button that shows the others in place and gives the focus to
+   the first of them */
+function said(readings) {
+  const list = el("ul", { className: "said" }, ...readings.slice(0, FIRST_READINGS).map(spoken));
   const others = readings.slice(FIRST_READINGS);
   const rest = others.length ? el("button", { className: "quiet more", text: "Show the other " + others.length, attrs: { type: "button" } }) : null;
   if (rest) {
@@ -175,9 +305,15 @@ function heard(readings) {
       added[0].focus();
     });
   }
+  return [list, rest];
+}
+
+/* on request, what people said that a record counts */
+function heard(readings) {
+  if (!readings.length) return null;
   return el("details", { className: "heard" },
     el("summary", { className: "small", text: "What people said (" + readings.length + (readings.length === 1 ? " reading)" : " readings)") }),
-    list, rest);
+    ...said(readings));
 }
 
 /* one record: its exact sentence (its heading, which its paragraph underlines); on request what people said that it
@@ -194,16 +330,21 @@ function record(sentence, entry, grammar, readings) {
 function placed(shelf) {
   shelf.shown.open = WIDE.matches || shelf.chosen;
 }
-WIDE.addEventListener("change", () => { for (const shelf of shelves) placed(shelf); });
 
-/* the records of some references, the fixed line of what the numbers count under them. What the person chose is
-   what they did while the control was shown (under 1000 px), so that crossing the width loses nothing. */
+/* the records of some references, the fixed line of what the numbers count under them; each record kept with its
+   place in the answer and the nodes it counts. What the person chose is what they did while the control was shown
+   (under 1000 px), so that crossing the width loses nothing. */
 function records(answer, references) {
   const entries = answer.activation.records || [];
+  const listed = [];
   const items = references.map((reference) => {
     const at = answer.references.indexOf(reference);
     const entry = entries.find((found) => found.reference === reference) || {};
-    return at < 0 ? null : record(answer.sentences[at], entry, answer.activation.grammar, (answer.readings || [])[at]);
+    if (at < 0) return null;
+    const item = record(answer.sentences[at], entry, answer.activation.grammar, (answer.readings || [])[at]);
+    const counts = (answer.nodes || [])[at];
+    listed.push({ at, item, nodes: new Set((Array.isArray(counts) ? counts : []).filter((id) => typeof id === "string")) });
+    return item;
   });
   /* the records' name: their summary's words, and the list's own name, which it keeps at 1000 px and over, where the
      summary is not shown */
@@ -216,36 +357,34 @@ function records(answer, references) {
   shown.addEventListener("toggle", () => { if (!WIDE.matches) shelf.chosen = shown.open; });
   shelves.push(shelf);
   placed(shelf);
+  for (const one of listed) recorded.push({ ...one, shelf });
   return shown;
 }
 
-/* a paragraph of the account, its quotations set apart under it, and its records: one row (the page's style lays it
-   out by the width). A record pointed at, or holding the keyboard's focus, brackets its paragraph; the paragraph
-   pointed at, or focused from the keyboard (it holds no control of its own, so it is a tab stop), underlines its
-   records' headings. */
+/* a paragraph of the account, its quotations set apart under it, and its records under them. A record pointed at, or
+   holding the keyboard's focus, brackets its paragraph; the paragraph pointed at, or focused from the keyboard (it
+   holds no control of its own, so it is a tab stop), underlines its records' headings. Each marks the graph's nodes
+   it rests on meanwhile. */
 function paragraph(answer, given) {
   const text = el("p", { text: given.text, attrs: { tabindex: "0" } });
   const account = el("div", { className: "account" }, text,
     ...given.quotations.map((quoted) => quotation(quoted.text, quoted.work, quoted.passage)));
   const shelf = records(answer, given.references);
-  const items = [...shelf.querySelectorAll("ol > li")];
+  const mine = recorded.filter((one) => one.shelf.shown === shelf);
   const bracket = held(text, "bracket");
-  for (const item of items) linking(item, [bracket]);
-  const headings = items.map((item) => item.querySelector(".heading"));
-  linking(account, headings.map((heading) => held(heading, "underline")));
+  for (const one of mine) linking(one.item, [bracket, nodesHeld(one.nodes)]);
+  const headings = mine.map((one) => one.item.querySelector(".heading"));
+  const resting = new Set(mine.flatMap((one) => [...one.nodes]));
+  linking(account, [...headings.map((heading) => held(heading, "underline")), nodesHeld(resting)]);
   return el("article", { className: "para" }, account, shelf);
 }
 
-function shown(answer) {
+/* the answer: its paragraphs; a withheld answer's fixed message; with no analysis yet, the line that says so */
+function render(answer) {
   if (answer.withheld) return [el("p", { className: "notice", text: answer.withheld })];
-  if (!answer.sentences) return [];
+  if (!answer.sentences) return [el("p", { className: "notice", text: answer.analysed })];
   if (!answer.sentences.length) return [el("p", { className: "soft", text: "Nothing has been found yet to answer from." })];
   return answer.account.map((given) => paragraph(answer, given));
-}
-
-/* the answer, then the plain line of the analysis it comes from (when it was made, how many people it covers) */
-function render(answer) {
-  return [...shown(answer), el("p", { className: "soft small", text: answer.analysed })];
 }
 
 /* once node has come to rest: the animations that move it (its arrival) have run out; at the next frame when there
@@ -271,9 +410,9 @@ async function highlight(quote) {
   entry.shown = true;
 }
 
-/* the highlights drawn again where their words now are, already drawn, when the answer's width changes or a font
-   arrives (a mark is measured only when it is shown; a mark shown a second time is drawn again at once, with no
-   stroke running; once a frame) */
+/* the highlights drawn again where their words now are, already drawn, when the answer's width changes, a font
+   arrives or the answer is shown again (a mark is measured only when it is shown; a mark shown a second time is drawn
+   again at once, with no stroke running; once a frame) */
 let across = byId("answer").clientWidth;
 let redrawing = false;
 function redraw() {
@@ -295,27 +434,55 @@ if (typeof ResizeObserver === "function") {
 }
 if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener("loadingdone", redraw);
 
-/* the last answer taken away: its marks removed, and its parts hidden from screen readers as they go (AutoAnimate
-   puts back for a moment a part it fades out, inside the live region) */
+/* the last answer taken away: its marks removed, its nodes no longer lit or marked, and its parts hidden from screen
+   readers as they go (AutoAnimate puts back for a moment a part it fades out, inside the live region) */
 function cleared() {
   for (const entry of highlights) entry.mark.remove();
   for (const link of links) link.drop();
   highlights = [];
   links = [];
   shelves = [];
+  recorded = [];
+  marking.clear();
+  shownAnswer = null;
+  light(new Set());
   for (const part of byId("answer").children) part.setAttribute("aria-hidden", "true");
 }
 
-/* the answer in place of the waiting indicator, then its quotations highlighted: on the words (the span quotation()
-   holds them in), so that the highlight ends with them and follows each line */
-function answered(data) {
+/* the answer in place of the spinner, then its quotations highlighted (on the words, the span quotation() holds them
+   in, so that the highlight ends with them and follows each line); the nodes it rests on lit, the first of them
+   brought into the graph's frame beside it (under 1000 px, the panel into view); the bar's line of the analysis from
+   it */
+function answered(data, asked) {
+  shownAnswer = { data, asked };
+  analysedLine(data.analysed);
+  press(null);
+  view("answer");
   byId("answer").replaceChildren(...render(data));
   for (const quote of byId("answer").querySelectorAll(".quotation blockquote > .quoted")) highlight(quote);
+  light(lit(data.nodes));
+  const first = [...drawnNodes.values()].find((node) => litIds.has(node.entry.id));
+  if (first && WIDE.matches) first.button.scrollIntoView({ block: "nearest", inline: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
+  toPanel();
 }
 
-/* a question: the last answer is cleared and the waiting indicator stands where the answer will appear, its words for
-   screen readers, until the answer or a notice comes; it is taken out whatever the reply (hidden from screen readers
-   first: AutoAnimate puts it back for a moment as it fades out) */
+/* while the agent writes: a terminal spinner (page.js: SPINNER) turning beside the words, which the answer's live
+   region says once (its frames are hidden from screen readers); still under reduced motion */
+function writing() {
+  const frame = el("span", { className: "spin", text: SPINNER.frames[0], attrs: { "aria-hidden": "true" } });
+  let at = 0;
+  clearInterval(turning);
+  if (!reducedMotion()) turning = setInterval(() => {
+    at = (at + 1) % SPINNER.frames.length;
+    frame.textContent = SPINNER.frames[at];
+  }, SPINNER.interval);
+  return el("p", { className: "writing" }, frame, " " + WRITING);
+}
+
+/* a question: the last answer is cleared and the spinner stands where the answer will appear, until the answer or a
+   notice comes; it is taken out whatever the reply (hidden from screen readers first: AutoAnimate puts it back for a
+   moment as it fades out). The answer's place is a live region: when it was hidden (a node's readings stood in the
+   panel), it is shown a frame before the spinner goes in, so that its words are said. */
 async function ask() {
   const text = question.value.trim();
   if (busy || !text) return;
@@ -323,12 +490,18 @@ async function ask() {
   byId("ask").disabled = true;
   showNotice("");
   cleared();
-  const wait = el("p", {}, waiting("The group's answer is being written"));
+  press(null);
+  const hidden = byId("answer").hidden;
+  view("answer");
+  title(text);
+  if (hidden) await new Promise((next) => requestAnimationFrame(next));
+  const wait = writing();
   byId("answer").replaceChildren(wait);
+  toPanel();
   try {
     const { data } = await call("POST", "/api/ask", { question: text });
     wait.setAttribute("aria-hidden", "true");
-    if (data && data.analysed) answered(data);
+    if (data && data.analysed) answered(data, text);
     else {
       byId("answer").replaceChildren();
       showNotice((data && data.notice) || TRY_AGAIN);
@@ -338,6 +511,7 @@ async function ask() {
     byId("answer").replaceChildren();
     showNotice(TRY_AGAIN);
   } finally {
+    clearInterval(turning);
     wait.setAttribute("aria-hidden", "true");
     wait.remove();
     busy = false;
@@ -350,100 +524,290 @@ question.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); ask(); }
 });
 
-/* -- the map of what the group covered, above the question box ------------------------------------------------- */
+/* -- the panel: what it shows ---------------------------------------------------------------------------------------- */
 
-/* the line above the map: what it is */
-const MAP_INTRO = "What the group spoke about: press a number to ask about it.";
-
-/* a place's shade by how many people hold a reading there: thick at the analysis's line (thick) or more, thin at one
-   or more, empty at none (page.css: three steps of the accent) */
-function shade(n, thick) {
-  return n >= thick ? "thick" : n > 0 ? "thin" : "empty";
+/* which the panel shows under its title line: what the page is (start), a node's readings, or the answer (an answer
+   is kept, hidden, while a node's readings stand in its place) */
+function view(which) {
+  byId("intro").hidden = which !== "start";
+  byId("readings").hidden = which !== "readings";
+  byId("answer").hidden = which === "readings";
+  if (which !== "readings") byId("readings").replaceChildren();
+  if (WIDE.matches) byId("panel").scrollTop = 0;
 }
 
-/* how many people hold a reading at a place, as the server gave it: a whole number, else none */
-function count(people, topic, state) {
-  const held = (people[topic] || {})[state];
-  return Number.isInteger(held) && held > 0 ? held : 0;
+function showStart() {
+  view("start");
+  title(START);
 }
 
-/* one place of the map: a button holding its count (always written: the shade is never the only sign), named by its
-   topic, its kind and the count ("Decentralization, because: 3 people"); an empty place is disabled. Pressing it puts
-   the question about that place in the box and gives the box the focus: it sends nothing. */
-function place(topic, state, n, thick) {
-  const named = capitalised(topic) + ", " + GROUP_WORDS[state].toLowerCase() + ": " + n + (n === 1 ? " person" : " people");
-  const button = el("button", { className: shade(n, thick), text: String(n), attrs: { type: "button", "aria-label": named } });
-  button.disabled = n === 0;
+/* the answer shown again, its highlights drawn where their words are */
+function showAnswer() {
+  view("answer");
+  title(shownAnswer.asked);
+  redraw();
+}
+
+/* a button back to the answer, for as long as a node's readings stand in its place */
+function back() {
+  const button = el("button", { className: "quiet", text: "Back to the answer", attrs: { type: "button" } });
   button.addEventListener("click", () => {
-    question.value = questionFor(state, topic);
-    question.focus();
+    press(null);
+    showAnswer();
   });
-  return el("td", {}, button);
+  return button;
 }
 
-/* the grid: the topics down, as row headers; the kinds across, each headed by its short word in its tone */
-function grid(given) {
-  const states = given.states.filter((state) => KINDS.includes(state));
-  const topics = given.topics.filter((topic) => typeof topic === "string");
-  return el("table", {},
-    el("thead", {}, el("tr", {},
-      el("th", { attrs: { scope: "col" } }, el("span", { className: "sr", text: "Topic" })),
-      ...states.map((state) => el("th", { className: "kind-" + state, text: GROUP_WORDS[state], attrs: { scope: "col" } })))),
-    el("tbody", {}, ...topics.map((topic) => el("tr", {},
-      el("th", { text: capitalised(topic), attrs: { scope: "row" } }),
-      ...states.map((state) => place(topic, state, count(given.people, topic, state), given.thick))))));
+/* a node's readings in the panel: what people said there, in their words, with the sentiment and the argument the
+   cards show; a line for each other parent it is held under, which selects that parent */
+function showReadings(node) {
+  const { entry } = node;
+  view("readings");
+  const parents = entry.also.map((id) => drawnNodes.get(id)).filter(Boolean);
+  byId("readings").replaceChildren(...[
+    shownAnswer ? back() : null,
+    parents.length ? el("p", { className: "also" }, ...parents.map(alsoUnder)) : null,
+    entry.said.length ? el("div", {}, ...said(entry.said)) : el("p", { className: "soft", text: "Nothing said here can be shown." }),
+  ].filter(Boolean));
+  title(described(entry));
+  toPanel();
 }
 
-/* the grid in its frame, named by the line above it. Where the grid is wider than the column (a phone) the frame
-   scrolls sideways, never the page, and is then a tab stop, so that the keyboard can scroll it too; it is measured
-   again whenever it or the grid changes size. A place the keyboard focuses is scrolled into sight clear of the
-   topics' column, which stays in place over the places scrolling under it, with 6 px left for its focus ring: the
-   browser scrolls a focused place only to the frame's edge, and not at all while part of it shows. A place pressed
-   (mouse, touch) is left where it is: moved between the press and the click, it would lose the click. */
-function framed(table) {
-  const frame = el("div", { className: "map-frame", attrs: { role: "region", "aria-labelledby": "map-intro" } }, table);
-  const fits = () => {
-    if (frame.scrollWidth > frame.clientWidth) frame.setAttribute("tabindex", "0");
-    else frame.removeAttribute("tabindex");
-  };
-  frame.addEventListener("focusin", (event) => {
-    if (event.target === frame || !event.target.matches(":focus-visible")) return;
-    const shown = event.target.getBoundingClientRect();
-    const fixed = table.querySelector("th").getBoundingClientRect().right;
-    const edge = frame.getBoundingClientRect().right;
-    if (shown.left < fixed + 6) frame.scrollLeft -= fixed + 6 - shown.left;
-    else if (shown.right > edge - 6) frame.scrollLeft += shown.right - (edge - 6);
-  });
-  if (typeof ResizeObserver === "function") {
-    const watching = new ResizeObserver(fits);
-    watching.observe(frame);
-    watching.observe(table);
-  } else {
-    window.addEventListener("resize", fits);
-    requestAnimationFrame(fits);
+/* the record of the answer that counts the node of id brought into view (opened where its set is closed, and
+   outlined); false when no record counts it */
+function bringRecord(id) {
+  const found = recorded.find((one) => one.nodes.has(id));
+  if (!found) return false;
+  found.shelf.chosen = true;
+  placed(found.shelf);
+  for (const one of recorded) one.item.classList.toggle("found", one === found);
+  found.item.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
+  return true;
+}
+
+/* the node of id the one pressed (none: null) */
+function press(id) {
+  selected = id;
+  for (const node of drawnNodes.values()) node.button.setAttribute("aria-pressed", String(node.entry.id === id));
+  if (id === null) for (const one of recorded) one.item.classList.remove("found");
+}
+
+/* a node pressed: it is the one selected, and the panel shows it. When the answer shown rests on it, the answer
+   stays and the record that counts it is brought into view; otherwise what people said there. Pressed again, it is
+   let go, and the panel shows the answer again, or what the page is. */
+function select(id) {
+  const node = drawnNodes.get(id);
+  if (!node) return;
+  if (selected === id) {
+    press(null);
+    if (shownAnswer) showAnswer();
+    else showStart();
+    return;
   }
-  return frame;
+  press(id);
+  if (shownAnswer && litIds.has(id)) {
+    showAnswer();
+    if (bringRecord(id)) return;
+  }
+  showReadings(node);
 }
 
-/* the map, asked for once as the page loads and shown above the question box when the reply holds its counts; a
-   notice (nothing analysed yet), another status, no reply or a count of none at every place leaves the page as it
-   was: no map, and no word of it */
-async function covered() {
+/* -- the graph ----------------------------------------------------------------------------------------------------- */
+
+/* a line for a parent a node is also held under: "also under" and its label, which selects it */
+function alsoUnder(parent) {
+  const line = el("button", { className: "quiet also-under", text: "also under " + parent.entry.label, attrs: { type: "button" } });
+  line.addEventListener("click", () => select(parent.entry.id));
+  return line;
+}
+
+/* a node of the graph: a button named by its kind, its label and how many hold it in words (the marks and the short
+   count are for the eye), pressed while it is the one the panel shows, carrying a word for screen readers while the
+   answer rests on it. The other things said at a place: their kind, and how many readings (not people). */
+function nodeOf(entry, at) {
+  const label = el("span", { className: "label", text: entry.other ? OTHER_LABEL : entry.label });
+  const drawn = entry.other ? "" : marks(entry.holders, entry.of);
+  const held = entry.other ? el("span", { className: "held", text: readingsOf(entry.holders) })
+    : el("span", { className: "held" },
+      el("span", { attrs: { "aria-hidden": "true" } },
+        el("span", { className: "full", text: drawn.replace(/○/g, "") }),
+        el("span", { className: "empty", text: drawn.replace(/●/g, "") }),
+        (drawn ? " " : "") + entry.holders + "/" + entry.of),
+      el("span", { className: "sr", text: people(entry.holders, entry.of) }));
+  const litWord = el("span", { className: "sr", text: LIT_WORD });
+  litWord.hidden = true;
+  const toned = KINDS.includes(entry.kind) ? " kind-" + entry.kind : "";
+  const button = el("button", { className: "node" + toned + (entry.other ? " other" : ""), attrs: { type: "button", "aria-pressed": "false" } },
+    el("span", { className: "kind", text: kindOf(entry.kind) }), el("span", { className: "sr", text: ", " }),
+    label, el("span", { className: "sr", text: ", " }), held, litWord);
+  button.addEventListener("click", () => select(entry.id));
+  const item = el("li", { className: "d" + Math.min(4, entry.depth) }, button);
+  return { entry, at, button, item, label, litWord, under: null };
+}
+
+/* a curve that joins node to the parent it is drawn under (its topic's trunk, at the topic's level), or, dashed, to
+   another parent it is held under (also) */
+function curveOf(node, also) {
+  const path = document.createElementNS(SVG, "path");
+  path.setAttribute("class", "link");
+  if (also) path.setAttribute("stroke-dasharray", "3 4");
+  return { node, also, path };
+}
+
+/* the nodes the answer rests on lit (their class, their word for screen readers, their curve brighter), every other
+   not */
+function light(ids) {
+  litIds = ids;
+  for (const node of drawnNodes.values()) {
+    const on = ids.has(node.entry.id);
+    node.button.classList.toggle("lit", on);
+    node.litWord.hidden = !on;
+  }
+  for (const curve of curves) curve.path.classList.toggle("lit", !curve.also && ids.has(curve.node.entry.id));
+}
+
+/* the graph, as forest (page.js) draws it: each topic a section, its head and its nodes in a list, a node's depth
+   its column; the curves; then laid out, and the labels decoding as they arrive, one after another within the
+   decode's wait, each within its time */
+function drawGraph(data) {
+  const entries = forest(data);
+  if (!entries.some((entry) => entry.depth > 0)) {
+    notify(byId("graph-notice"), NOTHING_YET);
+    return;
+  }
+  sections = [];
+  entries.forEach((entry, at) => {
+    if (entry.depth === 0) {
+      const head = el("h2", { className: "topic-head", attrs: { id: "topic-" + at } },
+        el("span", { className: "topic-name", text: capitalised(entry.label) }),
+        el("span", { className: "spoke", text: entry.of === 1 ? "1 person spoke" : entry.of + " people spoke" }));
+      sections.push({ entry, at, head, list: el("ul", { className: "tree" }), members: [] });
+      return;
+    }
+    const node = nodeOf(entry, at);
+    if (entry.depth > 1) node.under = entries[entry.parent].id;
+    const section = sections[sections.length - 1];
+    section.list.append(node.item);
+    section.members.push(node);
+    drawnNodes.set(entry.id, node);
+  });
+  curves = [];
+  for (const node of drawnNodes.values()) {
+    curves.push(curveOf(node, null));
+    for (const id of node.entry.also) {
+      const parent = drawnNodes.get(id);
+      if (!parent) continue;
+      node.item.append(alsoUnder(parent));
+      curves.push(curveOf(node, parent));
+    }
+  }
+  const svg = document.createElementNS(SVG, "svg");
+  svg.setAttribute("class", "links");
+  svg.setAttribute("aria-hidden", "true");
+  svg.append(...curves.map((curve) => curve.path));
+  byId("stage").replaceChildren(svg, ...sections.map((section) => el("section",
+    { className: "topic", attrs: { "aria-labelledby": "topic-" + section.at } }, section.head, section.list)));
+  layout();
+  const labelled = [...drawnNodes.values()];
+  labelled.forEach((node, at) => {
+    decode(node.label, node.label.textContent, Math.round(DECODE_WAIT * at / Math.max(1, labelled.length - 1)));
+  });
+}
+
+/* the graph laid out at 1000 px and over: each topic's head, then its nodes, a node's column its depth and its top
+   tidy's (page.js), a curve from each to the parent it is drawn under (at the topic's level, from the topic's head)
+   and a dashed one from each other parent. Under 1000 px nothing is placed: the list is the page's flow. */
+function layout() {
+  const stage = byId("stage");
+  const parts = [...sections.map((section) => section.head), ...[...drawnNodes.values()].map((node) => node.item)];
+  if (!WIDE.matches) {
+    for (const part of parts) {
+      part.style.left = "";
+      part.style.top = "";
+    }
+    stage.style.width = "";
+    stage.style.height = "";
+    return;
+  }
+  const width = size("--node-width");
+  const across = width + size("--node-gap");
+  const down = size("--node-row-gap");
+  const indent = size("--node-indent");
+  const apart = size("--topic-gap");
+  const where = new Map();
+  let y = 0;
+  let wide = 0;
+  for (const section of sections) {
+    section.head.style.left = "0px";
+    section.head.style.top = y + "px";
+    const trunk = y + section.head.offsetHeight;
+    wide = Math.max(wide, section.head.offsetWidth);
+    y = trunk + down;
+    const { members } = section;
+    const tree = members.map((node) => {
+      const parent = members.findIndex((other) => other.at === node.entry.parent);
+      return { parent: parent >= 0 ? parent : null };
+    });
+    const heights = members.map((node) => node.item.offsetHeight);
+    const tops = tidy(tree, heights, down);
+    members.forEach((node, k) => {
+      const left = indent + (node.entry.depth - 1) * across;
+      const top = y + tops[k];
+      node.item.style.left = left + "px";
+      node.item.style.top = top + "px";
+      where.set(node.entry.id, { left, right: left + width, middle: top + heights[k] / 2, trunk });
+      wide = Math.max(wide, left + width);
+    });
+    y += Math.max(0, ...members.map((node, k) => tops[k] + heights[k])) + apart;
+  }
+  const tall = Math.max(0, y - apart);
+  stage.style.width = wide + "px";
+  stage.style.height = tall + "px";
+  const svg = stage.querySelector("svg.links");
+  svg.setAttribute("width", String(wide));
+  svg.setAttribute("height", String(tall));
+  const stem = Math.round(indent / 3);
+  for (const curve of curves) {
+    const to = where.get(curve.node.entry.id);
+    const from = where.get(curve.also ? curve.also.entry.id : curve.node.under);
+    let d = "";
+    if (from) {
+      const bend = (to.left - from.right) / 2;
+      d = `M ${from.right} ${from.middle} C ${from.right + bend} ${from.middle}, ${to.left - bend} ${to.middle}, ${to.left} ${to.middle}`;
+    } else if (!curve.also) {
+      d = `M ${stem} ${to.trunk} C ${stem} ${to.middle}, ${stem} ${to.middle}, ${to.left} ${to.middle}`;
+    }
+    curve.path.setAttribute("d", d);
+  }
+}
+
+/* laid out again at most once a frame, however often the window is resized, and when the width crosses 1000 px or a
+   font arrives */
+let laying = 0;
+function relayout() {
+  if (!laying) laying = requestAnimationFrame(() => { laying = 0; layout(); });
+}
+window.addEventListener("resize", relayout);
+WIDE.addEventListener("change", () => {
+  for (const shelf of shelves) placed(shelf);
+  layout();
+});
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(relayout);
+
+/* the graph, asked for once as the page loads: drawn when the reply holds it; else the notice it gives (nothing
+   analysed yet) or the plain "try again", in the graph's place. The bar's line of the analysis comes with it. */
+async function graphed() {
+  const { status, data } = await call("GET", "/api/graph");
+  if (data && typeof data === "object") analysedLine(data.analysed);
   try {
-    const { status, data } = await call("GET", "/api/map");
-    if (status !== 200 || !data || data.notice || !Array.isArray(data.topics) || !Array.isArray(data.states)
-      || !data.people || typeof data.people !== "object" || !Number.isInteger(data.thick)) return;
-    const table = grid(data);
-    if (!table.querySelector("button:not(:disabled)")) return;  // nobody anywhere: a grid of zeros says nothing
-    const parts = [el("p", { className: "soft small", text: MAP_INTRO, attrs: { id: "map-intro" } }), framed(table)];
-    byId("map").hidden = false;
-    byId("map").append(...parts);
+    if (status === 200 && data && Array.isArray(data.nodes)) drawGraph(data);
+    else notify(byId("graph-notice"), (data && data.notice) || TRY_AGAIN);
   } catch (error) {
-    /* no map */
+    notify(byId("graph-notice"), TRY_AGAIN);
   }
 }
 
-covered();
+graphed();
 </script>
 </body>
 </html>

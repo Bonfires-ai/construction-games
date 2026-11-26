@@ -356,22 +356,226 @@ function waiting(text) {
   return el("span", { className: "wait" }, el("span", { className: "sr", text }), dot(), dot(), dot());
 }
 
-/* -- the map of what the group covered (ask.html) ---------------------------------------------------------------- */
+/* -- the group's graph (ask.html) -------------------------------------------------------------------------------- */
 
-/* the question a place of the map puts in the question box, one per kind, its topic filled in */
-const QUESTIONS = {
-  meaning: "What does {topic} mean to the group?",
-  position: "Where do people stand on {topic}?",
-  reason: "What reasons do people give for where they stand on {topic}?",
-  objection: "What do people say against {topic}?",
-  example: "What examples do people give about {topic}?",
-  condition: "Under what conditions do people accept {topic}?",
-  link: "What do people link {topic} to?",
+/* the graph the server sends (/api/graph) as the nodes the page draws, in drawing order, each {id, parent, depth,
+   kind, label, holders, of, said, other, also, topic}. A topic that holds anything comes first (depth 0, kind
+   "topic", its holders and of the people who spoke on it: graph.spoke), then its ideas, then its other things said.
+   The data is not a tree (a reason can stand under two positions, a position under a meaning), so an idea is drawn
+   ONCE: under the parent whose edge to it the most people hold (ties: the earlier edge in the graph's order), or at
+   its topic's own level when no edge names it as a child; also lists the ids of its other parents. An edge counts
+   only between two ideas of one topic, never from an idea to itself. Ideas each of which is the other's best parent
+   (a ring) are reached from no topic: the first of the ring in the graph's order is drawn at the topic's level, the
+   rest under it. A parent always comes before its children (what tidy needs); children keep the graph's order; depth
+   follows the data. parent is the place in the list of what a node is drawn under (null for a topic). Each entry of
+   graph.other is one muted node at its topic's level (other: true, its id the entry's own, its holders its count:
+   the number of readings, not of people). A topic with nothing in it is not drawn: a graph with no node at all gives
+   none. */
+function forest(graph) {
+  const given = graph && typeof graph === "object" ? graph : {};
+  const listed = (value) => (Array.isArray(value) ? value : []).filter((one) => one && typeof one === "object");
+  const text = (value) => (typeof value === "string" ? value : "");
+  const count = (value) => (Number.isInteger(value) && value > 0 ? value : 0);
+  const spoke = given.spoke && typeof given.spoke === "object" ? given.spoke : {};
+  const ideas = [];
+  const byId = new Map();
+  for (const one of listed(given.nodes)) {
+    if (!text(one.id) || !text(one.topic) || byId.has(one.id)) continue;
+    byId.set(one.id, one);
+    ideas.push(one);
+  }
+  const others = listed(given.other).filter((one) => text(one.id) && text(one.topic) && !byId.has(one.id));
+  /* each idea's parents, in the graph's order of its edges, with the people who hold each */
+  const parents = new Map(ideas.map((one) => [one.id, []]));
+  for (const edge of listed(given.edges)) {
+    const parent = byId.get(edge.parent);
+    const child = byId.get(edge.child);
+    if (!parent || !child || parent === child || parent.topic !== child.topic) continue;
+    const held = parents.get(child.id);
+    if (!held.some((one) => one.id === parent.id)) held.push({ id: parent.id, holders: count(edge.holders) });
+  }
+  const best = new Map();
+  for (const [id, held] of parents) {
+    let top = null;
+    for (const one of held) if (!top || one.holders > top.holders) top = one;
+    if (top) best.set(id, top.id);
+  }
+  const children = new Map();
+  for (const one of ideas) {
+    if (!best.has(one.id)) continue;
+    const under = best.get(one.id);
+    if (!children.has(under)) children.set(under, []);
+    children.get(under).push(one);
+  }
+  const topics = [];
+  for (const topic of [...(Array.isArray(given.topics) ? given.topics : []), ...ideas.map((one) => one.topic),
+    ...others.map((one) => one.topic)]) {
+    if (text(topic) && !topics.includes(topic)) topics.push(topic);
+  }
+  const drawn = [];
+  const placed = new Map();
+  const draw = (one, parent, depth) => {
+    if (placed.has(one.id)) return;
+    const at = drawn.length;
+    placed.set(one.id, at);
+    drawn.push({ id: one.id, parent, depth, kind: text(one.kind), label: text(one.label), holders: count(one.holders),
+      of: count(spoke[one.topic]), said: listed(one.said), other: false, also: [], topic: one.topic });
+    for (const child of children.get(one.id) || []) draw(child, at, depth + 1);
+  };
+  for (const topic of topics) {
+    const mine = ideas.filter((one) => one.topic === topic);
+    const theirs = others.filter((one) => one.topic === topic);
+    if (!mine.length && !theirs.length) continue;
+    const at = drawn.length;
+    drawn.push({ id: "topic:" + topic, parent: null, depth: 0, kind: "topic", label: topic, holders: count(spoke[topic]),
+      of: count(spoke[topic]), said: [], other: false, also: [], topic });
+    for (const one of mine) if (!best.has(one.id)) draw(one, at, 1);
+    for (const one of mine) {
+      if (placed.has(one.id)) continue;
+      const path = [];
+      let up = one.id;
+      while (up !== undefined && !path.includes(up)) {  // up the best parents to the ring this idea hangs from
+        path.push(up);
+        up = best.get(up);
+      }
+      const ring = up === undefined ? [one.id] : path.slice(path.indexOf(up));
+      draw(mine.find((other) => ring.includes(other.id)), at, 1);
+    }
+    for (const one of theirs) {
+      drawn.push({ id: one.id, parent: at, depth: 1, kind: text(one.kind), label: "", holders: count(one.count),
+        of: count(spoke[topic]), said: listed(one.said), other: true, also: [], topic });
+    }
+  }
+  for (const one of drawn) {
+    if (one.depth === 0 || one.other) continue;
+    const under = drawn[one.parent].id;
+    one.also = parents.get(one.id).map((parent) => parent.id).filter((id) => id !== under);
+  }
+  return drawn;
+}
+
+/* the most people a node's count is drawn for as marks: past it the number written beside them carries it alone */
+const MOST_MARKS = 12;
+
+/* how many of the people who spoke on a topic (of) hold a node (holders), as marks: one filled per person who holds
+   it, one empty per other person; "" when none spoke, or more than MOST_MARKS did */
+function marks(holders, of) {
+  const all = Number.isInteger(of) && of > 0 ? of : 0;
+  if (all > MOST_MARKS) return "";
+  const held = Math.min(all, Number.isInteger(holders) && holders > 0 ? holders : 0);
+  return "●".repeat(held) + "○".repeat(all - held);
+}
+
+/* the ids of the nodes an answer rests on: what its nodes lists (one list per record) name, once each */
+function lit(nodes) {
+  const found = new Set();
+  for (const listed of Array.isArray(nodes) ? nodes : []) {
+    for (const id of Array.isArray(listed) ? listed : []) if (typeof id === "string") found.add(id);
+  }
+  return found;
+}
+
+/* the spinner that turns while the group's agent writes: the "line" spinner of cli-spinners 3.4.0 (MIT,
+   vendor/LICENSE-cli-spinners), its interval and frames copied from the package's spinners.json */
+const SPINNER = { interval: 130, frames: ["-", "\\", "|", "/"] };
+
+/* the decode effect: short plain text (a node's label, a title line, a notice) arriving as glyphs that settle into
+   it, by Glitched Writer (vendor/glitched-writer.js, the global GlitchedWriter), never on a person's words or the
+   account's paragraphs. The glyphs are letters, digits and signs that break a line no differently from a letter, and
+   the text first stands as glyphs of its own shape (each letter and digit a glyph, everything else as it is): in a
+   monospace face it takes the room the text will take, so nothing moves. No ghost letters (they would change its
+   length), html and letterize off (the library then writes with textContent alone). */
+const DECODE_GLYPHS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#@&*=^_~<>";
+const DECODE = {
+  steps: [2, 4], interval: [30, 60], delay: [0, 160], changeChance: 0.9, ghostChance: 0, maxGhosts: 0,
+  oneAtATime: 0, glyphs: DECODE_GLYPHS, glyphsFromText: false, fillSpace: false, mode: "matching", html: false,
+  letterize: false, endless: false, fps: 60,
 };
+/* a decode ends within DECODE_TIME of beginning, whatever the library does: it is stopped short of it, and the text
+   written on the frame after the writer's last (a writer stopped writes its glyphs once more, on its next frame). A
+   decode asked to wait (labels drawn together begin one after another) waits DECODE_WAIT at most. */
+const DECODE_TIME = 600;
+const DECODE_STOP = 540;
+const DECODE_WAIT = 400;
+/* the decode under way in each element, so that a second one stops it */
+const DECODING = new WeakMap();
 
-/* the question about the place of state and topic; "" for a kind it does not know */
-function questionFor(state, topic) {
-  return Object.hasOwn(QUESTIONS, state) ? QUESTIONS[state].split("{topic}").join(topic) : "";
+/* then, at the next frame the page draws (or soon, where nothing draws) */
+function nextFrame(then) {
+  if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => then());
+  else setTimeout(then, 16);
+}
+
+/* text as glyphs of its own shape: each letter and digit a glyph, everything else as it is */
+function scrambled(text) {
+  return text.replace(/[A-Za-z0-9]/g, (found, at) => DECODE_GLYPHS[(at * 7 + 3) % DECODE_GLYPHS.length]);
+}
+
+/* text written into node with the decode effect, after wait ms (at most DECODE_WAIT); a promise that settles once the
+   text is there. Written at once, with textContent, when the library is absent, when the reader asks for less motion,
+   or when node holds an element (the effect is for an element of plain text alone). A second decode of the same
+   element stops the first; its text is the one that stays. */
+function decode(node, text, wait) {
+  const goal = text === undefined || text === null ? "" : String(text);
+  const before = DECODING.get(node);
+  const turn = { stop: null };
+  DECODING.set(node, turn);
+  const mine = () => DECODING.get(node) === turn;
+  if (before && before.stop) before.stop();
+  const library = window.GlitchedWriter;
+  if (!library || typeof library.create !== "function" || reducedMotion() || (node.children && node.children.length)) {
+    node.textContent = goal;
+    if (!before) {
+      DECODING.delete(node);
+      return Promise.resolve();
+    }
+    return new Promise((done) => nextFrame(() => nextFrame(() => {  // over the stopped writer's last frame
+      if (mine()) {
+        node.textContent = goal;
+        DECODING.delete(node);
+      }
+      done();
+    })));
+  }
+  node.textContent = scrambled(goal);
+  /* after a stopped writer, its last frame first */
+  const begin = Math.max(before ? 40 : 0, Math.min(DECODE_WAIT, Number(wait) > 0 ? Number(wait) : 0));
+  return new Promise((done) => {
+    let writer = null;
+    let over = false;
+    const timers = [];
+    const end = (write) => {
+      if (over) return;
+      over = true;
+      for (const timer of timers) clearTimeout(timer);
+      try {
+        if (writer) writer.pause();
+      } catch (error) {
+        /* it stops by itself */
+      }
+      if (!write) {
+        done();
+        return;
+      }
+      nextFrame(() => nextFrame(() => {
+        if (mine()) {
+          node.textContent = goal;
+          DECODING.delete(node);
+        }
+        done();
+      }));
+    };
+    turn.stop = () => end(false);
+    timers.push(setTimeout(() => end(true), begin + DECODE_STOP));
+    timers.push(setTimeout(() => {
+      try {
+        writer = library.create(node, { ...DECODE });
+        Promise.resolve(writer.write(goal)).then(() => end(true), () => end(true));
+      } catch (error) {
+        end(true);
+      }
+    }, begin));
+  });
 }
 
 /* -- the graph of my view (me.html) ------------------------------------------------------------------------------ */
