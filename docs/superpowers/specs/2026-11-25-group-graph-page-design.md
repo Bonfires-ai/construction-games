@@ -36,7 +36,7 @@ asked for a more cypherpunk feel, using libraries from the list at `webdev.tekni
 
 - Text that is hard to read: any text under 4.5:1 against its background, or scanlines or glow that blur it.
 - Motion that cannot be turned off, or an effect that makes a reader wait: with `prefers-reduced-motion` nothing
-  moves, and a text effect ends within about 600 ms.
+  moves, and a text effect ends within about 600 ms (counted from when it is asked for, a wave of labels as a whole).
 - A name, pseudonym, person id, row id, token or session id in anything the new route sends.
 - The page scrolling sideways at any width.
 - A graph that reorders itself when the data has not changed.
@@ -72,9 +72,15 @@ asked for a more cypherpunk feel, using libraries from the list at `webdev.tekni
 - `edges`: `parent` and `child` node ids, and how many people have that child under that parent.
 - `other`: for each topic and kind, how many counted statements have no category (shown as one muted node, "other
   things said", with their words).
-- `spoke`: for each topic, how many people spoke about it (the "of m" a node's count is read against), and `thick`.
+- `spoke`: for each topic, how many people spoke about it (the "of m" a node's count is read against), and `thick`
+  (sent, and not read by the page today).
+- `analysed`: the line that says when the analysis was made and how many people it covers, for the bar.
 
-`POST /api/ask` is as it is, and each record also carries `nodes`: the ids of the nodes it counts.
+Every count is of people (an edge's too); a node's `said` holds every reading the analysis has for it; each `other`
+entry has an opaque id of its own, which a record names when it counts statements with no category there.
+
+`POST /api/ask` is as it is, and its reply also carries `nodes`, a list beside `references`: for each record, the ids
+of the nodes it counts.
 
 The route the grid used (`/api/map`) goes when nothing else reads it; `study report` prints its own counts.
 
@@ -103,11 +109,19 @@ At 1000 px and over, two columns:
 - **The panel** stays in view beside the graph. The question box is at its top. Below it is whichever the reader did
   last: a pressed node's readings, or an asked question's account with its records. A record keeps "What people
   said" and "How it was read" as they are.
-- **Linking.** A node the account's records count is lit. Pointing at, or moving the keyboard's focus to, a paragraph
-  or a record marks its nodes; pressing a lit node brings its record into view. A pressed node is marked as selected
-  and named to a screen reader as such.
+- **Linking.** A node is lit when a record the panel shows counts it (a record the agent was given but no paragraph
+  cites lights nothing: a lit node always leads to a record). Pointing at, or moving the keyboard's focus to, a
+  paragraph or a record marks its nodes; pressing a lit node opens the set that holds its record and brings the record
+  into view. A pressed node is marked as selected and named to a screen reader as such, and a hidden live line says
+  what the panel now shows.
+- **Records.** A paragraph's records are closed until asked for, at every width ("The n records it rests on").
+- **A node drawn once.** The data is not a tree: an idea can be held under several parents. It is drawn once, under the
+  parent most people hold it under (a tie: the parent that comes first in the graph's order), with a dashed curve from
+  each other parent; in the list, an "also under" line that selects that parent.
 - **Under 1000 px**: the question box, then the graph as an indented list of the same buttons, then the panel's
-  content, which is brought into view when a node is pressed or an answer arrives.
+  content, which is brought into view when a node is pressed or an answer arrives. A press moves the keyboard's focus
+  to the panel's title line, and "Back to the graph" returns it to the node pressed. At 1000 px and over the focus
+  stays on the node and the panel is a tab stop.
 
 ### The header (all three pages)
 
@@ -120,8 +134,9 @@ was made and how many people it covers (where the page has it). The links:
   both, and remembers the token for this tab alone (`sessionStorage`: this tab's, never sent anywhere, never logged;
   a browser that restores a closed tab restores it too). The group page shows them only when this tab remembers one;
   otherwise it shows "The group" alone. A remembered value that is not a token's shape (32 hex characters) is ignored.
-- **While an interview is open, its page does not offer "The group"**: reading what others said in the middle of
-  one's own interview could shape the answers. The link appears there once the interview has ended.
+- **While an interview is open, its bar offers no other page**: reading what others said in the middle of one's own
+  interview could shape the answers, and a person's own view leads to the group's page. Both links appear there once
+  the interview has ended. This is a nudge, not a wall: an address can still be typed.
 
 Known limit: on a shared device, a tab that last opened one person's link shows that person's two links on the group
 page to whoever uses the tab next.
@@ -145,7 +160,7 @@ not load), all plain JavaScript or CSS under the MIT licence:
 
 | Library | Version | Used for |
 |---|---|---|
-| Glitched Writer | 2.0.29 | text that decodes as it arrives: the account, and a node's label the first time the graph is drawn |
+| Glitched Writer | 2.0.29 | text that decodes as it arrives: a node's label the first time the graph is drawn, the panel's title line, a notice (never the account's paragraphs, which hold quotations) |
 | cli-spinners | 3.4.0 | the frames of one terminal spinner, shown while the agent writes (only those frames are vendored) |
 
 Written in plain CSS, with no library: the scanlines, the glow, the dot grid, the box borders, and the character
