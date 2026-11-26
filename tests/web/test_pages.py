@@ -121,7 +121,7 @@ def test_the_scanlines_and_the_dot_grid_are_plain_css_faint_still_and_off_under_
 OPENING = {
     "ask": 'header("group", remembered());',
     "me": 'const token = tokenOfPage();\nremember(token);\nheader("mine", token);',
-    "interview": 'const token = tokenOfPage();\nremember(token);\nheader("interview", token, { group: false });',
+    "interview": 'const token = tokenOfPage();\nremember(token);\nheader("interview", token, { alone: true });',
 }
 #: how often each page's own script fills the bar: once, and the interview once more when it has ended
 FILLED = {"ask": 1, "me": 1, "interview": 2}
@@ -169,10 +169,11 @@ def test_the_bars_prompt_and_brackets_are_no_words_for_a_screen_reader():
     assert not re.search(r'content: "[^"]*" / ""', css)
 
 
-def test_an_interview_offers_the_groups_page_once_it_has_ended():
-    """While the interview is open its bar has no link to the group's page (what others said could shape what one
-    says); the bar is filled again, with it, once the session is finished (the session's state says so, as the end
-    route's reply does)."""
+def test_an_open_interview_offers_no_other_page_until_it_has_ended():
+    """While the interview is open its bar offers the interview alone (``{ alone: true }``: OPENING), so that no link
+    leads, in one step or two, to what others said, which could shape what one says; the bar is filled again, with
+    the group's page and my view, once the session is finished (the session's state says so, as the end route's reply
+    does). What header() offers for the option: ``page_fns.test.mjs``."""
     script = interview_script()
     assert re.search(
         r'if \(view\.finished && !ended\) \{\s*ended = true;\s*header\("interview", token\);\s*\}',
@@ -520,16 +521,11 @@ def wide_style() -> str:
 def test_a_paragraphs_records_stand_under_it_closed_until_asked_for_at_every_width():
     """The panel is one column: a paragraph's records stand under it, closed until asked for, their control ("The N
     records it rests on") shown at every width: open, an answer of a few paragraphs would be thousands of pixels of
-    records in a narrow panel. Nothing about them follows the width; a pressed lit node opens the set that holds its
-    record (``bringRecord``)."""
+    records in a narrow panel. No style hides the control or sets the records beside their paragraph; that the sets
+    come closed at each width and a pressed lit node opens the one that holds its record: ``ask_page.test.mjs``."""
     styles = own_styles("ask")
-    script = ask_script()
     assert not re.search(r"\.para \{[^}]*grid-template-columns:", styles)
     assert not re.search(r"\.records > summary \{[^}]*display: none", styles)
-    assert "WIDE.matches || " not in script and "function placed(" not in script
-    assert ".chosen" not in script and "shelves" not in script
-    assert re.search(r'el\("details", \{ className: "records" \}', script)
-    assert re.search(r"\bfound\.shelf\.open = true;", script)
 
 
 def test_at_1000px_the_graph_and_the_panel_are_two_panes_each_scrolling_in_itself():
@@ -585,8 +581,8 @@ def test_a_paragraph_and_its_records_are_linked_with_the_shared_marks():
     the keyboard underlines its records' headings; a quotation of a work is highlighted. Only a mouse links (touch has
     no hover), and only a focus the keyboard gave. A paragraph holds no control of its own, so it is a tab stop for
     this; a record holds its own controls and gets none: the paragraph is the one tab stop the answer adds ("-1" is
-    the first reading a "Show the other" button reveals, which takes the focus and is no tab stop). Each also marks
-    the graph's nodes it rests on while it is held."""
+    the first reading a "Show the other" button reveals, which takes the focus and is no tab stop). That each also
+    marks the graph's nodes it rests on while it is held: ``ask_page.test.mjs``."""
     script = ask_script()
     assert re.search(r'held\(\w+, "bracket"\)', script)
     assert re.search(r'held\(\w+, "underline"\)', script)
@@ -601,13 +597,8 @@ def test_a_paragraph_and_its_records_are_linked_with_the_shared_marks():
             "0",
             "0",
         ]
-    )  # the other "0": the panel, at 1000 px and over (test_the_panel_is_a_tab_stop_only_where_it_scrolls_in_itself)
+    )  # the other "0": the panel, at 1000 px and over (ask_page.test.mjs: the panel is a tab stop …)
     assert "tabIndex" not in script
-    assert re.search(
-        r"linking\(one\.item, \[bracket, nodesHeld\(one\.nodes\)\]\);", script
-    )
-    assert re.search(r"linking\(account, \[[^\]]*nodesHeld\(", script)
-    assert 'classList.toggle("linked", ' in script
 
 
 def test_a_quotations_highlight_is_drawn_on_its_words_not_on_its_block():
@@ -647,11 +638,16 @@ def test_a_record_shows_at_most_eight_readings_then_a_button_for_the_others():
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not on the path")
-def test_the_shared_scripts_functions_pass_their_node_tests():
+@pytest.mark.parametrize("tests", ("page_fns.test.mjs", "ask_page.test.mjs"))
+def test_the_shared_scripts_functions_and_the_group_page_pass_their_node_tests(
+    tests: str,
+):
+    """The shared script's functions (``page_fns``) and the group page's own script run over a stand-in for its DOM
+    (``ask_page``)."""
     node = shutil.which("node")
     assert node is not None
     ran = subprocess.run(
-        [node, "--test", str(HERE / "page_fns.test.mjs")],
+        [node, "--test", str(HERE / tests)],
         capture_output=True,
         text=True,
         timeout=120,
@@ -736,7 +732,7 @@ def test_the_decode_effect_is_used_on_short_plain_text_alone():
         == [
             "node.label",
             "seen",
-            "words",  # the title line's words: byId("panel-words"), test_the_title_line_is_not_decoded_again_…
+            "words",  # the title line's words: byId("panel-words") (ask_page.test.mjs: not decoded again …)
         ]
     )
     assert re.search(
@@ -745,28 +741,13 @@ def test_the_decode_effect_is_used_on_short_plain_text_alone():
     assert re.search(r'el\("span", \{ className: "sr", text \}\), seen', script)
     html = (server.HERE / "ask.html").read_text(encoding="utf-8")
     assert re.search(
-        r'<span id="panel-words">[^<]*</span>', html
-    )  # the title line's words: plain text, no element inside
+        r'<span id="panel-words" aria-hidden="true">[^<]*</span>', html
+    )  # the title line's words: plain text, no element inside, for the eye (its name is #panel-name)
 
 
-def test_a_node_is_a_button_pressed_when_selected_its_marks_for_the_eye_its_count_in_words():
-    """A button, ``aria-pressed`` true for the selected one alone; its name is its kind, its label and "n of m people"
-    (the marks and the short count are hidden from screen readers); a lit node carries a word for them as well as its
-    class, so it is not told by colour alone."""
-    script = ask_script()
-    assert re.search(
-        r'el\("button", \{ className: [^{}]+, attrs: \{ type: "button", "aria-pressed": "false" \} \}',
-        script,
-    )
-    assert re.search(r'\.setAttribute\("aria-pressed", String\(', script)
-    assert "marks(entry.holders, entry.of)" in script
-    assert re.search(
-        r'el\("span", \{ className: "sr", text: people\(entry\.holders, entry\.of\) \}\)',
-        script,
-    )
-    assert re.search(r'el\("span", \{ className: "sr", text: LIT_WORD \}\)', script)
-    assert "lit(data.nodes)" in script
-    assert 'classList.toggle("lit", ' in script
+def test_a_lit_node_has_a_doubled_border_and_the_glow_and_a_pressed_one_a_ground_of_its_own():
+    """Not by colour alone. A node's name (its kind, its label, "n of m people"), aria-pressed and the word a lit one
+    carries for screen readers: ``ask_page.test.mjs``."""
     css = (server.HERE / "page.css").read_text(encoding="utf-8")
     lit = re.search(r"^\.node\.lit \{([^}]*)\}", css, re.M)
     assert lit is not None
@@ -778,17 +759,6 @@ def test_a_node_is_a_button_pressed_when_selected_its_marks_for_the_eye_its_coun
         css,
         re.M,
     )
-
-
-def test_the_analysis_line_goes_in_the_bar_when_the_graph_loads_and_when_an_answer_comes():
-    script = ask_script()
-    assert script.count('byId("analysed-line").textContent = ') == 1
-    assert script.count("analysedLine(data.analysed)") == 2
-
-
-def test_the_group_page_asks_for_the_graph_once():
-    script = ask_script()
-    assert script.count('call("GET", "/api/graph")') == 1
 
 
 #: what the panel says before anything is pressed or asked: what the page is, and how to use it
@@ -804,25 +774,11 @@ def test_before_anything_the_panel_says_what_the_page_is_and_how_to_use_it():
     assert intro is not None and intro.group(1) == INTRO
 
 
-def test_in_the_list_a_second_parent_is_a_line_that_selects_it():
-    """Under 1000 px the graph is a list, each node drawn once: each other parent it is held under is a line under it,
-    "also under" and that parent's label, which selects that parent; at 1000 px and over a dashed curve says it."""
-    script = ask_script()
-    assert re.search(r'text: "also under " \+ parent\.entry\.label', script)
-    assert re.search(r'setAttribute\("stroke-dasharray", ', script)
+def test_at_1000px_a_second_parent_is_said_by_its_dashed_curve_not_by_a_line_in_the_list():
+    """Under 1000 px each other parent a node is held under is a line under it ("also under" and its label, which
+    selects it), and at 1000 px and over a dashed curve says it, so the lines are not shown there. The lines and the
+    curves themselves: ``ask_page.test.mjs``."""
     assert re.search(r"\.stage \.also-under \{ display: none; \}", wide_style())
-
-
-def test_a_graph_with_no_idea_sorted_says_so_and_still_draws_what_was_said():
-    """An analysis with no category at all gives only the other things said of each place: they are drawn (muted), and
-    the graph's pane says in words that nothing was sorted into ideas; with nothing at all, the words alone."""
-    script = ask_script()
-    assert re.search(
-        r"if \(!entries\.some\(\(entry\) => entry\.depth > 0 && !entry\.other\)\) "
-        + r'notify\(byId\("graph-notice"\), NOTHING_YET\);\s*if \(!entries\.length\) return;',
-        script,
-    )
-    assert 'const NOTHING_YET = "Nothing has been sorted into ideas yet.";' in script
 
 
 def specificity(selector: str) -> tuple[int, int, int]:
@@ -862,63 +818,3 @@ def test_an_also_under_line_wraps_and_the_list_is_never_wider_than_its_pane():
         assert re.search(
             part + r" \{[^}]*grid-template-columns: minmax\(0, 1fr\);", narrow
         ), part
-
-
-def layout_script() -> str:
-    """The group page's ``layout`` function."""
-    found = re.search(r"\nfunction layout\(\) \{.*?\n\}\n", ask_script(), re.S)
-    assert found is not None
-    return found.group(0)
-
-
-def test_the_graph_is_laid_out_only_once_it_is_drawn():
-    """A font arriving, a resize or the width crossing 1000 px can ask for a layout before the graph has come (the
-    stage then holds no curves): nothing is laid out until it is drawn."""
-    assert re.match(
-        r"\nfunction layout\(\) \{\n  if \(!sections\.length\) return;\n",
-        layout_script(),
-    )
-    assert re.search(r"document\.fonts\.ready\.then\(relayout\)", ask_script())
-
-
-def test_an_answer_comes_under_the_question_it_answers():
-    """A node pressed while the agent writes puts its own words in the title line; the answer, when it comes, puts
-    the question back."""
-    answered = re.search(
-        r"\nfunction answered\(data, asked\) \{(.*?)\n\}\n", ask_script(), re.S
-    )
-    assert answered is not None
-    assert "  title(asked);" in answered.group(1)
-    assert answered.group(1).index('view("answer");') < answered.group(1).index(
-        "title(asked);"
-    )
-
-
-def test_the_panel_is_a_tab_stop_only_where_it_scrolls_in_itself():
-    """At 1000 px and over the panel scrolls in itself: a tab stop, so that a keyboard can scroll it whatever it holds
-    (readings alone hold nothing that takes the focus); under it, it is in the page's flow, and no tab stop. Set as
-    the page loads and again when the width crosses 1000 px. Its name is its title line."""
-    script = ask_script()
-    assert re.search(
-        r'if \(WIDE\.matches\) byId\("panel"\)\.setAttribute\("tabindex", "0"\);\s*'
-        + r'else byId\("panel"\)\.removeAttribute\("tabindex"\);',
-        script,
-    )
-    assert re.search(r"\npaneled\(\);\n", script)
-    changed = re.search(
-        r'WIDE\.addEventListener\("change", \(\) => \{(.*?)\n\}\);', script, re.S
-    )
-    assert changed is not None and "paneled();" in changed.group(1)
-    html = (server.HERE / "ask.html").read_text(encoding="utf-8")
-    assert '<section id="panel" class="panel" aria-labelledby="panel-title">' in html
-
-
-def test_the_title_line_is_not_decoded_again_when_its_words_are_unchanged():
-    """Pressing a lit node shows the answer under the same question: the title line is left as it is (page.js:
-    shows), not turned to glyphs and back."""
-    title = re.search(r"\nfunction title\(text\) \{(.*?)\n\}\n", ask_script(), re.S)
-    assert title is not None
-    assert re.search(
-        r'const words = byId\("panel-words"\);\s*if \(!shows\(words, text\)\) decode\(words, text\);',
-        title.group(1),
-    )

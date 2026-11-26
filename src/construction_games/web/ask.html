@@ -34,6 +34,7 @@ button.quiet.also-under { padding: 4px 10px; white-space: normal; text-align: le
   display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: start;
 }
 .intro p { color: var(--soft); }
+.to-graph { justify-self: start; }
 .readings, .answer { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; min-width: 0; }
 .readings .also { display: flex; flex-wrap: wrap; gap: 4px 8px; }
 .readings .also .also-under { display: inline-block; margin: 0; }
@@ -87,7 +88,9 @@ button.quiet.also-under { padding: 4px 10px; white-space: normal; text-align: le
     <div id="stage" class="stage"></div>
   </section>
   <section id="panel" class="panel" aria-labelledby="panel-title">
-    <h2 id="panel-title" class="title-line"><span class="prompt" aria-hidden="true">&gt;</span> <span id="panel-words">How to read this page</span></h2>
+    <h2 id="panel-title" class="title-line" tabindex="-1"><span class="prompt" aria-hidden="true">&gt;</span> <span id="panel-words" aria-hidden="true">How to read this page</span><span id="panel-name" class="sr">How to read this page</span></h2>
+    <p id="panel-said" class="sr" role="status"></p>
+    <button id="to-graph" class="quiet to-graph" type="button" hidden>Back to the graph</button>
     <p id="notice" class="notice" role="status" hidden></p>
     <div id="intro" class="intro">
       <p>Each box is an idea the people interviewed hold, under the topic it is about, with how many of them hold it. Press one to read what they said, or ask the group a question: the ideas its answer rests on light up.</p>
@@ -169,11 +172,24 @@ function showNotice(text) {
   notify(byId("notice"), text || "");
 }
 
-/* the panel's title line: what the panel shows, in plain words that decode as they arrive; words it shows already
-   are left as they are (a lit node pressed shows the answer under the same question) */
-function title(text) {
+/* the panel's title line: what the panel shows, in plain words. The eye sees them decode (#panel-words, hidden from
+   screen readers); the line's name is the plain words (#panel-name); a hidden live copy (#panel-said) says them once,
+   when they change, never the glyphs, unless the focus is being moved to the line (focusing), which then says them
+   itself. Words it shows already are left as they are (a lit node pressed shows the answer under the same
+   question). */
+function title(text, focusing) {
   const words = byId("panel-words");
+  if (byId("panel-name").textContent !== text) {
+    byId("panel-name").textContent = text;
+    byId("panel-said").textContent = focusing ? "" : text;
+  }
   if (!shows(words, text)) decode(words, text);
+}
+
+/* the way back from the panel to the node pressed (Back to the graph): under 1000 px alone, where the panel is far
+   below the graph; at 1000 px and over it is beside it, and the focus never left the node */
+function wayBack() {
+  byId("to-graph").hidden = selected === null || WIDE.matches;
 }
 
 /* at 1000 px and over the panel scrolls in itself: a tab stop, so that a keyboard can scroll it whatever it holds
@@ -444,19 +460,23 @@ function cleared() {
   for (const part of byId("answer").children) part.setAttribute("aria-hidden", "true");
 }
 
-/* the answer in place of the spinner, then its quotations highlighted (on the words, the span quotation() holds them
-   in, so that the highlight ends with them and follows each line); the nodes it rests on lit, the first of them
-   brought into the graph's frame beside it (under 1000 px, the panel into view); the bar's line of the analysis from
-   it */
-function answered(data, asked) {
+/* the answer in place of the spinner, under the question it answers, then its quotations highlighted (on the words,
+   the span quotation() holds them in, so that the highlight ends with them and follows each line); lit, the nodes of
+   the records it shows (a record the writer was given that no paragraph cites is not shown, and lights nothing: a lit
+   node always leads to a record), the first of them brought into the graph's frame beside it (under 1000 px, the
+   panel into view); the bar's line of the analysis from it. Its place is a live region: when a node's readings stood
+   in it, it is shown a frame before it is filled, so that the answer is said. */
+async function answered(data, asked) {
   shownAnswer = { data, asked };
   analysedLine(data.analysed);
   press(null);
+  const hidden = byId("answer").hidden;
   view("answer");
   title(asked);
+  if (hidden) await new Promise((next) => requestAnimationFrame(next));
   byId("answer").replaceChildren(...render(data));
   for (const quote of byId("answer").querySelectorAll(".quotation blockquote > .quoted")) highlight(quote);
-  light(lit(data.nodes));
+  light(lit(recorded.map((one) => [...one.nodes])));
   const first = [...drawnNodes.values()].find((node) => litIds.has(node.entry.id));
   if (first && WIDE.matches) first.button.scrollIntoView({ block: "nearest", inline: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
   toPanel();
@@ -497,7 +517,7 @@ async function ask() {
   try {
     const { data } = await call("POST", "/api/ask", { question: text });
     wait.setAttribute("aria-hidden", "true");
-    if (data && data.analysed) answered(data, text);
+    if (data && data.analysed) await answered(data, text);
     else {
       byId("answer").replaceChildren();
       showNotice((data && data.notice) || TRY_AGAIN);
@@ -537,26 +557,33 @@ function showStart() {
   title(START);
 }
 
-/* the answer shown again, its highlights drawn where their words are */
-function showAnswer() {
+/* the answer shown again, its highlights drawn where their words are (focusing: the focus is moved to the title) */
+function showAnswer(focusing) {
   view("answer");
-  title(shownAnswer.asked);
+  title(shownAnswer.asked, focusing);
   redraw();
 }
 
-/* a button back to the answer, for as long as a node's readings stand in its place */
+/* the focus on the panel's title line, the panel left where it is scrolled to */
+function toTitle() {
+  byId("panel-title").focus({ preventScroll: true });
+}
+
+/* a button back to the answer, for as long as a node's readings stand in its place; it takes itself away, so the
+   focus goes to the panel's title */
 function back() {
   const button = el("button", { className: "quiet", text: "Back to the answer", attrs: { type: "button" } });
   button.addEventListener("click", () => {
     press(null);
-    showAnswer();
+    showAnswer(true);
+    toTitle();
   });
   return button;
 }
 
 /* a node's readings in the panel: what people said there, in their words, with the sentiment and the argument the
-   cards show; a line for each other parent it is held under, which selects that parent */
-function showReadings(node) {
+   cards show; a line for each other parent it is held under, which selects that parent (focusing: as showAnswer) */
+function showReadings(node, focusing) {
   const { entry } = node;
   view("readings");
   const parents = entry.also.map((id) => drawnNodes.get(id)).filter(Boolean);
@@ -565,7 +592,7 @@ function showReadings(node) {
     parents.length ? el("p", { className: "also" }, ...parents.map(alsoUnder)) : null,
     entry.said.length ? el("div", {}, ...said(entry.said)) : el("p", { className: "soft", text: "Nothing said here can be shown." }),
   ].filter(Boolean));
-  title(described(entry));
+  title(described(entry), focusing);
   toPanel();
 }
 
@@ -580,16 +607,19 @@ function bringRecord(id) {
   return true;
 }
 
-/* the node of id the one pressed (none: null) */
+/* the node of id the one pressed (none: null), and the way back to it */
 function press(id) {
   selected = id;
   for (const node of drawnNodes.values()) node.button.setAttribute("aria-pressed", String(node.entry.id === id));
   if (id === null) for (const one of recorded) one.item.classList.remove("found");
+  wayBack();
 }
 
 /* a node pressed: it is the one selected, and the panel shows it. When the answer shown rests on it, the answer
-   stays and the record that counts it is brought into view; otherwise what people said there. Pressed again, it is
-   let go, and the panel shows the answer again, or what the page is. */
+   stays and the record that counts it is brought into view; otherwise what people said there. Under 1000 px the
+   focus moves to the panel's title (the next Tab goes into what it shows; Back to the graph returns it); at 1000 px
+   and over it stays on the node, beside the panel, and the title's live copy says what the panel shows. Pressed
+   again, it is let go, and the panel shows the answer again, or what the page is. */
 function select(id) {
   const node = drawnNodes.get(id);
   if (!node) return;
@@ -600,19 +630,35 @@ function select(id) {
     return;
   }
   press(id);
-  if (shownAnswer && litIds.has(id)) {
-    showAnswer();
-    if (bringRecord(id)) return;
-  }
-  showReadings(node);
+  const focusing = !WIDE.matches;
+  if (shownAnswer && litIds.has(id)) showAnswer(focusing);
+  if (!(shownAnswer && litIds.has(id) && bringRecord(id))) showReadings(node, focusing);
+  if (focusing) toTitle();
 }
+
+/* Back to the graph: the focus back on the node pressed, and the node brought into view */
+byId("to-graph").addEventListener("click", () => {
+  const node = drawnNodes.get(selected);
+  if (!node) return;
+  node.button.focus({ preventScroll: true });
+  node.button.scrollIntoView({ block: "center", behavior: reducedMotion() ? "auto" : "smooth" });
+});
 
 /* -- the graph ----------------------------------------------------------------------------------------------------- */
 
-/* a line for a parent a node is also held under: "also under" and its label, which selects it */
+/* a line for a parent a node is also held under: "also under" and its label, which selects it. In the panel the line
+   goes with the readings it stood in: at 1000 px and over the focus then goes to the node it selected (under it,
+   select moves it to the panel's title). */
 function alsoUnder(parent) {
   const line = el("button", { className: "quiet also-under", text: "also under " + parent.entry.label, attrs: { type: "button" } });
-  line.addEventListener("click", () => select(parent.entry.id));
+  line.addEventListener("click", () => {
+    const inPanel = byId("panel").contains(line);
+    select(parent.entry.id);
+    if (inPanel && WIDE.matches) {
+      parent.button.focus({ preventScroll: true });
+      parent.button.scrollIntoView({ block: "nearest", inline: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
+    }
+  });
   return line;
 }
 
@@ -786,6 +832,7 @@ function relayout() {
 window.addEventListener("resize", relayout);
 WIDE.addEventListener("change", () => {
   paneled();
+  wayBack();
   layout();
 });
 paneled();

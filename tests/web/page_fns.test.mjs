@@ -669,23 +669,27 @@ test("the bar's prompt and the brackets round the current page are spans hidden 
 test("the bar fills the page's own bar element when it is there, and fills it again in place", () => {
   const held = new Element("nav");
   const { context } = load({ ids: { pages: held } });
-  const nav = context.header("interview", TOKEN, { group: false });
+  const nav = context.header("interview", TOKEN, { alone: true });
   assert.equal(nav, held);
   assert.equal(nav.className, "bar");
   assert.equal(nav.getAttribute("aria-label"), "Pages");
-  assert.deepEqual(where(nav).map(([text]) => text), ["Your view", "Interview"]);
+  assert.deepEqual(where(nav).map(([text]) => text), ["Interview"]);
   assert.equal(context.header("interview", TOKEN), held);
   assert.equal(held.children.length, 3);
   assert.deepEqual(where(held).map(([text]) => text), ["The group", "Your view", "Interview"]);
 });
 
-test("the group's page is in the bar unless the page asks for it not to be", () => {
+test("a page that asks to stand alone (an interview still open) offers no other page, itself marked current", () => {
   const { context } = load();
   const texts = (nav) => where(nav).map(([text]) => text);
+  for (const options of [undefined, {}, { alone: false }]) {
+    assert.deepEqual(texts(context.header("interview", TOKEN, options)), ["The group", "Your view", "Interview"]);
+  }
+  const alone = context.header("interview", TOKEN, { alone: true });
+  assert.deepEqual(where(alone), [["Interview", "/s/" + TOKEN]]);
+  assert.deepEqual(barLinks(alone).map((link) => link.getAttribute("aria-current")), ["page"]);
+  // the other links come back with the option gone (the interview has ended)
   assert.deepEqual(texts(context.header("interview", TOKEN)), ["The group", "Your view", "Interview"]);
-  assert.deepEqual(texts(context.header("interview", TOKEN, { group: true })), ["The group", "Your view", "Interview"]);
-  assert.deepEqual(texts(context.header("interview", TOKEN, {})), ["The group", "Your view", "Interview"]);
-  assert.deepEqual(texts(context.header("interview", TOKEN, { group: false })), ["Your view", "Interview"]);
 });
 
 test("the bar marks the page it is on as the current one, and no other", () => {
@@ -826,14 +830,23 @@ test("a child under two parents is drawn once, under the parent most people hold
   assert.deepEqual([topic.kind, topic.label, topic.holders, topic.of, topic.other, topic.said], ["topic", "decentralization", 3, 3, false, []]);
 });
 
-test("when two parents hold a child for as many people, the earlier edge in the graph's order wins", () => {
+test("when two parents hold a child for as many people, the one first in the graph's nodes wins, never the edges' order", () => {
+  // the server sorts edges by their hashed ids: here the edges name n-p2 first, the nodes (topic, kind, label) n-p1
   const drawn = forestOf(graphOf({
     nodes: [LOCAL, NOBODY, DECIDE],
     edges: [{ parent: "n-p2", child: "n-r1", holders: 2 }, { parent: "n-p1", child: "n-r1", holders: 2 }],
   }));
   assert.deepEqual(drawnAs(drawn).slice(1), [
-    ["n-p1", "topic:decentralization", 1], ["n-p2", "topic:decentralization", 1], ["n-r1", "n-p2", 2]]);
-  assert.deepEqual(drawn[3].also, ["n-p1"]);
+    ["n-p1", "topic:decentralization", 1], ["n-r1", "n-p1", 2], ["n-p2", "topic:decentralization", 1]]);
+  assert.deepEqual(drawn[2].also, ["n-p2"]);
+  // and the other parents in the nodes' order too
+  const third = idea("n-p3", "decentralization", "position", "a third view", 1);
+  const more = forestOf(graphOf({
+    nodes: [LOCAL, NOBODY, third, DECIDE],
+    edges: [{ parent: "n-p3", child: "n-r1", holders: 1 }, { parent: "n-p2", child: "n-r1", holders: 1 },
+      { parent: "n-p1", child: "n-r1", holders: 2 }],
+  }));
+  assert.deepEqual(more.find((one) => one.id === "n-r1").also, ["n-p2", "n-p3"]);
 });
 
 test("a child no edge names is drawn at its topic's own level; depth follows the data", () => {

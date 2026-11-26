@@ -317,7 +317,8 @@ details[open] > summary::before { content: "▾"; }
 .picked { background: var(--accent-soft); border-radius: var(--radius); padding: 0 2px; box-shadow: inset 0 -2px 0 var(--accent); }
 .rough-annotation + .picked { background: none; border-radius: var(--radius); padding: 0; box-shadow: none; }
 
-/* one way of waiting (page.js: waiting): three quiet dots, square as every corner is, the words for screen readers */
+/* a way of waiting (page.js: waiting; the interview's): three quiet dots, square as every corner is, the words for
+   screen readers. The group page waits with its spinner (.writing). */
 .wait { display: inline-flex; align-items: center; gap: 5px; min-height: 1.5em; }
 .wait .dot {
   width: 7px; height: 7px; border-radius: var(--radius); background: var(--soft);

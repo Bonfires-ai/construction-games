@@ -59,14 +59,16 @@ function decoration(text, className) {
 
 /* the bar, a nav named "Pages": the study's name after a prompt, then a link to each page a reader can go to, the one
    this page is (here: "group", "mine" or "interview") marked as the current page between brackets, a person's own two
-   only with their token (a non-empty string), the group's unless options.group is false (an interview that is still
-   open), then the slot at its right for the line of the analysis (#analysed-line, empty until a page fills it). It
+   only with their token (a non-empty string), the group's always; with options.alone (an interview that is still
+   open) this page alone and no other, so that no link leads, in one step or two, to what others said. Then the slot
+   at its right for the line of the analysis (#analysed-line, empty until a page fills it). It
    fills the page's own bar element (#pages) when the page holds one, so nothing moves, and returns it; else it makes
    one. Built by text and attribute alone: a token is one part of a path, escaped, and never markup. */
 function header(here, token, options) {
-  const group = !(options && options.group === false);
+  const alone = Boolean(options && options.alone);
   const known = typeof token === "string" && token !== "";
-  const items = BAR_PAGES.filter((page) => (page.here === "group" ? group : known)).map((page) => {
+  const offered = (page) => (alone ? page.here === here : page.here === "group" || known);
+  const items = BAR_PAGES.filter(offered).map((page) => {
     const link = el("a", { attrs: { href: page.path(token) } });
     if (page.here === here) {
       link.setAttribute("aria-current", "page");
@@ -151,7 +153,7 @@ function readAs(entry, grammar) {
     el("dt", { text: "Grammar" }), el("dd", { text: grammar }));
 }
 
-/* -- the look: one card, one mark, one way of arriving, one way of waiting (their styles are in page.css) -------- */
+/* -- the look: one card, one mark, one way of arriving, a way of waiting (their styles are in page.css) ---------- */
 
 /* the seven kinds of statement, in their order; each has a colour of its own (--<kind>, .kind-<kind> in page.css) */
 const KINDS = ["meaning", "position", "reason", "objection", "example", "condition", "link"];
@@ -350,7 +352,8 @@ if (ARRIVING.open) {
   });
 }
 
-/* the one way of waiting: three quiet dots where what is awaited will appear, its words for screen readers */
+/* a way of waiting (the interview's): three quiet dots where what is awaited will appear, its words for screen
+   readers. The group page waits with a terminal spinner of its own (SPINNER). */
 function waiting(text) {
   const dot = () => el("span", { className: "dot", attrs: { "aria-hidden": "true" } });
   return el("span", { className: "wait" }, el("span", { className: "sr", text }), dot(), dot(), dot());
@@ -362,11 +365,12 @@ function waiting(text) {
    kind, label, holders, of, said, other, also, topic}. A topic that holds anything comes first (depth 0, kind
    "topic", its holders and of the people who spoke on it: graph.spoke), then its ideas, then its other things said.
    The data is not a tree (a reason can stand under two positions, a position under a meaning), so an idea is drawn
-   ONCE: under the parent whose edge to it the most people hold (ties: the earlier edge in the graph's order), or at
-   its topic's own level when no edge names it as a child; also lists the ids of its other parents. An edge counts
-   only between two ideas of one topic, never from an idea to itself. Ideas each of which is the other's best parent
-   (a ring) are reached from no topic: the first of the ring in the graph's order is drawn at the topic's level, the
-   rest under it. A parent always comes before its children (what tidy needs); children keep the graph's order; depth
+   ONCE: under the parent whose edge to it the most people hold (ties: the parent first in the graph's nodes, which
+   are in the order of topic, kind and label; never the edges' order, which is that of their hashed ids), or at
+   its topic's own level when no edge names it as a child; also lists the ids of its other parents, in the graph's
+   nodes' order. An edge counts only between two ideas of one topic, never from an idea to itself. Ideas each of
+   which is the other's best parent (a ring) are reached from no topic: the first of the ring in the graph's nodes is
+   drawn at the topic's level, the rest under it. A parent always comes before its children (what tidy needs); children keep the graph's order; depth
    follows the data. parent is the place in the list of what a node is drawn under (null for a topic). Each entry of
    graph.other is one muted node at its topic's level (other: true, its id the entry's own, its holders its count:
    the number of readings, not of people). A topic with nothing in it is not drawn: a graph with no node at all gives
@@ -379,13 +383,15 @@ function forest(graph) {
   const spoke = given.spoke && typeof given.spoke === "object" ? given.spoke : {};
   const ideas = [];
   const byId = new Map();
+  const order = new Map();  // each idea's place in the graph's nodes
   for (const one of listed(given.nodes)) {
     if (!text(one.id) || !text(one.topic) || byId.has(one.id)) continue;
     byId.set(one.id, one);
+    order.set(one.id, ideas.length);
     ideas.push(one);
   }
   const others = listed(given.other).filter((one) => text(one.id) && text(one.topic) && !byId.has(one.id));
-  /* each idea's parents, in the graph's order of its edges, with the people who hold each */
+  /* each idea's parents (each once), with the people who hold each */
   const parents = new Map(ideas.map((one) => [one.id, []]));
   for (const edge of listed(given.edges)) {
     const parent = byId.get(edge.parent);
@@ -397,7 +403,9 @@ function forest(graph) {
   const best = new Map();
   for (const [id, held] of parents) {
     let top = null;
-    for (const one of held) if (!top || one.holders > top.holders) top = one;
+    for (const one of held) {
+      if (!top || one.holders > top.holders || (one.holders === top.holders && order.get(one.id) < order.get(top.id))) top = one;
+    }
     if (top) best.set(id, top.id);
   }
   const children = new Map();
@@ -449,7 +457,8 @@ function forest(graph) {
   for (const one of drawn) {
     if (one.depth === 0 || one.other) continue;
     const under = drawn[one.parent].id;
-    one.also = parents.get(one.id).map((parent) => parent.id).filter((id) => id !== under);
+    one.also = parents.get(one.id).map((parent) => parent.id).filter((id) => id !== under)
+      .sort((a, b) => order.get(a) - order.get(b));
   }
   return drawn;
 }

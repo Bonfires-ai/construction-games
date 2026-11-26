@@ -21,7 +21,10 @@ paragraphs on how the group understands the topics, each naming the records it r
    ``references``: every record, whatever the answerer writes; and under each, at the same place in ``readings``, the
    readings it counts (``harness.readings_of``), each the kind of its place (``state``: a record can rest on several
    places), the person's words and the sentiment, and its argument when one was kept that is not bare
-   (``harness.argument_row``, spec 2f; no field otherwise), no pseudonym and no id.
+   (``harness.argument_row``, spec 2f; no field otherwise), no pseudonym and no id; and at the same place in ``nodes``
+   the sorted ids of the group graph's nodes it counts (``_nodes_of``: its cells' columns, ``analysis.graph.node_id``,
+   and the ``other`` entry of each place where it counts a reading with no category), so the page can light them.
+   Every record given to the writer is listed; the page shows, and lights, those the account's paragraphs cite.
 4. The answerer is given a ``Brief`` (``brief``: the question, each record's reference, kind, sentence and readings,
    each reading as its person's pseudonym, its sentiment, the person's words and their argument as text
    (``harness.argument_text``), at most ``BRIEF_READINGS`` of them

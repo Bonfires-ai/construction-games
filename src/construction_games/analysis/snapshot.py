@@ -118,7 +118,8 @@ NOT_ANALYSED = "The material has not been analysed yet."
 #: what ``study report`` and the server say of a saved analysis that does not read (an older version's), and go on
 #: without it
 OLDER = "The saved analysis is from an older version: run `study analyse`."
-#: the people a place needs to be thick (thin: one; empty: none), in ``study report`` and on the group page's map
+#: the people a place needs to be thick (thin: one; empty: none), in ``study report`` (and sent with the group's
+#: graph, ``analysis.graph``)
 THICK = 2
 #: the snapshot file's shape (2: the argument grammar's fields; a file without one is of version 1, which still reads)
 VERSION = 2
@@ -315,9 +316,8 @@ def readings(
 
 
 def places(snapshot: Snapshot) -> dict[str, dict[str, int]]:
-    """The map of what the group covered: for each topic of ``TOPICS``, for each state of ``STATES`` (in their
-    orders), how many people hold a reading there (``Table.spoke_here``). Counts only: what ``study report`` prints
-    and the group page's map serves."""
+    """What the group covered: for each topic of ``TOPICS``, for each state of ``STATES`` (in their orders), how many
+    people hold a reading there (``Table.spoke_here``). Counts only: what ``study report`` prints."""
     return {
         topic: {
             state: len(snapshot.table.spoke_here((topic, state))) for state in STATES
@@ -327,8 +327,8 @@ def places(snapshot: Snapshot) -> dict[str, dict[str, int]]:
 
 
 def line(snapshot: Snapshot | None) -> str:
-    """The plain line the group page shows under an answer: when the analysis was made and how many people it covers;
-    ``NOT_ANALYSED`` with none."""
+    """The plain line the group page shows in its bar, sent with its graph and with each answer: when the analysis
+    was made and how many people it covers; ``NOT_ANALYSED`` with none."""
     if snapshot is None:
         return NOT_ANALYSED
     at = datetime.fromisoformat(snapshot.made)

@@ -10,12 +10,12 @@
   edge only a written work holds is no edge; sorted by (parent id, child id). Both ends are ids of ``nodes``.
 * ``other``: for each place with counted statements that have no category, an ``id`` (``node_id`` of the place and
   ``OTHER``), ``count`` (how many readings it lists) and those readings (``said``), in (topic, state) order.
+* ``spoke``: for each topic, how many distinct people filled any of its places (the "of m" a node's count is read
+  against); ``thick``: ``THICK``.
 
 Every COUNT here is of people (``holders`` of nodes and of edges, ``spoke``); every reading the snapshot has for a
 column or place is LISTED in ``said``, as a record's "What people said" lists them, so the readings a record shows
 always sit under its nodes.
-* ``spoke``: for each topic, how many distinct people filled any of its places (the "of m" a node's count is read
-  against); ``thick``: ``THICK``.
 
 No row, pseudonym, person id, session id, token, codes key or category id is in it. A column whose category the set
 does not hold (it cannot happen for a snapshot an analysis made) takes the label ``UNLABELLED``, never its id.
